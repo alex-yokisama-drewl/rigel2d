@@ -44,8 +44,8 @@ which is why two things are excluded by construction:
 ## The dimensions are the input
 
 `Dimensions` is the declaration. `Dimensions::reference` and `Dimensions::stress` are the two
-`platform.md` names, committed beside `Dimensions::probe`; `declarations()` in `src/main.rs` is
-the list the command generates. Its doc comment carries the mapping onto the table in
+`platform.md` names, committed beside `Dimensions::probe` and `Dimensions::long_animation`;
+`declarations()` in `src/main.rs` is the list the command generates. Its doc comment carries the mapping onto the table in
 [`docs/requirements/platform.md`](../../docs/requirements/platform.md) under *The reference puppet
 and the stress puppet*, including the rows that are **not** a field — the ones that are runtime
 counters rather than anything a writer emits — and the ones that split into two because the row
@@ -54,6 +54,20 @@ is measured in one unit and budgeted in another.
 A declaration that cannot be built is refused as arithmetic over the declared rows, before a byte
 is written, and every reason is reported at once. `Dimensions::problems` is that check and
 `Problem` is what it says.
+
+## `long-animation` is a fixture rather than a budget
+
+`Dimensions::long_animation` is the one declaration here that reproduces no row of
+`platform.md`. It is a fixture
+[`docs/requirements/puppet-acceptance.md`](../../docs/requirements/puppet-acceptance.md) lists on
+its own — a minute at two keyframes beside a minute at a keyframe per frame — and `LONG-1`
+asserts over it. Its rig is `probe`'s, because nothing but its two animations is read.
+
+**The dense animation sits on few tracks, and it has to.** `platform.md` promises extreme density
+per animation and cannot also promise it across every track of one: a minute at 60 fps over the
+stress track count is 540,150 keyframes, which the aggregate keyframe limit in
+[`docs/format.md`](../../docs/format.md) refuses. The declaration is checked against that ceiling
+and derives nothing from it.
 
 ## The keyframe distribution
 

@@ -433,6 +433,62 @@ impl Dimensions {
         }
     }
 
+    /// **The `long-animation` workload**: a minute at two keyframes beside a
+    /// minute at a keyframe per frame.
+    ///
+    /// `docs/requirements/puppet-acceptance.md` lists it as a fixture of its
+    /// own and `LONG-1` asserts over it. It is **not** a column of
+    /// `platform.md`'s dimension table and reproduces no budget: every row but
+    /// the animations is [`Dimensions::probe`]'s, because the only thing this
+    /// file is read for is its two animations and the smallest complete rig the
+    /// generator already commits to is the cheapest thing to hang them on.
+    ///
+    /// # Why the dense animation sits on few tracks
+    ///
+    /// `platform.md` promises the extreme density **per animation** and cannot
+    /// also promise it across every track of one: a minute at 60 fps over the
+    /// stress track count is 540,150 keyframes, which `docs/format.md`'s
+    /// aggregate keyframe limit refuses. Here the track count is the rig's
+    /// whole parameter list — a track drives one parameter — so the dense
+    /// animation comes to [`LONG_TRACKS`] × [`per_frame`](KeyframeShape::per_frame),
+    /// an order of magnitude under that limit. Nothing about this declaration
+    /// is derived from the limits table; the limit is what it was checked
+    /// against, which is the other direction.
+    ///
+    /// # Both animations hold at their last keyframe
+    ///
+    /// `LONG-1` plays each from start to end and reads committed values at
+    /// committed times. A loop would restart before the last of them and a
+    /// release would blend out of it, so either would put the end behaviour
+    /// into an assertion that is not about end behaviour — which
+    /// `rigged:endings` is the fixture for.
+    pub fn long_animation() -> Self {
+        Dimensions {
+            name: String::from("long-animation"),
+            animations: vec![
+                // *An animation of a minute or more at two keyframes*: a curve
+                // that holds one value and moves to another over the whole
+                // minute, which `distribution::LEAST_KEYFRAMES` says is the
+                // commonest track there is.
+                AnimationShape {
+                    tracks: LONG_TRACKS,
+                    seconds: LONG_SECONDS,
+                    keyframes: KeyframeShape::Flat { per_track: 2 },
+                    end_behaviour: EndBehaviour::Hold,
+                },
+                // *And one at a keyframe per frame*: the baked case, a curve
+                // written out by a script rather than authored.
+                AnimationShape {
+                    tracks: LONG_TRACKS,
+                    seconds: LONG_SECONDS,
+                    keyframes: KeyframeShape::per_frame(LONG_SECONDS, LONG_RATE),
+                    end_behaviour: EndBehaviour::Hold,
+                },
+            ],
+            ..Dimensions::probe()
+        }
+    }
+
     /// Mesh groups: the nodes row less the parts and composites it covers.
     pub fn mesh_groups(&self) -> usize {
         self.nodes
@@ -562,6 +618,28 @@ impl Dimensions {
 /// rather than one length for every clip — a puppet whose every animation runs
 /// for exactly the same time is a shape nothing in the corpus has.
 const CLIP_SECONDS: [f64; 4] = [2.0, 3.0, 4.0, 6.0];
+
+/// How long both of [`Dimensions::long_animation`]'s animations run.
+///
+/// *A minute or more* is what `docs/requirements/puppet-acceptance.md` asks of
+/// the fixture, and a minute exactly is the whole of what it asks: longer costs
+/// keyframes linearly and asserts nothing further.
+pub const LONG_SECONDS: f64 = 60.0;
+
+/// The frame rate the dense animation is baked at.
+///
+/// `docs/requirements/platform.md` states its budgets at 60 fps, so *a keyframe
+/// per frame* is a keyframe per sixtieth of a second.
+pub const LONG_RATE: f64 = 60.0;
+
+/// Tracks on each of [`Dimensions::long_animation`]'s animations.
+///
+/// The rig's whole parameter list, since a track drives one parameter and
+/// [`Dimensions::probe`] carries this many. **The dense animation has to sit on
+/// few tracks**: a minute at 60 fps is 3,601 keyframes on one track, and the
+/// aggregate keyframe limit `docs/format.md` declares is what the product has
+/// to stay under.
+pub const LONG_TRACKS: usize = 8;
 
 /// `count` animations at corpus density: every one carrying `tracks` tracks and
 /// `total` keyframes, with the longest track at `peak` and the median at

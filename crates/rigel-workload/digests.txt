@@ -9,6 +9,7 @@
 # edited to match a changed generator records nothing.
 #
 # sha256  bytes  file
+f43b95e2bbccd271f10668c9ddf4a85d9457455a033658e7005f322cb1daa566  379568  long-animation.rigel2d
 ea3745928ae332729f7ed33521384eddee3278d3c8558970e9e61c1b734e52dd  169608  probe.rigel2d
 6a33eef4a0b259687cbbe8fac237f1e84f51d3461f495a44eeb2bf75567d80ec  100200120  reference.rigel2d
 c32067d720aa956dba54ed111730c26a0d8547ae542b65c59149497d7f010b4b  300758655  stress.rigel2d

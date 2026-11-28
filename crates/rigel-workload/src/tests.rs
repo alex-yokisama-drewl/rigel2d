@@ -9,7 +9,7 @@
 
 use serde_json::Value;
 
-use crate::dimensions::{AnimationShape, Dimensions, EndBehaviour, KeyframeShape, Problem};
+use crate::dimensions::{self, AnimationShape, Dimensions, EndBehaviour, KeyframeShape, Problem};
 use crate::distribution;
 use crate::mesh;
 use crate::rng::Rng;
@@ -810,4 +810,121 @@ fn every_committed_animation_declares_a_median_a_longest_and_a_total() {
             );
         }
     }
+}
+
+// ------------------------------------------------------ the long-animation fixture
+
+/// A refusal here is a finding about the dimension table or about the load
+/// limits, exactly as it is for the two `platform.md` columns — not something
+/// to shrink the workload until it passes.
+#[test]
+fn the_long_animation_declaration_is_buildable() {
+    let declared = Dimensions::long_animation();
+    let problems = declared.problems();
+    assert!(
+        problems.is_empty(),
+        "long-animation is refused: {problems:?}"
+    );
+}
+
+/// The fixture `docs/requirements/puppet-acceptance.md` describes, read back
+/// off the declaration: *an animation of a minute or more at two keyframes and
+/// one at a keyframe per frame*.
+#[test]
+fn long_animation_carries_a_minute_at_two_keyframes_and_one_at_a_keyframe_per_frame() {
+    let declared = Dimensions::long_animation();
+    let [sparse, dense] = declared.animations.as_slice() else {
+        panic!(
+            "long-animation carries two animations, not {}",
+            declared.animations.len()
+        );
+    };
+
+    for animation in [sparse, dense] {
+        assert!(
+            animation.seconds >= 60.0,
+            "a minute or more, not {}s",
+            animation.seconds
+        );
+    }
+    assert!(
+        matches!(sparse.keyframes, KeyframeShape::Flat { per_track: 2 }),
+        "the low-density animation is not at two keyframes: {:?}",
+        sparse.keyframes
+    );
+    let KeyframeShape::Flat { per_track } = dense.keyframes else {
+        panic!("the dense animation is not flat: {:?}", dense.keyframes);
+    };
+    // A keyframe per frame over the whole minute, endpoints included.
+    assert_eq!(
+        per_track,
+        (dimensions::LONG_SECONDS * dimensions::LONG_RATE) as usize + 1
+    );
+}
+
+/// **The dense animation must sit on few tracks**, and what bounds how few is
+/// the aggregate keyframe limit rather than anything in the dimension table.
+///
+/// The figure is restated here rather than read from `limits.rs`, for the
+/// reason `image::MOST_PER_SIDE` is: this crate depends on no other crate in
+/// the workspace. Nothing about the declaration is derived from it — it is a
+/// ceiling the declaration is checked against, which is the other direction
+/// from the circular derivation `docs/wip/s3-workload-generator.md` rules out.
+#[test]
+fn long_animation_stays_under_the_aggregate_keyframe_limit() {
+    /// `docs/format.md`, *Load limits*: total keyframes per puppet.
+    const TOTAL_KEYFRAMES: usize = 262_144;
+
+    let declared = Dimensions::long_animation();
+    let total: usize = declared
+        .animations
+        .iter()
+        .map(|animation| match animation.keyframes {
+            KeyframeShape::Flat { per_track } => per_track * animation.tracks,
+            KeyframeShape::Corpus { total, .. } => total,
+        })
+        .sum();
+    assert!(
+        total < TOTAL_KEYFRAMES,
+        "{total} keyframes against a limit of {TOTAL_KEYFRAMES}: the loader would refuse the \
+         fixture, which is a finding and not a reason to shrink it"
+    );
+}
+
+/// The track count is the rig's whole parameter list, and a track drives one
+/// parameter. Pinned so that changing [`Dimensions::probe`]'s parameter row
+/// fails here rather than as a `MoreTracksThanParameters` at generate time.
+#[test]
+fn long_animations_tracks_are_the_rigs_parameters() {
+    assert_eq!(dimensions::LONG_TRACKS, Dimensions::probe().parameters);
+    let declared = Dimensions::long_animation();
+    for (at, animation) in declared.animations.iter().enumerate() {
+        assert_eq!(
+            animation.tracks, declared.parameters,
+            "long-animation {at} drives a different number of tracks than the rig has parameters"
+        );
+    }
+}
+
+/// What the writer actually emitted, read back out of `puppet.json` as a third
+/// party would. That it *loads* is `TOOL-1`'s, which this crate cannot see.
+#[test]
+fn long_animation_emits_the_two_animations_it_declares() {
+    let declared = Dimensions::long_animation();
+    let built = crate::build(&declared).expect("buildable");
+    let structure = structure(&built.bytes);
+    let animations = array(&structure, "animations");
+    assert_eq!(animations.len(), 2);
+
+    let counts: Vec<Vec<usize>> = animations
+        .iter()
+        .map(|animation| {
+            array(animation, "tracks")
+                .iter()
+                .map(|track| array(track, "keyframes").len())
+                .collect()
+        })
+        .collect();
+    assert_eq!(counts[0], vec![2; dimensions::LONG_TRACKS]);
+    assert_eq!(counts[1], vec![3_601; dimensions::LONG_TRACKS]);
 }

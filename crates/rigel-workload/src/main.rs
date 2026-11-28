@@ -1,9 +1,8 @@
 //! `rigel-workload <directory>` — generate every declared workload into a
 //! directory.
 //!
-//! The declarations are [`declarations`]. `long-animation` is a later task's
-//! and arrives as another row there; nothing else about this command changes
-//! when it does.
+//! The declarations are [`declarations`]. A new workload is another row there
+//! and nothing else about this command changes.
 //!
 //! It reads nothing. The dimensions are committed source, and the only path it
 //! touches is the one it was told to write into.
@@ -18,12 +17,13 @@ const MISUSE: u8 = 2;
 
 /// Every workload this build knows how to generate.
 ///
-/// `probe` first because it is the smallest, so a run that is going to fail on
-/// a shared defect fails in milliseconds rather than after three hundred
-/// megabytes.
+/// Smallest first, so a run that is going to fail on a shared defect fails in
+/// milliseconds rather than after three hundred megabytes. `long-animation` is
+/// large in keyframes and small in bytes, so it sits second.
 fn declarations() -> Vec<Dimensions> {
     vec![
         Dimensions::probe(),
+        Dimensions::long_animation(),
         Dimensions::reference(),
         Dimensions::stress(),
     ]

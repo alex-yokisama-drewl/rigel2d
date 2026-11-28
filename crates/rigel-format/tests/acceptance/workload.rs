@@ -47,6 +47,25 @@ fn tool_1_the_stress_workload_validates_loads_and_reproduces_its_dimensions() {
     assert_workload(&Dimensions::stress());
 }
 
+/// `long-animation`, under the same comparison.
+///
+/// **The criterion names `reference` and `stress` and not this fixture** — it
+/// was written before the generator produced a third, and the fixture table of
+/// the same document lists `long-animation` as another file the committed
+/// generator writes with no project code. The claim is the same claim, the
+/// comparison below is already general, and the fixture generates in
+/// milliseconds, so running it here costs nothing and leaves nothing produced
+/// by this generator unasserted until `LONG-1` is written. Whether the
+/// criterion's own text should say so is `docs/requirements/puppet-acceptance.md`'s
+/// and is reported for routing rather than decided here.
+///
+/// `LONG-1` is the criterion this fixture exists for, and it belongs to the
+/// evaluation pass. Nothing here plays an animation.
+#[test]
+fn the_long_animation_fixture_validates_loads_and_reproduces_its_dimensions() {
+    assert_workload(&Dimensions::long_animation());
+}
+
 /// Generate, write, validate, load, and compare every declared dimension
 /// against the loaded puppet.
 fn assert_workload(declared: &Dimensions) {
