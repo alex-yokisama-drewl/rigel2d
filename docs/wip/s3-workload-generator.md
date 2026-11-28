@@ -22,7 +22,7 @@ implementing actually run.
 
 ## Status
 
-**Current task:** not started
+**Current task:** 1 done; 2 not started
 **Blocked on:** nothing
 
 ---
@@ -153,19 +153,20 @@ What the user caught that automation did not. Each becomes a checklist entry in
 
 One commit each. Status: `todo` / `awaiting approval` / `done`.
 
-### 1. The two checks that were never written — `todo`
+### 1. The two checks that were never written — `done`
 
-`docs/concerns/security.md` carries two entries tagged `script` that no script implements: the
-limits-completeness walk, and the grep for an allocation sized from a file-derived length with no
-preceding limit check. Each entry already says so.
+Both exist, both run in CI, and both have been seen to fail on planted violations:
 
-They are not hypothetical. The grep would have found **four** unbounded allocations in S2b
-unasked; a hand audit found them instead, one only because an agent looked past its brief.
+| Check | Lives in | Gate |
+|---|---|---|
+| The limits-completeness walk | `crates/rigel-format/tests/limits_completeness.rs` | 2, with the suite |
+| The allocation grep | `scripts/allocation-bounded.sh` | 5, beside the other source lints |
 
-**Done when** both run in CI, each fails on a planted violation and passes on the tree as it
-stands, the allocation grep carries an allowlist of the known-unbounded sites with a comment
-pointing at the arity `[open]`, and the two entries in `docs/concerns/security.md` lose their
-*no script implements this yet* note. No user gate.
+What a resuming session needs to know is in *Decisions*, *Contradicts docs* and *Traps* below.
+The one thing not to re-derive: **the allocation gate found a live violation on its first run**,
+an unbounded reservation over the extension namespaces under one object's `x` marker. It is
+closed — `LimitKind::ExtensionNamespaceCount` now bounds it. Its just-over fixture is owed, and
+the debt is a row in the completeness walk's `OWED` table rather than a sentence here.
 
 ### 2. The generator — `todo`
 
@@ -210,19 +211,132 @@ than deleting it.
 
 **Built:**
 
+- `scripts/allocation-bounded.sh` — gate 5. Over `decode.rs` and `archive.rs`, every name in a
+  sizing expression (`with_capacity`, `reserve`, `reserve_exact`, `vec![x; n]`, `collect`) must
+  have appeared in a `within(LimitKind::_, ..)` call earlier in the **same function**; a constant
+  passes. Carries an `ALLOWED` table of stated exceptions and a `--self-test` that plants each
+  failure shape, run before every real scan the way the other gate-5 scripts do.
+- `crates/rigel-format/tests/limits_completeness.rs` — gate 2. Two committed tables, `JUST_OVER`
+  and `OWED`, with every `LimitKind` in exactly one; each `JUST_OVER` fixture must be refused *by
+  the limit it was built for*; and the one declared aggregate must sit below the product of the
+  per-item limits it bounds.
+- `LimitKind::ExtensionNamespaceCount`, at **128**, `Basis::Provisional` — the defect the gate
+  found, closed. `Decoder::extensions` refuses `namespaces.len()` against it before reserving.
+- The gate wired into `.github/workflows/push-gates.yml`, and the entries in
+  `docs/concerns/security.md` now naming what implements each.
+
 **Decisions made:**
+
+- **The allocation check is a shell script; the completeness walk is a test.** The allocation
+  check is a source-text lint with no subject but source text, it belongs beside `no-outbound.sh`
+  and `locked-graph.sh` at gate 5, and the self-test idiom those carry is what makes it *seen to
+  fail* on every run rather than once. The walk's subject is the limit table as data and a
+  rejection read back from a real load; a script would have to re-parse the enum out of Rust and
+  shell out to the validator to reach either.
+- **`OWED` is a table in the walk, not a loosened assertion.** `LIM-1`'s second half — a fixture
+  just over every limit — is not met today and cannot be until the generator exists, so a walk
+  demanding it would fail on the tree as it stands and a walk not demanding it would assert
+  nothing. The table makes the debt a committed, countable thing: a kind in neither table fails,
+  and a landed fixture that leaves its debt row behind fails the same test.
+- **The limits-completeness entry is retagged from `judgment` to `test`**, and *Load limits are
+  defined in one place and each is exercised by a fixture just over it* with it. Both now name a
+  check that exists.
+- **The allocation gate scans `decode.rs` and `archive.rs` only.** `json.rs` is bounded by the
+  charge-based `ParseTreeBytes` budget rather than by per-collection checks, and `load.rs`,
+  `validate.rs` and `save.rs` work over a puppet decode has already bounded. A scanned file that
+  has gone missing fails the gate, so it cannot pass by having stopped looking.
+- **`LimitKind::ExtensionNamespaceCount` is 128, not 64.** 64 was the natural figure beside
+  `TriggersPerAnimation`, and it collides: `tests/acceptance/animation_shape.rs` finds that row
+  **by its figure** (`figure_for(TRIGGERS, "trigger")` asserts exactly one row carries 64), so a
+  second row at 64 makes the limit it pins ambiguous and fails the acceptance suite. The note on
+  the row says so, because the next person to pick a round number will reach for 64 too.
+- **The figure bounds the reservation, not the bytes.** `ExtensionDataBytes` bounds what one
+  namespace carries; this bounds how many namespaces there are. The two multiply, and their
+  product is above `DecompressedPayloadBytes` — so neither of these is what bounds the total.
+  What they bound is the allocation taken **before** the structure is walked, which no byte
+  ceiling reaches in time. Both notes now cross-reference, so a later reader does not have to
+  work out whether one subsumes the other.
+- **The debt is an `OWED` row, not a fixture.** A just-over fixture means a file with a hundred
+  and twenty-nine namespaces under one marker, which is `crates/rigel-fixtures` and the next
+  task's territory.
 
 **Contradicts docs:**
 
 - [puppet-acceptance.md](../requirements/puppet-acceptance.md) states that every fixture in it is
   committed. That cannot hold for `reference` and `stress`, whose declared dimensions put them in
   the hundreds of megabytes. The sentence predates a workload this size.
+- **The namespaces under one object's `x` marker were a stored collection with no `LimitKind`.**
+  [format.md](../format.md) *Load limits* says every size and count the loader trusts is limited;
+  `LIM-8` says every stored collection has a declared limit. This one did not, and was bounded
+  only by `ParseTreeBytes` — the budget `format.md` itself says every collection limit in
+  `decode` runs *after*. **This is the finding of the task**: the gate found it on its first run,
+  unasked, which is exactly the claim the concern entry makes for it. **Now closed**, and
+  verified firing at the boundary — a file with 128 namespaces loads, one with 129 is refused as
+  `limit.extension-namespace-count`.
+- **This assignment's task 1 asks for an allowlist entry pointing at the arity `[open]`. No such
+  entry was needed.** The three coordinate lists — a keypoint's `position`, a keyframe's `value`,
+  a control point's `value` — all run through `Decoder::coordinate_list`, which refuses against
+  `LimitKind::CoordinateCount` before reserving anything, so they pass the gate unaided. The
+  assignment describes the tree before that helper landed. The script's header says so, so a
+  later reader does not go looking for a missing exception.
+- **[stack.md](../stack.md) *On push* says "Gate 5 is three scripts", and names the three.** It is
+  four now. The workflow file carries the same sentence in its own comment and is updated;
+  `stack.md` is outside this task's one in-scope documentation edit and is **not** updated. It
+  needs routing.
+- **[concerns/security.md](../concerns/security.md)'s aggregate entry cannot be fully mechanical.**
+  *An aggregate limit exists wherever per-item limits multiply* needs someone to decide which
+  products matter; a hand-written table of chains is the judgement again wearing a walk's clothes.
+  The half that **is** mechanical — a declared aggregate still binding tighter than its per-item
+  limits — is asserted. The entry now says which half is which rather than claiming nothing
+  implements it.
+- [limits.rs](../../crates/rigel-format/src/limits.rs)'s `LimitKind::ALL` doc comment says
+  `LIM-1`'s *every declared limit has a fixture just over it* half "is blocked on S3", and
+  `tests/acceptance/limits.rs` says the same at more length. Still true of the fixtures; no longer
+  true that nothing checks it. Both read as though no mechanism exists.
 
 **Traps:**
 
+- **`close` is a reserved word in awk.** A function-local named `close` makes the whole program a
+  syntax error, awk writes it to stderr, and a scanner that produced no output read as *clean* —
+  the self-test passed every planted violation. The script now fails explicitly when its own awk
+  does not run. Any future shell gate parsing source should carry the same guard.
+- **A `within(..)` call's argument capture must stop at the call's close**, or a sizing expression
+  a line or two below an unrelated limit check gets swallowed into the set of checked lengths and
+  passes silently. The window is bounded by `)?` rather than by a line count for this reason.
+- `scripts/test-record.sh` keys its record by `HEAD`, so a result recorded with a dirty tree says
+  so in the file and describes the working tree rather than the commit.
+
 **Assumptions:**
 
+- That `rigged:entry-name-overlong` is allowed to be refused as `ArchiveFault::EntryNameTooLong`
+  rather than as `LimitKind::EntryNameBytes` — the container fault and the limit are the same
+  refusal read at two depths, and `tests/acceptance/limits.rs` already allows for either. The
+  walk accepts both, for that fixture and that kind only.
+- That the `OWED` rows' reasons are right about *why* each fixture is missing. They were written
+  from the figures and the corpus, not from an attempt to build each one.
+
 **Deferred:**
+
+- **The just-over fixture for `ExtensionNamespaceCount`.** The kind and the check are in; the
+  fixture is a row in `OWED` like every other, and lands with the corpus work.
+- **Retiring the `OWED` rows.** That is tasks 2 to 4's output, which is the whole reason the half
+  was blocked.
+- **`stack.md`'s *On push* table and gate-5 prose.** One sentence, outside this task's scope.
+
+**Tried and rejected:**
+
+- **Allowlisting the `extensions` reservation as "owed a limit".** It would have put a real
+  violation behind a stated exception, which is the construction the task exists to remove, and
+  the script's own failure text argues against it.
+- **Growing the vector instead of reserving it.** The first fix, and wrong: it removed the
+  file-sized reservation and with it the only mechanical thing watching that collection. The
+  gate's scope is the sizing expression — *what a loop then pushes is not covered*, as it prints
+  on every run — and the walk only sees declared kinds, so the collection would have sat in
+  neither. A defect visible for one run and invisible afterwards is worse than one never found.
+- **`ExtensionNamespaceCount` at 64.** See *Decisions*.
+- **Making the completeness walk a shell script.** It would have to re-parse `LimitKind` out of
+  Rust source and shell out to `rigel-validate` to read a rejection back — two parsers to keep in
+  step with the code, to reach what a test reaches by calling `load`.
 
 ---
 

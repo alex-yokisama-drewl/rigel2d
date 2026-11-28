@@ -450,6 +450,19 @@ impl Decoder {
             return Ok(Extensions::default());
         };
         let namespaces = self.object(marker, "x")?;
+        // How many extensions wrote on this object, refused before the vector
+        // sized from it is reserved. `scripts/allocation-bounded.sh` found this
+        // reservation standing with no check and no kind to name — the shape
+        // `docs/concerns/security.md` says cannot happen, and `LIM-8`'s *every
+        // stored collection has a declared limit* is what it broke.
+        //
+        // Not [`LimitKind::ExtensionDataBytes`], which bounds what **one** of
+        // these namespaces carries, below. The two multiply.
+        crate::archive::within(
+            LimitKind::ExtensionNamespaceCount,
+            namespaces.len() as u64,
+            "extension namespaces on one object",
+        )?;
         let mut entries = Vec::with_capacity(namespaces.len());
         for (namespace, body) in namespaces {
             crate::archive::within(

@@ -136,7 +136,14 @@ pub enum LimitKind {
     ChainJointCount,
     /// Bytes in any stored string.
     StringBytes,
-    /// Bytes of extension data carried on one object.
+    /// Namespaces carried under **one object's** `x` marker — how many distinct
+    /// extensions have written data on it.
+    ///
+    /// Counts the namespaces; [`LimitKind::ExtensionDataBytes`] bounds what one
+    /// of them carries. The two multiply and neither subsumes the other, which
+    /// is why this is a kind of its own rather than a reading of that one.
+    ExtensionNamespaceCount,
+    /// Bytes of extension data carried on one object, under **one** namespace.
     ExtensionDataBytes,
 }
 
@@ -170,6 +177,7 @@ impl LimitKind {
         LimitKind::ResponseCurvePoints,
         LimitKind::ChainJointCount,
         LimitKind::StringBytes,
+        LimitKind::ExtensionNamespaceCount,
         LimitKind::ExtensionDataBytes,
     ];
 
@@ -201,6 +209,7 @@ impl LimitKind {
             LimitKind::ResponseCurvePoints => "response-curve-points",
             LimitKind::ChainJointCount => "chain-joint-count",
             LimitKind::StringBytes => "string-bytes",
+            LimitKind::ExtensionNamespaceCount => "extension-namespace-count",
             LimitKind::ExtensionDataBytes => "extension-data-bytes",
         }
     }
@@ -469,12 +478,32 @@ pub const FIGURES: &[Figure] = &[
                is generous against every name a person types",
     },
     Figure {
+        kind: LimitKind::ExtensionNamespaceCount,
+        limit: Some(128),
+        basis: Basis::Provisional,
+        note: "no dimension: the table counts entities, never how many extensions \
+               write on one of them, and it never will — extension data is by \
+               definition not something that table measured. An object carries \
+               data for a handful of extensions, so 128 is far past any file a \
+               real toolchain produces. Not 64, which is TriggersPerAnimation's: \
+               the acceptance suite finds that figure's row by the figure, so two \
+               rows sharing it make the limit it pins ambiguous. It neither \
+               subsumes ExtensionDataBytes nor is subsumed by it — that figure \
+               bounds what one namespace carries here, this one bounds how many \
+               namespaces there are, and the two multiply. Their product is above \
+               DecompressedPayloadBytes, which is what bounds the total; what \
+               these two bound is the reservation taken before the structure is \
+               walked, which no byte ceiling reaches in time",
+    },
+    Figure {
         kind: LimitKind::ExtensionDataBytes,
         limit: Some(1024 * 1024),
         basis: Basis::Provisional,
         note: "no dimension: extension data is by definition not something this \
-               table measured. 1 MiB on one object is generous for structured \
-               values and well short of a payload smuggled through the marker",
+               table measured. 1 MiB under one namespace on one object is \
+               generous for structured values and well short of a payload \
+               smuggled through the marker. How many namespaces an object may \
+               carry is ExtensionNamespaceCount, not this",
     },
 ];
 

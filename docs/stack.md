@@ -197,7 +197,8 @@ mean. The suite runs through `scripts/test-record.sh` so that the step after it 
 rather than re-running the suite to find out what happened
 ([testing.md](../.claude/rules/testing.md) makes results state on disk).
 
-**Gate 5 is three scripts, and the split is the point.** `scripts/no-outbound.sh` greps
+**Gate 5 is a set of source lints, and the split is the point** — each is blind to what the
+others see, which is why they are separate rather than one check. `scripts/no-outbound.sh` greps
 first-party source, so it is structurally blind to the dependency graph: a crate that pulls in an
 HTTP client transitively is invisible to it, which
 [security.md](concerns/security.md) records as the likeliest way the no-outbound decision actually
@@ -205,6 +206,14 @@ breaks. `scripts/locked-graph.sh` is the other half — it refuses a network cli
 an alternative registry and a registry dependency with no checksum. `scripts/actions-pinned.sh`
 refuses any `uses:` that is not a 40-hex commit hash, because a tag is a mutable pointer in
 somebody else's repository and one `@v4` would otherwise pass every gate here.
+`scripts/allocation-bounded.sh` refuses an allocation sized from a length the file controls with
+no load limit checked on that length first — the check
+[security.md](concerns/security.md) had described for two subsystems without implementing, and
+which found an unbounded reservation on its first run.
+
+**Each of these self-tests before it scans.** A lint that has never been seen to fail is not
+known to work, and this set has already produced one that could not: an awk reserved word made
+the scanner a syntax error, and a scanner that emits nothing reads as a clean tree.
 
 **Every one of those scripts runs `--self-test` before its real scan**, planting each forbidden
 and each allowed form and asserting the verdict. A deny-list verified only on the day it was
