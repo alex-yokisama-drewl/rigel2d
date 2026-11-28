@@ -1,0 +1,233 @@
+# Feature: the workload generator and the fixture corpus
+
+**Branch:** `feature/s3-workload-generator`
+**Phase subsystem:** S3 in [plan.md](plan.md)
+
+Every frame budget in [platform.md](../requirements/platform.md) is stated against a defined
+workload, and that workload does not exist. This feature builds the committed generator that
+produces it from the declared dimension table: a `reference` puppet at the corpus median and a
+`stress` puppet above the largest rig measured, both valid, both reproducing every dimension
+declared for them. The same artifact doubles as the conformance fixture proving a third party
+can write a valid puppet without our code.
+
+Done when `reference`, `stress` and `long-animation` are generated from the committed dimension
+table, each validates and loads, the loaded puppet reproduces every dimension declared for it,
+and the two verification scripts `docs/concerns/security.md` has been describing without
+implementing actually run.
+
+> This file lives only on its branch and is deleted in the last commit before merge. It exists
+> so a session that has never seen this work can pick it up from this file alone — and so an
+> implementer with no other context can be briefed from it. Strip anything that stops serving
+> either. Git holds the history.
+
+## Status
+
+**Current task:** not started
+**Blocked on:** nothing
+
+---
+
+## Assignment
+
+### Goal
+
+Produce the two workloads every budget in [platform.md](../requirements/platform.md) is measured
+against, from the committed dimension table, with no project code in the generator.
+
+### Out of scope
+
+- **Anything that evaluates or renders.** S4 owns the evaluation pass and S5 the render stage.
+  The generator writes files; nothing here poses a puppet or counts a frame.
+- **The counters and their baseline.** S6. This feature produces the workload they will run
+  against, not the measurements.
+- **Closing `rigged:near-limit`.** Recorded in [plan.md](plan.md) as owed and unassigned. It
+  lives in `rigel-fixtures`, which is a different corpus from the generated workloads, and
+  regenerating it means two thousand nodes in the committed tree.
+- **The keypoint/keyframe arity `[open]`.** [format.md](../format.md) *Validation* says nothing
+  may assume an answer. The generator emits one coordinate per axis because that is what a
+  sensible writer does, not because a rule says so.
+- **The texture pixel-area limit.** Deferred by the owner on 2026-11-28.
+
+### Doc set
+
+Read these and no others.
+
+- `CLAUDE.md` — current state and invariants
+- [vocabulary.md](../vocabulary.md) — **load-bearing**
+- [invariants.md](../invariants.md) — **I3** binds the generator: every reference it writes is by
+  stable identifier
+- [platform.md](../requirements/platform.md) — ***The reference puppet and the stress puppet*** is
+  the specification for this feature. Read its cautions, not only its table
+- [format.md](../format.md) — what a valid puppet is, its canonical form, and *Load limits*
+- [puppet-acceptance.md](../requirements/puppet-acceptance.md) — *The fixtures*, `TOOL-1`,
+  section J
+- [2026-11-28-animation-dimensions.md](../research/2026-11-28-animation-dimensions.md) — the
+  keyframe distribution the generator must draw from
+- [2026-11-26-puppet-corpus.md](../research/2026-11-26-puppet-corpus.md) — where the rest of the
+  table came from
+- [concerns/security.md](../concerns/security.md) — the two entries task 1 implements
+- [testing.md](../testing.md) — the harness and the nested-test-directory trap
+
+### The traps in the dimension table
+
+[platform.md](../requirements/platform.md) states each of these in the table itself, and each is
+a way to generate the wrong workload:
+
+| Trap | What it means for the generator |
+|---|---|
+| **Nodes excludes physics** | Tree entries in total are the Nodes row **plus** the Physics nodes row. A generator reading the Nodes row alone emits too small a tree |
+| **Bindings is understated** | One Cubism keyform set carries what inochi2d counts as three bindings, so the real spread is wider than the row |
+| **Keyframes per track is heavily skewed** | Most tracks sit at the floor and a thin tail carries the rest. **A flat 3 emits about half the keyframe data a real animation holds.** Draw from the distribution in the research file |
+| **The two keyframe rows do not multiply** | Tracks × keyframes-per-track is far below the measured keyframes-per-animation. Both rows are needed and neither derives from the other |
+| **The stress extreme is per animation, not across all of them** | One animation at extreme density and the rest at corpus density. Giving every animation a keyframe per frame is hundreds of megabytes and a workload nobody authors |
+| **The texture rows are the weakest in the table** | Stress is explicitly a headroom choice with no evidence behind it. Treat the figures as least trustworthy, and do not derive anything new from them |
+
+### Acceptance criteria
+
+- **`TOOL-1`** — `reference` and `stress`, written by the committed generator with no project
+  code, validate and load, and **the loaded puppet reproduces every dimension declared for that
+  workload**. That last clause is the whole test: a generator that emits a valid puppet of the
+  wrong shape passes validation and fails the budget it exists to define.
+- **`LIM-1`** — every declared load limit has a fixture just over it. Task 1 makes this
+  mechanical rather than remembered.
+- **`LONG-1`** needs `long-animation` to exist: a generated puppet carrying an animation of a
+  minute or more at two keyframes and one at a keyframe per frame. Its assertions are S4's.
+
+### Concern criteria
+
+| Entry | Dimension | What it requires here |
+|---|---|---|
+| **Load limits are defined in one place and each is exercised by a fixture just over it** | security | Task 1's completeness walk |
+| **Every allocation sized from a file-derived length is preceded by a limit check** | security | Task 1's grep |
+| **A canonical-writer rule is tested against a puppet built in memory, never only one decoded from a fixture** | data | The generator builds in memory and writes; it is the natural second writer the corpus has never had |
+
+### Already ruled out
+
+- **Committing the generated workloads.** `stress` is 300 MB of GPU-resident texture and 75 Mpx
+  of source artwork. [puppet-acceptance.md](../requirements/puppet-acceptance.md) says every
+  fixture in it is committed; that sentence was written before a workload this size existed and
+  cannot hold for these two. See *Decisions*.
+- **Reusing `rigel-fixtures`.** That crate is the hand-authored corpus, deliberately small and
+  deliberately dependency-free. The generator is a different job with a different output, and
+  folding them would make one crate serve two purposes with different rules.
+- **Deriving the workload from the limits.** It runs the other way: `LIM-4` fixes limits at four
+  times a stress dimension. A generator that read `limits.rs` would make the derivation circular.
+
+---
+
+## Decisions
+
+Made for this feature. Anything meeting [decisions.md](../decisions.md)'s admission test moves
+there immediately. This list is everything else, and it survives every task cleanup.
+
+- **The generator is committed; its output is not.** `reference` and `stress` are generated on
+  demand, deterministically, into `target/`. A committed manifest of their digests is what
+  catches drift, exactly as `scripts/fixtures-check.sh` does for the hand-authored corpus.
+  **Because** the alternative is several hundred megabytes in git for files a program
+  reproduces byte for byte. The claim *every fixture in this document is committed* in
+  `puppet-acceptance.md` predates a workload this size and needs the generated case carved out
+  — route that at finish rather than editing the criteria mid-feature.
+- **The generator uses no project code**, the same rule `rigel-fixtures` carries and for the
+  same reason: a workload produced by our writer and read by our reader proves only that we
+  agree with ourselves, and `TOOL-1` exists to prove a third party can write a valid puppet.
+- **Task 1 is in this feature rather than its own.** The two scripts are verification
+  infrastructure, not workload generation, and that is scope creep on its face. They are here
+  because **S3 is where provisional figures stop being guesses** — this feature commits the
+  dimensions the limits table is derived from, so the completeness walk guards the work this
+  feature is about to do, and a branch of its own would cost more process than the scripts.
+
+## Tried and rejected
+
+-
+
+## Caught at gate
+
+What the user caught that automation did not. Each becomes a checklist entry in
+`docs/concerns/` before the phase closes.
+
+-
+
+---
+
+## Tasks
+
+One commit each. Status: `todo` / `awaiting approval` / `done`.
+
+### 1. The two checks that were never written — `todo`
+
+`docs/concerns/security.md` carries two entries tagged `script` that no script implements: the
+limits-completeness walk, and the grep for an allocation sized from a file-derived length with no
+preceding limit check. Each entry already says so.
+
+They are not hypothetical. The grep would have found **four** unbounded allocations in S2b
+unasked; a hand audit found them instead, one only because an agent looked past its brief.
+
+**Done when** both run in CI, each fails on a planted violation and passes on the tree as it
+stands, the allocation grep carries an allowlist of the known-unbounded sites with a comment
+pointing at the arity `[open]`, and the two entries in `docs/concerns/security.md` lose their
+*no script implements this yet* note. No user gate.
+
+### 2. The generator — `todo`
+
+A new crate taking the declared dimensions and emitting a valid puppet archive. No project code.
+Deterministic: the same dimensions produce the same bytes.
+
+**Done when** it builds a puppet for arbitrary declared dimensions, the output validates through
+`rigel-validate`, and a unit test holds determinism. No user gate.
+
+### 3. `reference` and `stress` — `todo`
+
+Both workloads at the committed dimensions, with the table's traps honoured.
+
+**Done when** both validate and load, the loaded puppet reproduces **every** dimension declared
+for it (`TOOL-1`), and the digest manifest is committed. No user gate — the dimensions are
+asserted, not inspected.
+
+### 4. `long-animation` — `todo`
+
+A generated puppet carrying an animation of a minute or more at two keyframes and one at a
+keyframe per frame, for `LONG-1`.
+
+**Done when** it generates, validates and loads, and its generation cost is recorded beside the
+other fixture costs. No user gate.
+
+### 5. Review, route the handoff, move the plan on — `todo`
+
+`code-reviewer` on the diff against this assignment; `concern-analyst` in review mode for
+**security**, **data** and **performance** — performance because this is the first feature whose
+output is sized in hundreds of megabytes. Then `doc-reviewer` scoped to what this feature
+touched, which is now required before every PR.
+
+**Done when** findings are fixed or consciously declined with a reason, `plan.md` carries what
+S4 and S5 inherit, and this file is deleted in the same commit.
+
+---
+
+## Handoff
+
+Filled as work proceeds; routed to the project documentation at finish. Leave a slot empty rather
+than deleting it.
+
+**Built:**
+
+**Decisions made:**
+
+**Contradicts docs:**
+
+- [puppet-acceptance.md](../requirements/puppet-acceptance.md) states that every fixture in it is
+  committed. That cannot hold for `reference` and `stress`, whose declared dimensions put them in
+  the hundreds of megabytes. The sentence predates a workload this size.
+
+**Traps:**
+
+**Assumptions:**
+
+**Deferred:**
+
+---
+
+<!--
+Cleanup rule for a completed task: keep the heading, the `done` status, and anything a fresh
+session still needs. Delete the working detail. Decisions and handoff entries are never deleted
+here — they move out at finish, to the documents that state the resulting rules.
+-->
