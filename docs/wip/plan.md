@@ -7,7 +7,15 @@ and S2b on 2026-11-28. `rigel-format` is the first subsystem with production cod
 file can be read, validated and written, the animation shape included, and the rest of the phase
 builds on it.
 
-**S3 and S4 are both clear to start**, and are independent of each other.
+**S3 is in flight** on `feature/s3-workload-generator`; its tasks and what is done are in
+[s3-workload-generator.md](s3-workload-generator.md), which lives only on that branch. **S4 is
+clear to start** and is independent of it.
+
+**S3 corrected two rows of the dimension table on 2026-11-29**, under
+[platform.md](../requirements/platform.md)'s *The reference puppet and the stress puppet*. Both
+described puppets that cannot exist, and both had survived a requirements round and a planning
+round — a figure in that table is a specification, and nothing had tried to satisfy one until a
+generator did.
 
 ## Where this phase ends, and why there
 

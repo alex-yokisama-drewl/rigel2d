@@ -22,11 +22,11 @@ implementing actually run.
 
 ## Status
 
-**Current task:** 1 done; 2 done
-**Blocked on:** **task 3.** Rows of [platform.md](../requirements/platform.md)'s dimension
-table cannot be declared as written — see *Contradicts docs*, which carries the arithmetic. The
-generator is finished and refuses each of them by name; what it cannot do is decide which figure
-is wrong. Task 4 is unaffected.
+**Current task:** 1 and 2 done. **Task 3 is next and is unblocked.**
+**Blocked on:** nothing. Task 2 found two rows of
+[platform.md](../requirements/platform.md)'s dimension table describing puppets that cannot
+exist; the owner settled both on 2026-11-29 and the table now carries the corrected figures with
+their reasoning. See *Decisions*.
 
 ---
 
@@ -123,6 +123,19 @@ a way to generate the wrong workload:
 Made for this feature. Anything meeting [decisions.md](../decisions.md)'s admission test moves
 there immediately. This list is everything else, and it survives every task cleanup.
 
+- **Tracks per animation equals the Parameters row — 42 and 150.** Owner's decision,
+  2026-11-29. The row was 54 and 200, counting every Cubism curve; two of the three targets a
+  curve can have are not tracks in this vocabulary, and a track drives one parameter, so the row
+  can never exceed the parameters row. **Rejected:** raising Parameters to 54 and 200 instead,
+  which would have moved the binding and channel-mapping budgets on the strength of a row that
+  was measuring something else; and re-measuring, which the research predicts lands here anyway.
+- **`Keyframes per track` is two rows — a median and a longest.** Owner's decision, 2026-11-29.
+  One figure cannot carry both: read as a median, the old stress figure of 100 implied ten
+  thousand keyframes against the thousand the per-animation row declares for the same workload.
+  The table now carries **median 3 / 5** and **longest 21 / 100**. The reference longest is the
+  corpus 99th percentile, because the per-animation table in the research file has **no header
+  row** and its figures disagree with the aggregates above it, so it cannot settle the figure —
+  reported under *Contradicts docs*.
 - **The generator is committed; its output is not.** `reference` and `stress` are generated on
   demand, deterministically, into `target/`. A committed manifest of their digests is what
   catches drift, exactly as `scripts/fixtures-check.sh` does for the hand-authored corpus.
@@ -184,7 +197,13 @@ are task 3's, and two of their rows are the block above.
 
 ### 3. `reference` and `stress` — `todo`
 
-Both workloads at the committed dimensions, with the table's traps honoured.
+Both workloads at the committed dimensions, with the table's traps honoured. **Declare them from
+the table as it now stands** — tracks per animation 42 and 150, keyframes per track as a median
+and a longest — not from the figures task 2 was written against.
+
+`Dimensions::problems()` refuses an unbuildable declaration before a byte is written, reporting
+every reason at once. If it refuses one of these, that is a finding about the table and not
+something to work around.
 
 **Done when** both validate and load, the loaded puppet reproduces **every** dimension declared
 for it (`TOOL-1`), and the digest manifest is committed. No user gate — the dimensions are
@@ -194,6 +213,11 @@ asserted, not inspected.
 
 A generated puppet carrying an animation of a minute or more at two keyframes and one at a
 keyframe per frame, for `LONG-1`.
+
+**The dense animation must sit on few tracks.** A minute at 60 fps across the stress track count
+is 540,150 keyframes against `TotalKeyframeCount`'s 262,144, so the loader refuses it — the
+extreme density `platform.md` promises is per animation and cannot also be across every track of
+one. Task 2 checked that 8 tracks at 3,601 keyframes generates and validates.
 
 **Done when** it generates, validates and loads, and its generation cost is recorded beside the
 other fixture costs. No user gate.
@@ -372,8 +396,22 @@ than deleting it.
   true that nothing checks it. Both read as though no mechanism exists.
 
 *Task 2. These were found by reading [platform.md](../requirements/platform.md)'s table as a
-specification to build to rather than a description to read, which nobody had done before. The
-first two are **blocking** and need the owner.*
+specification to build to rather than a description to read, which nobody had done before.*
+
+**The first two were blocking and are settled** — the owner answered both on 2026-11-29 and
+[platform.md](../requirements/platform.md) now carries the corrected rows with their reasoning.
+They are kept below because the arithmetic is the reusable part: each row had survived a
+requirements round and a planning round, and was caught only when something first tried to build
+the puppet it described. **A dimension table is a specification, and nothing had tried to
+satisfy it.**
+
+- **[2026-11-28-animation-dimensions.md](../research/2026-11-28-animation-dimensions.md)'s
+  *Per animation* table has no header row** — seven unnamed columns — and the figures it appears
+  to carry disagree with the *Corpus aggregates* table above it, which states a longest track of
+  67 where the per-animation table reaches 35. One of the two is wrong, or the columns are not
+  what a reader infers. It was reached for while settling the reference *longest* figure and
+  could not settle it; the corpus 99th percentile was used instead. **Needs routing** — a
+  research file is a dated finding and is corrected by erratum, never rewritten.
 
 - **Tracks per animation exceeds parameters, and no puppet can have both.** A track drives one
   parameter and [format.md](../format.md) makes two tracks on one parameter a validation
