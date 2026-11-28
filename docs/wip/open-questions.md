@@ -34,7 +34,7 @@ needs and survives this file being deleted. This file adds only the grouping.
 | Composition modes for deformations | `requirements/puppet.md`. Waits on evidence about which are wanted |
 | Randomness, and first run | `requirements/authoring.md` |
 | How `ART-19` is restated now that its premise is gone | `requirements/puppet-acceptance.md` — ART-19. Belongs to the phase that owns Studio editing |
-| What relates a keypoint's coordinate count to its parameter's axis count, and a keyframe's value count to the same | `format.md` — *Validation*. No rule exists, so the validator zips the two and a surplus coordinate is checked against no range at all |
+| What relates a keypoint's coordinate count to its parameter's axis count, and a keyframe's value count to the same | `format.md` — *Validation*. No rule exists, so the validator zips the two and a surplus coordinate is checked against no range at all. **The memory question is closed and the arity one is not**: `CoordinateCount` bounds every such list at a figure chosen far above anything an arity rule could decide, so a stranger's file cannot exhaust memory here while the question stays open |
 | What textual form the writer spells a number in | `format.md` — *Canonical serialisation*. Unstated, so byte-identical round-tripping is checkable only against our own writer's choices |
 
 ## Waiting on a signal, not a decision
@@ -70,4 +70,5 @@ the runtime's colour convention, the stack's remaining exposures, several rows o
 [puppet-acceptance.md](../requirements/puppet-acceptance.md)'s *Criteria not written* — is real
 and is not here.
 
-**The ones that gate the next subsystem are in [plan.md](plan.md)**, under *What blocks S2*.
+**The ones that gate the next subsystem are in [plan.md](plan.md)**, under *What S3 and S4
+inherit*. Nothing on this list blocks the subsystem in flight.
