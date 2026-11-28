@@ -17,16 +17,20 @@ committed. Both crates carry the no-project-code rule, for the same reason, and 
 share.
 
 ```
-cargo run -p rigel-workload -- target/workloads              # generate every declaration
-cargo run -p rigel-format --bin rigel-validate -- <path>     # what the output has to pass
+cargo run -p rigel-workload -- target/workloads             # generate every declaration
+cargo run -p rigel-format --bin rigel-validate -- <path>    # what the output has to pass
+scripts/workloads-check.sh                                  # the digests still match
+scripts/workloads-check.sh --record                         # rewrite them after a change
 ```
 
 ## The generator is committed; its output is not
 
 `reference` and `stress` are several hundred megabytes between them, for files a program
-reproduces byte for byte. So the output goes to `target/` and a committed digest manifest is what
-catches drift, the same job [`scripts/fixtures-check.sh`](../../scripts/fixtures-check.sh) does
-for the hand-authored corpus. That bargain rests entirely on the generator being deterministic,
+reproduces byte for byte. So the output goes to `target/` and a committed digest manifest —
+[`digests.txt`](digests.txt) beside this file — is what catches drift, the same job
+[`scripts/fixtures-check.sh`](../../scripts/fixtures-check.sh) does for the hand-authored corpus.
+[`scripts/workloads-check.sh`](../../scripts/workloads-check.sh) is what reads it, on push beside
+that one. That bargain rests entirely on the generator being deterministic,
 which is why two things are excluded by construction:
 
 - **nothing reads a clock, a path or an environment variable.** The declaration is committed Rust
@@ -39,7 +43,9 @@ which is why two things are excluded by construction:
 
 ## The dimensions are the input
 
-`Dimensions` is the declaration. Its doc comment carries the mapping onto the table in
+`Dimensions` is the declaration. `Dimensions::reference` and `Dimensions::stress` are the two
+`platform.md` names, committed beside `Dimensions::probe`; `declarations()` in `src/main.rs` is
+the list the command generates. Its doc comment carries the mapping onto the table in
 [`docs/requirements/platform.md`](../../docs/requirements/platform.md) under *The reference puppet
 and the stress puppet*, including the rows that are **not** a field — the ones that are runtime
 counters rather than anything a writer emits — and the ones that split into two because the row
@@ -63,6 +69,8 @@ to is reported in `Achieved` rather than assumed.
 
 That the output validates and loads, and that the **loaded** puppet reproduces every declared
 dimension, is `TOOL-1` and belongs to a test that can see `rigel-format`. Nothing here can, by
-design. What `src/tests.rs` holds instead is the writer's own contract: determinism, the
+design — that test is
+[`crates/rigel-format/tests/acceptance/workload.rs`](../rigel-format/tests/acceptance/workload.rs),
+a third crate that may see both. What `src/tests.rs` holds instead is the writer's own contract: determinism, the
 canonical container, the dimensions as emitted into `puppet.json`, and the shape of the keyframe
 draw.

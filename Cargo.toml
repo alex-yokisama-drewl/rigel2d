@@ -26,3 +26,21 @@ license = "MIT OR Apache-2.0"
 [workspace.dependencies]
 rigel-format = { path = "crates/rigel-format" }
 rigel-runtime = { path = "crates/rigel-runtime" }
+
+# The acceptance suite generates the reference and the stress workloads for
+# TOOL-1, which is a hundred megapixels of texture payload written and read back
+# on every `cargo test --workspace`. Unoptimised, that one criterion costs more
+# than the rest of the suite together; these three crates are the whole of the
+# pixel and compression work and optimising them brings it back under control.
+#
+# It is a build setting, not a test setting: nothing about what is asserted
+# changes, and `rigel-format` is deliberately **not** in this list, because the
+# peak-byte measurements in `tests/acceptance/limits.rs` are measurements of its
+# own allocation and should be taken against the profile the rest of the suite
+# builds it under.
+[profile.dev.package.rigel-workload]
+opt-level = 3
+[profile.dev.package.png]
+opt-level = 3
+[profile.dev.package.flate2]
+opt-level = 3

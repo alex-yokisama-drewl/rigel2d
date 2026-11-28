@@ -1,10 +1,9 @@
 //! `rigel-workload <directory>` — generate every declared workload into a
 //! directory.
 //!
-//! Today the only declaration is [`Dimensions::probe`], which is the small
-//! complete puppet this generator is proved on. `reference`, `stress` and
-//! `long-animation` are declarations a later task commits; they arrive as rows
-//! in [`declarations`] and nothing else about this command changes.
+//! The declarations are [`declarations`]. `long-animation` is a later task's
+//! and arrives as another row there; nothing else about this command changes
+//! when it does.
 //!
 //! It reads nothing. The dimensions are committed source, and the only path it
 //! touches is the one it was told to write into.
@@ -18,8 +17,16 @@ use rigel_workload::Dimensions;
 const MISUSE: u8 = 2;
 
 /// Every workload this build knows how to generate.
+///
+/// `probe` first because it is the smallest, so a run that is going to fail on
+/// a shared defect fails in milliseconds rather than after three hundred
+/// megabytes.
 fn declarations() -> Vec<Dimensions> {
-    vec![Dimensions::probe()]
+    vec![
+        Dimensions::probe(),
+        Dimensions::reference(),
+        Dimensions::stress(),
+    ]
 }
 
 fn main() -> ExitCode {

@@ -218,6 +218,7 @@ name = "rigel-format"
 version = "0.0.0"
 dependencies = [
  "flate2",
+ "rigel-workload",
  "serde_json",
  "zip",
 ]

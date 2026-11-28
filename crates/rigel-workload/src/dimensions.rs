@@ -370,6 +370,69 @@ impl Dimensions {
         }
     }
 
+    /// **The reference workload**: `platform.md`'s reference column, at the
+    /// corpus median.
+    ///
+    /// Every figure the table states is here verbatim. See
+    /// [`corpus_animations`] for the animation rows and
+    /// [`Dimensions::stress`] for what the two declarations share.
+    pub fn reference() -> Self {
+        Dimensions {
+            name: String::from("reference"),
+            seed: DEFAULT_SEED,
+            parts: 85,
+            nodes: 190,
+            // `Offscreen passes per frame`, which is composites.
+            composites: 11,
+            // `Masks and composites`, which is measured as mask references.
+            mask_references: 11,
+            physics_nodes: 12,
+            vertices: 3_200,
+            triangles: 4_700,
+            parameters: 42,
+            two_dimensional_parameters: 6,
+            bindings: 260,
+            channel_mappings: 16,
+            physics_outputs: 6,
+            animations: corpus_animations(8, 42, 284, 21, 3),
+            textures: Textures {
+                // One per part, as the only corpus rigs whose artwork is
+                // unpacked per part have it — the two inochi2d models, which
+                // are also the only honest datapoint behind the artwork rows.
+                count: 85,
+                authored_pixels: 25_000_000,
+                bytes_per_pixel: 4,
+            },
+        }
+    }
+
+    /// **The stress workload**: `platform.md`'s stress column, above the
+    /// largest rig measured on every dimension.
+    pub fn stress() -> Self {
+        Dimensions {
+            name: String::from("stress"),
+            seed: DEFAULT_SEED,
+            parts: 300,
+            nodes: 500,
+            composites: 80,
+            mask_references: 80,
+            physics_nodes: 40,
+            vertices: 9_600,
+            triangles: 14_100,
+            parameters: 150,
+            two_dimensional_parameters: 21,
+            bindings: 780,
+            channel_mappings: 50,
+            physics_outputs: 20,
+            animations: corpus_animations(32, 150, 1_000, 100, 5),
+            textures: Textures {
+                count: 300,
+                authored_pixels: 75_000_000,
+                bytes_per_pixel: 4,
+            },
+        }
+    }
+
     /// Mesh groups: the nodes row less the parts and composites it covers.
     pub fn mesh_groups(&self) -> usize {
         self.nodes
@@ -489,4 +552,54 @@ impl Dimensions {
 
         found
     }
+}
+
+/// Clip lengths, in seconds, cycled over an animation list.
+///
+/// **No row in `platform.md` states one.** A Cubism motion in the corpus is a
+/// few seconds long, and the figure a declaration needs it for is only the
+/// spacing of keyframe times, so a short cycle of plausible lengths is used
+/// rather than one length for every clip — a puppet whose every animation runs
+/// for exactly the same time is a shape nothing in the corpus has.
+const CLIP_SECONDS: [f64; 4] = [2.0, 3.0, 4.0, 6.0];
+
+/// `count` animations at corpus density: every one carrying `tracks` tracks and
+/// `total` keyframes, with the longest track at `peak` and the median at
+/// `median`.
+///
+/// The four figures are `platform.md`'s *Tracks per animation*, *Keyframes per
+/// animation*, *Keyframes per track, longest* and *Keyframes per track,
+/// median*. They are per animation and none derives from another, which is why
+/// all four are passed.
+///
+/// **Tracks per animation is a property of the rig rather than of the
+/// animation** in this corpus — a Cubism motion is exported against the whole
+/// parameter list — so every animation here carries the same track count, which
+/// is the shape the row was measured on and what `platform.md` says of it.
+fn corpus_animations(
+    count: usize,
+    tracks: usize,
+    total: usize,
+    peak: usize,
+    median: usize,
+) -> Vec<AnimationShape> {
+    (0..count)
+        .map(|index| AnimationShape {
+            tracks,
+            seconds: CLIP_SECONDS[index % CLIP_SECONDS.len()],
+            keyframes: KeyframeShape::Corpus {
+                total,
+                peak,
+                median: Some(median),
+            },
+            // Cycled rather than fixed: all three behaviours are ordinary and a
+            // workload carrying one of them would leave the other two out of
+            // every figure measured against it.
+            end_behaviour: match index % 3 {
+                0 => EndBehaviour::Loop,
+                1 => EndBehaviour::Hold,
+                _ => EndBehaviour::Release,
+            },
+        })
+        .collect()
 }

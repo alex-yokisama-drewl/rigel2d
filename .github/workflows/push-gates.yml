@@ -63,6 +63,14 @@ jobs:
       - name: Gate 2 — the fixture corpus matches its builder
         run: ./scripts/fixtures-check.sh
 
+      # The generated workloads are not committed — they are several hundred
+      # megabytes for files the generator reproduces byte for byte — so the
+      # committed digest manifest is the only thing that can notice them
+      # changing. Measured at about seven seconds with the generator already
+      # built by the step above, which it is. docs/wip/s3-workload-generator.md.
+      - name: Gate 2 — the generated workloads match their digest manifest
+        run: ./scripts/workloads-check.sh
+
       - name: Gate 4 — documentation
         run: ./scripts/docs-check.sh
 

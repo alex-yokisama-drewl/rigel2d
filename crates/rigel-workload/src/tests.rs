@@ -677,3 +677,137 @@ fn a_real_stays_inside_its_range() {
         assert!((0.0..=1.0).contains(&value), "{value}");
     }
 }
+
+// -------------------------------------------- the two committed declarations
+
+/// Neither declaration may be refused. **A refusal here is a finding about
+/// `docs/requirements/platform.md`'s dimension table, not something to work
+/// around** — two of its rows were found impossible exactly this way.
+#[test]
+fn the_committed_declarations_are_buildable() {
+    for declared in [Dimensions::reference(), Dimensions::stress()] {
+        let problems = declared.problems();
+        assert!(
+            problems.is_empty(),
+            "{} is refused: {problems:?}",
+            declared.name
+        );
+    }
+}
+
+/// The relations `platform.md` states **about** its rows, rather than the rows
+/// themselves. Each is a way to declare a workload that is internally wrong
+/// while every individual figure looks right.
+#[test]
+fn the_committed_declarations_hold_the_tables_own_relations() {
+    for declared in [Dimensions::reference(), Dimensions::stress()] {
+        let name = &declared.name;
+
+        // *Tracks per animation* equals the *Parameters* row and can never
+        // exceed it: a track drives one parameter.
+        for (at, animation) in declared.animations.iter().enumerate() {
+            assert_eq!(
+                animation.tracks, declared.parameters,
+                "{name} animation {at} drives a different number of tracks than the \
+                 puppet has parameters"
+            );
+        }
+
+        // *Masks and composites* and *Offscreen passes per frame* carry the
+        // same figure in the table, in two units. The apportionment is that
+        // each row is satisfied in the unit it is stated in.
+        assert_eq!(
+            declared.mask_references, declared.composites,
+            "{name} apportions the masks-and-composites figure unevenly"
+        );
+        assert!(
+            declared.mask_references + declared.composites <= declared.nodes,
+            "{name} puts more masks and composites in the tree than the Nodes row holds"
+        );
+
+        // *GPU-resident texture bytes* is four times *Source artwork* in both
+        // declared columns, which holds only if nothing is cropped.
+        assert_eq!(
+            declared.textures.resident_bytes(),
+            declared.textures.authored_pixels * 4,
+            "{name} breaks the identity the two texture rows already satisfy"
+        );
+
+        // The trap the Nodes row states in the row itself.
+        assert_eq!(
+            declared.tree_entries(),
+            declared.nodes + declared.physics_nodes,
+            "{name} does not add the physics row to the nodes row"
+        );
+    }
+}
+
+/// `platform.md` states the reference column at the corpus median and the
+/// stress column above the largest rig measured, so no row may fall back.
+#[test]
+fn stress_is_above_reference_on_every_row() {
+    let (reference, stress) = (Dimensions::reference(), Dimensions::stress());
+    let rows: &[(&str, usize, usize)] = &[
+        ("parts", reference.parts, stress.parts),
+        ("nodes", reference.nodes, stress.nodes),
+        ("composites", reference.composites, stress.composites),
+        (
+            "mask references",
+            reference.mask_references,
+            stress.mask_references,
+        ),
+        (
+            "physics nodes",
+            reference.physics_nodes,
+            stress.physics_nodes,
+        ),
+        ("vertices", reference.vertices, stress.vertices),
+        ("triangles", reference.triangles, stress.triangles),
+        ("parameters", reference.parameters, stress.parameters),
+        ("bindings", reference.bindings, stress.bindings),
+        (
+            "animations",
+            reference.animations.len(),
+            stress.animations.len(),
+        ),
+        ("textures", reference.textures.count, stress.textures.count),
+    ];
+    for (what, low, high) in rows {
+        assert!(high > low, "stress is not above reference on {what}");
+    }
+    assert!(stress.textures.authored_pixels > reference.textures.authored_pixels);
+}
+
+/// The keyframe rows are per animation and none derives from another. Every
+/// animation of a committed declaration carries all three, and the total has to
+/// sit inside what the tracks can hold — which is what
+/// [`Problem::KeyframeTotalOutOfReach`] refuses, and what the two corrected
+/// rows of the table were corrected to satisfy.
+#[test]
+fn every_committed_animation_declares_a_median_a_longest_and_a_total() {
+    for declared in [Dimensions::reference(), Dimensions::stress()] {
+        for (at, animation) in declared.animations.iter().enumerate() {
+            let KeyframeShape::Corpus {
+                total,
+                peak,
+                median,
+            } = animation.keyframes
+            else {
+                panic!("{} animation {at} is not at corpus density", declared.name);
+            };
+            let median = median.expect("a declared median");
+            assert!(
+                median < peak,
+                "{} animation {at}: a median of {median} is not below a longest of {peak}",
+                declared.name
+            );
+            assert!(
+                total >= animation.tracks * distribution::LEAST_KEYFRAMES
+                    && total <= peak * animation.tracks,
+                "{} animation {at}: {total} keyframes over {} tracks",
+                declared.name,
+                animation.tracks
+            );
+        }
+    }
+}
