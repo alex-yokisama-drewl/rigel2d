@@ -6,6 +6,7 @@ members = [
     "crates/rigel-runtime",
     "crates/rigel-studio",
     "crates/rigel-live",
+    "crates/rigel-workload",
 ]
 
 # Shared across every crate. See docs/stack.md for what each crate owns, and why

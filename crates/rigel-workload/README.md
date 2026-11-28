@@ -1,0 +1,68 @@
+# `rigel-workload`
+
+The committed workload generator: declared dimensions in, a valid `.rigel2d` archive out,
+deterministically.
+
+**This crate depends on no other crate in this workspace, and it must stay that way.** A workload
+produced by our writer and then read back by our reader asserts only that we agree with
+ourselves. These files are written from [`docs/format.md`](../../docs/format.md) with third-party
+zip, JSON and PNG libraries, so that the same artifact doubles as the conformance fixture
+[`TOOL-1`](../../docs/requirements/puppet-acceptance.md) asks for: proof that a third party can
+write a valid puppet without our code. Reaching for a `rigel-format` type here is the one failure
+this crate exists to prevent.
+
+It is a different job from [`rigel-fixtures`](../rigel-fixtures/README.md), which carries the
+small hand-authored corpus under its own rules — one defect per defect fixture, every fixture
+committed. Both crates carry the no-project-code rule, for the same reason, and that is all they
+share.
+
+```
+cargo run -p rigel-workload -- target/workloads              # generate every declaration
+cargo run -p rigel-format --bin rigel-validate -- <path>     # what the output has to pass
+```
+
+## The generator is committed; its output is not
+
+`reference` and `stress` are several hundred megabytes between them, for files a program
+reproduces byte for byte. So the output goes to `target/` and a committed digest manifest is what
+catches drift, the same job [`scripts/fixtures-check.sh`](../../scripts/fixtures-check.sh) does
+for the hand-authored corpus. That bargain rests entirely on the generator being deterministic,
+which is why two things are excluded by construction:
+
+- **nothing reads a clock, a path or an environment variable.** The declaration is committed Rust
+  source, so there is no input file either;
+- **the pseudo-random sequence is written out here**, in `src/rng.rs`, rather than taken from
+  `rand`, whose generators are explicitly not a stability guarantee. The seed is
+  `rng::DEFAULT_SEED` unless a declaration states its own.
+
+`src/tests.rs` holds the determinism test: the same dimensions, twice, byte for byte.
+
+## The dimensions are the input
+
+`Dimensions` is the declaration. Its doc comment carries the mapping onto the table in
+[`docs/requirements/platform.md`](../../docs/requirements/platform.md) under *The reference puppet
+and the stress puppet*, including the rows that are **not** a field — the ones that are runtime
+counters rather than anything a writer emits — and the ones that split into two because the row
+is measured in one unit and budgeted in another.
+
+A declaration that cannot be built is refused as arithmetic over the declared rows, before a byte
+is written, and every reason is reported at once. `Dimensions::problems` is that check and
+`Problem` is what it says.
+
+## The keyframe distribution
+
+`docs/requirements/platform.md` states keyframes per track as a median and says in the row itself
+that a generator emitting a flat figure produces about half the keyframe data a real animation
+holds. `src/distribution.rs` carries the histogram from
+[`docs/research/2026-11-28-animation-dimensions.md`](../../docs/research/2026-11-28-animation-dimensions.md)
+and draws from it, then settles the difference against the declared keyframes-per-animation total
+**on the tail**, so that the median stays where the histogram put it. What the draw actually came
+to is reported in `Achieved` rather than assumed.
+
+## What this crate cannot test
+
+That the output validates and loads, and that the **loaded** puppet reproduces every declared
+dimension, is `TOOL-1` and belongs to a test that can see `rigel-format`. Nothing here can, by
+design. What `src/tests.rs` holds instead is the writer's own contract: determinism, the
+canonical container, the dimensions as emitted into `puppet.json`, and the shape of the keyframe
+draw.

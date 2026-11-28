@@ -22,8 +22,11 @@ implementing actually run.
 
 ## Status
 
-**Current task:** 1 done; 2 not started
-**Blocked on:** nothing
+**Current task:** 1 done; 2 done
+**Blocked on:** **task 3.** Rows of [platform.md](../requirements/platform.md)'s dimension
+table cannot be declared as written — see *Contradicts docs*, which carries the arithmetic. The
+generator is finished and refuses each of them by name; what it cannot do is decide which figure
+is wrong. Task 4 is unaffected.
 
 ---
 
@@ -168,13 +171,16 @@ an unbounded reservation over the extension namespaces under one object's `x` ma
 closed — `LimitKind::ExtensionNamespaceCount` now bounds it. Its just-over fixture is owed, and
 the debt is a row in the completeness walk's `OWED` table rather than a sentence here.
 
-### 2. The generator — `todo`
+### 2. The generator — `done`
 
-A new crate taking the declared dimensions and emitting a valid puppet archive. No project code.
-Deterministic: the same dimensions produce the same bytes.
+`crates/rigel-workload`. Declared dimensions in, a valid archive out, deterministically, with no
+project code. Its README carries the crate's own rules; `Dimensions`' doc comment carries the
+mapping from `platform.md`'s rows onto the declaration, which is the thing task 3 needs.
 
-**Done when** it builds a puppet for arbitrary declared dimensions, the output validates through
-`rigel-validate`, and a unit test holds determinism. No user gate.
+Proved at scale before landing: reference- and stress-shaped declarations generate in under three
+seconds, come to 100 MB and 301 MB, reproduce byte for byte on a second run, and both are
+`accepted` by `rigel-validate`. The declarations used to prove it are **not** committed — they
+are task 3's, and two of their rows are the block above.
 
 ### 3. `reference` and `stress` — `todo`
 
@@ -225,6 +231,25 @@ than deleting it.
 - The gate wired into `.github/workflows/push-gates.yml`, and the entries in
   `docs/concerns/security.md` now naming what implements each.
 
+*Task 2:*
+
+- **`crates/rigel-workload`** — the generator. A workspace member depending on **no other crate
+  in this workspace**, with the same third-party set as `rigel-fixtures` at the same versions, so
+  the locked graph gained nothing but the member itself.
+- **`Dimensions`** — the declaration, in committed Rust rather than a file. Its doc comment is the
+  mapping from `platform.md`'s table onto fields, including the rows that are deliberately not
+  fields. `Dimensions::problems` refuses an unbuildable declaration as arithmetic over the
+  declared rows, reporting every reason at once, before a byte is written.
+- **`distribution.rs`** — the corpus keyframe histogram, and a draw that reaches a declared total
+  and a declared median and a declared peak at once.
+- **`mesh.rs`** — concentric-ring meshes built to an exact vertex and triangle count.
+- **`image.rs`** — texture sizing that reproduces the artwork pixel total **exactly**, and
+  payloads whose entropy is near-incompressible.
+- **`rng.rs`** — SplitMix64, written out. Seed `DEFAULT_SEED = 0x5249_4745_4C32_4421`, which is
+  `"RIGEL2D!"`.
+- **`archive.rs`** — a second independent canonical zip writer, beside `rigel-fixtures`'.
+- Unit tests in `src/tests.rs`, including the determinism test the task asked for.
+
 **Decisions made:**
 
 - **The allocation check is a shell script; the completeness walk is a test.** The allocation
@@ -260,6 +285,58 @@ than deleting it.
   and twenty-nine namespaces under one marker, which is `crates/rigel-fixtures` and the next
   task's territory.
 
+*Task 2:*
+
+- **The dependency set matches `rigel-fixtures`' exactly, versions included** — `zip`, `flate2`,
+  `png`, `serde_json`, minus the `crc32fast` only its hand-assembled malformed archives need.
+  **Because** `scripts/locked-graph.sh` runs on push and a divergent version would put a second
+  copy of a crate in the graph for no gain. The lock file grew by the workspace member and
+  nothing else.
+- **The declaration is Rust source, not a data file.** A file would be a second thing to keep in
+  step with the dimension table, and it would give this program something to read —
+  [I1](../invariants.md) is easier to hold in a generator that opens nothing but the directory it
+  writes into.
+- **The median, the peak and the total are three fields, not one row.** `platform.md`'s
+  *Keyframes per track* row is a median in its reference column and cannot be one in its stress
+  column (see *Contradicts docs*), so `KeyframeShape::Corpus` carries `median`, `peak` and
+  `total` separately and a declaration says which statistic it means. The draw pins each:
+  the sorted counts have the median clamped into the middle position, the peak into the last, and
+  the total settled over the slots between them, so none disturbs another. Where the total cannot
+  be reached without moving the median, it moves and `Achieved` reports where it landed, rather
+  than the workload being refused over a statistic.
+- **`platform.md`'s *Masks and composites* row becomes two fields.** It is measured as mask
+  references and the *Offscreen passes per frame* row beneath it is composites; one figure cannot
+  reproduce both, so the declaration apportions it and task 3 decides how.
+- **Meshes are discs of concentric rings, not grids.** The corpus ratio is about 1.47 triangles
+  per vertex and a rectangular grid at these mesh sizes tops out near 1.39 whatever its aspect,
+  because almost every vertex is on the boundary and a boundary vertex is a triangle lost. Rings
+  reach about 1.9 at the same vertex count. A unit test holds the ratio, so replacing the mesh
+  builder with a grid fails rather than quietly emitting a third fewer triangles.
+- **Nothing is cropped: `crop` is the whole authored rectangle.** `format.md` has a texture
+  cropped to its content, and a generated texture's content *is* its rectangle. It is also what
+  makes the two texture rows consistent — *GPU-resident texture bytes* is exactly four times
+  *Source artwork* in both declared columns, which only holds if what is resident is the authored
+  rectangle.
+- **The artwork is near-incompressible, deliberately.** The first pattern was a gradient and a
+  checker, which deflated a hundred to one: a 25 Mpx reference workload came to a 1 MB file.
+  Every *Puppet load* figure measured against that would be meaningless. The payload now carries
+  per-pixel noise over a smooth base, and the reference and stress shapes come to 100 MB and
+  301 MB — within a quarter of a per cent of their declared resident bytes. **Artwork entropy is
+  not a declared dimension and this is a choice**, taken at the conservative end: artwork heavier
+  than real art makes a budget pessimistic, artwork a hundred times lighter flatters it.
+- **The PNG compression level is pinned to `Fast`**, for the reason every zip default is pinned —
+  a default that moves with a dependency moves the bytes. `Fast` because the payload is
+  near-incompressible by construction, so a slower level buys nothing and costs minutes over
+  300 Mpx.
+- **Numbers are rounded to three decimal places** (six for keyframe times, which need the
+  resolution at 60 fps). `format.md` marks number spelling `[open]`, so a value with seventeen
+  significant digits would make this generator's bytes depend on a formatter nobody has
+  specified.
+- **The generator reports what it emitted (`Achieved`) and that is not the test.** `TOOL-1` reads
+  the *loaded* puppet; a count taken inside the writer asserts only that this crate agrees with
+  itself. `Achieved` exists for the figures a declaration does not fix — the keyframe median —
+  and for looking at a declaration before committing it.
+
 **Contradicts docs:**
 
 - [puppet-acceptance.md](../requirements/puppet-acceptance.md) states that every fixture in it is
@@ -294,6 +371,64 @@ than deleting it.
   `tests/acceptance/limits.rs` says the same at more length. Still true of the fixtures; no longer
   true that nothing checks it. Both read as though no mechanism exists.
 
+*Task 2. These were found by reading [platform.md](../requirements/platform.md)'s table as a
+specification to build to rather than a description to read, which nobody had done before. The
+first two are **blocking** and need the owner.*
+
+- **Tracks per animation exceeds parameters, and no puppet can have both.** A track drives one
+  parameter and [format.md](../format.md) makes two tracks on one parameter a validation
+  failure, so an animation's track count can never exceed the puppet's parameter count. The table
+  declares **54 tracks against 42 parameters** for reference and **200 against 150** for stress.
+  Both are impossible, in both columns, by construction rather than by margin.
+
+  **Where it comes from, and it is not a typo.** The tracks row counts *every Cubism curve
+  whatever it targets*, which
+  [2026-11-28-animation-dimensions.md](../research/2026-11-28-animation-dimensions.md) says
+  plainly — `PartOpacity` and `Model` curves are counted for cost and are explicitly *not* tracks
+  in this project's vocabulary. The parameters row counts a model's parameters. Haru is the
+  arithmetic in one rig: 63 curves per animation, of which 42 target a parameter, against a
+  parameter count of 42. **The strict reading is the parameter column**, and taking it would put
+  reference at 42 — exactly the parameters row — and the research's own estimate of the strict
+  stress figure, "lower by roughly a sixth", at about 167, still above 150. So the reconciliation
+  is a decision about figures and not a reading. The generator refuses the pair as
+  `MoreTracksThanParameters`, naming both.
+
+- **The *Keyframes per track* row carries a median in one column and cannot in the other.**
+  Reference 3 is the corpus median, stated as one. Stress 100 cannot be: 200 tracks at a median
+  of 100 puts at least a hundred tracks at a hundred keyframes or more, which is **at least
+  10,000 keyframes** against the **1,000** the *Keyframes per animation* row declares for the
+  same workload — out by a factor of ten, twenty if the figure is read as a mean. Read as the
+  **longest track** it is consistent: 1,000 over 200 tracks is a mean of 5, a median of 3 and a
+  tail reaching 100, which is the corpus shape with its maximum lifted from 67. That reading is
+  also what the stress convention — *above the largest rig measured* — produces, since the
+  longest track in the corpus is 67. **It needs saying in the row**, because a generator reading
+  it as a median emits twenty times the keyframe data and one reading it as a maximum emits a
+  twentieth, and the row as written licenses either.
+
+- **The two texture rows are the same dimension under RGBA8, and only hold together if nothing is
+  cropped.** 100 MB over 25 Mpx is exactly 4.00 bytes per pixel, and so is 300 over 75. So
+  *GPU-resident texture bytes* adds no information to *Source artwork* unless something between
+  them is lossy — and the obvious candidate is cropping, which `format.md` requires of every
+  texture and which would put resident *below* four times authored. The generator emits uncropped
+  textures so both rows hold, and that is a writer's choice standing in for a statement the table
+  does not make.
+
+- **The *Masks and composites* row is one figure for two quantities.** It is measured as mask
+  references in the corpus; the *Offscreen passes per frame* row beneath it is composites and
+  "follows the row above, though a mask and an offscreen pass are not the same thing". Eleven of
+  one is not eleven of the other, and a generator cannot satisfy both from one figure.
+
+- **[stack.md](../stack.md)'s *Workspace* table does not list `rigel-fixtures` and now does not
+  list `rigel-workload` either**, although its own prose two paragraphs below says "`rigel-format`
+  is separate so that the validator **and the workload generator** build and run without a GPU".
+  The table is the four crates that make the product; the two that make its test material are
+  missing from it. Needs routing — this task's one in-scope documentation edit is this file.
+
+- **[puppet-acceptance.md](../requirements/puppet-acceptance.md)'s fixture table calls `reference`
+  and `stress` fixtures and the document says every fixture in it is committed.** Already
+  reported by task 1 from the size argument; task 2 adds the measurement: at the declared
+  dimensions they are **100 MB and 301 MB**, reproduced byte for byte in under three seconds.
+
 **Traps:**
 
 - **`close` is a reserved word in awk.** A function-local named `close` makes the whole program a
@@ -306,6 +441,24 @@ than deleting it.
 - `scripts/test-record.sh` keys its record by `HEAD`, so a result recorded with a dirty tree says
   so in the file and describes the working tree rather than the commit.
 
+*Task 2:*
+
+- **An obvious synthetic texture pattern deflates about a hundred to one.** A gradient and a
+  checker over 25 Mpx made a 1 MB archive — a workload that reproduces its declared pixel and
+  byte rows exactly and whose *Puppet load* figure would be meaningless. It is the shape of
+  defect this feature exists to prevent, it passes every assertion, and **nothing in the
+  dimension table would have caught it**: artwork entropy is not a row. Anything later that
+  changes how a payload is generated should check the archive against the resident figure.
+- **`zip 9`'s `unix_mode()` returns the file-type bits as well as the permissions**, so a
+  canonical `0644` reads back as `0o100644`. An assertion comparing it against `0o644` fails on a
+  correct writer; mask with `0o7777`.
+- **A rectangular grid cannot reach the corpus triangle-to-vertex ratio** at the mesh sizes the
+  table implies, and the shortfall is a third — quiet, plausible and entirely invisible to a
+  check that only counts totals. See *Decisions*.
+- **`rng.real` must clamp after rounding, not before.** Rounding to three places carries a value
+  up to half a thousandth past the top of its range, which is enough to put a keyframe outside
+  its parameter's declared range and fail validation on a workload that is otherwise correct.
+
 **Assumptions:**
 
 - That `rigged:entry-name-overlong` is allowed to be refused as `ArchiveFault::EntryNameTooLong`
@@ -315,6 +468,25 @@ than deleting it.
 - That the `OWED` rows' reasons are right about *why* each fixture is missing. They were written
   from the figures and the corpus, not from an attempt to build each one.
 
+*Task 2:*
+
+- **That "100 MB" and "300 MB" in the texture row mean 10⁸ and 3×10⁸ bytes**, not mebibytes.
+  Taken because at RGBA8 they are then exactly four times the megapixel figures beside them, and
+  at mebibytes they are not.
+- **That a workload wants a plausible rig shape where the table says nothing.** Keypoints per
+  parameter, the split between bilateral and unipolar axes, the mix of interpolation modes within
+  a track, the physics chain length, the response-curve point count and the tree's branching are
+  all chosen by this generator and declared by nothing. Each is visible in `puppet.rs` and each
+  would change a counter.
+- **That generic channel names (`channel_0`) are right for a workload.** The names a source
+  actually supplies are [performing.md](../requirements/performing.md)'s, and a generated
+  workload inventing one would put a name into the corpus that nothing sanctions.
+- **That `platform.md`'s stress keyframe density is reachable at a minute.** It is not, at the
+  stress track count: one animation at 60 fps for a minute over 150 tracks is 540,150 keyframes
+  against `TotalKeyframeCount`'s 262,144, so the loader would refuse it. **Task 4's
+  `long-animation` must put its dense animation on few tracks** — eight tracks at 3,601 generates
+  and validates, which this task checked.
+
 **Deferred:**
 
 - **The just-over fixture for `ExtensionNamespaceCount`.** The kind and the check are in; the
@@ -322,6 +494,19 @@ than deleting it.
 - **Retiring the `OWED` rows.** That is tasks 2 to 4's output, which is the whole reason the half
   was blocked.
 - **`stack.md`'s *On push* table and gate-5 prose.** One sentence, outside this task's scope.
+
+*Task 2:*
+
+- **The `reference`, `stress` and `long-animation` declarations themselves.** Tasks 3 and 4, and
+  two of their rows are blocked above. The shapes were built and validated to prove the machine
+  and then discarded rather than half-committed.
+- **The `TOOL-1` test.** It reads the *loaded* puppet, so it needs `rigel-format` and belongs
+  beside the acceptance suite with `rigel-workload` as a dev-dependency. Task 3's.
+- **The digest manifest and whatever checks it**, which is the other half of *the generator is
+  committed; its output is not*. Task 3 settles the storage.
+- **Retiring the `OWED` rows.** Unchanged from task 1: the generator exists now, the fixtures do
+  not.
+- **`Achieved` as an assertion surface.** It reports; it does not test. See *Decisions*.
 
 **Tried and rejected:**
 
@@ -337,6 +522,25 @@ than deleting it.
 - **Making the completeness walk a shell script.** It would have to re-parse `LimitKind` out of
   Rust source and shell out to `rigel-validate` to read a rejection back — two parsers to keep in
   step with the code, to reach what a test reaches by calling `load`.
+
+*Task 2:*
+
+- **Grid meshes.** They cannot reach the corpus triangle-to-vertex ratio at these mesh sizes, and
+  the shortfall is silent. See *Decisions* and *Traps*.
+- **Drawing keyframes per track and letting the total fall where it lands.** Drawing from the
+  measured histogram alone gives a mean of about 4.98 against the corpus's 4.70 — uniform within
+  each published bucket, which is an assumption the research does not settle — and either way the
+  per-animation total misses the declared row, which is itself a declared dimension. The draw is
+  for its *shape*; the total and the median are pinned.
+- **Scaling the whole draw to hit the declared total.** It fixes the mean and moves the median,
+  and the median is the figure the row states.
+- **Choosing a per-workload seed until the median came out right.** The pins make it unnecessary,
+  and a figure that holds because of the seed holds for no reason.
+- **Rounding texture sizes and accepting a remainder on the artwork total.** A few hundred pixels
+  out of twenty-five million is invisible in megapixels and still a declared dimension the loaded
+  puppet would fail to reproduce. The remainder is factorised onto the last texture instead.
+- **Reading a declaration from a file.** It would be a second thing to keep in step with the
+  dimension table, and it would give the generator something to open.
 
 ---
 

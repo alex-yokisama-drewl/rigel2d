@@ -1,0 +1,679 @@
+//! Unit tests for the generator.
+//!
+//! What they hold is the generator's own contract: determinism, the dimensions
+//! it claims to reproduce exactly, and the two traps in the dimension table it
+//! is easiest to get silently wrong. **What the output *is* — that it validates
+//! and loads, and that the loaded puppet carries the declared dimensions — is
+//! not here**: this crate cannot see `rigel-format`, and an assertion written
+//! from inside the writer would be the writer agreeing with itself.
+
+use serde_json::Value;
+
+use crate::dimensions::{AnimationShape, Dimensions, EndBehaviour, KeyframeShape, Problem};
+use crate::distribution;
+use crate::mesh;
+use crate::rng::Rng;
+
+/// Read `puppet.json` back out of a built archive, as a third party would.
+fn structure(bytes: &[u8]) -> Value {
+    let mut reader =
+        zip::ZipArchive::new(std::io::Cursor::new(bytes.to_vec())).expect("the archive opens");
+    let mut entry = reader.by_name("puppet.json").expect("puppet.json is there");
+    serde_json::from_reader(&mut entry).expect("puppet.json parses")
+}
+
+fn entry_names(bytes: &[u8]) -> Vec<String> {
+    let reader =
+        zip::ZipArchive::new(std::io::Cursor::new(bytes.to_vec())).expect("the archive opens");
+    let mut reader = reader;
+    (0..reader.len())
+        .map(|index| {
+            reader
+                .by_index(index)
+                .expect("an entry")
+                .name()
+                .expect("a name")
+                .to_string()
+        })
+        .collect()
+}
+
+fn array<'a>(value: &'a Value, key: &str) -> &'a Vec<Value> {
+    value
+        .get(key)
+        .and_then(Value::as_array)
+        .unwrap_or_else(|| panic!("no `{key}` collection"))
+}
+
+// ------------------------------------------------------------ determinism
+
+/// **The whole case for not committing the output.** The same dimensions,
+/// twice, byte for byte — which is what lets a digest manifest stand in for the
+/// workload, and what makes drift visible.
+#[test]
+fn the_same_dimensions_produce_the_same_bytes() {
+    let declared = Dimensions::probe();
+    let first = crate::build(&declared).expect("buildable");
+    let second = crate::build(&declared).expect("buildable");
+    assert_eq!(
+        first.bytes, second.bytes,
+        "two builds of one declaration differ"
+    );
+    assert_eq!(first.achieved, second.achieved);
+}
+
+/// A build is a function of the declaration and nothing else — in particular
+/// not of how many builds have run in this process, which a generator holding
+/// one sequence across builds would quietly become.
+#[test]
+fn a_build_is_not_affected_by_one_before_it() {
+    let declared = Dimensions::probe();
+    let alone = crate::build(&declared).expect("buildable").bytes;
+    let _ = crate::build(&Dimensions {
+        name: String::from("other"),
+        ..declared.clone()
+    });
+    let after = crate::build(&declared).expect("buildable").bytes;
+    assert_eq!(alone, after);
+}
+
+/// A different seed is a different workload at the same dimensions. Without
+/// this the determinism test above would pass on a generator that ignored the
+/// seed entirely.
+#[test]
+fn the_seed_reaches_the_output() {
+    let declared = Dimensions::probe();
+    let seeded = Dimensions {
+        seed: declared.seed ^ 1,
+        ..declared.clone()
+    };
+    assert_ne!(
+        crate::build(&declared).expect("buildable").bytes,
+        crate::build(&seeded).expect("buildable").bytes
+    );
+}
+
+// ------------------------------------------------- the canonical container
+
+#[test]
+fn the_archive_is_canonical() {
+    let built = crate::build(&Dimensions::probe()).expect("buildable");
+    let names = entry_names(&built.bytes);
+    let mut sorted = names.clone();
+    sorted.sort();
+    assert_eq!(names, sorted, "entries are sorted by path");
+    assert!(
+        names.iter().all(|name| !name.ends_with('/')),
+        "no directory entries"
+    );
+    assert!(
+        names.iter().all(|name| !name.contains('\\')),
+        "no platform path separators"
+    );
+
+    let reader = zip::ZipArchive::new(std::io::Cursor::new(built.bytes.clone())).expect("opens");
+    let mut reader = reader;
+    for index in 0..reader.len() {
+        let entry = reader.by_index(index).expect("an entry");
+        let name = entry.name().expect("a name").to_string();
+        assert_eq!(
+            entry.last_modified().map(|time| time.year()),
+            Some(1980),
+            "{name} carries a time from a clock"
+        );
+        // Masked past the file-type bits the mode carries above the
+        // permissions: `0o100644` is a regular file at `0644`.
+        assert_eq!(
+            entry.unix_mode().map(|mode| mode & 0o7777),
+            Some(0o644),
+            "{name} carries a umask"
+        );
+        let expected = if name.ends_with(".png") {
+            zip::CompressionMethod::Stored
+        } else {
+            zip::CompressionMethod::Deflated
+        };
+        assert_eq!(
+            entry.compression(),
+            expected,
+            "{name} is compressed wrongly"
+        );
+    }
+}
+
+#[test]
+fn every_texture_record_has_a_payload_and_every_payload_a_record() {
+    let built = crate::build(&Dimensions::probe()).expect("buildable");
+    let puppet = structure(&built.bytes);
+    let mut wanted: Vec<String> = array(&puppet, "textures")
+        .iter()
+        .map(|texture| format!("textures/{}.png", texture["id"].as_u64().expect("an id")))
+        .collect();
+    wanted.sort();
+    let mut found: Vec<String> = entry_names(&built.bytes)
+        .into_iter()
+        .filter(|name| name.starts_with("textures/"))
+        .collect();
+    found.sort();
+    assert_eq!(wanted, found);
+}
+
+#[test]
+fn the_json_keys_are_sorted_and_carry_no_whitespace() {
+    let built = crate::build(&Dimensions::probe()).expect("buildable");
+    let mut reader =
+        zip::ZipArchive::new(std::io::Cursor::new(built.bytes.clone())).expect("opens");
+    let mut text = String::new();
+    {
+        use std::io::Read;
+        reader
+            .by_name("puppet.json")
+            .expect("puppet.json")
+            .read_to_string(&mut text)
+            .expect("read");
+    }
+    assert!(!text.contains('\n') && !text.contains(": "), "whitespace");
+    // serde_json's map is a BTreeMap without `preserve_order`, so sorted keys
+    // come for free — asserted because the feature is a dependency away.
+    let head = &text[..text.find("\"bindings\"").expect("bindings is a key")];
+    assert!(head.contains("\"animations\""), "keys are not sorted");
+}
+
+// ----------------------------------------- the dimensions, as emitted
+
+#[test]
+fn the_declared_dimensions_are_what_is_emitted() {
+    let declared = Dimensions::probe();
+    let built = crate::build(&declared).expect("buildable");
+    let puppet = structure(&built.bytes);
+
+    let nodes = array(&puppet, "nodes");
+    let kinds = |kind: &str| {
+        nodes
+            .iter()
+            .filter(|node| node["kind"] == Value::String(kind.into()))
+            .count()
+    };
+    assert_eq!(kinds("part"), declared.parts, "parts");
+    assert_eq!(kinds("composite"), declared.composites, "composites");
+    assert_eq!(kinds("mesh_group"), declared.mesh_groups(), "mesh groups");
+    assert_eq!(kinds("physics"), declared.physics_nodes, "physics nodes");
+    // The trap: the Nodes row excludes physics, and the tree is the sum.
+    assert_eq!(
+        nodes.len() - declared.physics_nodes,
+        declared.nodes,
+        "the Nodes row"
+    );
+    assert_eq!(nodes.len(), declared.tree_entries(), "tree entries");
+
+    assert_eq!(
+        nodes
+            .iter()
+            .filter(|node| node.get("mask").is_some())
+            .count(),
+        declared.mask_references,
+        "mask references"
+    );
+
+    let vertices: usize = nodes
+        .iter()
+        .filter_map(|node| node.get("mesh"))
+        .map(|mesh| array(mesh, "vertices").len())
+        .sum();
+    let triangles: usize = nodes
+        .iter()
+        .filter_map(|node| node.get("mesh"))
+        .map(|mesh| array(mesh, "triangles").len())
+        .sum();
+    assert_eq!(vertices, declared.vertices, "vertices");
+    assert_eq!(triangles, declared.triangles, "triangles");
+
+    assert_eq!(array(&puppet, "parameters").len(), declared.parameters);
+    assert_eq!(array(&puppet, "bindings").len(), declared.bindings);
+    assert_eq!(
+        array(&puppet, "channel_mappings").len(),
+        declared.channel_mappings
+    );
+    assert_eq!(array(&puppet, "textures").len(), declared.textures.count);
+
+    let pixels: u64 = array(&puppet, "textures")
+        .iter()
+        .map(|texture| {
+            let size = array(texture, "authored_size");
+            size[0].as_u64().expect("a width") * size[1].as_u64().expect("a height")
+        })
+        .sum();
+    assert_eq!(pixels, declared.textures.authored_pixels, "source artwork");
+    assert_eq!(
+        pixels * declared.textures.bytes_per_pixel,
+        declared.textures.resident_bytes(),
+        "GPU-resident texture bytes"
+    );
+
+    let animations = array(&puppet, "animations");
+    assert_eq!(animations.len(), declared.animations.len());
+    for (animation, shape) in animations.iter().zip(&declared.animations) {
+        let tracks = array(animation, "tracks");
+        assert_eq!(tracks.len(), shape.tracks, "tracks per animation");
+        let keyframes: usize = tracks
+            .iter()
+            .map(|track| array(track, "keyframes").len())
+            .sum();
+        if let KeyframeShape::Corpus { total, peak, .. } = shape.keyframes {
+            assert_eq!(keyframes, total, "keyframes per animation");
+            let longest = tracks
+                .iter()
+                .map(|track| array(track, "keyframes").len())
+                .max()
+                .expect("a track");
+            assert_eq!(longest, peak, "the longest track");
+        }
+    }
+}
+
+/// Every reference a stored puppet carries is by stable identifier
+/// ([I3](../../../docs/invariants.md)), and every one of them resolves.
+#[test]
+fn every_reference_resolves_by_identifier() {
+    let built = crate::build(&Dimensions::probe()).expect("buildable");
+    let puppet = structure(&built.bytes);
+
+    let mut known: Vec<u64> = Vec::new();
+    let mut collect = |value: &Value| {
+        if let Some(id) = value.get("id").and_then(Value::as_u64) {
+            known.push(id);
+        }
+    };
+    for collection in ["nodes", "parameters", "bindings", "textures", "animations"] {
+        for item in array(&puppet, collection) {
+            collect(item);
+            for nested in ["keypoints", "tracks"] {
+                if let Some(items) = item.get(nested).and_then(Value::as_array) {
+                    for inner in items {
+                        collect(inner);
+                    }
+                }
+            }
+        }
+    }
+    collect(&puppet);
+    for item in array(&puppet, "channel_mappings") {
+        collect(item);
+    }
+
+    let high_water = puppet["high_water_mark"].as_u64().expect("a mark");
+    assert!(
+        known.iter().all(|id| *id > 0 && *id <= high_water),
+        "an identifier is zero or above the high-water mark"
+    );
+    let mut sorted = known.clone();
+    sorted.sort_unstable();
+    sorted.dedup();
+    assert_eq!(sorted.len(), known.len(), "identifiers are not unique");
+
+    let resolves = |id: u64| id == 0 || known.contains(&id);
+    assert!(resolves(puppet["root"].as_u64().expect("a root")));
+    for node in array(&puppet, "nodes") {
+        for key in ["parent", "texture", "mask", "output"] {
+            if let Some(reference) = node.get(key).and_then(Value::as_u64) {
+                assert!(resolves(reference), "{key} does not resolve");
+            }
+        }
+    }
+    for binding in array(&puppet, "bindings") {
+        for key in ["parameter", "target"] {
+            assert!(resolves(binding[key].as_u64().expect("a reference")));
+        }
+    }
+}
+
+/// A parameter carries at most one base driver, so the channel mappings and the
+/// physics outputs must name disjoint parameters.
+#[test]
+fn no_parameter_carries_two_base_drivers() {
+    let built = crate::build(&Dimensions::probe()).expect("buildable");
+    let puppet = structure(&built.bytes);
+    let mut driven: Vec<u64> = array(&puppet, "channel_mappings")
+        .iter()
+        .map(|mapping| mapping["parameter"].as_u64().expect("a parameter"))
+        .collect();
+    driven.extend(
+        array(&puppet, "nodes")
+            .iter()
+            .filter_map(|node| node.get("output").and_then(Value::as_u64))
+            .filter(|id| *id != 0),
+    );
+    let count = driven.len();
+    driven.sort_unstable();
+    driven.dedup();
+    assert_eq!(count, driven.len(), "a parameter carries two base drivers");
+}
+
+/// An animation carries at most one track per parameter — which is also why a
+/// track count can never exceed a parameter count.
+#[test]
+fn an_animation_carries_at_most_one_track_per_parameter() {
+    let built = crate::build(&Dimensions::probe()).expect("buildable");
+    let puppet = structure(&built.bytes);
+    for animation in array(&puppet, "animations") {
+        let mut driven: Vec<u64> = array(animation, "tracks")
+            .iter()
+            .map(|track| track["parameter"].as_u64().expect("a parameter"))
+            .collect();
+        let count = driven.len();
+        driven.sort_unstable();
+        driven.dedup();
+        assert_eq!(count, driven.len());
+    }
+}
+
+/// Keyframes ordered in time, values inside the parameter's range, a Bézier
+/// segment's control times inside the segment, and no interpolation mode on a
+/// track's last keyframe.
+#[test]
+fn the_tracks_are_well_formed() {
+    let built = crate::build(&Dimensions::probe()).expect("buildable");
+    let puppet = structure(&built.bytes);
+    let ranges: std::collections::BTreeMap<u64, Vec<(f64, f64)>> = array(&puppet, "parameters")
+        .iter()
+        .map(|parameter| {
+            let id = parameter["id"].as_u64().expect("an id");
+            let axes = array(parameter, "axes")
+                .iter()
+                .map(|axis| {
+                    let range = array(axis, "range");
+                    (
+                        range[0].as_f64().expect("a low"),
+                        range[1].as_f64().expect("a high"),
+                    )
+                })
+                .collect();
+            (id, axes)
+        })
+        .collect();
+
+    for animation in array(&puppet, "animations") {
+        for track in array(animation, "tracks") {
+            let axes = &ranges[&track["parameter"].as_u64().expect("a parameter")];
+            let keyframes = array(track, "keyframes");
+            let mut previous = f64::NEG_INFINITY;
+            for (at, keyframe) in keyframes.iter().enumerate() {
+                let time = keyframe["time"].as_f64().expect("a time");
+                assert!(time > previous, "keyframes are not ordered in time");
+                previous = time;
+
+                let value = array(keyframe, "value");
+                assert_eq!(value.len(), axes.len(), "one coordinate per axis");
+                for (coordinate, (low, high)) in value.iter().zip(axes) {
+                    let coordinate = coordinate.as_f64().expect("a coordinate");
+                    assert!(coordinate >= *low && coordinate <= *high, "out of range");
+                }
+
+                let last = at + 1 == keyframes.len();
+                assert!(
+                    !last || keyframe.get("interpolation").is_none(),
+                    "the last keyframe of a track opens no segment"
+                );
+                if keyframe.get("interpolation") == Some(&Value::String("bezier".into())) {
+                    let next = keyframes[at + 1]["time"].as_f64().expect("a time");
+                    let controls = array(keyframe, "control_points");
+                    assert_eq!(controls.len(), 2);
+                    for control in controls {
+                        let at = control["time"].as_f64().expect("a time");
+                        assert!(
+                            at >= time && at <= next,
+                            "a control time leaves its segment"
+                        );
+                        assert_eq!(array(control, "value").len(), axes.len());
+                    }
+                } else {
+                    assert!(
+                        keyframe.get("control_points").is_none(),
+                        "control points without a Bézier segment"
+                    );
+                }
+            }
+        }
+    }
+}
+
+// ----------------------------------------------- the keyframe distribution
+
+/// **The trap the brief names as the one most likely to be got wrong
+/// silently.** A flat median emits about half the keyframe data a real
+/// animation holds, so the draw has to come from the corpus distribution and
+/// its total has to land on the declared figure.
+#[test]
+fn the_keyframe_draw_keeps_the_floor_and_reaches_the_total() {
+    let mut rng = Rng::new(crate::DEFAULT_SEED);
+    let drawn = distribution::keyframes_per_track(&mut rng, 54, 284, 67, Some(3));
+    assert_eq!(drawn.counts.iter().sum::<usize>(), 284);
+    assert_eq!(drawn.counts.iter().copied().max(), Some(67));
+    assert_eq!(drawn.median, 3.0, "the median is the corpus floor");
+    let flat: usize = 54 * 3;
+    assert!(
+        drawn.counts.iter().sum::<usize>() > flat,
+        "a flat median would emit {flat}, which is the shape this test exists to refuse"
+    );
+}
+
+/// The histogram's own shape: a floor carrying most of the tracks, and a thin
+/// tail carrying the data. Asserted on a large draw so the figures are the
+/// distribution's rather than one sample's.
+#[test]
+fn the_draw_has_the_corpus_shape() {
+    let mut rng = Rng::new(crate::DEFAULT_SEED);
+    let tracks = 4000;
+    let drawn = distribution::keyframes_per_track(&mut rng, tracks, tracks * 5, 67, None);
+    let floor = drawn.counts.iter().filter(|count| **count <= 3).count() as f64 / tracks as f64;
+    assert!(
+        (0.55..0.68).contains(&floor),
+        "{floor} of tracks at the floor, against the corpus's 0.61"
+    );
+    assert_eq!(drawn.median, 3.0);
+}
+
+/// A declared median is reproduced **exactly**, at both track parities and
+/// over many draws — not left wherever one draw happened to put it, which is
+/// what a `platform.md` row stated as a median needs.
+#[test]
+fn a_declared_median_is_reproduced_exactly() {
+    let mut rng = Rng::new(crate::DEFAULT_SEED);
+    for tracks in [41usize, 42, 54, 200] {
+        for round in 0..40 {
+            let total = tracks * 5 + round;
+            let drawn = distribution::keyframes_per_track(&mut rng, tracks, total, 67, Some(3));
+            assert_eq!(drawn.counts.iter().sum::<usize>(), total, "{tracks} tracks");
+            assert_eq!(drawn.median, 3.0, "{tracks} tracks, {total} keyframes");
+            assert_eq!(drawn.counts.iter().copied().max(), Some(67));
+        }
+    }
+}
+
+#[test]
+fn a_flat_shape_puts_the_same_count_on_every_track() {
+    let declared = Dimensions {
+        animations: vec![AnimationShape {
+            tracks: 4,
+            seconds: 2.0,
+            keyframes: KeyframeShape::Flat { per_track: 9 },
+            end_behaviour: EndBehaviour::Hold,
+        }],
+        ..Dimensions::probe()
+    };
+    let built = crate::build(&declared).expect("buildable");
+    let puppet = structure(&built.bytes);
+    for track in array(&array(&puppet, "animations")[0], "tracks") {
+        assert_eq!(array(track, "keyframes").len(), 9);
+    }
+}
+
+#[test]
+fn one_keyframe_per_frame_is_a_frame_count_plus_one() {
+    assert!(matches!(
+        KeyframeShape::per_frame(60.0, 60.0),
+        KeyframeShape::Flat { per_track: 3601 }
+    ));
+}
+
+// ----------------------------------------------------------------- meshes
+
+#[test]
+fn a_mesh_carries_exactly_what_it_was_built_to() {
+    for (vertices, triangles) in [(4, 3), (38, 55), (40, 60), (120, 176)] {
+        let built = mesh::disc(vertices, triangles, 100.0, 80.0);
+        assert_eq!(built.vertices.len(), vertices);
+        assert_eq!(built.triangles.len(), triangles);
+        for face in &built.triangles {
+            for index in face {
+                assert!(
+                    *index < vertices,
+                    "a triangle names a vertex that is not there"
+                );
+            }
+            assert!(
+                face[0] != face[1] && face[1] != face[2] && face[0] != face[2],
+                "a degenerate triangle"
+            );
+        }
+    }
+}
+
+/// The corpus ratio is about 1.47 triangles per vertex, which a rectangular
+/// grid cannot reach at these mesh sizes. This is the assertion that would fail
+/// if the mesh builder were replaced by one.
+#[test]
+fn a_mesh_reaches_the_corpus_triangle_ratio() {
+    let vertices = 3_200;
+    let parts = 85;
+    let most = mesh::most_triangles(vertices, parts);
+    assert!(
+        most >= 4_700,
+        "{most} triangles over {vertices} vertices in {parts} parts, against a corpus 4700"
+    );
+}
+
+#[test]
+fn a_share_is_exact_and_even() {
+    let share = mesh::share(3_200, 85);
+    assert_eq!(share.iter().sum::<usize>(), 3_200);
+    let (low, high) = (
+        *share.iter().min().expect("a part"),
+        *share.iter().max().expect("a part"),
+    );
+    assert!(high - low <= 1, "the share is not even");
+}
+
+// --------------------------------------------------------------- textures
+
+#[test]
+fn the_artwork_total_is_reproduced_exactly() {
+    for (count, pixels) in [
+        (4u64, 40_000u64),
+        (85, 25_000_000),
+        (300, 75_000_000),
+        (1, 65_536),
+    ] {
+        let sizes = crate::image::texture_sizes(count as usize, pixels)
+            .unwrap_or_else(|| panic!("{count} textures over {pixels} pixels is not tileable"));
+        assert_eq!(sizes.len(), count as usize);
+        let total: u64 = sizes
+            .iter()
+            .map(|size| u64::from(size[0]) * u64::from(size[1]))
+            .sum();
+        assert_eq!(total, pixels, "the artwork total drifted");
+        for size in &sizes {
+            assert!(size[0] >= 1 && size[1] >= 1);
+            assert!(
+                size[0] <= 16_384 && size[1] <= 16_384,
+                "a side is too large"
+            );
+        }
+    }
+}
+
+// ------------------------------------------------- refusing a declaration
+
+/// **The arithmetic that cannot be satisfied is refused before anything is
+/// written**, and named, rather than being met part-way through a build.
+#[test]
+fn a_track_count_above_the_parameter_count_is_refused() {
+    let declared = Dimensions {
+        parameters: 8,
+        animations: vec![AnimationShape {
+            tracks: 12,
+            seconds: 2.0,
+            keyframes: KeyframeShape::Flat { per_track: 3 },
+            end_behaviour: EndBehaviour::Loop,
+        }],
+        ..Dimensions::probe()
+    };
+    assert_eq!(
+        crate::build(&declared).err().expect("refused"),
+        vec![Problem::MoreTracksThanParameters {
+            animation: 0,
+            tracks: 12,
+            parameters: 8,
+        }]
+    );
+}
+
+#[test]
+fn a_triangle_row_no_mesh_can_carry_is_refused() {
+    let declared = Dimensions {
+        vertices: 180,
+        triangles: 100_000,
+        ..Dimensions::probe()
+    };
+    assert!(
+        crate::build(&declared)
+            .err()
+            .expect("refused")
+            .iter()
+            .any(|problem| matches!(problem, Problem::TooManyTriangles { .. }))
+    );
+}
+
+#[test]
+fn every_problem_is_reported_at_once() {
+    let declared = Dimensions {
+        parts: 40,
+        nodes: 4,
+        physics_outputs: 99,
+        ..Dimensions::probe()
+    };
+    let problems = crate::build(&declared).err().expect("refused");
+    assert!(problems.len() > 1, "{problems:?}");
+}
+
+#[test]
+fn a_problem_says_what_disagrees() {
+    let problem = Problem::MoreTracksThanParameters {
+        animation: 0,
+        tracks: 54,
+        parameters: 42,
+    };
+    let said = problem.to_string();
+    assert!(said.contains("54") && said.contains("42"), "{said}");
+}
+
+// -------------------------------------------------------------------- rng
+
+/// SplitMix64 against the reference sequence for seed zero, so that a change to
+/// the generator is a changed test rather than a silently different corpus.
+#[test]
+fn the_sequence_is_splitmix64() {
+    let mut rng = Rng::new(0);
+    assert_eq!(rng.next_u64(), 0xE220_A839_7B1D_CDAF);
+    assert_eq!(rng.next_u64(), 0x6E78_9E6A_A1B9_65F4);
+    assert_eq!(rng.next_u64(), 0x06C4_5D18_8009_454F);
+}
+
+#[test]
+fn a_real_stays_inside_its_range() {
+    let mut rng = Rng::new(crate::DEFAULT_SEED);
+    for _ in 0..1000 {
+        let value = rng.real(0.0, 1.0);
+        assert!((0.0..=1.0).contains(&value), "{value}");
+    }
+}

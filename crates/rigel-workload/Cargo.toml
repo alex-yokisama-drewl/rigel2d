@@ -1,0 +1,32 @@
+# The committed workload generator: declared dimensions in, a valid puppet
+# archive out.
+#
+# This crate deliberately depends on NO other crate in this workspace, for the
+# same reason crates/rigel-fixtures does not: a workload produced by our writer
+# and read back by our reader proves only that we agree with ourselves, and
+# TOOL-1 exists to prove a third party can write a valid puppet without our
+# code. Reaching for a rigel-format type here is the one failure this crate
+# exists to prevent. See README.md beside this file.
+#
+# The dependency set matches crates/rigel-fixtures/Cargo.toml exactly, versions
+# included, so that scripts/locked-graph.sh sees no new crate in the graph.
+[package]
+name = "rigel-workload"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+# Archive container. default-features off keeps bzip2, lzma, zstd, aes-crypto and
+# the `time` crate out of the locked graph.
+zip = { version = "9.8.2", default-features = false, features = ["deflate-flate2"] }
+# The deflate backend zip and png both reach for. rust_backend is the pure-Rust
+# one, so no C toolchain and no system zlib.
+flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
+# Texture payloads.
+png = "0.18.1"
+# JSON. serde_json's map is a BTreeMap unless `preserve_order` is enabled, which
+# is what gives docs/format.md's sorted keys for free.
+serde_json = "1.0.154"

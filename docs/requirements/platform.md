@@ -115,8 +115,9 @@ the corpus median; the stress sits above the largest rig measured on every dimen
 | Shaded pixels per frame | 3 M | 9 M | Not derivable from a file; belongs to the runtime counters |
 | Physics nodes | 12 | 40 | Tree entries too, and **additional to the Nodes row rather than part of it**. Load limits derived from a node count must use the sum |
 | Animations | 8 | 32 | The one row comfortably above the corpus at both ends |
-| Tracks per animation | 54 | 200 | Measured 2026-11-28 — [2026-11-28-animation-dimensions.md](../research/2026-11-28-animation-dimensions.md). **Per-frame animation cost is this row**, one curve evaluation per playing track |
-| Keyframes per track | 3 | 100 | **A workload to tune against, not a ceiling** — see below. Heavily skewed: most tracks sit at the floor and a thin tail carries the rest, so a generator using a flat 3 emits about half the keyframe data a real animation holds |
+| Tracks per animation | 42 | 150 | **Equal to the Parameters row, and cannot exceed it**: a track drives one parameter and two tracks on one parameter is a validation failure ([format.md](../format.md)). Corrected 2026-11-29 from 54 and 200, which counted every Cubism curve — including `PartOpacity` and `Model` targets, which are not tracks in this vocabulary — and so described a puppet that cannot exist. **Per-frame animation cost is this row**, one curve evaluation per playing track |
+| Keyframes per track, median | 3 | 5 | **A workload to tune against, not a ceiling** — see below. Reference is the corpus median over every track; stress is the largest per-rig median measured |
+| Keyframes per track, longest | 21 | 100 | The tail, which is where the work is. **Heavily skewed: most tracks sit at the floor and a thin tail carries the rest**, so a generator emitting a flat median produces about half the keyframe data a real animation holds. Reference is the corpus 99th percentile; stress is above the longest track measured |
 | Keyframes per animation | 284 | 1000 | **A workload to tune against, not a ceiling.** Also **not the product of the two rows above**, which understates it by about 40% |
 | Source artwork | 25 Mpx | 75 Mpx | |
 | GPU-resident texture bytes | 100 MB | 300 MB | |
@@ -130,19 +131,23 @@ and *nodes* is a figure for our own tree.
 order together where inochi2d counts three bindings, so the corpus measurement undercounts the
 Cubism half and the true spread is wider than the row shows.
 
-**The three animation rows were measured later than the rest**, on 2026-11-28, by opening the
+**The animation rows were measured later than the rest**, on 2026-11-28, by opening the
 `.motion3.json` files the original pass had only counted
-([2026-11-28-animation-dimensions.md](../research/2026-11-28-animation-dimensions.md)). Two
-things about them do not follow the pattern of the rows above.
+([2026-11-28-animation-dimensions.md](../research/2026-11-28-animation-dimensions.md)), and
+corrected on 2026-11-29 when a generator first tried to satisfy them. Some of what follows does
+not follow the pattern of the rows above.
 
-**The per-track and per-animation keyframe rows are both needed, because they do not derive
-from each other.** Multiplying tracks by the median keyframes per track gives far less than the
-measured keyframes per animation, since most tracks sit at the floor while a few carry an order
-of magnitude more. A generator should draw from the distribution the research file records
-rather than emitting a flat figure, and a load limit should bind total keyframes per **puppet**
-directly, and [format.md](../format.md) carries the figure.
+**The per-track and per-animation keyframe rows are all needed, because none derives from the
+others.** Multiplying tracks by the median keyframes per track gives far less than the measured
+keyframes per animation, since most tracks sit at the floor while a few carry an order of
+magnitude more. That is why the per-track figure is stated as a median **and** a longest rather
+than one number: a single figure cannot carry both, and read as a median the old stress figure
+implied ten times the keyframe data the per-animation row declares for the same workload. A
+generator draws from the distribution the research file records and pins the median, the longest
+and the total; a load limit binds total keyframes per **puppet** directly, and
+[format.md](../format.md) carries that figure.
 
-**The two keyframe rows do not bound what a puppet may contain.** They describe the workload the
+**The keyframe rows do not bound what a puppet may contain.** They describe the workload the
 budgets are measured against, and the corpus they come from — hand-authored Cubism rigs — cannot
 speak for script-generated animation, which is an ordinary way to make a puppet. A sine-wave
 motion baked at one keyframe per frame over a long loop reaches several times the stress figure
@@ -166,11 +171,17 @@ them ([authoring.md](authoring.md#the-timeline-proposed)).
 
 **Tracks per animation is a property of the rig rather than of the animation**, in this corpus:
 a Cubism motion is exported against the model's whole parameter list, so most rigs ship clips
-that all drive an identical curve set. Whether that carries over to a format where a rigger
-writes tracks deliberately is unknown, and if it does not, this row is measuring the wrong
-thing. The figure is also the softest in the table after the texture rows — it rests on nine
-rigs, and the research file records the two neighbouring values that defensible alternative
-groupings produce.
+that all drive an identical curve set. That is why the row equals the Parameters row rather than
+sitting below it. Whether it carries over to a format where a rigger writes tracks deliberately
+is unknown, and if it does not, this row is measuring the wrong thing.
+
+**It was wrong once, and the way it was wrong is worth keeping.** The row was first set from the
+measured curve count, which counts every curve a Cubism motion drives whatever it targets. Two
+of those three targets have no referent here, so the figure described an animation driving more
+tracks than the puppet has parameters — impossible under a rule the format states plainly. It
+survived a requirements round and a planning round, and was caught only when a generator tried
+to build the puppet and could not. **A dimension table is a specification, and nothing had
+tried to satisfy it.**
 
 **The texture rows are the weakest in the table.** The Cubism samples cannot bound them — each
 ships one or two 2048² packed atlases, which is an export setting, and the layered source never

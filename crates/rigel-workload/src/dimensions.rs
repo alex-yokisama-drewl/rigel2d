@@ -1,0 +1,492 @@
+//! What a caller declares, and what the generator refuses.
+//!
+//! The dimensions are the **input**. Nothing in this crate knows what
+//! `reference` or `stress` is: those are declarations a later task commits, and
+//! a generator that could only emit two fixed puppets could not emit a third.
+//!
+//! # How this maps onto the table in `docs/requirements/platform.md`
+//!
+//! Most rows are a field here under the same name. Four are not, and each
+//! difference is a place where the row is measured in one unit and has to be
+//! *built* in another:
+//!
+//! | Row | Here |
+//! |---|---|
+//! | **Nodes** | [`Dimensions::nodes`], which excludes physics exactly as the row does. Tree entries in total are this plus [`Dimensions::physics_nodes`], and the generator emits that sum |
+//! | **Masks and composites** | [`Dimensions::composites`] and [`Dimensions::mask_references`], **separately**. The row is measured as mask references, and the *Offscreen passes per frame* row that follows it is composites. One number cannot reproduce both, so the declaration apportions it |
+//! | **Keyframes per track** / **per animation** | [`KeyframeShape`], per animation. The two rows do not multiply and neither derives from the other, so a shape carries both ends |
+//! | **Shaded pixels per frame**, **Offscreen passes per frame** | absent. `platform.md` says of the first that it is *not derivable from a file*; both are runtime counters measured against a loaded puppet, not quantities a writer emits |
+//!
+//! **GPU-resident texture bytes** is not a field either, because it is not
+//! independent: at RGBA8 and with no texture cropped it is exactly four times
+//! [`Textures::authored_pixels`], which is what the reference and stress pairs
+//! in `platform.md` already are. [`Textures::bytes_per_pixel`] states the
+//! factor so the identity is visible rather than assumed.
+
+use std::fmt;
+
+use crate::rng::DEFAULT_SEED;
+
+/// Everything a workload declares.
+///
+/// Built in Rust rather than parsed from a file: the declaration is committed
+/// source, a file would be a second thing to keep in step, and
+/// [I1](../../../docs/invariants.md) is easier to hold when this program reads
+/// nothing.
+#[derive(Clone, Debug)]
+pub struct Dimensions {
+    /// The puppet's name, and the stem of the file written for it.
+    pub name: String,
+    /// The seed for every distribution drawn from. See [`DEFAULT_SEED`].
+    pub seed: u64,
+
+    /// Drawn parts. `platform.md`'s *Parts* row.
+    pub parts: usize,
+    /// Tree entries of every kind **except physics**. `platform.md`'s *Nodes*
+    /// row, which excludes physics; the tree the generator emits holds this
+    /// many plus [`Dimensions::physics_nodes`].
+    pub nodes: usize,
+    /// Composite nodes, **including the root**, which the format requires to be
+    /// a kind that contains. Part of [`Dimensions::nodes`].
+    pub composites: usize,
+    /// Parts carrying a `mask` reference to another part.
+    pub mask_references: usize,
+    /// Physics nodes. Additional to [`Dimensions::nodes`].
+    pub physics_nodes: usize,
+
+    /// Mesh vertices over the whole puppet.
+    pub vertices: usize,
+    /// Mesh triangles over the whole puppet.
+    pub triangles: usize,
+
+    /// Parameters.
+    pub parameters: usize,
+    /// How many of them declare two axes rather than one.
+    pub two_dimensional_parameters: usize,
+    /// Bindings.
+    pub bindings: usize,
+    /// Channel mappings. Each takes a parameter no physics node drives.
+    pub channel_mappings: usize,
+    /// How many physics nodes drive a parameter.
+    pub physics_outputs: usize,
+
+    /// One entry per animation, in the order they are emitted.
+    pub animations: Vec<AnimationShape>,
+
+    /// The textures, and the artwork rows.
+    pub textures: Textures,
+}
+
+/// One animation's shape.
+#[derive(Clone, Debug)]
+pub struct AnimationShape {
+    /// Tracks. **At most one track may drive one parameter**, so this can never
+    /// exceed [`Dimensions::parameters`] — see [`Problem::MoreTracksThanParameters`].
+    pub tracks: usize,
+    /// The animation's length in seconds. Keyframe times are spread over it.
+    pub seconds: f64,
+    /// How the keyframes are distributed over the tracks.
+    pub keyframes: KeyframeShape,
+    /// What happens at the last keyframe. Always written; the format states no
+    /// default for it.
+    pub end_behaviour: EndBehaviour,
+}
+
+/// How an animation's keyframes are spread over its tracks.
+#[derive(Clone, Copy, Debug)]
+pub enum KeyframeShape {
+    /// Draw from the measured corpus distribution, then repair to the declared
+    /// total. See [`crate::distribution`], which carries the histogram and why
+    /// a flat figure is the wrong shape.
+    Corpus {
+        /// Keyframes over the whole animation — `platform.md`'s *Keyframes per
+        /// animation* row.
+        total: usize,
+        /// The count the single longest track carries, exactly.
+        peak: usize,
+        /// The median keyframes per track, exactly, when one is declared.
+        ///
+        /// **`platform.md`'s *Keyframes per track* row is a median in its
+        /// reference column and cannot be one in its stress column** — 200
+        /// tracks at a median of 100 is at least ten thousand keyframes against
+        /// a declared thousand — so this crate takes the two statistics as two
+        /// fields and lets a declaration say which it means. `None` leaves the
+        /// median wherever the histogram puts it, which for this corpus is
+        /// three.
+        median: Option<usize>,
+    },
+    /// Every track carries the same count. The baked case — a curve written at
+    /// one keyframe per frame — which no distribution describes.
+    Flat {
+        /// Keyframes on every track.
+        per_track: usize,
+    },
+}
+
+impl KeyframeShape {
+    /// One keyframe per frame over `seconds` at `rate`, as the dense animation
+    /// in `platform.md`'s stress workload and `LONG-1` both call for.
+    pub fn per_frame(seconds: f64, rate: f64) -> Self {
+        KeyframeShape::Flat {
+            per_track: (seconds * rate).round() as usize + 1,
+        }
+    }
+}
+
+/// What an animation does at its last keyframe.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EndBehaviour {
+    Loop,
+    Hold,
+    Release,
+}
+
+impl EndBehaviour {
+    pub(crate) fn token(self) -> &'static str {
+        match self {
+            EndBehaviour::Loop => "loop",
+            EndBehaviour::Hold => "hold",
+            EndBehaviour::Release => "release",
+        }
+    }
+}
+
+/// The texture rows.
+///
+/// `platform.md` calls these *the weakest in the table* and says not to derive
+/// anything new from them. Nothing here does: both figures are declared, and
+/// the only relation asserted is the one the declared pairs already satisfy.
+#[derive(Clone, Copy, Debug)]
+pub struct Textures {
+    /// How many distinct textures. Not a row in `platform.md` — the corpus
+    /// measured it and the workload table does not carry it — so it is declared
+    /// like everything else.
+    pub count: usize,
+    /// Authored pixels over every texture. `platform.md`'s *Source artwork*
+    /// row, in pixels rather than megapixels.
+    pub authored_pixels: u64,
+    /// Bytes one authored pixel occupies once resident. Four for RGBA8, which
+    /// makes *GPU-resident texture bytes* exactly four times the row above —
+    /// true of both declared pairs.
+    pub bytes_per_pixel: u64,
+}
+
+impl Textures {
+    /// What *GPU-resident texture bytes* comes to, given the two fields above.
+    pub fn resident_bytes(&self) -> u64 {
+        self.authored_pixels * self.bytes_per_pixel
+    }
+}
+
+/// A declaration the generator will not build, and why.
+///
+/// Every one of these is arithmetic over the declared rows rather than a
+/// failure met part-way through writing: a workload that cannot exist should
+/// say so before a byte is emitted, naming the figures that disagree.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Problem {
+    /// `tracks` exceeds `parameters`, and the format admits at most one track
+    /// per parameter in an animation. **No puppet can have both.**
+    MoreTracksThanParameters {
+        animation: usize,
+        tracks: usize,
+        parameters: usize,
+    },
+    /// The nodes row does not leave room for the parts and composites declared.
+    NodesDoNotCover {
+        nodes: usize,
+        parts: usize,
+        composites: usize,
+    },
+    /// More mask references than there are parts to carry them, or to name.
+    MasksExceedParts { masks: usize, parts: usize },
+    /// Fewer vertices than the parts need to carry a mesh at all.
+    TooFewVertices { vertices: usize, parts: usize },
+    /// More triangles than a mesh of that many vertices can hold.
+    TooManyTriangles {
+        vertices: usize,
+        triangles: usize,
+        most: usize,
+    },
+    /// Parameters are over-subscribed by base drivers: a parameter carries at
+    /// most one, so channel mappings and physics outputs together cannot
+    /// exceed the parameter count.
+    TooManyBaseDrivers {
+        mappings: usize,
+        physics_outputs: usize,
+        parameters: usize,
+    },
+    /// Keyframes declared for an animation that its tracks cannot hold, in
+    /// either direction. Two is the floor for a track and `peak` the ceiling.
+    KeyframeTotalOutOfReach {
+        animation: usize,
+        total: usize,
+        tracks: usize,
+        least: usize,
+        most: usize,
+    },
+    /// The textures cannot be sized to the declared artwork total — no
+    /// near-square tiling of that many pixels over that many textures keeps
+    /// every side inside the format's texture-dimension limit.
+    ArtworkNotTileable { pixels: u64, textures: usize },
+    /// More physics nodes declared to drive a parameter than there are physics
+    /// nodes.
+    MorePhysicsOutputsThanNodes { outputs: usize, physics: usize },
+    /// More parameters declared two-dimensional than there are parameters.
+    MoreAxesThanParameters {
+        two_dimensional: usize,
+        parameters: usize,
+    },
+    /// A figure that must not be zero is.
+    Empty { what: &'static str },
+}
+
+impl fmt::Display for Problem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Problem::MoreTracksThanParameters {
+                animation,
+                tracks,
+                parameters,
+            } => write!(
+                f,
+                "animation {animation} declares {tracks} tracks against {parameters} parameters: \
+                 a track drives one parameter and an animation carries at most one track per \
+                 parameter, so no puppet can hold both figures"
+            ),
+            Problem::NodesDoNotCover {
+                nodes,
+                parts,
+                composites,
+            } => write!(
+                f,
+                "{nodes} nodes do not cover {parts} parts and {composites} composites"
+            ),
+            Problem::MasksExceedParts { masks, parts } => write!(
+                f,
+                "{masks} mask references against {parts} parts: a part masks another part, so \
+                 there must be at least two parts and no more masks than parts"
+            ),
+            Problem::TooFewVertices { vertices, parts } => write!(
+                f,
+                "{vertices} vertices over {parts} parts: a mesh needs at least three"
+            ),
+            Problem::TooManyTriangles {
+                vertices,
+                triangles,
+                most,
+            } => write!(
+                f,
+                "{triangles} triangles over {vertices} vertices: the meshes this generator builds \
+                 hold at most {most}"
+            ),
+            Problem::TooManyBaseDrivers {
+                mappings,
+                physics_outputs,
+                parameters,
+            } => write!(
+                f,
+                "{mappings} channel mappings and {physics_outputs} physics outputs against \
+                 {parameters} parameters: a parameter carries at most one base driver"
+            ),
+            Problem::KeyframeTotalOutOfReach {
+                animation,
+                total,
+                tracks,
+                least,
+                most,
+            } => write!(
+                f,
+                "animation {animation} declares {total} keyframes over {tracks} tracks, which \
+                 hold between {least} and {most}"
+            ),
+            Problem::ArtworkNotTileable { pixels, textures } => write!(
+                f,
+                "{pixels} authored pixels over {textures} textures cannot be tiled with every \
+                 side inside the texture-dimension limit"
+            ),
+            Problem::MorePhysicsOutputsThanNodes { outputs, physics } => write!(
+                f,
+                "{outputs} physics outputs against {physics} physics nodes: a node drives at \
+                 most one parameter"
+            ),
+            Problem::MoreAxesThanParameters {
+                two_dimensional,
+                parameters,
+            } => write!(
+                f,
+                "{two_dimensional} two-dimensional parameters against {parameters} parameters"
+            ),
+            Problem::Empty { what } => write!(f, "{what} must not be zero"),
+        }
+    }
+}
+
+impl std::error::Error for Problem {}
+
+impl Dimensions {
+    /// A small, complete declaration: every kind of entity present, nothing
+    /// large. The shape to prove the generator on, and the base a test or a
+    /// one-off declaration adjusts from.
+    pub fn probe() -> Self {
+        Dimensions {
+            name: String::from("probe"),
+            seed: DEFAULT_SEED,
+            parts: 6,
+            nodes: 12,
+            composites: 2,
+            mask_references: 2,
+            physics_nodes: 3,
+            vertices: 180,
+            triangles: 260,
+            parameters: 8,
+            two_dimensional_parameters: 2,
+            bindings: 14,
+            channel_mappings: 2,
+            physics_outputs: 1,
+            animations: vec![
+                AnimationShape {
+                    tracks: 6,
+                    seconds: 4.0,
+                    keyframes: KeyframeShape::Corpus {
+                        total: 40,
+                        peak: 14,
+                        median: Some(3),
+                    },
+                    end_behaviour: EndBehaviour::Loop,
+                },
+                AnimationShape {
+                    tracks: 3,
+                    seconds: 1.0,
+                    keyframes: KeyframeShape::Flat { per_track: 12 },
+                    end_behaviour: EndBehaviour::Release,
+                },
+            ],
+            textures: Textures {
+                count: 4,
+                authored_pixels: 40_000,
+                bytes_per_pixel: 4,
+            },
+        }
+    }
+
+    /// Mesh groups: the nodes row less the parts and composites it covers.
+    pub fn mesh_groups(&self) -> usize {
+        self.nodes
+            .saturating_sub(self.parts)
+            .saturating_sub(self.composites)
+    }
+
+    /// Tree entries in total — the nodes row **plus** the physics row, which is
+    /// the trap `platform.md` states in the row itself.
+    pub fn tree_entries(&self) -> usize {
+        self.nodes + self.physics_nodes
+    }
+
+    /// Every way this declaration cannot be built, in the order they are
+    /// checked. Empty means the generator will produce it.
+    ///
+    /// Returns **all** the problems rather than the first, so that a
+    /// declaration being revised is revised once.
+    pub fn problems(&self) -> Vec<Problem> {
+        let mut found = Vec::new();
+
+        for (what, figure) in [
+            ("parts", self.parts),
+            ("composites", self.composites),
+            ("parameters", self.parameters),
+            ("textures", self.textures.count),
+        ] {
+            if figure == 0 {
+                found.push(Problem::Empty { what });
+            }
+        }
+        if self.textures.authored_pixels == 0 {
+            found.push(Problem::Empty {
+                what: "authored pixels",
+            });
+        }
+
+        if self.nodes < self.parts + self.composites {
+            found.push(Problem::NodesDoNotCover {
+                nodes: self.nodes,
+                parts: self.parts,
+                composites: self.composites,
+            });
+        }
+        if self.mask_references > 0 && (self.parts < 2 || self.mask_references > self.parts) {
+            found.push(Problem::MasksExceedParts {
+                masks: self.mask_references,
+                parts: self.parts,
+            });
+        }
+        if self.parts > 0 && self.vertices < self.parts * crate::mesh::LEAST_VERTICES {
+            found.push(Problem::TooFewVertices {
+                vertices: self.vertices,
+                parts: self.parts,
+            });
+        } else if self.parts > 0 {
+            let most = crate::mesh::most_triangles(self.vertices, self.parts);
+            if self.triangles > most {
+                found.push(Problem::TooManyTriangles {
+                    vertices: self.vertices,
+                    triangles: self.triangles,
+                    most,
+                });
+            }
+        }
+        if self.physics_outputs > self.physics_nodes {
+            found.push(Problem::MorePhysicsOutputsThanNodes {
+                outputs: self.physics_outputs,
+                physics: self.physics_nodes,
+            });
+        }
+        if self.two_dimensional_parameters > self.parameters {
+            found.push(Problem::MoreAxesThanParameters {
+                two_dimensional: self.two_dimensional_parameters,
+                parameters: self.parameters,
+            });
+        }
+        if self.channel_mappings + self.physics_outputs > self.parameters {
+            found.push(Problem::TooManyBaseDrivers {
+                mappings: self.channel_mappings,
+                physics_outputs: self.physics_outputs,
+                parameters: self.parameters,
+            });
+        }
+
+        for (index, animation) in self.animations.iter().enumerate() {
+            if animation.tracks > self.parameters {
+                found.push(Problem::MoreTracksThanParameters {
+                    animation: index,
+                    tracks: animation.tracks,
+                    parameters: self.parameters,
+                });
+                continue;
+            }
+            if let KeyframeShape::Corpus { total, peak, .. } = animation.keyframes {
+                let least = animation.tracks * crate::distribution::LEAST_KEYFRAMES;
+                let most = peak + (animation.tracks.saturating_sub(1)) * peak;
+                if total < least || total > most {
+                    found.push(Problem::KeyframeTotalOutOfReach {
+                        animation: index,
+                        total,
+                        tracks: animation.tracks,
+                        least,
+                        most,
+                    });
+                }
+            }
+        }
+
+        if crate::image::texture_sizes(self.textures.count, self.textures.authored_pixels).is_none()
+        {
+            found.push(Problem::ArtworkNotTileable {
+                pixels: self.textures.authored_pixels,
+                textures: self.textures.count,
+            });
+        }
+
+        found
+    }
+}
