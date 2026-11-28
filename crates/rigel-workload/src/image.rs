@@ -101,11 +101,27 @@ fn factor_near_square(value: u64) -> Option<(u64, u64)> {
 /// dimension.** An obvious synthetic pattern — a gradient, a checker — deflates
 /// a hundred to one, which would make a twenty-five-megapixel workload a
 /// one-megabyte file and every *Puppet load* figure measured against it
-/// meaningless. Real artwork is somewhere between that and noise. This writer
-/// takes the conservative end: a smooth base with per-pixel noise in the low
-/// bits, which deflates barely at all, so the archive is near the resident
-/// size. A budget measured against artwork heavier than real art is
-/// pessimistic; one measured against artwork a hundred times lighter flatters.
+/// meaningless. Real artwork is somewhere between that and noise.
+///
+/// **What this writes is noise, at the top of that range and not in the middle
+/// of it.** Each of the three colour channels is a smooth base plus a **full
+/// eight-bit** uniform draw, which leaves the colour channels effectively
+/// random; only the alpha channel is constant. The archives this produces come
+/// to within a quarter of a per cent of their declared resident bytes, which is
+/// what near-maximum entropy looks like and not what a conservative middle
+/// would.
+///
+/// So the choice is **pessimistic about bytes**: the archive, the disk read and
+/// the inflate are at or above what any real artwork of these dimensions would
+/// cost, and a *Puppet load* budget measured here cannot be flattered by a
+/// synthetic pattern. It says **nothing** about decode cost. Nothing has
+/// measured whether noise is dearer or cheaper to decode than real artwork at
+/// the same dimensions, and the usual PNG row filters behave differently on the
+/// two, so a decode figure taken against this workload is not known to be
+/// pessimistic in the same way.
+///
+/// `image::payload_is_near_incompressible` in `src/tests.rs` is what holds this
+/// — nothing in the dimension table would catch a pattern that deflated.
 fn pattern(width: u32, height: u32, seed: u64) -> Vec<u8> {
     let mut rng = Rng::new(seed);
     let mut pixels = vec![0u8; (width as usize) * (height as usize) * 4];

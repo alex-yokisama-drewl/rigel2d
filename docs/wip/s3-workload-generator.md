@@ -22,7 +22,10 @@ implementing actually run.
 
 ## Status
 
-**Current task:** 1, 2, 3 and 4 done. **Task 5 is next and is unblocked.**
+**Current task:** 1, 2, 3 and 4 done. **Task 5 is in flight: the review has run and its
+blocking findings are fixed** — see the `*Task 5 fixes:*` entries in every handoff slot. What is
+left of task 5 is routing that handoff into the project documentation, carrying what S4 and S5
+inherit into `plan.md`, and deleting this file.
 **Blocked on:** nothing. Every declaration the generator commits — `probe`, `long-animation`,
 `reference`, `stress` — generates, validates, loads and reproduces every dimension declared for
 it; the digest manifest carries a row for each and is checked on push. `Dimensions::problems`
@@ -326,6 +329,39 @@ than deleting it.
   reproduces no row of `platform.md`.
 
 
+
+*Task 5 fixes:*
+
+- **`scripts/allocation-bounded.sh`'s scanner, rewritten.** The set of checked
+  names is **block-scoped**: a name refused inside a block is forgotten when that
+  block closes, so one match arm's check no longer stands in for a sibling's. The
+  sizing expression is extracted **over however many lines the reservation
+  spans**, for `with_capacity`, `.reserve`, `.reserve_exact` and `vec![x; n]`
+  alike. A reservation whose expression does not close within the gate's reach is
+  reported as `!unreadable` rather than dropped, and cannot be allowlisted. The
+  `--self-test` gains a planted case for each shape: the two sibling arms with one
+  check missing, the same pair with both checks present (which must pass), and a
+  wrapped `with_capacity`, `reserve` and `vec![x; n]`.
+- **The GPU-resident texture row in `crates/rigel-format/tests/acceptance/workload.rs`
+  reads each payload's PNG IHDR** — dimensions, colour type and bit depth — and
+  holds them against the authored size, the crop and the declared bytes per pixel.
+  `ihdr`, `resident_bytes_per_pixel` and `join` are beside the comparison.
+- **Rows for `AnimationShape::end_behaviour` and `AnimationShape::seconds`**, and
+  the rows now carry strings on both sides so a row may be a token or a formatted
+  length. `span` reads the last keyframe's time.
+- **The exhaustiveness claim is now the compiler's.** `compare` destructures
+  `Dimensions`, `Textures` and `AnimationShape` with no `..`, so a field added to
+  any of them stops this test building.
+- **`Scratch`**, a drop guard in the same file: the archive directory goes away on
+  the failing path as well as the passing one.
+- **`payload_is_near_incompressible`** in `crates/rigel-workload/src/tests.rs` —
+  the artwork entropy nothing watched.
+- **`Achieved` is counted out of what was emitted.** `Tree` carries counted
+  composites, mesh groups, mask references, vertices, triangles and physics nodes,
+  taken from the emitted node values; `resident_bytes` is the emitted texture
+  sizes times the declared bytes per pixel rather than the declaration's own
+  product.
+
 **Decisions made:**
 
 - **The allocation check is a shell script; the completeness walk is a test.** The allocation
@@ -471,6 +507,49 @@ than deleting it.
   Whether the criterion's text should be widened is `puppet-acceptance.md`'s — see
   *Contradicts docs*.
 
+
+
+*Task 5 fixes:*
+
+- **The allocation gate was fixed to match its claims, not the claims trimmed to
+  match the gate.** Its header says it takes the sizing expression for each
+  reservation and that it cannot pass by having stopped looking; both were false
+  and both are now true. **Because** the two claims are the whole argument for the
+  gate being a gate — a scanner that silently skips what it cannot read is the
+  construction `docs/concerns/README.md` calls worse than no entry — and the
+  cheaper edit would have left the project with a check whose stated scope nobody
+  could rely on.
+- **A sizing expression the gate cannot read is a finding, never a skip**, and
+  cannot be quieted by an `ALLOWED` entry: those match on the expression text, and
+  an unreadable site has none.
+- **The gate gives a reservation twelve lines to close.** Long enough for anything
+  rustfmt produces at any indentation, short enough that an unbalanced parenthesis
+  is reported against the line it started on rather than swallowing the file.
+- **Exhaustiveness is enforced by destructuring rather than asserted in prose.**
+  A claim of exhaustiveness checked by nobody is exactly how the two missing rows
+  arose. `Dimensions::name` and `Dimensions::seed` are named exempt where they are
+  bound, with the reason; the seed is held by the digest manifest instead.
+- **The end-behaviour row spells out its own expected token** instead of calling
+  `EndBehaviour::token()`. That function is what the row exists to watch, and a
+  row reading it would pass however it answered.
+- **The length row compares the last keyframe's time.** The format stores no
+  animation length, so the span the writer laid its times over is what a loaded
+  puppet can be asked for. It is the declared length because every track carries at
+  least two keyframes — see *Assumptions*.
+- **Bytes per pixel comes from the IHDR's colour type and bit depth.** A palette
+  payload (colour type 3) and any bit depth below eight are reported rather than
+  approximated: their resident size is a property of the palette, not of the pixel
+  data, and a workload whose resident row cannot be read off its artwork is a
+  finding.
+- **The entropy floor is nine tenths of the raw RGBA8 size, at 64x64.** The
+  workload archives land within a quarter of a per cent of their declared resident
+  bytes, so a tenth is slack for a small image's header and row filters while
+  staying an order of magnitude above anything a smooth pattern reaches. See
+  *Traps* for why the figure cannot be much lower.
+- **`Achieved` is counted rather than its doc comment corrected.** `main.rs`
+  prints it as the result of a run; a figure copied back off the declaration prints
+  unchanged through a regression in `mesh::disc` or `image::texture_sizes`, which
+  is the defect this round of fixes is about.
 
 **Contradicts docs:**
 
@@ -644,6 +723,42 @@ file that now exists.*
   deletion.
 
 
+
+*Task 5 fixes. Each is a claim a document or a doc comment made that the code
+beside it did not support; each is now corrected in place.*
+
+- **`scripts/allocation-bounded.sh`'s own header was false in two places.** It
+  claimed to take the sizing expression *for each capacity reservation*, and its
+  `SCOPE` paragraph claimed *this cannot pass by having stopped looking*. A
+  reservation rustfmt had wrapped was dropped in silence, and a name checked in one
+  match arm counted as checked in its sibling. Both claims now hold.
+- **`Achieved`'s doc comment said *what the generator emitted*** while six of its
+  fields were copied from the declaration.
+- **`crates/rigel-format/tests/acceptance/workload.rs` claimed its comparison was
+  *exhaustive by construction: one row per field of `Dimensions`*.** It was not:
+  `AnimationShape::end_behaviour` and `AnimationShape::seconds` had no row, which
+  left `long-animation` — a fixture whose purpose is to be a minute long — with
+  nothing asserting its length.
+- **`crates/rigel-workload/src/image.rs` described its artwork as *noise in the low
+  bits* taken at *the conservative end*.** The code adds a full eight-bit noise
+  byte to each colour channel, and the recorded archive sizes are what near-maximum
+  entropy looks like. The comment now says what the artwork is, and says the choice
+  is pessimistic about **bytes** and demonstrates nothing about **decode cost**.
+- **The workspace `Cargo.toml`'s `[profile.dev.package]` comment said `rigel-format`
+  is left out so the suite measures it at one profile.** `rigel-format` depends on
+  `flate2`, which the same block overrides, so every inflate in the suite runs
+  optimised inside an unoptimised `rigel-format`. The comment now says so, and says
+  that `crates/rigel-format/tests/fuzz.rs` is time-boxed rather than
+  input-counted, so its coverage is not comparable across this commit.
+- **`crates/rigel-format/tests/limits_completeness.rs` used *layer*** for the depth
+  a refusal is read at. [vocabulary.md](../vocabulary.md) retires the word and the
+  rule is stated as strict, so the architectural sense is not an exemption.
+  Reworded.
+- **`crates/rigel-workload/src/dimensions.rs` linked `Dimensions::reference`'s doc
+  to the private `corpus_animations`**, which `cargo doc -p rigel-workload
+  --no-deps` warns on. Introduced by task 3, not pre-existing. The doc now names it
+  without linking it.
+
 **Traps:**
 
 - **`close` is a reserved word in awk.** A function-local named `close` makes the whole program a
@@ -698,6 +813,31 @@ file that now exists.*
   track. The aggregate keyframe limit binds first by three orders of magnitude, so a denser
   declaration is refused for the right reason rather than failing only in a debug build.
 
+
+
+*Task 5 fixes:*
+
+- **An awk gate that tracks brace depth must strip string literals and trailing
+  comments first.** One brace inside a message string shifts the depth for the rest
+  of the file, and the damage is silent in both directions — a check forgotten too
+  early is a false finding, one kept too long is the hole being closed.
+- **The brace delta has to be applied on the *following* line.** A line is read at
+  the depth it opens at, so a closing brace prunes what its own block checked and
+  not what the block around it did. Both of the gate's multi-line modes `next` past
+  the rest of the program, so the tracking rule has to run before them.
+- **A planted defect proves nothing unless the *old* check is run against it too.**
+  Both of this gate's holes were confirmed by running `git show HEAD:` of the script
+  against the planted tree and watching it report `clean`.
+- **A gradient at 64x64 still comes to about a third of its raw size**, not a
+  hundredth: the hundred-to-one deflation only appears at megapixel sizes, where
+  the smooth base covers a far longer run. A small, fast entropy test therefore
+  needs a floor well above that third, which is why nine tenths rather than, say, a
+  half.
+- **`tests/acceptance/support.rs::scratch` never removes its directory**, for any
+  test in the acceptance suite. This machine held tens of thousands of them, enough
+  that a `/tmp` glob failed with *argument list too long* — which is also how an
+  attempt to measure the leak by globbing goes wrong. The workload tests are fixed
+  by their own guard; the rest of the suite is in *Deferred*.
 
 **Assumptions:**
 
@@ -757,6 +897,22 @@ file that now exists.*
   change to this declaration rather than to the generator.
 
 
+
+*Task 5 fixes:*
+
+- **That every track carries at least two keyframes**, which is what makes the last
+  keyframe's time the animation's declared span. `Problem::KeyframeTotalOutOfReach`
+  states two as the floor, so a declaration that reached a track of one keyframe
+  would be refused before this row saw it — but the row reads the span rather than
+  asserting the floor.
+- **That the generated workloads will stay eight-bit and non-palette.** The
+  resident row reports a palette or sub-eight-bit payload as a finding rather than
+  working out what it would cost resident. If a workload ever wants one, that is a
+  decision about the GPU-resident row and not a gap in the test.
+- **That nine tenths is the right floor for artwork entropy.** It is a floor
+  against a pattern that deflates, not a measurement of real artwork, and nothing
+  has measured how compressible real vtuber artwork is.
+
 **Deferred:**
 
 - **The just-over fixture for `ExtensionNamespaceCount`.** The kind and the check are in; the
@@ -793,6 +949,37 @@ file that now exists.*
 - **`LONG-1` and `LONG-2` themselves.** S4's, and out of scope by the assignment: they belong to
   the evaluation pass and nothing in this feature plays an animation.
 
+
+
+*Task 5 fixes. These are the review findings deliberately **not** fixed here,
+each because it is larger than this feature.*
+
+- **`limits_completeness.rs`'s *just over* is not asserted — the third
+  declared-against-itself assertion.** `Rejection::LimitExceeded.declared` is the
+  **declared** figure, so comparing it with `declared_limit(kind)` holds for any
+  rejection of that kind: a fixture a thousand times over the limit satisfies the
+  entry, and the just-under side is not asserted at all. A real fix needs
+  `Rejection::LimitExceeded` to carry the **observed** value as a field, which is a
+  change to the format crate's rejection type and beyond this branch.
+- **`mesh.rs`'s `sin`/`cos` go to the platform libm** and are not bit-identical
+  across implementations. Rounding to three decimals absorbs almost all of it; a
+  coordinate within about 1e-6 of a half-thousandth boundary flips a digit, and
+  `stress` emits of order twenty thousand coordinates. Harmless while
+  `workloads-check.sh` runs only in the Linux job — **must be settled before the
+  manifest check joins a Windows or macOS matrix.**
+- **`every_owed_row_states_what_is_missing` asserts `why.len() > 20`**, so a kind
+  can be parked with any twenty-one characters, and nothing stops `OWED` growing.
+- **Peak memory of generation and of the suite is unmeasured.** `build()` returns
+  the whole archive as a `Vec<u8>` after holding every PNG payload, and the three
+  workload tests run on parallel threads. `tests/shared/counting_allocator.rs` has
+  `peak_bytes_during` and is thread-local, so measuring is cheap — but it is a new
+  assertion rather than a fix, and a ceiling nobody has chosen yet.
+- **The scratch directories the rest of the acceptance suite leaves behind.**
+  `support::scratch` removes a directory of the same name on the way in and never
+  on the way out, so every test using it leaves its copy in the temporary
+  directory. The workload tests are the ones that leave hundreds of megabytes and
+  they are fixed; making the helper itself hand back a guard touches every test
+  that calls it and is not this fix's scope.
 
 **Tried and rejected:**
 
@@ -853,6 +1040,27 @@ file that now exists.*
   aggregate fixture costs* is the nearest durable place and belongs to the other corpus; inventing
   a parallel section here would have split a figure across two documents mid-feature. Reported for
   routing instead.
+
+
+*Task 5 fixes:*
+
+- **Trimming `allocation-bounded.sh`'s header to match what it did.** It was the
+  cheap half of the choice the finding offered, and it would have left the project
+  with a gate whose stated scope nobody could rely on. See *Decisions*.
+- **Correcting `Achieved`'s doc comment instead of counting the fields.** Same
+  shape of choice, same answer: `main.rs` prints those figures as the result of a
+  run.
+- **Keeping the GPU-resident row as crop area times the declared bytes per pixel.**
+  That is the tautology — the declared factor appears on both sides and cancels,
+  leaving the authored-pixel row restated. Demonstrated by declaring eight bytes
+  per pixel against four-byte payloads: the old row passed, the new one names both
+  halves.
+- **Reading the expected end-behaviour token from `EndBehaviour::token()`.** The
+  row exists because that function could answer "loop" for every variant it has.
+- **Measuring the scratch-directory leak by globbing `/tmp`.** The glob covers
+  every acceptance test's directory, not the workload's, and on this machine it was
+  long enough to fail the command outright. The measurement has to be filtered by
+  the workload's own label.
 
 ---
 

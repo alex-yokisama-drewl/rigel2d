@@ -10,10 +10,37 @@
 //! A generator emitting a valid puppet of the wrong shape passes validation and
 //! fails the budget it exists to define — and every frame budget in
 //! `docs/requirements/platform.md` is stated against these two files. So the
-//! comparison below is exhaustive by construction: one row per field of
-//! [`rigel_workload::Dimensions`], read back out of the **loaded** puppet, and
+//! comparison below is exhaustive, read back out of the **loaded** puppet, with
 //! every row reported at once so a drifted generator is diagnosed in one run
 //! rather than one dimension per run.
+//!
+//! # Exhaustive, and checked by the compiler
+//!
+//! [`compare`] destructures [`rigel_workload::Dimensions`] and
+//! [`rigel_workload::AnimationShape`] **field by field with no `..`**, so a
+//! field added to either fails to compile here until somebody decides whether
+//! it is a dimension the loaded puppet must reproduce. This file previously
+//! claimed to be exhaustive by construction and was not:
+//! `AnimationShape::end_behaviour` and `AnimationShape::seconds` had no row,
+//! which left `long-animation` — a fixture whose whole purpose is to be a
+//! minute long — with nothing asserting its length. A claim of exhaustiveness
+//! that nothing checks is how that gap arose, so the claim is now the
+//! destructuring rather than a sentence.
+//!
+//! Two fields are exempt and are named in [`compare`] where they are bound:
+//! `Dimensions::name`, which is the file's stem rather than a shape, and
+//! `Dimensions::seed`, which fixes *which* puppet of the declared shape is
+//! drawn and is asserted by the digest manifest instead.
+//!
+//! # A figure read off the declaration is not evidence
+//!
+//! Every row's expected side is the declaration and its found side comes from
+//! the loaded file. Where the two would be the same arithmetic — the
+//! GPU-resident byte row, which is authored pixels times a declared bytes per
+//! pixel on both sides — the row asserts nothing. That row now reads its bytes
+//! per pixel out of each payload's **PNG IHDR**: colour type and bit depth from
+//! the artifact, so an RGB or sixteen-bit payload, or one whose header
+//! disagrees with the JSON, fails here.
 //!
 //! **`rigel_workload::Achieved` is not used here, and must not be.** It is the
 //! writer's own account of what it emitted; a test asserting against it would
@@ -28,12 +55,40 @@
 //! third crate that may see both, and that is the point of it: the file crosses
 //! from a stranger's encoder into our reader and nothing else connects them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
-use rigel_format::{Id, NodeBody, Puppet};
-use rigel_workload::{Dimensions, KeyframeShape};
+use rigel_format::{EndBehaviour, Id, NodeBody, Puppet};
+use rigel_workload::{
+    AnimationShape, Dimensions, EndBehaviour as DeclaredEnd, KeyframeShape, Textures,
+};
 
 use crate::support;
+
+/// A scratch directory that goes away however the test leaves.
+///
+/// `validate_file`, `load` and every comparison below panic on failure, and the
+/// failing run is the one performed over and over while a drifted generator is
+/// chased. Removing the directory on the success path alone left up to three
+/// hundred megabytes per run in the temporary directory, which on many Linux
+/// distributions is tmpfs and therefore RAM.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(label: &str) -> Self {
+        Scratch(support::scratch(label))
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
 
 /// TOOL-1, `reference`: the workload at the corpus median.
 #[test]
@@ -77,9 +132,12 @@ fn assert_workload(declared: &Dimensions) {
             reasons.join("\n  ")
         )
     });
-    let directory = support::scratch(&declared.name);
+    // The archive is hundreds of megabytes, and the two workloads are written
+    // beside each other. The guard removes it on every path out, the failing
+    // one included.
+    let directory = Scratch::new(&declared.name);
     let path = built
-        .write_into(&directory)
+        .write_into(directory.path())
         .expect("the workload is written");
 
     // "validate and load" is two claims and the criterion makes both. The
@@ -94,10 +152,6 @@ fn assert_workload(declared: &Dimensions) {
     };
 
     compare(declared, &loaded.puppet);
-
-    // The archive is hundreds of megabytes and the suite runs the two workloads
-    // beside each other. Nothing below reads it again.
-    let _ = std::fs::remove_dir_all(&directory);
 }
 
 /// Every declared dimension against what the loaded puppet carries.
@@ -105,10 +159,47 @@ fn assert_workload(declared: &Dimensions) {
 /// Collected and reported together rather than asserted one at a time: a
 /// generator that has drifted has usually drifted on several rows, and finding
 /// them one `cargo test` at a time costs a full regeneration each.
+///
+/// Both sides of every row are strings, so a row may carry a token or a
+/// formatted length as readily as a count.
 fn compare(declared: &Dimensions, loaded: &Puppet) {
-    let mut rows: Vec<(String, i128, i128)> = Vec::new();
-    let mut row =
-        |what: &str, declared: i128, found: i128| rows.push((what.into(), declared, found));
+    // Destructured with **no `..`**, which is what makes the exhaustiveness
+    // claim in this file's header a thing the compiler checks: a field added to
+    // `Dimensions` stops this test building until somebody decides whether the
+    // loaded puppet must reproduce it.
+    let Dimensions {
+        // Exempt: the stem of the file written, not a shape the loaded puppet
+        // can carry.
+        name: _,
+        // Exempt: the seed fixes *which* puppet of the declared shape is drawn,
+        // not the shape itself, and nothing in a loaded puppet reports it.
+        // `crates/rigel-workload/digests.txt` is what holds it.
+        seed: _,
+        parts: declared_parts,
+        nodes: declared_nodes,
+        composites: declared_composites,
+        mask_references: declared_mask_references,
+        physics_nodes: declared_physics_nodes,
+        vertices: declared_vertices,
+        triangles: declared_triangles,
+        parameters: declared_parameters,
+        two_dimensional_parameters: declared_two_dimensional,
+        bindings: declared_bindings,
+        channel_mappings: declared_channel_mappings,
+        physics_outputs: declared_physics_outputs,
+        animations: declared_animations,
+        textures: declared_textures,
+    } = declared;
+    let Textures {
+        count: declared_texture_count,
+        authored_pixels: declared_authored_pixels,
+        bytes_per_pixel: declared_bytes_per_pixel,
+    } = declared_textures;
+
+    let mut rows: Vec<(String, String, String)> = Vec::new();
+    let mut row = |what: &str, declared: &dyn std::fmt::Display, found: &dyn std::fmt::Display| {
+        rows.push((what.into(), declared.to_string(), found.to_string()))
+    };
 
     let kinds = kind_counts(loaded);
     let parts = *kinds.get("part").unwrap_or(&0);
@@ -116,111 +207,159 @@ fn compare(declared: &Dimensions, loaded: &Puppet) {
     let mesh_groups = *kinds.get("mesh_group").unwrap_or(&0);
     let physics = *kinds.get("physics").unwrap_or(&0);
 
-    row("parts", declared.parts as i128, parts);
+    row("parts", declared_parts, &parts);
     // `platform.md`'s Nodes row excludes physics, and the trap it states in the
     // row itself is that the tree is this figure *plus* the physics row. Both
     // halves are asserted, so a generator honouring one and not the other
     // fails here rather than in a counter six months later.
     row(
         "nodes (excluding physics)",
-        declared.nodes as i128,
-        parts + composites + mesh_groups,
+        declared_nodes,
+        &(parts + composites + mesh_groups),
     );
     row(
         "tree entries (nodes + physics)",
-        declared.tree_entries() as i128,
-        loaded.nodes.len() as i128,
+        &declared.tree_entries(),
+        &(loaded.nodes.len() as i128),
     );
-    row("composites", declared.composites as i128, composites);
-    row("mesh groups", declared.mesh_groups() as i128, mesh_groups);
-    row("physics nodes", declared.physics_nodes as i128, physics);
+    row("composites", declared_composites, &composites);
+    row("mesh groups", &declared.mesh_groups(), &mesh_groups);
+    row("physics nodes", declared_physics_nodes, &physics);
 
     row(
         "mask references",
-        declared.mask_references as i128,
-        count_nodes(loaded, |body| match body {
+        declared_mask_references,
+        &count_nodes(loaded, |body| match body {
             NodeBody::Part(part) => part.mask != Id::NONE,
             _ => false,
         }),
     );
     row(
         "physics outputs",
-        declared.physics_outputs as i128,
-        count_nodes(loaded, |body| match body {
+        declared_physics_outputs,
+        &count_nodes(loaded, |body| match body {
             NodeBody::Physics(physics) => physics.output != Id::NONE,
             _ => false,
         }),
     );
 
     let (vertices, triangles) = geometry(loaded);
-    row("vertices", declared.vertices as i128, vertices);
-    row("triangles", declared.triangles as i128, triangles);
+    row("vertices", declared_vertices, &vertices);
+    row("triangles", declared_triangles, &triangles);
 
-    row(
-        "parameters",
-        declared.parameters as i128,
-        loaded.parameters.len() as i128,
-    );
+    row("parameters", declared_parameters, &loaded.parameters.len());
     row(
         "two-dimensional parameters",
-        declared.two_dimensional_parameters as i128,
-        loaded
+        declared_two_dimensional,
+        &loaded
             .parameters
             .iter()
             .filter(|parameter| parameter.axes.len() == 2)
-            .count() as i128,
+            .count(),
     );
-    row(
-        "bindings",
-        declared.bindings as i128,
-        loaded.bindings.len() as i128,
-    );
+    row("bindings", declared_bindings, &loaded.bindings.len());
     row(
         "channel mappings",
-        declared.channel_mappings as i128,
-        loaded.channel_mappings.len() as i128,
+        declared_channel_mappings,
+        &loaded.channel_mappings.len(),
     );
 
-    row(
-        "textures",
-        declared.textures.count as i128,
-        loaded.textures.len() as i128,
-    );
+    row("textures", declared_texture_count, &loaded.textures.len());
     // *Source artwork*, in pixels. Read from each texture's **authored** size,
     // which is the space the row is measured in; nothing here is cropped, and
-    // the next row is what holds the two texture rows to each other.
+    // the rows below are what hold the two texture rows to each other and to
+    // the payloads they are supposed to describe.
     let authored: i128 = loaded
         .textures
         .iter()
         .map(|texture| i128::from(texture.authored_size[0]) * i128::from(texture.authored_size[1]))
         .sum();
+    row("authored pixels", declared_authored_pixels, &authored);
+
+    // The GPU-resident row, from the artifact rather than from the declaration.
+    //
+    // **This row used to assert nothing.** Its expected side is authored pixels
+    // times a declared bytes per pixel, and its found side was loaded crop area
+    // times *the same declared figure*: the factor cancelled and what was left
+    // was the authored-pixel row above, restated. An RGB payload, a sixteen-bit
+    // one, or one whose header disagreed with the JSON all passed.
+    //
+    // So the bytes per pixel now comes out of each payload's PNG IHDR — colour
+    // type and bit depth — and the dimensions in that header are held against
+    // the authored size and the crop beside it. A header read, not a decode:
+    // this crate creates no GPU resource and `src/load.rs` reads the same chunk
+    // the same way.
+    let mut headers = 0usize;
+    let mut header_size_agrees = 0usize;
+    let mut crop_is_whole = 0usize;
+    let mut found_bytes_per_pixel: BTreeSet<String> = BTreeSet::new();
+    let mut resident = 0i128;
+    for texture in &loaded.textures {
+        let Some(header) = ihdr(&texture.payload) else {
+            continue;
+        };
+        headers += 1;
+        if [header.width, header.height] == texture.authored_size {
+            header_size_agrees += 1;
+        }
+        let [x, y, width, height] = texture.crop;
+        if x == 0 && y == 0 && width == header.width && height == header.height {
+            crop_is_whole += 1;
+        }
+        match resident_bytes_per_pixel(&header) {
+            Some(bytes) => {
+                found_bytes_per_pixel.insert(bytes.to_string());
+                resident += i128::from(width) * i128::from(height) * i128::from(bytes);
+            }
+            None => {
+                found_bytes_per_pixel.insert(format!(
+                    "colour type {} at {} bits, whose resident size is not the payload's",
+                    header.colour_type, header.bit_depth
+                ));
+            }
+        }
+    }
     row(
-        "authored pixels",
-        declared.textures.authored_pixels as i128,
-        authored,
+        "texture payloads carrying a readable PNG header",
+        declared_texture_count,
+        &headers,
     );
-    let resident: i128 = loaded
-        .textures
-        .iter()
-        .map(|texture| {
-            let [x, y, width, height] = texture.crop;
-            let _ = (x, y);
-            i128::from(width) * i128::from(height) * declared.textures.bytes_per_pixel as i128
-        })
-        .sum();
+    row(
+        "texture payloads whose header size is the authored size",
+        declared_texture_count,
+        &header_size_agrees,
+    );
+    row(
+        "texture payloads whose crop is the whole header rectangle",
+        declared_texture_count,
+        &crop_is_whole,
+    );
+    row(
+        "bytes per pixel, from the payload headers",
+        declared_bytes_per_pixel,
+        &join(&found_bytes_per_pixel),
+    );
     row(
         "GPU-resident texture bytes",
-        declared.textures.resident_bytes() as i128,
-        resident,
+        &declared_textures.resident_bytes(),
+        &resident,
     );
 
     row(
         "animations",
-        declared.animations.len() as i128,
-        loaded.animations.len() as i128,
+        &declared_animations.len(),
+        &loaded.animations.len(),
     );
 
-    for (at, shape) in declared.animations.iter().enumerate() {
+    for (at, shape) in declared_animations.iter().enumerate() {
+        // No `..` here either, for the reason the header gives: the two fields
+        // this file went without a row for were both on this struct.
+        let AnimationShape {
+            tracks: declared_tracks,
+            seconds: declared_seconds,
+            keyframes: declared_keyframes,
+            end_behaviour: declared_end_behaviour,
+        } = shape;
         let Some(animation) = loaded.animations.get(at) else {
             continue;
         };
@@ -231,10 +370,48 @@ fn compare(declared: &Dimensions, loaded: &Puppet) {
             .collect();
         row(
             &format!("animation {at}: tracks"),
-            shape.tracks as i128,
-            counts.len() as i128,
+            declared_tracks,
+            &counts.len(),
         );
-        match shape.keyframes {
+
+        // **What happens at the last keyframe.** Without this row,
+        // `EndBehaviour::token()` could answer "loop" for all three variants
+        // and every test here would stay green, while `LONG-1` is written
+        // against two animations that hold. The expected token is spelled out
+        // here rather than taken from the generator's own `token()`, which is
+        // the function the row exists to watch.
+        row(
+            &format!("animation {at}: end behaviour"),
+            &match declared_end_behaviour {
+                DeclaredEnd::Loop => "loop",
+                DeclaredEnd::Hold => "hold",
+                DeclaredEnd::Release => "release",
+            },
+            &match &animation.end_behaviour {
+                EndBehaviour::Loop => "loop",
+                EndBehaviour::Hold => "hold",
+                EndBehaviour::Release => "release",
+                EndBehaviour::Unfamiliar(token) => token.as_str(),
+            },
+        );
+
+        // **How long the animation is.** `long-animation` exists to be a minute
+        // long and nothing asserted its length: a generator writing it at a
+        // tenth of its span satisfied every other row, because the keyframe
+        // rows are counts and the times are what carry the span.
+        //
+        // The loaded puppet has no length field — the format stores none — so
+        // the span read back is the last keyframe's time, which is the declared
+        // length because every track carries at least two keyframes and the
+        // writer puts the last one at the end. Six decimal places is the
+        // resolution keyframe times are written at.
+        row(
+            &format!("animation {at}: seconds (the last keyframe's time)"),
+            &format!("{declared_seconds:.6}"),
+            &format!("{:.6}", span(animation)),
+        );
+
+        match declared_keyframes {
             KeyframeShape::Corpus {
                 total,
                 peak,
@@ -242,21 +419,21 @@ fn compare(declared: &Dimensions, loaded: &Puppet) {
             } => {
                 row(
                     &format!("animation {at}: keyframes"),
-                    total as i128,
-                    counts.iter().sum::<usize>() as i128,
+                    total,
+                    &counts.iter().sum::<usize>(),
                 );
                 row(
                     &format!("animation {at}: longest track"),
-                    peak as i128,
-                    counts.iter().copied().max().unwrap_or(0) as i128,
+                    peak,
+                    &counts.iter().copied().max().unwrap_or(0),
                 );
                 if let Some(median) = median {
                     // Doubled, so an even track count's half-integer median is
                     // compared exactly rather than through a float.
                     row(
                         &format!("animation {at}: median keyframes per track (doubled)"),
-                        2 * median as i128,
-                        doubled_median(&counts),
+                        &(2 * *median as i128),
+                        &doubled_median(&counts),
                     );
                 }
             }
@@ -264,8 +441,8 @@ fn compare(declared: &Dimensions, loaded: &Puppet) {
                 for (track, count) in counts.iter().enumerate() {
                     row(
                         &format!("animation {at}: keyframes on track {track}"),
-                        per_track as i128,
-                        *count as i128,
+                        per_track,
+                        count,
                     );
                 }
             }
@@ -285,6 +462,82 @@ fn compare(declared: &Dimensions, loaded: &Puppet) {
         declared.name,
         wrong.join("\n  ")
     );
+}
+
+/// A PNG's IHDR, as the payload carries it.
+///
+/// A **header** read and not a decode, exactly as `src/load.rs` does it: the
+/// format crate creates no GPU resource and decodes no image. What it is for
+/// here is a figure that comes from the artifact instead of from the thing the
+/// artifact is supposed to satisfy.
+struct Header {
+    width: u32,
+    height: u32,
+    bit_depth: u8,
+    colour_type: u8,
+}
+
+fn ihdr(payload: &[u8]) -> Option<Header> {
+    const SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+    /// A PNG's first chunk is always `IHDR`, and its data is always 13 bytes
+    /// (PNG specification, 11.2.2).
+    const IHDR_LENGTH: [u8; 4] = [0, 0, 0, 13];
+
+    if !payload.starts_with(SIGNATURE) || payload.len() < SIGNATURE.len() + 8 + 13 {
+        return None;
+    }
+    let chunk = &payload[SIGNATURE.len()..];
+    if chunk[0..4] != IHDR_LENGTH || &chunk[4..8] != b"IHDR" {
+        return None;
+    }
+    Some(Header {
+        width: u32::from_be_bytes(chunk[8..12].try_into().ok()?),
+        height: u32::from_be_bytes(chunk[12..16].try_into().ok()?),
+        bit_depth: chunk[16],
+        colour_type: chunk[17],
+    })
+}
+
+/// What one pixel of this payload occupies once resident, from the header's
+/// colour type and bit depth.
+///
+/// `None` for an interlaced-irrelevant but palette payload (colour type 3),
+/// whose resident size is a property of the palette it expands through rather
+/// than of the pixel data, and for any bit depth below eight for the same
+/// reason. Either is a workload whose GPU-resident row cannot be read off its
+/// artwork, which is a finding and not something to approximate.
+fn resident_bytes_per_pixel(header: &Header) -> Option<u64> {
+    let channels: u64 = match header.colour_type {
+        0 => 1,
+        2 => 3,
+        4 => 2,
+        6 => 4,
+        _ => return None,
+    };
+    match header.bit_depth {
+        8 | 16 => Some(channels * u64::from(header.bit_depth) / 8),
+        _ => None,
+    }
+}
+
+/// The distinct values a set holds, for a row whose found side should be one
+/// figure and is a finding when it is several.
+fn join(values: &BTreeSet<String>) -> String {
+    if values.is_empty() {
+        return String::from("no payload said");
+    }
+    values.iter().cloned().collect::<Vec<_>>().join(", ")
+}
+
+/// The time of the last keyframe anywhere in the animation, which is the span
+/// the writer laid its keyframe times over.
+fn span(animation: &rigel_format::Animation) -> f64 {
+    animation
+        .tracks
+        .iter()
+        .filter_map(|track| track.keyframes.last())
+        .map(|keyframe| keyframe.time)
+        .fold(0.0f64, f64::max)
 }
 
 /// How many nodes of each kind the loaded tree carries.

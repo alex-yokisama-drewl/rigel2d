@@ -266,7 +266,7 @@ fn each_just_over_fixture_is_refused_by_its_own_limit() {
                 );
             }
             // An over-long entry name is refused from the central directory
-            // before the limit layer sees it. The container fault and the limit
+            // before the limit check sees it. The container fault and the limit
             // are the same refusal read at two depths, which
             // `tests/acceptance/limits.rs` also allows for.
             Rejection::Archive {

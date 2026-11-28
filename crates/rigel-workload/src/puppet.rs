@@ -42,13 +42,23 @@ impl Workload {
     }
 }
 
-/// What the generator emitted.
+/// What the generator emitted, **counted out of what it emitted**.
 ///
-/// **This is the generator's own account, not the test.** `TOOL-1` asks that
-/// the *loaded* puppet reproduce every declared dimension, and a count taken
-/// here would only assert that this crate agrees with itself. What it is for is
-/// the figures a declaration does not fix — the keyframe median, which falls
-/// out of the draw — and a quick look at a declaration before it is committed.
+/// Every field is taken from the structure that was built — the node tree, the
+/// parameter list, the texture sizes — and none is copied back off the
+/// declaration. A figure copied back would print the declared value whatever
+/// the builder did with it, so a regression in [`crate::mesh::disc`] or
+/// [`crate::image::texture_sizes`] would leave this report unchanged. The one
+/// declared quantity still read here is
+/// [`Textures::bytes_per_pixel`](crate::Textures::bytes_per_pixel), which this
+/// writer's RGBA8 encoding makes true rather than measures.
+///
+/// **This is still the generator's own account, not the test.** `TOOL-1` asks
+/// that the *loaded* puppet reproduce every declared dimension, on the far side
+/// of the archive and the decoder; nothing counted on this side can stand in
+/// for that. What this is for is the figures a declaration does not fix — the
+/// keyframe median, which falls out of the draw — and a look at a declaration
+/// before it is committed.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Achieved {
     pub parts: usize,
@@ -128,6 +138,16 @@ struct Tree {
     /// How many of [`Tree::nodes`] are physics: the figure that separates
     /// `platform.md`'s *Nodes* row from the tree's actual size.
     physics: usize,
+    /// Everything below is **counted out of [`Tree::nodes`] after it is
+    /// built**, never copied from the declaration. A figure taken from the
+    /// declaration and reported as a result says only that the declaration
+    /// equals itself, and would print unchanged through a regression in the
+    /// mesh builder or the tree walk.
+    composites: usize,
+    mesh_groups: usize,
+    mask_references: usize,
+    vertices: usize,
+    triangles: usize,
 }
 
 /// What the rest of the build needs to know about one parameter: what to refer
@@ -192,25 +212,28 @@ impl<'a> Builder<'a> {
         // --- channel mappings ----------------------------------------------
         let channel_mappings = self.channel_mappings(&plans);
 
+        let authored_pixels: u64 = sizes
+            .iter()
+            .map(|size| u64::from(size[0]) * u64::from(size[1]))
+            .sum();
         let achieved = Achieved {
             parts: tree.parts.len(),
             nodes: tree.nodes.len() - tree.physics,
             tree_entries: tree.nodes.len(),
-            composites: d.composites,
-            mesh_groups: d.mesh_groups(),
-            mask_references: d.mask_references,
+            composites: tree.composites,
+            mesh_groups: tree.mesh_groups,
+            mask_references: tree.mask_references,
             physics_nodes: tree.physics,
-            vertices: d.vertices,
-            triangles: d.triangles,
+            vertices: tree.vertices,
+            triangles: tree.triangles,
             parameters: parameters.len(),
             bindings: bindings.len(),
             channel_mappings: channel_mappings.len(),
             textures: textures.len(),
-            authored_pixels: sizes
-                .iter()
-                .map(|size| u64::from(size[0]) * u64::from(size[1]))
-                .sum(),
-            resident_bytes: d.textures.resident_bytes(),
+            authored_pixels,
+            // The sizes are the emitted ones; the factor is this writer's own
+            // RGBA8 choice and the one thing here a declaration states.
+            resident_bytes: authored_pixels * d.textures.bytes_per_pixel,
             animations: animations.1,
         };
 
@@ -518,11 +541,48 @@ impl<'a> Builder<'a> {
             .collect();
 
         let containers: Vec<u64> = (0..container_count).map(|slot| planned[slot].id).collect();
+
+        // Counted out of the emitted tree rather than read back off the
+        // declaration, so that a tree which does not hold what was asked for
+        // reports what it actually holds.
+        let mut composites = 0usize;
+        let mut mesh_groups = 0usize;
+        let mut physics = 0usize;
+        let mut mask_references = 0usize;
+        let mut vertices = 0usize;
+        let mut triangles = 0usize;
+        for node in &nodes {
+            match node.get("kind").and_then(Value::as_str) {
+                Some("composite") => composites += 1,
+                Some("mesh_group") => mesh_groups += 1,
+                Some("physics") => physics += 1,
+                _ => {}
+            }
+            if node.get("mask").is_some() {
+                mask_references += 1;
+            }
+            if let Some(mesh) = node.get("mesh") {
+                vertices += mesh
+                    .get("vertices")
+                    .and_then(Value::as_array)
+                    .map_or(0, Vec::len);
+                triangles += mesh
+                    .get("triangles")
+                    .and_then(Value::as_array)
+                    .map_or(0, Vec::len);
+            }
+        }
+
         Tree {
             nodes,
             parts,
             containers,
-            physics: d.physics_nodes,
+            physics,
+            composites,
+            mesh_groups,
+            mask_references,
+            vertices,
+            triangles,
         }
     }
 

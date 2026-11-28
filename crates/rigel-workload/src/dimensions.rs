@@ -373,9 +373,9 @@ impl Dimensions {
     /// **The reference workload**: `platform.md`'s reference column, at the
     /// corpus median.
     ///
-    /// Every figure the table states is here verbatim. See
-    /// [`corpus_animations`] for the animation rows and
-    /// [`Dimensions::stress`] for what the two declarations share.
+    /// Every figure the table states is here verbatim. The animation rows come
+    /// from `corpus_animations` below — private, so not linked — and
+    /// [`Dimensions::stress`] carries what the two declarations share.
     pub fn reference() -> Self {
         Dimensions {
             name: String::from("reference"),

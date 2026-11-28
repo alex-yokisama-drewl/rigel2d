@@ -928,3 +928,38 @@ fn long_animation_emits_the_two_animations_it_declares() {
     assert_eq!(counts[0], vec![2; dimensions::LONG_TRACKS]);
     assert_eq!(counts[1], vec![3_601; dimensions::LONG_TRACKS]);
 }
+
+/// The artwork stays near-incompressible, which **nothing in the dimension
+/// table watches**.
+///
+/// The gradient-and-checker pattern this writer started with deflated about a
+/// hundred to one: a twenty-five-megapixel workload came to a one-megabyte
+/// archive that reproduced every declared row exactly and made every *Puppet
+/// load* figure measured against it meaningless. Replacing [`crate::image`]'s
+/// pattern with a smooth one again would pass every other assertion in this
+/// crate, every row of `TOOL-1`, and `scripts/workloads-check.sh` after one
+/// `--record`.
+///
+/// **The fraction is nine tenths of the raw RGBA8 size**, and it is a floor
+/// rather than the figure. At the workload sizes the archives come to within a
+/// quarter of a per cent of their declared resident bytes, so a tenth is slack
+/// enough for a small image's header and row-filter bytes and still an order of
+/// magnitude above anything a smooth pattern reaches. A deflating pattern does
+/// not land at 0.8; it lands at 0.01.
+///
+/// Small deliberately: a few hundred microseconds, so it costs nothing to run
+/// on every build.
+#[test]
+fn payload_is_near_incompressible() {
+    const SIDE: u32 = 64;
+    let raw = (SIDE as usize) * (SIDE as usize) * 4;
+    let payload = crate::image::payload(SIDE, SIDE, crate::DEFAULT_SEED);
+    let floor = raw * 9 / 10;
+    assert!(
+        payload.len() >= floor,
+        "a {SIDE}x{SIDE} payload compressed to {} bytes against {raw} raw — below the \
+         {floor}-byte floor, so the artwork has become compressible and every *Puppet load* \
+         figure measured against this generator is flattered",
+        payload.len()
+    );
+}

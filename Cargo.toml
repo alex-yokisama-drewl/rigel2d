@@ -34,10 +34,18 @@ rigel-runtime = { path = "crates/rigel-runtime" }
 # pixel and compression work and optimising them brings it back under control.
 #
 # It is a build setting, not a test setting: nothing about what is asserted
-# changes, and `rigel-format` is deliberately **not** in this list, because the
-# peak-byte measurements in `tests/acceptance/limits.rs` are measurements of its
-# own allocation and should be taken against the profile the rest of the suite
-# builds it under.
+# changes. `rigel-format` is deliberately **not** in this list, so that the
+# peak-byte measurements in `tests/acceptance/limits.rs` are taken against the
+# profile the rest of the suite builds it under.
+#
+# That leaves `rigel-format` at one profile, **not the suite**: `rigel-format`
+# depends on `flate2`, which is overridden here, so every inflate the suite
+# performs now runs optimised inside an unoptimised `rigel-format`. The
+# peak-byte figures are unaffected — allocation is what they measure — but no
+# timing taken across this commit is comparable with one taken before it.
+# `crates/rigel-format/tests/fuzz.rs` is the case to watch: it is time-boxed
+# rather than input-counted, so faster inflate changes how many inputs one run
+# reaches, and its coverage is not comparable either side of this change.
 [profile.dev.package.rigel-workload]
 opt-level = 3
 [profile.dev.package.png]
