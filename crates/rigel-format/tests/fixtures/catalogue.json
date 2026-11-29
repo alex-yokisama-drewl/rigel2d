@@ -685,6 +685,30 @@
       "note": "`length_damping` negative"
     },
     {
+      "expect": "rejected",
+      "file": "rigged.physics-sources-too-few.rigel2d",
+      "name": "rigged:physics-sources-too-few",
+      "note": "a physics node naming one output source where the parameter it drives declares two axes"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.physics-scales-too-few.rigel2d",
+      "name": "rigged:physics-scales-too-few",
+      "note": "a physics node carrying one output scale where the parameter it drives declares two axes"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.physics-sources-too-many.rigel2d",
+      "name": "rigged:physics-sources-too-many",
+      "note": "a physics node naming two output sources where the parameter it drives declares one axis"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.physics-scales-too-many.rigel2d",
+      "name": "rigged:physics-scales-too-many",
+      "note": "a physics node carrying two output scales where the parameter it drives declares one axis"
+    },
+    {
       "expect": "accepted",
       "file": "rigged.orphan-texture.rigel2d",
       "name": "rigged:orphan-texture",

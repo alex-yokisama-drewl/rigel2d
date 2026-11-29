@@ -178,11 +178,24 @@ fn phys_2_a_physics_node_displaces_its_own_transform_and_stores_nothing() {
     let composed_tip = runtime
         .pose()
         .composed_transform(support::node_handle(&runtime, tip));
+    // **Composed, not added.** Stage 5 carries a child's own translation
+    // through its parent's linear part before adding the parent's own, so a
+    // rotated or scaled anchor carries its descendant around with it. Plain
+    // addition agrees only where that linear part is the identity, which is
+    // where `rigged` happens to sit — so the arithmetic is written out here,
+    // by hand off the public `linear` field, rather than asserting a
+    // coincidence.
+    let carried = [
+        accumulated_anchor.linear[0][0] * composed_tip.translation[0]
+            + accumulated_anchor.linear[1][0] * composed_tip.translation[1],
+        accumulated_anchor.linear[0][1] * composed_tip.translation[0]
+            + accumulated_anchor.linear[1][1] * composed_tip.translation[1],
+    ];
     assert_eq!(
         accumulated_tip.translation,
         [
-            accumulated_anchor.translation[0] + composed_tip.translation[0],
-            accumulated_anchor.translation[1] + composed_tip.translation[1],
+            accumulated_anchor.translation[0] + carried[0],
+            accumulated_anchor.translation[1] + carried[1],
         ],
         "the descendant of a displaced physics node did not move with it"
     );

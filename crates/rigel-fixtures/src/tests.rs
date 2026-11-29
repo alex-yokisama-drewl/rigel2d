@@ -1204,6 +1204,72 @@ fn each_mapping_arity_fixture_disagrees_with_its_parameters_axes_by_one() {
     }
 }
 
+/// Each physics arity fixture disagrees with its driven parameter's axes by
+/// one, on one of the two lists, and `rigged` itself agrees on both.
+///
+/// The same shape as the mapping test above, on the **other base driver the
+/// format defines**. An absent list counts as none, which is the whole of what
+/// the too-few fixtures carry: a writer that read the physics table's
+/// per-entry defaults as list-level ones would emit exactly that.
+#[test]
+fn each_physics_arity_fixture_disagrees_with_its_parameters_axes_by_one() {
+    /// Every physics node's two list lengths against the axis count of the
+    /// parameter it drives: `(sources, scales, axes)`, and nothing for a node
+    /// that drives no parameter.
+    fn arities(puppet: &Value) -> Vec<(usize, usize, usize)> {
+        let axes: std::collections::BTreeMap<u64, usize> = array(puppet, "parameters")
+            .iter()
+            .map(|p| {
+                (
+                    p["id"].as_u64().expect("an identifier"),
+                    array(p, "axes").len(),
+                )
+            })
+            .collect();
+        array(puppet, "nodes")
+            .iter()
+            .filter(|node| node["kind"] == "physics")
+            .filter_map(|node| {
+                let driven = node["output"].as_u64().filter(|id| *id != 0)?;
+                let list = |key: &str| node[key].as_array().map_or(0, Vec::len);
+                Some((list("output_source"), list("output_scale"), axes[&driven]))
+            })
+            .collect()
+    }
+
+    assert!(
+        arities(&parsed("rigged"))
+            .iter()
+            .all(|(sources, scales, axes)| sources == axes && scales == axes),
+        "rigged must carry the arity every variant below departs from"
+    );
+
+    for (name, list, offset) in [
+        ("rigged:physics-sources-too-few", "source", -1i64),
+        ("rigged:physics-sources-too-many", "source", 1),
+        ("rigged:physics-scales-too-few", "scale", -1),
+        ("rigged:physics-scales-too-many", "scale", 1),
+    ] {
+        let departures: Vec<(i64, i64)> = arities(&parsed(name))
+            .into_iter()
+            .filter(|(sources, scales, axes)| sources != axes || scales != axes)
+            .map(|(sources, scales, axes)| {
+                (sources as i64 - axes as i64, scales as i64 - axes as i64)
+            })
+            .collect();
+        assert_eq!(departures.len(), 1, "{name} carries more than one defect");
+        let expected = if list == "source" {
+            (offset, 0)
+        } else {
+            (0, offset)
+        };
+        assert_eq!(
+            departures[0], expected,
+            "{name} departs on a list or by an amount its name does not say"
+        );
+    }
+}
+
 /// The two curve-shape fixtures each break exactly one of the two curve rules,
 /// and the base fixture breaks neither.
 ///

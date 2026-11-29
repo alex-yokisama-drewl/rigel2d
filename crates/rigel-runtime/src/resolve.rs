@@ -43,7 +43,9 @@
 
 #![allow(dead_code)]
 
-use rigel_format::{BindingKind, BindingValues, EndBehaviour, Id, Interpolation, NodeBody, Puppet};
+use rigel_format::{
+    BindingKind, BindingValues, EndBehaviour, Id, Interpolation, NodeBody, OutputSource, Puppet,
+};
 
 use crate::handle::{AnimationHandle, ChannelHandle, NodeHandle, ParameterHandle};
 use crate::pose::{AccumulatedTransform, PosedTransform};
@@ -74,6 +76,39 @@ pub(crate) struct ResolvedNode {
     pub(crate) bindings: Vec<usize>,
 }
 
+/// One physics node, with its constants narrowed and its output resolved.
+///
+/// Held as a **dense list of its own**, beside the nodes, because the
+/// simulation's running state is one entry per physics node and a buffer with
+/// a hole per part is a buffer that grows with the artwork rather than with
+/// the rig (`docs/concerns/performance.md`, *Physics timing*).
+pub(crate) struct ResolvedPhysics {
+    /// The node this is the body of, which is the node the simulation
+    /// displaces and whose own previous-frame transform it reads. **A physics
+    /// node reads no node but its own** (`PHYS-1`).
+    pub(crate) node: NodeHandle,
+    /// Rest distance from the anchor to the bob, in puppet pixels.
+    pub(crate) length: f32,
+    /// This node's multiplier on the puppet's gravity.
+    pub(crate) gravity: f32,
+    /// The restoring spring's resonant frequency, in Hz.
+    pub(crate) frequency: f32,
+    pub(crate) angle_damping: f32,
+    pub(crate) length_damping: f32,
+    /// The one parameter this node drives, or `None` — driving nothing is
+    /// ordinary and never a defect (`PHYS-4`).
+    pub(crate) drives: Option<ParameterHandle>,
+    /// Per axis of that parameter, which simulated quantity drives it.
+    ///
+    /// `one-entry-per-axis` makes this exactly as long as the parameter's axes
+    /// for a validated file; install cannot fail, so the pass reads it by
+    /// position and an axis with no entry is driven by nothing.
+    pub(crate) sources: Vec<OutputSource>,
+    /// Per axis, the gain from that quantity onto it, narrowed to the
+    /// precision the pass evaluates in.
+    pub(crate) scales: Vec<f32>,
+}
+
 /// One parameter, with what the pass needs of it.
 pub(crate) struct ResolvedParameter {
     pub(crate) id: Id,
@@ -100,6 +135,9 @@ pub(crate) struct ResolvedParameter {
     /// Whether a physics node drives this parameter, which is the other kind
     /// of base driver the format defines (`docs/evaluation.md`).
     pub(crate) driven_by_physics: bool,
+    /// The physics node that drives it, as a position in
+    /// [`Resolved::physics`].
+    pub(crate) physics: Option<usize>,
 }
 
 /// A parameter's keypoints, as the grid stage 3 interpolates over.
@@ -353,6 +391,14 @@ pub(crate) struct Resolved {
     pub(crate) animations: Vec<ResolvedAnimation>,
     pub(crate) channels: Vec<ResolvedChannel>,
     pub(crate) mappings: Vec<ResolvedMapping>,
+    /// Every physics node, in the tree's stored order, with its constants
+    /// narrowed and its output resolved. The simulation's state is laid out by
+    /// it.
+    pub(crate) physics: Vec<ResolvedPhysics>,
+    /// The puppet's one gravity — a **multiplier** along puppet-down that
+    /// every physics node's own multiplier scales (`docs/format.md`) —
+    /// narrowed to the precision the pass evaluates in.
+    pub(crate) gravity: f32,
     /// The parameters Live offers as mapping targets, in the rigger's order
     /// (`ORD-1`, `MAP-1`, `MAP-2`). Derived here rather than per call, because
     /// it is derived data and the derivation is never written back (`MAP-3`).
@@ -500,12 +546,35 @@ impl Resolved {
                 mapping: None,
                 grid: grid(parameter),
                 driven_by_physics: false,
+                physics: None,
             })
             .collect();
-        for node in &nodes {
-            if let Some(driven) = node.drives {
+
+        // Every physics node, in the tree's stored order. The dense list is
+        // what the simulation's per-node state is laid out by, and the
+        // parameter it drives points back at it so that stage 1 reaches the
+        // output without searching.
+        let mut physics_nodes: Vec<ResolvedPhysics> = Vec::new();
+        for (at, node) in puppet.nodes.iter().enumerate() {
+            let NodeBody::Physics(body) = &node.body else {
+                continue;
+            };
+            let drives = parameter_of(body.output);
+            if let Some(driven) = drives {
                 parameters[driven.0].driven_by_physics = true;
+                parameters[driven.0].physics = Some(physics_nodes.len());
             }
+            physics_nodes.push(ResolvedPhysics {
+                node: NodeHandle(at),
+                length: body.length as f32,
+                gravity: body.gravity as f32,
+                frequency: body.frequency as f32,
+                angle_damping: body.angle_damping as f32,
+                length_damping: body.length_damping as f32,
+                drives,
+                sources: body.output_source.clone(),
+                scales: body.output_scale.iter().map(|gain| *gain as f32).collect(),
+            });
         }
 
         // The separable extension, derived here and never in the frame loop.
@@ -595,6 +664,8 @@ impl Resolved {
             rest_accumulated,
             rest_vertices: rest_vertices(puppet),
             node_spans: spans(nodes.iter().map(|node| node.vertices)),
+            physics: physics_nodes,
+            gravity: puppet.gravity as f32,
             nodes,
             parameters,
             bindings,

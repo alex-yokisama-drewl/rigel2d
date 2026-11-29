@@ -170,11 +170,14 @@ pub struct Pose {
     /// Stage 5's output: each node's transform accumulated from its
     /// ancestors, as an affine matrix.
     ///
-    /// Allocated here and swapped out whole at the start of a frame, which is
-    /// what gives physics its previous-frame read **without copying** anything
-    /// (`docs/concerns/performance.md`, *Physics timing*). A matrix is six
-    /// `f32`s where the triple was five, and the swap is a pointer exchange
-    /// either way.
+    /// Written whole every frame, in the tree's preorder.
+    ///
+    /// **Physics does not read this buffer.** What a physics node reads a
+    /// frame late is its own *anchor* — its origin after its ancestors'
+    /// transforms, with its own displacement left out — which is a separate,
+    /// per-physics-node store in [`crate::physics`]. The two differ exactly on
+    /// a physics node, and reading this one there is the self-reference that
+    /// module documents.
     accumulated: Vec<AccumulatedTransform>,
     /// Stage 4's other output: per-vertex offsets from the rest pose, one run
     /// per node.
@@ -230,16 +233,6 @@ impl Pose {
     pub(crate) fn begin_frame(&mut self, resolved: &Resolved) {
         self.reset(resolved);
         self.frame += 1;
-    }
-
-    /// Exchanges this frame's accumulated transforms with the buffer holding
-    /// the previous frame's.
-    ///
-    /// **Swapped rather than copied** (`docs/concerns/performance.md`,
-    /// *Physics timing*), which is what makes a previous-frame read constant
-    /// time per node and costs nothing per frame however deep the chain.
-    pub(crate) fn swap_accumulated(&mut self, previous: &mut Vec<AccumulatedTransform>) {
-        std::mem::swap(&mut self.accumulated, previous);
     }
 
     /// The rest state, in every buffer the stages write.

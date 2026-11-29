@@ -20,18 +20,31 @@ contributes nothing; and the name-resolution counter is zero.
 
 ## Status
 
-**Current task:** 7 — physics, and the integrator-stability sweep. Tasks 1 to 6c are done.
-**Blocked on:** nothing. **Task 6b is withdrawn** — see below.
+**Current task:** 7b — `TRACK-2` against working physics, with a restatement commissioned.
+Tasks 1 to 7 are done. **Blocked on:** nothing; task 8 can proceed in parallel with 7b.
+**Task 6b is withdrawn** — see below.
+
+**Physics simulates** (task 7). The decision that will not be obvious from the code: the anchor
+is the node's origin after its **ancestors'** transforms, never after its own simulation, which
+is [vocabulary.md](../vocabulary.md)'s definition and not
+[evaluation.md](../evaluation.md)'s looser wording. Reading it the other way runs away — see
+task 7.
+
+**Stage 5 composes matrices** (task 6c), so `Pose::transform` returns an `AccumulatedTransform`
+and a node's own `composed_transform` is still a triple.
 
 **Stage 5 now composes matrices** (task 6c), so `Pose::transform` returns an
 `AccumulatedTransform` and a node's own `composed_transform` is still a triple. Two things that
 outlive this branch:
 
-- **The matrix convention is stated nowhere durable.** Column-major linear part, `above * own`,
-  parent applied to child. No document on disk says anything about transform matrices —
-  [runtime.md](../runtime.md)'s *The frame has one convention* is about colour and alpha. It
-  lives only in `AccumulatedTransform`'s doc comment, and **S5's renderer has to agree with it**.
-  Route it somewhere durable at task 9.
+- **Two conventions are stated nowhere durable, and S5's renderer needs both.** The **matrix**
+  convention — column-major linear part, `above * own`, parent applied to child — lives only in
+  `AccumulatedTransform`'s doc comment. The **axis** convention is worse: nothing anywhere says
+  which way puppet-down points or what a gravity multiplier of one means in acceleration. Task 7
+  chose `+y` and `980` puppet px/s², read off `rigged`'s own geometry, and documented both in
+  `physics.rs`. [runtime.md](../runtime.md)'s *The frame has one convention* is about colour and
+  alpha and is not this. **Route both at task 9.** If puppet-down is wrong, gravity pulls hair
+  upward in every rig and the fix is one constant, `physics::DOWN`.
 - **`-0.0` appears in a matrix that looks like an identity.** `AccumulatedTransform::of` computes
   `linear[1][0]` as `scale[1] * -sin`, which is `-0.0` for an unrotated node. `==` ignores the
   sign and `to_bits` does not, so a bit-wise comparison against a hand-written identity will
@@ -621,72 +634,81 @@ change.
 **Done** — `cargo fmt`, `clippy` and the suite all run, and the red set is unchanged at the nine
 criteria belonging to tasks 7 and 8.
 
-### 7. Physics, and the integrator-stability sweep — `todo`
+### 7. Physics, and the integrator-stability sweep — `done`
 
-**`PHYS-2` will stop passing when physics arrives, and the test is not what is wrong.** Task 6
-reconciled it against stage 5 and it holds today only because `rigged`'s anchor has accumulated
-rotation `0` and scale `[1,1]`, where plain addition and composition agree.
-[format.md](../format.md) says a physics node's transform is *rotated about its anchor by the
-bob's angle* — which is what makes that rotation non-zero — and the tip's arm is `[0,40]`, so a
-tenth of a radian puts the two readings about four units apart. Its second assertion is the one
-that must **compose** rather than add.
+`PHYS-1`–`PHYS-10`, `TRACK-1` and `DET-5` pass, and `PHYS-9`, `PHYS-10` and `DET-5` are no
+longer vacuous. `crates/rigel-runtime/src/physics.rs` is the stage: a spring pendulum per
+physics node, integrated semi-implicitly at a fixed step in puppet space, its displacement
+joining stage 4's sum after the bindings and its output filling stage 1's base-driver slot.
 
-**Task 6c sharpened what `PHYS-2`'s second assertion needs.** It compares
-`accumulated_tip.translation` against `accumulated_anchor.translation` **plus**
-`composed_tip.translation` — a plain addition, which stage 5 does not perform. Under the matrix
-the correct expression is the anchor's translation plus **the anchor's linear part applied to**
-the tip's composed translation. `linear` is a public field, so the test does that arithmetic by
-hand without reaching into the implementation.
+**`TRACK-2` is not here. It is task 7b** — it went red against working physics, and it is a
+finding about the criterion rather than about the build. See below.
 
-**`DET-5` and `PHYS-9` went green at task 6 and are vacuous about physics**, joining `PHYS-10` on
-this task's re-read list. Nothing simulates yet, so *bit-identical under a fixed sequence of
-timesteps* and *a physics node driving its own ancestor's binding evaluates* are both claims about
-a puppet that does not move.
+**The anchor is the node's origin after its *ancestors'* transforms, not after its own
+simulation — and this is the one decision worth carrying.** [evaluation.md](../evaluation.md)
+says physics reads *the previous frame's accumulated transform of its own node*, and
+implementing that literally **runs away**: the node sinks by its own stretch, the next frame
+measures the arm from the sunken origin, finds it at rest, and sinks again, unbounded, with the
+clamps never firing. [vocabulary.md](../vocabulary.md)'s **Anchor** entry is the precise one —
+*that node's own origin, after its **ancestors'** transforms have been applied* — and the stage
+follows it. A frame leaves a per-physics-node anchor behind, composed from the parent's
+accumulated transform and the node's own **undisplaced** composed transform.
 
-`PHYS-1`–`PHYS-10`, and **`DET-5`**, moved from task 5 because it is physics.
+**Consequence: `Runtime::previous` and `Pose::swap_accumulated` are gone.** The new store is
+written once and read once per frame, so it is neither swapped nor copied — which is what
+[concerns/performance.md](../concerns/performance.md)'s *swapped rather than copied* clause was
+protecting. The clause now describes a mechanism that no longer exists and is routed at task 9.
 
-**`PHYS-10` is still vacuous and this is the task that settles it.** It reads each physics
-node's displacement as `composed_transform` less the authored transform and asserts zero under
-zero gravity. No binding in `rigged` targets either physics node — the four target the face part
-twice, the body mesh group and the back hair — so after task 5 those composed transforms are
-still exactly their authored ones, and the zero it asserts is still the zero of a build with no
-physics stage.
+**The `[open]` upper bounds in [format.md](../format.md) are closed as *no upper bound*,** and
+the sweep is what settled them. The frontier is a property of the runtime's fixed step, not of
+the file, so a figure in the validator would pin a rig's validity to a constant invisible from
+the file and refuse on one build what loaded on another — and it sits two orders of magnitude
+below what the suite already requires a file to be allowed to declare. The measured frontiers
+are recorded as what **Studio** should warn at. The sweep's two tests re-derive the figures on
+every run rather than pinning them in prose.
 
-**The trap underneath it:** `tests/acceptance/physics.rs`'s `displacement` helper reads a
-displacement as `composed_transform` less the authored transform, which from task 5 onward also
-contains any **binding** contribution on that node. Nothing is wrong today because no fixture
-binds anything to a physics node. Bind one — or fix `PHYS-10`'s vacuity by binding one — and the
-helper reports a binding's delta as a simulated displacement, moving `PHYS-6`, `PHYS-10` and the
-gravity comparisons without anything about physics having changed.
+**`one-entry-per-axis` now covers a physics node's `output_source` and `output_scale`**, with a
+fixture per direction per list and a validator unit test each. `clamp.rs` reads a physics output
+per axis rather than axis 0 only, and its doc comment states the rule instead of reporting the
+gap.
 
-Reads its own previous-frame transform, once; the delay does not accumulate
-down a chain. Every runaway bound from [evaluation.md](../evaluation.md) — fixed timestep, capped
-catch-up, clamped bob distance and velocity, non-finite resets to rest, output clamped to the
-driven parameter's range — each a runtime constant a file cannot raise.
+**`rigged` itself is byte-identical** — the four new fixtures are variants, and
+`scripts/fixtures-check.sh` reproduces the whole committed corpus byte for byte. The
+`displacement`-helper trap never fired, because nothing binds anything to a physics node and the
+implementer did not make it so.
 
-**Bring a physics node's `output_source` and `output_scale` under `one-entry-per-axis`.** Task
-4b found them stated *per axis of that parameter* in `format.md`, in `limits.rs` (where
-`AxisCount` bounds them **because** the document says so) and on both fields in `puppet.rs` —
-and checked nowhere. The validator reads `output_scale` for finiteness and nothing else. It is
-the same defect task 4b existed to fix, on the base driver whose shape 4b copied: the in-crate
-subject in `runtime.rs` drives a one-axis parameter with **both lists empty** and nothing
-refuses it. The rule is named `one-entry-per-axis` rather than anything mapping-specific so
-these can join it without a rename. `clamp.rs`'s physics branch also still reads
-`parameter.axes[0].range` whatever the axis count; its doc comment says so rather than claiming
-otherwise.
+**The pre-authorised `PHYS-2` correction was made**, and it was passing before and after: in
+this model `rigged`'s pendulums are unrotated, so gravity acts straight down the arm, the
+tangential component is an exact zero, and addition and composition still agree. It was passing
+on the coincidence task 6c predicted; it now asserts what stage 5 does.
 
-**The trap waiting there:** `AxisCount` is 2, so a per-axis list cannot be made *too long*
-against a two-dimensional parameter — the reader refuses the third entry and the fixture comes
-back `Rejection::LimitExceeded` with **no violations at all**, which reads as *the rule did not
-fire* rather than *a different gate caught it first*. Task 4b's too-many fixtures sit on a
-one-dimensional parameter for this reason.
+Traps worth keeping, all in `physics.rs`'s module documentation: the self-referential anchor
+(the symptom is a pendulum that never settles, which reads as a bad integrator); `PHYS-10`'s
+exactly-zero displacement, which holds only because every step of the rest case is exact, so any
+reformulation through an approximation breaks it in a way that looks like a tolerance problem;
+the gravity grouping, which `PHYS-6`'s bit-identical clause pins; `STEP` as `f64` with `DT`
+narrowed from it, because the other way round makes a 240 Hz frame take no step at all; and the
+velocity clamp's spurious fixed point, which is why the sweep measures against a closed form
+rather than asking whether the thing settled.
 
-Carries the sweep over frequency, damping and length that
-[format.md](../format.md) says settles its `[open]` upper bounds. **The sweep is a measurement,
-and its figures are a technical decision.** Record what was measured, and where.
+### 7b. `TRACK-2` against working physics — `todo`
 
-**Done when** those criteria pass and the sweep's figures are in `format.md` with the method
-beside them.
+**A finding, not a failure.** `TRACK-2` asserts that over `rigged`'s animation *every other
+parameter holds the value it had*. On `rigged` the physics node hangs under `body`, a binding on
+`body_lean` moves `body`, and the animation carries a `body_lean` track — so playing it moves
+the anchor and the pendulum responds, and `hair_sway` differs from a run with no animation.
+
+**`PHYS-3` requires exactly that coupling** — a step input *at the anchor* must produce a
+response — and [evaluation.md](../evaluation.md)'s *Physics cannot run away* names this very
+path as the one riggers will reach for. The two criteria make opposite demands of one fixture.
+
+The implementer refused to touch it, correctly: [testing.md](../testing.md) makes the
+implementer the one person who must not change an acceptance test. **A restatement has been
+commissioned from `acceptance-planner`, design-blind**, and the verdict may equally be that
+`TRACK-2` is right and something else must give.
+
+**Done when** `TRACK-2`'s disposition is settled by that commission, the criterion and its test
+agree, and the suite's red set is back to task 8's five.
 
 ### 8. Animation over time — `todo`
 

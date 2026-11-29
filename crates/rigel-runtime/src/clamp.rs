@@ -91,9 +91,11 @@ pub struct ClampPrediction {
 /// - the **base driver**'s own extent — that axis's response curve's stored
 ///   output range for a channel mapping, the parameter's declared range for a
 ///   physics output, which is what the simulation's own clamp bounds it to,
-///   and the neutral keypoint for a parameter with neither. A physics output
-///   is still read on the first axis only, which is a gap reported in
-///   `docs/wip/s4-evaluation-pass.md` rather than fixed here;
+///   and the neutral keypoint for a parameter with neither. **Per axis for
+///   both**, since a physics node names a source and a gain per axis exactly
+///   as a mapping carries a channel and a curve per axis (`one-entry-per-axis`,
+///   `docs/format.md`); reading only the first would predict against the
+///   neutral coordinate on every axis after it;
 /// - plus, for **every track on that parameter in every animation**, the
 ///   extent of its keyframe values less the neutral keypoint, because that is
 ///   a track's contribution.
@@ -129,11 +131,14 @@ pub fn predicted_clamps(puppet: &Puppet) -> Vec<ClampPrediction> {
                     *span = found;
                 }
             }
-        } else if drives(puppet, parameter.id)
-            && let Some(first) = reach.first_mut()
-        {
-            let [low, high] = parameter.axes[0].range;
-            *first = [low.min(high), low.max(high)];
+        } else if drives(puppet, parameter.id) {
+            // The simulation clamps its output to the axis's own declared
+            // range, so that range *is* the reach — on every axis the node
+            // drives, which is all of them.
+            for (axis, span) in reach.iter_mut().enumerate() {
+                let [low, high] = parameter.axes[axis].range;
+                *span = [low.min(high), low.max(high)];
+            }
         }
 
         for animation in &puppet.animations {

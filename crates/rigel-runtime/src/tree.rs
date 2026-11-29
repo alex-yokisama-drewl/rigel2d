@@ -153,7 +153,10 @@ pub(crate) fn geometry(resolved: &Resolved, pose: &mut Pose) {
 /// **Nothing about the result is decomposed back into an angle and a scale**,
 /// and under a shear there would be nothing to decompose it into. See the
 /// module documentation.
-fn compose(above: &AccumulatedTransform, own: &AccumulatedTransform) -> AccumulatedTransform {
+pub(crate) fn compose(
+    above: &AccumulatedTransform,
+    own: &AccumulatedTransform,
+) -> AccumulatedTransform {
     let origin = above.linear_at(own.translation);
     AccumulatedTransform {
         linear: [

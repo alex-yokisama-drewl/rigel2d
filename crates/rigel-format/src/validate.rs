@@ -94,9 +94,17 @@ pub enum Rule {
     /// once already, and a rigger changing a segment to Bézier must not be
     /// able to turn a valid file into one whose solve indexes past an array.
     OneCoordinatePerAxis,
-    /// A channel mapping carries **one entry per axis** of the parameter it
-    /// feeds in each of its per-axis lists — one channel and one response
-    /// curve — and anything else is refused, in both directions (`VAL-31`).
+    /// A **base driver** carries one entry per axis of the parameter it drives
+    /// in each of its per-axis lists, and anything else is refused, in both
+    /// directions.
+    ///
+    /// Both base drivers the format defines are covered, because
+    /// `docs/format.md` gives both the same shape: a channel mapping's
+    /// `channel` and `response_curve` (`VAL-31`), and a physics node's
+    /// `output_source` and `output_scale`. The physics half joined at task 7
+    /// of `docs/wip/s4-evaluation-pass.md`, which is where something first
+    /// read those two lists; until then the document said they were per axis
+    /// and nothing counted them.
     ///
     /// **A sibling of [`Rule::OneCoordinatePerAxis`] and deliberately not the
     /// same rule.** That one is about a *coordinate*: a number in the
@@ -105,12 +113,11 @@ pub enum Rule {
     /// channel name is not a coordinate and neither is a curve, so the reason
     /// that rule gives for covering three sites does not reach these two, and
     /// a rejection naming `one-coordinate-per-axis` for a missing channel
-    /// would be naming the wrong thing.
+    /// would be naming the wrong thing. The same holds of an output source,
+    /// which names a simulated quantity.
     ///
-    /// Named for *entry* rather than for the mapping, so that a physics node's
-    /// `output_source` and `output_scale` — which `docs/format.md` already
-    /// states are per axis and which nothing yet checks — can join it without
-    /// a second rename.
+    /// Named for *entry* rather than for the mapping, which is what let the
+    /// physics half join it without a rename.
     OneEntryPerAxis,
     /// A response curve's points ascend **strictly by input** (`VAL-32`).
     ///
@@ -305,17 +312,24 @@ impl PhysicsConstant {
 /// The range a physics constant is validated against, before anything is
 /// allocated for it.
 ///
-/// `docs/format.md` leaves upper bounds `[open]` beyond sign and finiteness, so
-/// [`ValidRange::max`] is `None` today for every constant. The lower bound is
-/// not open and is what `VAL-25`'s fixtures carry.
+/// `docs/format.md` declares a lower bound for every constant and an upper
+/// bound for none, so [`ValidRange::max`] is `None` throughout. The lower
+/// bound is what `VAL-25`'s fixtures carry.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ValidRange {
     pub min: f64,
     /// `false` for `length` and `frequency`, which must be **above** zero;
     /// `true` for `gravity` and the dampings, which may be zero.
     pub min_inclusive: bool,
-    /// `None` while upper bounds are `[open]` in `docs/format.md`, pending the
-    /// integrator-stability sweep due with the evaluation pass.
+    /// `None` for every constant, which is an upper bound nobody has stated
+    /// and not an upper bound of infinity.
+    ///
+    /// **Settled**, rather than pending: the integrator-stability sweep
+    /// `docs/format.md` was waiting on found that the frontier is a property
+    /// of the runtime's fixed step and not of the file, so a figure here
+    /// would make a rig's validity depend on a runtime constant and refuse on
+    /// one build what loaded on another. The runtime bounds the simulation
+    /// itself instead.
     pub max: Option<f64>,
 }
 
@@ -332,9 +346,8 @@ pub struct RangeDeclaration {
 ///
 /// `docs/format.md`, *What the simulation drives*: `length` and `frequency`
 /// above zero, `gravity` and both dampings at or above zero, every value finite.
-/// Upper bounds are `[open]` there pending the integrator-stability sweep due
-/// with the evaluation pass, so every [`ValidRange::max`] is `None` — which is
-/// an upper bound nobody has stated, not an upper bound of infinity. Finiteness
+/// **No constant carries an upper bound** and every [`ValidRange::max`] is
+/// `None`, which [`ValidRange::max`] says why of. Finiteness
 /// is [`Rule::NumbersFinite`]'s and is enforced for every number in the file
 /// rather than only for these five.
 pub const RANGES: &[RangeDeclaration] = &[
@@ -1301,15 +1314,59 @@ impl<'a> Checks<'a> {
     // ----------------------------------------------------- physics
 
     /// A physics node's simulation constants are within their declared ranges,
-    /// and a constant with **no stated range** fails the check (`VAL-25`).
+    /// and a constant with **no stated range** fails the check (`VAL-25`);
+    /// and its two per-axis lists carry **one entry per axis** of the
+    /// parameter it drives ([`Rule::OneEntryPerAxis`]).
     ///
-    /// Driven over [`PhysicsConstant::ALL`], so a constant added to the format
-    /// arrives needing a stated range rather than being silently unchecked.
+    /// The range half is driven over [`PhysicsConstant::ALL`], so a constant
+    /// added to the format arrives needing a stated range rather than being
+    /// silently unchecked.
+    ///
+    /// The arity half is the same rule a channel mapping's `channel` and
+    /// `response_curve` take, on the **other base driver the format defines**,
+    /// and it is here for the same reason it is not in the reader: it needs
+    /// the parameter resolved. `docs/format.md` states both lists are per axis
+    /// of the parameter the node drives; nothing counted them until the
+    /// evaluation pass had something to read them with, and a node driving a
+    /// two-dimensional parameter through one entry drove one axis and left the
+    /// other at neutral.
+    ///
+    /// **Checked only where the node drives a parameter that resolves.** A
+    /// node driving nothing has no axis count to be wrong against — driving
+    /// nothing is ordinary and never a defect (`PHYS-4`) — and a node naming a
+    /// parameter the puppet does not carry is already
+    /// [`Rule::ReferenceResolves`]'s, skipped here so that one defect names
+    /// one rule.
+    ///
+    /// **An absent list is an empty one**, and a node that drives a parameter
+    /// is refused for it. The *default* `docs/format.md` gives each field is
+    /// the default of an **entry** — `angle`, and a gain of one — and not a
+    /// value the field itself can hold, so *a defaulted field is absent when
+    /// it holds its default* does not reach these two.
     fn physics(&mut self) {
         for node in &self.puppet.nodes {
             let NodeBody::Physics(physics) = &node.body else {
                 continue;
             };
+            if physics.output != Id::NONE
+                && let Some(parameter) = self.parameters.get(&physics.output)
+            {
+                let (parameter, axes) = (parameter.id, parameter.axes.len());
+                let counts = [
+                    ("output_source", physics.output_source.len()),
+                    ("output_scale", physics.output_scale.len()),
+                ];
+                for (field, found) in counts {
+                    if found != axes {
+                        self.violate(
+                            Rule::OneEntryPerAxis,
+                            vec![node.id, parameter],
+                            Some(field),
+                            entry_detail(found, axes),
+                        );
+                    }
+                }
+            }
             for constant in PhysicsConstant::ALL {
                 let held = match constant {
                     PhysicsConstant::Length => physics.length,
@@ -1616,8 +1673,8 @@ mod tests {
     use crate::containment::NodeKind;
     use crate::puppet::{
         Animation, Axis, AxisPolarity, Binding, BindingKind, ChannelMapping, CompositionMode,
-        Extensions, Keyframe, Keypoint, Mesh, MeshGroup, Node, Parameter, Part, PhysicsNode,
-        Preserved, ResponseCurve, TextureFlip, TextureRecord, Track,
+        Extensions, Keyframe, Keypoint, Mesh, MeshGroup, Node, OutputSource, Parameter, Part,
+        PhysicsNode, Preserved, ResponseCurve, TextureFlip, TextureRecord, Track,
     };
 
     fn transform() -> Transform {
@@ -1655,8 +1712,12 @@ mod tests {
             angle_damping: 0.5,
             length_damping: 0.5,
             output: Id::NONE,
-            output_source: Vec::new(),
-            output_scale: Vec::new(),
+            // One entry each, for the subject's one-axis parameter, so that a
+            // test pointing `output` at it breaks the one thing it means to
+            // break: both lists empty is itself an `one-entry-per-axis`
+            // violation the moment the node drives anything.
+            output_source: vec![OutputSource::Angle],
+            output_scale: vec![1.0],
         }
     }
 
@@ -2586,6 +2647,72 @@ mod tests {
             assert_eq!(named.field.as_deref(), Some(constant.as_str()));
             assert!(named.offenders.contains(&Id(4)), "the node");
         }
+    }
+
+    /// A puppet whose physics node drives a parameter of `axes` axes through
+    /// the per-axis lists the caller names.
+    ///
+    /// The channel mapping goes, so the node is that parameter's only base
+    /// driver and a case departs in its arity and nothing else.
+    fn driven(axes: usize, sources: usize, scales: usize) -> Puppet {
+        let mut puppet = mapped(axes, axes, axes);
+        puppet.channel_mappings.clear();
+        if let NodeBody::Physics(node) = &mut puppet.nodes[2].body {
+            node.output = Id(20);
+            node.output_source = (0..sources).map(|_| OutputSource::Angle).collect();
+            node.output_scale = (0..scales).map(|_| 1.0).collect();
+        }
+        puppet
+    }
+
+    /// A physics node's `output_source` and `output_scale` carry one entry per
+    /// axis of the parameter it drives, in both directions on both lists.
+    ///
+    /// The **other base driver the format defines**, under the same rule as a
+    /// channel mapping's two lists and for the same reason: the shape is the
+    /// one physics had first and the mapping copied.
+    #[test]
+    fn a_physics_node_carries_one_entry_per_axis() {
+        assert_eq!(rules(&driven(1, 1, 1)), Vec::new());
+        assert_eq!(rules(&driven(2, 2, 2)), Vec::new());
+
+        for (axes, sources, scales, field) in [
+            (2, 1, 2, "output_source"),
+            (2, 3, 2, "output_source"),
+            (2, 2, 1, "output_scale"),
+            (2, 2, 3, "output_scale"),
+            (1, 0, 1, "output_source"),
+            (1, 1, 0, "output_scale"),
+        ] {
+            let subject = driven(axes, sources, scales);
+            let found = validate(&subject).expect_err("the arity is wrong");
+            assert_eq!(
+                found.len(),
+                1,
+                "{sources}/{scales} against {axes}: {found:?}"
+            );
+            assert_eq!(found[0].rule, Rule::OneEntryPerAxis);
+            assert_eq!(found[0].field.as_deref(), Some(field));
+            assert_eq!(
+                found[0].offenders,
+                vec![Id(4), Id(20)],
+                "the node and the parameter, so the rejection can be acted on"
+            );
+        }
+    }
+
+    /// A physics node driving **nothing** is not counted against anything.
+    ///
+    /// Driving no parameter is ordinary and never a defect (`PHYS-4`), and
+    /// with no parameter there is no axis count for a list to disagree with —
+    /// so the rule is silent rather than demanding the lists be empty.
+    #[test]
+    fn a_physics_node_driving_nothing_is_not_counted() {
+        let mut puppet = driven(1, 2, 2);
+        if let NodeBody::Physics(node) = &mut puppet.nodes[2].body {
+            node.output = Id::NONE;
+        }
+        assert_eq!(rules(&puppet), Vec::new());
     }
 
     /// Turning gravity off for one strand is the documented way to make a spike,

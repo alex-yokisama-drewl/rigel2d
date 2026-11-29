@@ -2160,6 +2160,83 @@ fn physics(c: &mut Catalogue) {
             doc.node(N_PHYSICS).insert(field.into(), json!(value));
         });
     }
+
+    // `one-entry-per-axis` on the **other** base driver the format defines.
+    // `rigged`'s physics node drives `hair_sway`, which declares one axis and
+    // carries one entry in each list.
+    //
+    // **Too few goes on a two-dimensional parameter and too many on the
+    // one-dimensional one**, which is where the keypoint and channel-mapping
+    // fixtures put the same pair, and here for the same second reason:
+    // `AxisCount` is two, because a parameter is one- or two-dimensional, so a
+    // third entry is refused by the **reader** before the validator sees it
+    // and the fixture would be attributable to the limit rather than to the
+    // rule.
+    //
+    // Too few is the list **absent**, which is what a writer taking the
+    // physics table's defaults for list-level defaults would emit. Nothing
+    // else about the node changes, so the count is the whole defect.
+    for (name, field, note) in [
+        (
+            "rigged:physics-sources-too-few",
+            "output_source",
+            "a physics node naming one output source where the parameter it drives declares two \
+             axes",
+        ),
+        (
+            "rigged:physics-scales-too-few",
+            "output_scale",
+            "a physics node carrying one output scale where the parameter it drives declares two \
+             axes",
+        ),
+    ] {
+        c.variant(name, Expect::Rejected, note, move |doc| {
+            // Moved onto the two-dimensional parameter, which carries no base
+            // driver of its own, so the node still drives exactly one thing.
+            let node = doc.node(N_PHYSICS);
+            node.insert("output".into(), json!(P_BODY_LEAN));
+            node.insert(
+                "output_source".into(),
+                json!(if field == "output_source" {
+                    vec!["length"]
+                } else {
+                    vec!["length", "angle"]
+                }),
+            );
+            node.insert(
+                "output_scale".into(),
+                json!(if field == "output_scale" {
+                    vec![0.75]
+                } else {
+                    vec![0.75, 0.5]
+                }),
+            );
+        });
+    }
+
+    for (name, field, note) in [
+        (
+            "rigged:physics-sources-too-many",
+            "output_source",
+            "a physics node naming two output sources where the parameter it drives declares one \
+             axis",
+        ),
+        (
+            "rigged:physics-scales-too-many",
+            "output_scale",
+            "a physics node carrying two output scales where the parameter it drives declares one \
+             axis",
+        ),
+    ] {
+        c.variant(name, Expect::Rejected, note, move |doc| {
+            let node = doc.node(N_PHYSICS);
+            if field == "output_source" {
+                node.insert("output_source".into(), json!(["length", "angle"]));
+            } else {
+                node.insert("output_scale".into(), json!([0.75, 0.5]));
+            }
+        });
+    }
 }
 
 // --------------------------------------------------------------- textures

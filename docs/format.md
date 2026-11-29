@@ -437,16 +437,43 @@ Two outputs, and the first is what makes a chain work with no chain mechanism in
   special case, and does not grow when a fifth quantity is wanted.
 
 
-**Ranges are `[open]` beyond sign and finiteness.** The validator requires `length` and
-`frequency` above zero, `gravity` and both dampings at or above zero, and every value finite.
-Upper bounds are a question about integrator stability at the fixed timestep, and neither
-incumbent declares any — a sweep over frequency, damping and length settles them, which is a
-measurement due with the evaluation pass rather than more research.
+**Lower bounds are declared; no constant carries an upper one.** The validator requires `length`
+and `frequency` above zero, `gravity` and both dampings at or above zero, and every value finite,
+and nothing above that. Settled 2026-11-30 by the integrator-stability sweep this section had
+been left open for, which answered the question by moving it: the frontier is real, and it
+belongs to the runtime rather than to the file.
 
-**That they are open blocks nothing**, because the runtime bounds the simulation itself rather
-than trusting the constants: see
-[evaluation.md](evaluation.md#physics-cannot-run-away-proposed). A constant outside any range we
-would have set produces an ugly rig, not a crash.
+*What was measured, and how.* One pendulum, unrotated so that gravity acts along its arm and its
+resting place has a closed form — gravity over the spring's stiffness, which is the square of
+`2π·frequency`. Twenty seconds of frames at a sixtieth of a second each, with the settled stretch
+compared against that closed form; frequency, damping, length and gravity swept in turn, each
+across the representable range. The sweep is two tests in
+`crates/rigel-runtime/src/physics.rs` — `a_pendulum_settles_where_its_closed_form_says_below_the_frontier`
+and `past_the_frontier_the_simulation_stays_bounded_and_repeatable` — so the figures below are
+re-derived on every run rather than recorded once here.
+
+| Swept | Where the simulation stops tracking the closed form |
+|---|---|
+| **Frequency**, undamped | about 76 Hz |
+| **Frequency**, at the default damping | between 46 and 48 Hz |
+| **Damping × frequency** | about 38 |
+| **Length** | nowhere. Bounded below by the bob-distance clamp, where the sag would exceed three times `length`, and above at about 10⁷ puppet pixels, where a sag is finer than the last bit of the arm it sits on |
+| **Gravity** | nowhere. Bounded by the bob-distance clamp |
+
+**Each frontier is a property of the runtime's fixed step and not of the file.** Both are the
+condition that one step of an explicitly damped spring not overshoot — `2π·f·h < 2` for the
+spring and `2ζ·2π·f·h < 2` for the damping — so every figure above moves when the step does. A
+figure like that written into the validator would make a file's validity depend on a runtime
+constant nobody can see from the file, and a rig that loaded on one build would be refused by
+the next. What a frontier is good for is a **warning in Studio**, where the rigger can see the
+knob they are turning.
+
+**Past the frontier the simulation is bounded, finite and repeatable rather than right**, which
+is what makes declining an upper bound safe and is asserted to the float limit by the second of
+those two tests. The runtime bounds the simulation itself rather than trusting the constants:
+see [evaluation.md](evaluation.md#physics-cannot-run-away-proposed). A constant outside any range
+we would have set produces an ugly rig, not a crash — which is what the open question turned out
+to have been about.
 
 ## An animation and its tracks **[proposed]**
 

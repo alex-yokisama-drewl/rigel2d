@@ -14,7 +14,8 @@ use crate::counters::Counters;
 use crate::driving::{self, Playback};
 use crate::handle::{AnimationHandle, ChannelHandle, NodeHandle, ParameterHandle};
 use crate::input::{InputRefused, SceneEvent, Timestep};
-use crate::pose::{AccumulatedTransform, Pose};
+use crate::physics::{self, Simulation};
+use crate::pose::Pose;
 use crate::resolve::Resolved;
 use crate::tree;
 
@@ -79,16 +80,22 @@ pub struct Runtime {
     resolved: Resolved,
     /// The posed tree, allocated at install and reset per frame.
     pose: Pose,
-    /// The previous frame's accumulated transforms, which physics reads and
-    /// nothing else does (`docs/evaluation.md`, *Physics reads backwards,
-    /// once*).
+    /// Every physics node's running state, the **anchor each one reads a
+    /// frame late**, and what the last frame's simulation produced.
     ///
-    /// Allocated here rather than on the first frame that wants it: a store
+    /// The previous-frame transform store physics needs lives in here rather
+    /// than beside the pose, because what a physics node reads is its own
+    /// anchor — its origin after its *ancestors'* transforms — and not the
+    /// accumulated transform stage 5 produced for it, which already carries
+    /// its own displacement. [`crate::physics`] says what that distinction
+    /// costs when it is got wrong.
+    ///
+    /// Allocated here rather than on the frame that wants it, because a store
     /// created lazily is first-use work inside the frame loop
-    /// (`docs/concerns/performance.md`, *Physics timing*). It is **swapped**
-    /// with the pose's own buffer at the start of each frame, so neither is
-    /// ever copied.
-    previous: Vec<AccumulatedTransform>,
+    /// (`docs/concerns/performance.md`, *Physics timing*). It is written once
+    /// per frame and read once per frame, so nothing is ever copied or
+    /// swapped. **Never written back into the puppet** (`PHYS-8`).
+    simulation: Simulation,
     /// The clamp edges this frame crossed, cleared at the start of each one.
     ///
     /// At most one edge per axis per frame, so the capacity reserved at
@@ -141,13 +148,11 @@ impl Runtime {
         tree::geometry(&resolved, &mut pose);
         Runtime {
             embedding,
-            // The rest pose's **accumulated** transforms, because on the first
-            // frame after a load there is no previous frame and every physics
-            // node reads its own accumulated transform from the one before
-            // (`docs/evaluation.md`, *Physics reads backwards, once*). The
-            // authored transform is the local one and is not what that read
-            // returns for any node but a root.
-            previous: pose.accumulated().to_vec(),
+            // Every bob at rest on its own arm, read off the transforms stage
+            // 5 has just produced — so a puppet that has never been advanced
+            // hangs where it was authored rather than at the origin, and two
+            // loads give an identical first frame (`PHYS-8`).
+            simulation: Simulation::at_rest(&resolved, pose.accumulated()),
             clamp_reports: Vec::with_capacity(resolved.rest_parameters.len()),
             clamping: vec![false; resolved.rest_parameters.len()],
             channels: vec![None; resolved.channels.len()],
@@ -508,17 +513,25 @@ impl Runtime {
     pub fn advance(&mut self, timestep: Timestep) -> &Pose {
         // The frame's own bookkeeping, which is all of the loop that does not
         // belong to a stage: what a caller reads about this frame is cleared,
-        // the previous frame's accumulated transforms are swapped out rather
-        // than copied, and every buffer goes back to the rest state for the
-        // stages to write over.
+        // and every buffer goes back to the rest state for the stages to write
+        // over.
         self.clamp_reports.clear();
-        self.pose.swap_accumulated(&mut self.previous);
         self.pose.begin_frame(&self.resolved);
 
         // Every playhead moves before any stage samples one, so that a seek
         // followed by a zero timestep evaluates exactly where the seek left
         // it.
         driving::advance_playheads(&self.resolved, &mut self.playback, timestep.as_seconds());
+
+        // Physics, which is the one stage that reads backwards: each node
+        // reads the previous frame's accumulated transform of **its own**
+        // node, once, and takes whole fixed steps out of this interval,
+        // discarding the excess beyond the catch-up cap. It runs before
+        // stage 1 because a physics output is a **base driver**
+        // (`docs/evaluation.md`), and its displacement waits until after the
+        // bindings at stage 4.
+        physics::simulate(&self.resolved, &mut self.simulation, timestep.as_seconds());
+        physics::drive(&self.resolved, &self.simulation, &mut self.pose);
 
         // Stage 1, input: the response curve and the clamp, the finite check
         // having happened at the boundary.
@@ -547,6 +560,11 @@ impl Runtime {
         // and its accumulated deformation, in ascending binding identifier.
         composing::composing(&self.puppet, &self.resolved, &mut self.pose);
 
+        // The tail of stage 4: a physics node's own simulated displacement
+        // joins the sum on its own node **after** the bindings, having no
+        // identifier of its own to sort by (`docs/evaluation.md`, section 4).
+        physics::displace(&self.resolved, &mut self.simulation, &mut self.pose);
+
         // Stage 5, the tree transform: each node's own composed transform
         // composed with every ancestor's, root down, as an affine matrix.
         tree::tree_transform(&self.resolved, &mut self.pose);
@@ -557,10 +575,11 @@ impl Runtime {
         // form is S4b's and the evaluation half S4c's.
         tree::geometry(&self.resolved, &mut self.pose);
 
-        // Physics is task 7 — a physics node's displacement joins the sum at
-        // stage 4, after the bindings, having no identifier of its own to sort
-        // by. It writes into the pose this frame has just reset, and resolves
-        // no name — which is what `Counters::name_resolutions` proves.
+        // The tail of stage 5: each physics node's **anchor**, for the next
+        // frame's one backward read. Written here because it needs this
+        // frame's accumulated transforms and the node's own composed one
+        // before its displacement went on.
+        physics::anchors(&self.resolved, &self.pose, &mut self.simulation);
 
         &self.pose
     }
@@ -834,16 +853,42 @@ mod tests {
     }
 
     /// A frame counts itself, and **resets completely**: with nothing playing
-    /// and no input arriving, three frames produce the same pose.
+    /// and no input arriving, three frames leave every node that is not
+    /// simulated exactly where the first one did.
     ///
     /// The reset is what makes that true. Stage 4 composes in place, onto the
     /// authored transform a frame's reset puts back, so a frame that reset
     /// only part of the pose would accumulate its own contributions and drift
     /// — which is invisible on the first frame and visible on the second.
+    ///
+    /// **A physics node is excluded, and the exclusion is asserted rather than
+    /// assumed.** Task 7 made a frame a thing that moves: a pendulum released
+    /// at rest falls, so repeating itself is exactly what it must not do, and
+    /// a version of this test that let a physics node into the comparison
+    /// would fail for the right behaviour. The drift this test exists to catch
+    /// shows on every other kind, and the clause below is what keeps the
+    /// exclusion from quietly swallowing the whole tree.
     #[test]
     fn a_frame_counts_itself_and_repeats_itself() {
         let scratch = Scratch::new("frames");
         let mut runtime = Runtime::install(generated(&scratch));
+        let simulated: Vec<NodeHandle> = runtime
+            .puppet()
+            .nodes
+            .iter()
+            .filter(|node| matches!(node.body, NodeBody::Physics(_)))
+            .map(|node| runtime.node(node.id).expect("the node"))
+            .collect();
+        let still: Vec<NodeHandle> = runtime
+            .nodes()
+            .into_iter()
+            .filter(|node| !simulated.contains(node))
+            .collect();
+        assert!(
+            !simulated.is_empty() && !still.is_empty(),
+            "the generated puppet is all physics or none, so this compares nothing"
+        );
+
         let nodes_without_bindings: Vec<(NodeHandle, PosedTransform)> = {
             let bound: Vec<Id> = runtime
                 .puppet()
@@ -856,6 +901,7 @@ mod tests {
                 .nodes
                 .iter()
                 .filter(|node| !bound.contains(&node.id))
+                .filter(|node| !matches!(node.body, NodeBody::Physics(_)))
                 .map(|node| {
                     (
                         runtime.node(node.id).expect("the node"),
@@ -869,27 +915,32 @@ mod tests {
             "the generated puppet binds every node, so the clause below asserts nothing"
         );
 
+        let transforms = |runtime: &Runtime, nodes: &[NodeHandle]| -> Vec<PosedTransform> {
+            nodes
+                .iter()
+                .map(|node| runtime.pose().composed_transform(*node))
+                .collect()
+        };
+
         runtime.advance(frame());
         assert_eq!(runtime.pose().frame(), 1);
-        let first: Vec<_> = runtime
-            .nodes()
-            .into_iter()
-            .map(|node| runtime.pose().composed_transform(node))
-            .collect();
+        let first = transforms(&runtime, &still);
+        let first_simulated = transforms(&runtime, &simulated);
 
         for expected in 2..=3 {
             runtime.advance(frame());
             assert_eq!(runtime.pose().frame(), expected);
             assert_eq!(
-                runtime
-                    .nodes()
-                    .into_iter()
-                    .map(|node| runtime.pose().composed_transform(node))
-                    .collect::<Vec<_>>(),
+                transforms(&runtime, &still),
                 first,
                 "frame {expected} differs from frame 1 although nothing changed between them"
             );
         }
+        assert_ne!(
+            transforms(&runtime, &simulated),
+            first_simulated,
+            "no physics node moved over three frames, so the exclusion above hid nothing"
+        );
 
         for (node, authored) in nodes_without_bindings {
             assert_eq!(
@@ -929,8 +980,8 @@ mod tests {
     mod driving {
         use rigel_format::{
             Animation, Axis, AxisPolarity, ChannelMapping, CompositionMode, EndBehaviour,
-            Extensions, Interpolation, Keyframe, Keypoint, Node, Parameter, PhysicsNode, Preserved,
-            ResponseCurve, Track, Transform, Trigger,
+            Extensions, Interpolation, Keyframe, Keypoint, Node, OutputSource, Parameter,
+            PhysicsNode, Preserved, ResponseCurve, Track, Transform, Trigger,
         };
 
         use super::*;
@@ -1078,8 +1129,15 @@ mod tests {
                             angle_damping: 0.5,
                             length_damping: 0.5,
                             output: PHYSICS_DRIVEN,
-                            output_source: Vec::new(),
-                            output_scale: Vec::new(),
+                            // **One entry per axis**, which is what
+                            // `one-entry-per-axis` requires of a base driver
+                            // and what a validated file carries. Both lists
+                            // were empty here until task 7, which is the
+                            // defect that rule exists to refuse: a one-axis
+                            // parameter declared driven by a node that named
+                            // no quantity to drive it with.
+                            output_source: vec![OutputSource::Angle],
+                            output_scale: vec![1.0],
                         }),
                         extensions: Extensions::default(),
                     },

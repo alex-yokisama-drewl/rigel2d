@@ -16,16 +16,17 @@
 //!
 //! **It is a contract**, and the tasks of `docs/wip/s4-evaluation-pass.md`
 //! implement it one at a time rather than inventing one. What is behind it
-//! today is the resolution, the posed tree's storage and **stages 1 to 5**:
-//! every stored identifier resolved to a handle at install, the buffers one
-//! frame writes into, the frame loop's own bookkeeping, one value per
-//! parameter — the base driver, every playing track added, then one clamp —
-//! each node's own composed transform and accumulated deformation, summed from
-//! the bindings on it in ascending binding identifier, and that transform
+//! today is the resolution, the posed tree's storage, **stages 1 to 5** and
+//! **physics**: every stored identifier resolved to a handle at install, the
+//! buffers one frame writes into, the frame loop's own bookkeeping, one value
+//! per parameter — the base driver, every playing track added, then one clamp
+//! — each node's own composed transform and accumulated deformation, summed
+//! from the bindings on it in ascending binding identifier with a physics
+//! node's own simulated displacement joining after them, and that transform
 //! composed down the tree — as an [`AccumulatedTransform`], the affine matrix
 //! stage 5 produces — into the geometry [`Pose::vertices`] returns.
 //!
-//! **Stage 6 is not built**, and neither is physics. Both deformer kinds
+//! **Stage 6 is not built.** Both deformer kinds
 //! contribute a displacement to everything beneath them, taken from a point's
 //! rest coordinates: the stored form they are derived from is S4b's and the
 //! evaluation half is S4c's. It is deliberately **not stubbed as a no-op**: a
@@ -38,8 +39,9 @@
 //!
 //! `docs/evaluation.md` fixes the stages and their order. One pass per frame,
 //! each stage reading only what the stages above it produced, and the one
-//! backward read is backward in *time*: a physics node reads the previous
-//! frame's accumulated transform of its own node.
+//! backward read is backward in *time*: a physics node reads its own
+//! **anchor** — its origin after its ancestors' transforms, with its own
+//! displacement left out — as the previous frame left it.
 //!
 //! | | Stage | Produces |
 //! |---|---|---|
@@ -53,6 +55,12 @@
 //!
 //! [`Runtime::advance`] runs stages 1 to 5 and yields a [`Pose`]. It will run
 //! stage 6 when there is a deformation model for it to run.
+//!
+//! Physics sits either side of that list rather than in it: it reads its own
+//! anchor as the previous frame left it, before stage 1, because a physics
+//! output is a **base driver**; its displacement joins the sum at the end of
+//! stage 4; and the anchor the next frame reads is written at the end of
+//! stage 5. See [`crate::physics`].
 //!
 //! # The precision the pass evaluates in
 //!
@@ -74,6 +82,7 @@ pub mod counters;
 mod driving;
 pub mod handle;
 pub mod input;
+mod physics;
 pub mod pose;
 mod resolve;
 pub mod runtime;

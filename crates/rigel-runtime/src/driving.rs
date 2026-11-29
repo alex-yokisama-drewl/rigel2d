@@ -108,6 +108,13 @@ pub(crate) fn advance_playheads(resolved: &Resolved, playback: &mut [Playback], 
 /// The clamp at the end of this stage bounds a **mapped channel**; the one at
 /// the end of stage 2 bounds the total, and they are not the same clamp
 /// (`docs/evaluation.md`).
+///
+/// **The other base driver the format defines is a physics output**, and it
+/// fills this same slot from [`crate::physics::drive`], which has already run
+/// and has already clamped to the parameter's range — that clamp being one of
+/// the bounds that stop a simulation running away. A parameter a physics node
+/// drives therefore reaches neither branch here and is left as physics wrote
+/// it.
 pub(crate) fn input(
     resolved: &Resolved,
     channels: &[Option<f64>],
