@@ -589,6 +589,12 @@
       "note": "a parameter whose range reaches the float limit, with contributions that overflow and contributions that cancel"
     },
     {
+      "expect": "accepted",
+      "file": "rigged.sparse-grid.rigel2d",
+      "name": "rigged:sparse-grid",
+      "note": "a two-dimensional parameter with one grid position unauthored, with what the separable extension gives there committed beside what the two wrong rules give"
+    },
+    {
       "expect": "rejected",
       "file": "rigged.nan.rigel2d",
       "name": "rigged:nan",

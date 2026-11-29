@@ -2497,6 +2497,14 @@ const TF_CANCEL_C: u64 = 1364;
 const AF_CANCEL_D: u64 = 1365;
 const TF_CANCEL_D: u64 = 1366;
 
+/// `rigged:sparse-grid`: the two-dimensional parameter whose fourth corner
+/// nobody authored, and the binding that reads it.
+const PS_PUPIL: u64 = 1380;
+const KS_CENTRE: u64 = 1381;
+const KS_UP: u64 = 1382;
+const KS_ACROSS: u64 = 1383;
+const BS_PUPIL: u64 = 1384;
+
 /// The large value, its negation and the small one, in the order the sum is
 /// specified to take them.
 ///
@@ -2676,6 +2684,108 @@ fn three_deform(doc: &mut Doc) {
             ],
             "deformation": [[1.0, 0.0], [15.0, 0.0], [0.0, 0.0], [0.0, 0.0]],
             "regrouped": [[0.0, 0.0], [15.0, 0.0], [0.0, 0.0], [0.0, 0.0]],
+        }),
+    );
+}
+
+/// A per-vertex offset list for the hair part's four-vertex quad, carrying one
+/// offset on the first vertex and nothing on the rest.
+fn hair_offsets(x: f64, y: f64) -> Value {
+    json!([[x, y], [0.0, 0.0], [0.0, 0.0], [0.0, 0.0]])
+}
+
+/// `rigged:sparse-grid`: a two-dimensional parameter whose fourth corner
+/// nobody authored, and the deformation binding that reads it.
+///
+/// **This is the fixture the corpus had no case for.** Every other
+/// two-dimensional parameter in it is a complete grid — `rigged`'s `body_lean`
+/// is a full 3×2 — so nothing in the corpus could tell *an unstored grid
+/// position contributes the identity* from *an unstored grid position is the
+/// separable extension of the stored ones*, and the first of those shipped.
+///
+/// The parameter is the case two-dimensional parameters exist for: a pupil,
+/// across on one axis and up on the other, with the across corner and the up
+/// corner authored and the diagonal one not. Under the identity rule the pupil
+/// slid back to dead centre as the eye looked diagonally; under the extension
+/// it goes to both at once.
+///
+/// | Grid position | Stored offset on vertex zero |
+/// |---|---|
+/// | `[0, 0]`, neutral | nothing |
+/// | `[0, 1]`, fully up | `[0, 4]` |
+/// | `[1, 0]`, fully across | `[8, 0]` |
+/// | `[1, 1]` | **nothing is stored** |
+///
+/// Three answers are committed per case, and **no two of them agree
+/// anywhere**: the separable extension, the identity rule this one replaced,
+/// and dropping the unstored position and renormalising over the three that
+/// are there — which is the more plausible wrong answer, because it agrees
+/// with both of the others over every complete grid. The last is `null` at the
+/// corner itself, where its weights sum to zero and it is singular rather than
+/// merely different.
+fn sparse_grid(doc: &mut Doc) {
+    push_parameter(
+        doc,
+        json!({
+            "axes": [
+                {"polarity": "unipolar", "range": [0.0, 1.0]},
+                {"polarity": "unipolar", "range": [0.0, 1.0]},
+            ],
+            "id": PS_PUPIL,
+            "keypoints": [
+                {"id": KS_CENTRE, "neutral": true, "position": [0.0, 0.0]},
+                {"id": KS_UP, "position": [0.0, 1.0]},
+                {"id": KS_ACROSS, "position": [1.0, 0.0]},
+            ],
+            "name": "pupil_position",
+        }),
+    );
+    // On the hair part rather than the face, which already carries a
+    // deformation binding: two of them on one node would sum, and the sum is
+    // not what this fixture is about.
+    push_binding(
+        doc,
+        json!({
+            "id": BS_PUPIL,
+            "kind": "deformation",
+            "parameter": PS_PUPIL,
+            "target": N_HAIR,
+            "values": [
+                hair_offsets(0.0, 0.0),
+                hair_offsets(0.0, 4.0),
+                hair_offsets(8.0, 0.0),
+            ],
+        }),
+    );
+
+    expect_evaluation(
+        doc,
+        json!({
+            "node": N_HAIR,
+            "parameter": PS_PUPIL,
+            "cases": [
+                {
+                    "name": "at_the_corner_nobody_authored",
+                    "at": [1.0, 1.0],
+                    "expected": hair_offsets(8.0, 4.0),
+                    "identity": hair_offsets(0.0, 0.0),
+                    "renormalised": null,
+                },
+                {
+                    "name": "at_the_centre_of_the_cell",
+                    "at": [0.5, 0.5],
+                    "expected": hair_offsets(4.0, 2.0),
+                    "identity": hair_offsets(2.0, 1.0),
+                    "renormalised": hair_offsets(8.0 / 3.0, 4.0 / 3.0),
+                },
+                {
+                    "name": "halfway_up_the_far_edge",
+                    "at": [1.0, 0.5],
+                    "expected": hair_offsets(8.0, 2.0),
+                    "identity": hair_offsets(4.0, 0.0),
+                    "renormalised": hair_offsets(8.0, 0.0),
+                },
+            ],
         }),
     );
 }
@@ -3037,5 +3147,12 @@ fn evaluation(c: &mut Catalogue) {
         "a parameter whose range reaches the float limit, with contributions that overflow \
          and contributions that cancel",
         float_range,
+    );
+    c.variant(
+        "rigged:sparse-grid",
+        Expect::Accepted,
+        "a two-dimensional parameter with one grid position unauthored, with what the \
+         separable extension gives there committed beside what the two wrong rules give",
+        sparse_grid,
     );
 }

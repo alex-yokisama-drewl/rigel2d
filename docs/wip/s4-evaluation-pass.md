@@ -20,8 +20,9 @@ contributes nothing; and the name-resolution counter is zero.
 
 ## Status
 
-**Current task:** 6 — stages 5 and 6, tree transform and group deformation. Tasks 1 to 5 are done.
-**Blocked on:** nothing. **Gate 2 is red and must be**, until task 8 — see task 2.
+**Current task:** 5b — an unstored grid position is the separable extension, correcting a rule
+task 5 shipped wrong. Tasks 1 to 5 are done. **Blocked on:** nothing.
+**Gate 2 is red and must be**, until task 8 — see task 2.
 
 ---
 
@@ -224,7 +225,27 @@ there immediately.
   too, which reopens settled S2b design including the direction of the deletion cascade. The
   idiom chosen is the one the format already uses for exactly this problem.
 
-- **An absent grid corner contributes the identity, which for scale is `1` and not `0`.** Mine,
+- **An unstored grid position is the separable extension of the stored ones.** Settled by the
+  owner on 2026-11-29 at task 5b, **superseding the identity rule below**, which shipped in task
+  5 and was wrong. An unstored position takes the value the stored ones imply if the two axes do
+  not interact: for a missing fourth corner that is `f(1,0) + f(0,1) − f(0,0)`, and in general it
+  is the least-squares fit of `f(u,v) = a(u) + b(v)` per component over the stored positions.
+  **The identity survives only where nothing is stored to extend from.**
+  **Because** the identity rule is visibly wrong on the case 2D parameters exist for. On a
+  `pupil_position` grid whose corner is unauthored it gives `offsetX = u(1−v)`, so the further
+  the eye looks up the less it can look sideways, and **the pupil returns to dead centre when it
+  looks diagonally**. The owner's reading — an unauthored corner means *these axes do not
+  interact* — is both what a rigger means and what the arithmetic should say.
+  **Rejected: dropping the absent position and renormalising** over the stored ones. It divides
+  by a weight that goes to zero exactly at the missing position, so it is singular rather than
+  merely different.
+  **Verified against both named cases**: a missing fourth corner gives the additive answer, and
+  four corners stored with the edges and centre unstored reproduce the bilinear surface through
+  those corners — the rigger's "set the corners, get a rectangle".
+
+- ~~**An absent grid corner contributes the identity, which for scale is `1` and not `0`.**~~
+  **Superseded at task 5b — see above.** Kept because its argument still holds for the degenerate
+  case, and because the trap it names is real. Mine,
   2026-11-29, made at task 5 and **touching a `[proposed]` section**.
   [evaluation.md](../evaluation.md) section 3 said an unstored corner *contributes zero*; it was
   written before the owner settled on the same day that scale multiplies, and was not revisited.
@@ -371,6 +392,60 @@ regenerating leaves the old bytes on disk and the test reading the old expectati
 claim over a pass that evaluates rather than one that does nothing, but is **still vacuous about
 the chain deformer** — nothing evaluates a chain until stage 6. `PHYS-10` is **still vacuous**:
 no binding in `rigged` targets either physics node. Both carried forward to tasks 6 and 7.
+
+### 5b. An unstored grid position is the separable extension — `done`
+
+**Before task 6**, for task 4b's reason: every later task would otherwise build on a model known
+to be wrong, and this one is wrong in a way a rigger sees immediately.
+
+Task 5 shipped *an unstored grid position contributes the identity*. It is wrong. On the case
+two-dimensional parameters exist for — a `pupil_position` grid whose fourth corner nobody
+authored — it gives `offsetX = u(1−v)`, so **the pupil returns to dead centre when the eye looks
+diagonally**. The rule becomes the **separable extension**: the value the stored positions imply
+if the two axes do not interact. See *Decisions*.
+
+**The rule, precisely.** A stored position is used as stored; nothing is derived for it. An
+unstored position takes the least-squares fit of `f(u,v) = a(u) + b(v)`, per component, over the
+stored positions of that parameter's grid. Where no position is stored there is nothing to
+extend from and the contribution is the identity — `0` for translation, rotation and a
+deformation offset, `1` for scale.
+
+**Two cases pin it, and both are asserted:**
+
+- A missing fourth corner, three stored, gives `f(1,0) + f(0,1) − f(0,0)`.
+- Four corners stored, carrying an interaction, are used **exactly as stored** and the interior is
+  the bilinear surface through them — set the corners, get a rectangle.
+
+**The second case was briefed wrongly and the brief is corrected here.** It asked for *four
+corners stored with the edges and the centre unstored*, which **cannot exist on a derived grid**:
+an axis's coordinate set is the distinct coordinates its stored keypoints carry, so four stored
+corners give each axis two coordinates and a complete 2×2 grid. There is no third coordinate for
+an edge or a centre to be unstored at — those are interpolated points, not grid positions, and no
+fill is involved. What the case is *about* survives, and is the sentence above: a stored position
+is never refitted. A build that fitted every position would move all four corners, because an
+additive fit cannot carry their interaction.
+
+**And the extension does not reproduce a bilinear surface in general.** An additive function has
+no interaction term, so the two coincide only where the interaction is zero. Wherever *reproduces
+the bilinear surface* is written it needs that clause.
+
+**Scale is extended additively like everything else**, because interpolation within a binding is
+a weighted sum in every component including scale. The multiplicative reading is arguable and
+nothing asserts either: no fixture carries a scale delta other than `1.0`. Recorded rather than
+settled.
+
+**Derived at install, never in the frame loop**, like the grid itself.
+
+**A fixture is owed that would have caught this.** No fixture has a sparse grid — `rigged`'s
+`body_lean` is a complete 3×2 — which is why the corpus could not tell the identity rule from
+the right one. The in-crate unit test that pins the identity answer is pinning the wrong answer
+and changes with the rule.
+
+Touches [evaluation.md](../evaluation.md) section 3 and [format.md](../format.md), both of which
+task 5 wrote the identity wording into.
+
+**Done when** both cases above are asserted, the fixture exists, the superseded unit test asserts
+the new rule, and the two documents say the separable extension.
 
 ### 6. Stages 5–6: tree transform and group deformation — `todo`
 
@@ -721,6 +796,26 @@ Task 5. Stages 3 and 4, and the grid stage 3 interpolates over.
   which catches a reset that leaves part of the pose for the next frame to accumulate onto — and
   that a node no binding targets is exactly where it was authored. A unit test, not an
   acceptance test.
+
+Task 5b. The separable extension, replacing the identity rule task 5 shipped.
+
+- **`Fill` and `FillPlan` in `resolve.rs`**: the least-squares fit of `f(u,v) = a(u) + b(v)` over
+  a parameter's stored grid positions, derived at install. The plan depends only on *which*
+  positions carry a keypoint, so it is computed per **parameter** and applied per binding. `Fill`
+  stores `a(u)` and `b(v)` rather than the filled positions, so the frame loop does two loads and
+  an add, and storage is bounded by twice the binding's own values however pathological the grid.
+- **Nothing is built for a complete grid**, a one-dimensional parameter, a stale binding or a
+  binding short of a value — so every fixture but the new one costs one pass over the grid and no
+  solve.
+- **`rigged:sparse-grid`**: a `pupil_position` grid with the fourth corner unauthored, committing
+  at three positions what the extension gives **and** what each replaced rule gives there — the
+  identity rule, and drop-and-renormalise. No two agree at any case, and one case exists because
+  renormalising agrees with the extension on one component and differs only on the other.
+- **`crates/rigel-runtime/tests/separable_extension.rs`** reads it. Deliberately **not** in
+  `tests/acceptance/`: no criterion covers a sparse grid, and the implementer must not write the
+  criterion that judges their own rule.
+- [evaluation.md](../evaluation.md) section 3 and [format.md](../format.md) state the separable
+  extension, with the identity kept only for the nothing-stored case.
 
 **Decisions made:**
 
@@ -1230,6 +1325,26 @@ Task 4b. The first two are the ones worth routing.
   Not changed — out of scope, and changing a rule's behaviour for a case no fixture covers is
   how a corpus quietly stops meaning what it says.
 
+Task 5b. The first is the one worth routing, and it corrects this file.
+
+- **The second case task 5b's brief pinned cannot exist on a derived grid.** *Four corners stored
+  with the edges and the centre unstored* is impossible: an axis's coordinate set is the distinct
+  coordinates its stored keypoints carry, so four stored corners give a complete 2×2 grid and the
+  edges and centre are interpolated points rather than grid positions. Read literally the case
+  constrains nothing and a test written for it would assert nothing. **Corrected in task 5b's
+  entry**; what survives is *a stored position is never refitted*, which is asserted.
+- **The separable extension does not reproduce a bilinear surface in general**, only where the
+  interaction is zero. Task 5b's brief and this file both said it did, without the clause. Both
+  corrected.
+- **[puppet-acceptance.md](../requirements/puppet-acceptance.md) has no criterion for a sparse
+  grid**, which is why the rule shipped wrong at task 5 and nothing caught it. A criterion is
+  owed and the implementer was the one person who could not write it. **Task 9's**, with the
+  other criteria the reviewer re-derives.
+- **A fixture row for `rigged:sparse-grid`** was owed in the same table, where every other fixture
+  has one. Added by the main session, which is description rather than a criterion.
+- **`composing.rs`'s module doc and `resolve.rs`'s `Grid` doc stated the identity rule.**
+  Corrected in place — this crate's own comments, not documents.
+
 Task 5. The first two are the ones worth routing.
 
 - **`docs/evaluation.md` section 3 and section 4 disagreed about what an absent grid corner
@@ -1360,6 +1475,22 @@ Task 4.
 - **`Pose::parameter_mut` is re-sliced per parameter rather than held across the track loop.**
   A `&mut [f32]` held while `Resolved` is read is fine; one held across a push into the clamp
   reports is not. Re-slicing is an index pair and costs nothing, and the shape is deliberate.
+
+Task 5b.
+
+- **A fit over constant data must come back *exactly* constant.** Every transform binding in the
+  corpus writes `scale: [1.0, 1.0]` in the slot meaning *no change*, so a fill returning
+  `0.9999999` would shrink nodes invisibly across the whole corpus. Pinned by a test.
+- **A derived grid cannot be sparse the way task 5b's brief described**, so a test written for
+  that case literally passes having asserted nothing. See *Contradicts docs*.
+- **The install-time solve is cubic in `rows + columns`, per sparse two-dimensional parameter.**
+  `KeypointCount` bounds that at about 512, and `ParameterCount` is `stress(150)`, so a file
+  carrying many sparse two-dimensional parameters can make an **install** take seconds. Nothing
+  in the frame loop, and unreachable for an ordinary rig — every complete grid skips the solve
+  entirely. But install is on the path a streamer waits on and the input is a file from a
+  stranger, so it is a resource-exhaustion question rather than a defect. **Owed: a concern entry
+  and a measurement**, routed at task 9 rather than written here, because `docs/concerns/` is
+  also being edited on `requirements/value-origin` and the two would conflict.
 
 Task 5.
 

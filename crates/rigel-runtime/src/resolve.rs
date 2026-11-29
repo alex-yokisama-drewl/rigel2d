@@ -43,7 +43,7 @@
 
 #![allow(dead_code)]
 
-use rigel_format::{BindingKind, EndBehaviour, Id, Interpolation, NodeBody, Puppet};
+use rigel_format::{BindingKind, BindingValues, EndBehaviour, Id, Interpolation, NodeBody, Puppet};
 
 use crate::handle::{AnimationHandle, ChannelHandle, NodeHandle, ParameterHandle};
 use crate::pose::PosedTransform;
@@ -113,7 +113,8 @@ pub(crate) struct ResolvedParameter {
 ///
 /// **A grid position with no stored keypoint is legal**, and
 /// [`Grid::keypoints`] holds `None` there. Bilinear always has four corners;
-/// the ones nothing is stored at contribute nothing.
+/// the ones nothing is stored at take the **separable extension** of the ones
+/// that are, which is [`Fill`] and is derived here for the same reason this is.
 ///
 /// # Why the coordinates stay at the stored precision
 ///
@@ -147,6 +148,95 @@ impl Grid {
             _ => self.coordinates[1].len(),
         }
     }
+
+    /// Which coordinate of each axis a grid position names.
+    ///
+    /// The inverse of the layout [`Grid::keypoints`] is ordered in, and what
+    /// [`Fill`] is indexed by: axis zero major, so a position is a row and a
+    /// column. The second is always zero on a one-dimensional parameter, which
+    /// has one coordinate per position and so no position to fill.
+    pub(crate) fn position(&self, cell: usize) -> (usize, usize) {
+        let stride = self.stride();
+        (cell / stride, cell % stride)
+    }
+}
+
+/// The separable extension of one binding's stored values, derived at install.
+///
+/// `docs/evaluation.md` section 3: a **stored** grid position is used exactly
+/// as stored and nothing is derived for it, while an **unstored** one takes the
+/// value the stored positions imply if the two axes do not interact — the
+/// least-squares fit of `f(u, v) = a(u) + b(v)`, per component, over the
+/// positions this binding carries a value at.
+///
+/// What is held is `a` and `b` rather than the filled positions themselves.
+/// There are at most `rows + columns` of those and up to `rows * columns`
+/// positions, the two are the same size on the grids this is for, and reading
+/// one is then an add rather than a search — which is what the frame loop
+/// needs (`docs/concerns/performance.md`).
+///
+/// **The identity is not here.** It survives only where nothing is stored to
+/// extend from, which is a binding with no [`Fill`] at all: a corner that finds
+/// neither a stored value nor a fill contributes `0` to translation, rotation
+/// and a deformation offset and `1` to scale, as it did before the extension
+/// existed.
+pub(crate) struct Fill {
+    /// How many numbers one keypoint's value carries: five for a transform —
+    /// two of translation, one rotation, two of scale — and two per vertex for
+    /// a deformation.
+    components: usize,
+    /// `a(u)`: one block of [`Fill::components`] per axis-zero coordinate.
+    rows: Vec<f64>,
+    /// `b(v)`: one block per axis-one coordinate.
+    columns: Vec<f64>,
+}
+
+impl Fill {
+    /// Where a transform binding's five components live in a block.
+    const TRANSLATION_X: usize = 0;
+    const TRANSLATION_Y: usize = 1;
+    const ROTATION: usize = 2;
+    const SCALE_X: usize = 3;
+    const SCALE_Y: usize = 4;
+
+    /// A transform binding's extended value at an unstored grid position, in
+    /// the order [`Fill::TRANSLATION_X`] and its siblings name.
+    ///
+    /// `None` where this fill does not reach that position, which a position
+    /// outside the grid would be and nothing in the pass asks for.
+    pub(crate) fn transform(&self, position: (usize, usize)) -> Option<[f64; 5]> {
+        Some([
+            self.at(position, Self::TRANSLATION_X)?,
+            self.at(position, Self::TRANSLATION_Y)?,
+            self.at(position, Self::ROTATION)?,
+            self.at(position, Self::SCALE_X)?,
+            self.at(position, Self::SCALE_Y)?,
+        ])
+    }
+
+    /// A deformation binding's extended offset for one vertex at an unstored
+    /// grid position.
+    ///
+    /// `None` where the fit does not cover that vertex, which is reachable
+    /// only for a binding whose stored values disagree about how many vertices
+    /// they carry — `value-count` refuses that, and an offset the fit does not
+    /// cover contributes nothing rather than a number derived from one
+    /// keypoint.
+    pub(crate) fn offset(&self, position: (usize, usize), vertex: usize) -> Option<[f64; 2]> {
+        Some([
+            self.at(position, vertex * 2)?,
+            self.at(position, vertex * 2 + 1)?,
+        ])
+    }
+
+    fn at(&self, (row, column): (usize, usize), component: usize) -> Option<f64> {
+        if component >= self.components {
+            return None;
+        }
+        let row = self.rows.get(row * self.components + component)?;
+        let column = self.columns.get(column * self.components + component)?;
+        Some(row + column)
+    }
 }
 
 /// One binding, with its parameter and its target resolved.
@@ -164,6 +254,15 @@ pub(crate) struct ResolvedBinding {
     /// Where this binding sits in [`rigel_format::Puppet::bindings`], so a
     /// stage reaches its stored values without searching for it.
     pub(crate) stored: usize,
+    /// What this binding is worth at the grid positions it stores no value
+    /// at — the separable extension of the ones it does.
+    ///
+    /// `None` where there is nothing to extend: a complete grid, a
+    /// one-dimensional parameter, a binding storing no values at all, or a
+    /// stale one, which contributes nothing however it would have
+    /// interpolated. A corner with neither a stored value nor a fill is where
+    /// the identity survives.
+    pub(crate) fill: Option<Fill>,
 }
 
 /// One animation, with each of its tracks' parameters resolved.
@@ -309,7 +408,7 @@ impl Resolved {
         // the data's rather than the file's.
         let mut order: Vec<usize> = (0..puppet.bindings.len()).collect();
         order.sort_by_key(|at| puppet.bindings[*at].id);
-        let bindings: Vec<ResolvedBinding> = order
+        let mut bindings: Vec<ResolvedBinding> = order
             .iter()
             .map(|at| {
                 let binding = &puppet.bindings[*at];
@@ -320,6 +419,7 @@ impl Resolved {
                     target: node_of(binding.target),
                     stale: binding.stale,
                     stored: *at,
+                    fill: None,
                 }
             })
             .collect();
@@ -379,6 +479,34 @@ impl Resolved {
             if let Some(driven) = node.drives {
                 parameters[driven.0].driven_by_physics = true;
             }
+        }
+
+        // The separable extension, derived here and never in the frame loop.
+        // A plan is built for a parameter the first time a binding on it needs
+        // one, and shared by the rest, because it depends on which grid
+        // positions carry a keypoint and not on any binding's numbers.
+        let mut plans: Vec<Option<Option<FillPlan>>> =
+            (0..parameters.len()).map(|_| None).collect();
+        for binding in &mut bindings {
+            if binding.stale {
+                continue;
+            }
+            let Some(parameter) = binding.parameter else {
+                continue;
+            };
+            let plan = plans[parameter.0].get_or_insert_with(|| {
+                FillPlan::of(
+                    &parameters[parameter.0].grid,
+                    puppet.parameters[parameter.0].keypoints.len(),
+                )
+            });
+            let Some(plan) = plan else {
+                continue;
+            };
+            binding.fill = plan.apply(match &puppet.bindings[binding.stored].values {
+                BindingValues::Transform(values) => Values::Transform(values),
+                BindingValues::Deformation(values) => Values::Deformation(values),
+            });
         }
 
         let animations: Vec<ResolvedAnimation> = puppet
@@ -652,6 +780,380 @@ fn grid(parameter: &rigel_format::Parameter) -> Grid {
         coordinates,
         keypoints,
     }
+}
+
+// ------------------------------------------- the separable extension
+
+/// How one parameter's stored values become the [`Fill`] of a binding on it.
+///
+/// Derived **per parameter**, because the fit depends only on which grid
+/// positions carry a keypoint, and applied per binding, because the numbers are
+/// the binding's. Everything between the stored values and the fitted terms is
+/// linear, so the whole of it collapses into one term vector per keypoint:
+/// what a unit of that keypoint's value is worth to `a(u)` and to `b(v)`. A
+/// binding is then a weighted sum of those vectors, which is also what keeps
+/// the arithmetic in an order the data fixes rather than one a solve decides.
+///
+/// # What the fit is, exactly
+///
+/// Minimising `Σ (y − a(u) − b(v))²` over the stored positions gives one
+/// equation per coordinate of each axis, which is a graph Laplacian over the
+/// bipartite graph whose vertices are the coordinates and whose edges are the
+/// stored positions. Two things that system does not fix on its own, and what
+/// is done about each:
+///
+/// - **Its gauge.** Adding a constant to every `a` and subtracting it from
+///   every `b` changes no fitted value within one connected component, but it
+///   does change a position whose row and column are in *different*
+///   components — two stored positions on a diagonal leave both of the other
+///   corners straddling the two. The **minimum-norm** solution is taken, which
+///   is what a pseudo-inverse would give and the one choice that is symmetric
+///   between the two axes. It leaves those corners at the mean of what the two
+///   components imply.
+/// - **A coordinate no stored position sits on.** Unreachable for a derived
+///   grid, whose coordinate set *is* the stored positions' coordinates, and
+///   reachable for a puppet nothing validated — a keypoint whose position is
+///   short of a coordinate contributes to one axis's set while sitting at no
+///   grid position. Those take the fitted value either side of them,
+///   interpolated by coordinate and held at the ends, which is the rule this
+///   project already takes outside every stored domain.
+struct FillPlan {
+    rows: usize,
+    columns: usize,
+    keypoints: usize,
+    /// Per keypoint, what one unit of its value is worth to each of the
+    /// `rows + columns` terms: `terms[keypoint * (rows + columns) + level]`,
+    /// the axis-zero coordinates first. All zero for a keypoint at no grid
+    /// position, which contributes to no fit.
+    terms: Vec<f64>,
+}
+
+/// A binding's stored values, as the fit reads them: a flat run of numbers per
+/// keypoint, whatever the binding drives.
+#[derive(Clone, Copy)]
+enum Values<'a> {
+    Transform(&'a [rigel_format::Transform]),
+    Deformation(&'a [Vec<[f64; 2]>]),
+}
+
+impl Values<'_> {
+    /// How many numbers one keypoint's value carries.
+    ///
+    /// The **smallest** vertex count for a deformation whose entries disagree,
+    /// which `value-count` refuses and install cannot: a vertex only some
+    /// keypoints carry is one the fit has no column for, and extending it from
+    /// the one keypoint that has it would be inventing an offset rather than
+    /// fitting one.
+    fn components(&self) -> usize {
+        match self {
+            Values::Transform(_) => 5,
+            Values::Deformation(values) => 2 * values.iter().map(Vec::len).min().unwrap_or(0),
+        }
+    }
+
+    fn len(&self) -> usize {
+        match self {
+            Values::Transform(values) => values.len(),
+            Values::Deformation(values) => values.len(),
+        }
+    }
+
+    fn at(&self, keypoint: usize, component: usize) -> f64 {
+        match self {
+            Values::Transform(values) => {
+                let value = &values[keypoint];
+                match component {
+                    Fill::TRANSLATION_X => value.translation[0],
+                    Fill::TRANSLATION_Y => value.translation[1],
+                    Fill::ROTATION => value.rotation,
+                    Fill::SCALE_X => value.scale[0],
+                    _ => value.scale[1],
+                }
+            }
+            Values::Deformation(values) => values[keypoint][component / 2][component % 2],
+        }
+    }
+}
+
+impl FillPlan {
+    /// The plan for one parameter, or `None` where no binding on it has an
+    /// unstored position to fill.
+    ///
+    /// Nothing is built for a complete grid, which is every parameter in the
+    /// corpus and the case worth costing nothing, nor for a one-dimensional
+    /// parameter, whose every grid position carries the keypoint its
+    /// coordinate came from.
+    fn of(grid: &Grid, keypoints: usize) -> Option<FillPlan> {
+        if grid.coordinates.len() != 2 {
+            return None;
+        }
+        let rows = grid.coordinates[0].len();
+        let columns = grid.coordinates[1].len();
+        let levels = rows + columns;
+        if rows == 0 || columns == 0 {
+            return None;
+        }
+
+        let observed: Vec<(usize, usize, usize)> = grid
+            .keypoints
+            .iter()
+            .enumerate()
+            .filter_map(|(cell, held)| {
+                held.map(|keypoint| (cell / columns, cell % columns, keypoint as usize))
+            })
+            .collect();
+        if observed.is_empty() || observed.len() == grid.keypoints.len() {
+            return None;
+        }
+
+        // The normal equations: `deg(u) a(u) + Σ b(v) = Σ y` per coordinate,
+        // which is symmetric and singular by one dimension per connected
+        // component.
+        let mut matrix = vec![0.0f64; levels * levels];
+        let mut degree = vec![0usize; levels];
+        let mut component = Components::new(levels);
+        for (row, column, _) in &observed {
+            let column = rows + column;
+            matrix[row * levels + row] += 1.0;
+            matrix[column * levels + column] += 1.0;
+            matrix[row * levels + column] += 1.0;
+            matrix[column * levels + row] += 1.0;
+            degree[*row] += 1;
+            degree[column] += 1;
+            component.join(*row, column);
+        }
+
+        // One equation per component is implied by the rest, so one is
+        // replaced by *this coordinate's term is zero* to make the system
+        // solvable at all. Which coordinate it is decides the gauge, and the
+        // gauge is fixed afterwards.
+        let pinned: Vec<usize> = (0..levels).filter(|at| component.leads(*at)).collect();
+        for at in &pinned {
+            for column in 0..levels {
+                matrix[at * levels + column] = 0.0;
+            }
+            matrix[at * levels + at] = 1.0;
+        }
+        let factorised = factorise(&mut matrix, levels)?;
+
+        let mut terms = vec![0.0f64; keypoints * levels];
+        for (row, column, keypoint) in &observed {
+            if *keypoint >= keypoints {
+                continue;
+            }
+            let mut one = vec![0.0f64; levels];
+            one[*row] += 1.0;
+            one[rows + *column] += 1.0;
+            for at in &pinned {
+                one[*at] = 0.0;
+            }
+            substitute(&matrix, &factorised, levels, &mut one);
+            balance(&mut one, rows, &component);
+            hold_unobserved(&mut one, grid, rows, &degree);
+            terms[keypoint * levels..(keypoint + 1) * levels].copy_from_slice(&one);
+        }
+
+        Some(FillPlan {
+            rows,
+            columns,
+            keypoints,
+            terms,
+        })
+    }
+
+    /// One binding's fill, or `None` where it stores no value at some keypoint
+    /// its parameter declares.
+    ///
+    /// A binding short of a value is what `value-count` refuses unless the
+    /// binding is marked stale, so this is a puppet nothing validated; the
+    /// positions it has no value at keep the identity they had before the
+    /// extension existed, rather than being fitted from a value set the file
+    /// does not describe.
+    fn apply(&self, values: Values) -> Option<Fill> {
+        let components = values.components();
+        if values.len() < self.keypoints || components == 0 {
+            return None;
+        }
+        let levels = self.rows + self.columns;
+        let mut fitted = vec![0.0f64; levels * components];
+        for keypoint in 0..self.keypoints {
+            for level in 0..levels {
+                let term = self.terms[keypoint * levels + level];
+                if term == 0.0 {
+                    continue;
+                }
+                for component in 0..components {
+                    fitted[level * components + component] += term * values.at(keypoint, component);
+                }
+            }
+        }
+        let columns = fitted.split_off(self.rows * components);
+        Some(Fill {
+            components,
+            rows: fitted,
+            columns,
+        })
+    }
+}
+
+/// Which coordinates the stored positions tie together — a union-find over the
+/// two axes' coordinates at once, the axis-zero ones first.
+struct Components {
+    of: Vec<usize>,
+}
+
+impl Components {
+    fn new(levels: usize) -> Components {
+        Components {
+            of: (0..levels).collect(),
+        }
+    }
+
+    fn find(&self, mut at: usize) -> usize {
+        while self.of[at] != at {
+            at = self.of[at];
+        }
+        at
+    }
+
+    fn join(&mut self, left: usize, right: usize) {
+        let (left, right) = (self.find(left), self.find(right));
+        if left != right {
+            // Toward the lower index, so that a component's representative is
+            // its lowest coordinate and the pinning below is the file's choice
+            // rather than a traversal's.
+            let (low, high) = (left.min(right), left.max(right));
+            self.of[high] = low;
+        }
+    }
+
+    fn leads(&self, at: usize) -> bool {
+        self.find(at) == at
+    }
+}
+
+/// Takes the minimum-norm solution out of the one the pinning produced.
+///
+/// Within a component, shifting every `a` up by `s` and every `b` down by it
+/// leaves every fitted value alone, so the pinning's choice is arbitrary and
+/// the norm picks one: the `s` minimising `Σa² + Σb²`, which is where the two
+/// axes carry the fit equally.
+fn balance(terms: &mut [f64], rows: usize, component: &Components) {
+    let levels = terms.len();
+    let mut sum = vec![0.0f64; levels];
+    let mut size = vec![0usize; levels];
+    for (at, term) in terms.iter().enumerate() {
+        let lead = component.find(at);
+        sum[lead] += if at < rows { -term } else { *term };
+        size[lead] += 1;
+    }
+    for (at, term) in terms.iter_mut().enumerate() {
+        let lead = component.find(at);
+        let shift = sum[lead] / size[lead] as f64;
+        if at < rows {
+            *term += shift;
+        } else {
+            *term -= shift;
+        }
+    }
+}
+
+/// Gives a coordinate no stored position sits on the fitted terms either side
+/// of it, interpolated by coordinate and held at the ends.
+///
+/// Unreachable for a derived grid — see [`FillPlan`] — and what keeps the fill
+/// defined at every position for a puppet nothing validated.
+fn hold_unobserved(terms: &mut [f64], grid: &Grid, rows: usize, degree: &[usize]) {
+    for (axis, coordinates) in grid.coordinates.iter().enumerate() {
+        let base = if axis == 0 { 0 } else { rows };
+        let observed = |at: usize| degree[base + at] > 0;
+        if (0..coordinates.len()).all(observed) {
+            continue;
+        }
+        let read: Vec<f64> = terms[base..base + coordinates.len()].to_vec();
+        for at in 0..coordinates.len() {
+            if observed(at) {
+                continue;
+            }
+            let low = (0..at).rev().find(|found| observed(*found));
+            let high = (at + 1..coordinates.len()).find(|found| observed(*found));
+            terms[base + at] = match (low, high) {
+                (Some(low), Some(high)) => {
+                    let span = coordinates[high] - coordinates[low];
+                    let fraction = if span > 0.0 {
+                        (coordinates[at] - coordinates[low]) / span
+                    } else {
+                        0.0
+                    };
+                    read[low] + (read[high] - read[low]) * fraction
+                }
+                (Some(low), None) => read[low],
+                (None, Some(high)) => read[high],
+                (None, None) => 0.0,
+            };
+        }
+    }
+}
+
+/// An in-place LU factorisation with partial pivoting.
+///
+/// `None` where the matrix is singular to working precision, which the pinned
+/// normal equations are not for any grid this is built for and which costs the
+/// binding its fill rather than the install a panic.
+fn factorise(matrix: &mut [f64], size: usize) -> Option<Vec<usize>> {
+    let mut order: Vec<usize> = (0..size).collect();
+    for step in 0..size {
+        let mut pivot = step;
+        for row in step + 1..size {
+            if matrix[row * size + step].abs() > matrix[pivot * size + step].abs() {
+                pivot = row;
+            }
+        }
+        if matrix[pivot * size + step] == 0.0 {
+            return None;
+        }
+        if pivot != step {
+            for column in 0..size {
+                matrix.swap(step * size + column, pivot * size + column);
+            }
+            order.swap(step, pivot);
+        }
+        let diagonal = matrix[step * size + step];
+        for row in step + 1..size {
+            let factor = matrix[row * size + step] / diagonal;
+            matrix[row * size + step] = factor;
+            if factor == 0.0 {
+                continue;
+            }
+            for column in step + 1..size {
+                matrix[row * size + column] -= factor * matrix[step * size + column];
+            }
+        }
+    }
+    Some(order)
+}
+
+/// Solves against a factorisation, in place.
+fn substitute(matrix: &[f64], order: &[usize], size: usize, rhs: &mut [f64]) {
+    let mut permuted = vec![0.0f64; size];
+    for (row, from) in order.iter().enumerate() {
+        permuted[row] = rhs[*from];
+    }
+    for row in 1..size {
+        let mut sum = permuted[row];
+        for column in 0..row {
+            sum -= matrix[row * size + column] * permuted[column];
+        }
+        permuted[row] = sum;
+    }
+    for row in (0..size).rev() {
+        let mut sum = permuted[row];
+        for column in row + 1..size {
+            sum -= matrix[row * size + column] * permuted[column];
+        }
+        permuted[row] = sum / matrix[row * size + row];
+    }
+    rhs.copy_from_slice(&permuted);
 }
 
 /// The tree's depth-first preorder, siblings in their stored order.

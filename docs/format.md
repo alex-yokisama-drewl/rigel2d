@@ -580,14 +580,16 @@ compared.
 offset from the [rest pose](vocabulary.md); a transform binding's is a delta on each component of
 the transform. **Because** [evaluation.md](evaluation.md#4-composition-is-additive-and-the-order-of-every-sum-is-fixed-proposed)
 combines the bindings on one node by summation, and absolute transforms cannot be summed — two
-bindings each storing a 10° rotation would give 20° rather than 10°. It is also what makes *a
-keypoint that is not stored contributes nothing* well defined: nothing is the **identity**, which
-is zero for a deformation offset and for translation and rotation, and `1` for scale, because
-scale multiplies where the others sum
-([evaluation.md](evaluation.md#3-binding-evaluation-proposed) carries why a literal zero
-collapses the node). The deformation half was already settled in
-[vocabulary.md](vocabulary.md); the transform half was stated nowhere until here, and was found
-when something first tried to evaluate one.
+bindings each storing a 10° rotation would give 20° rather than 10°. It is also what makes a
+**grid position the binding stores nothing at** well defined: it is the **separable extension**
+of the positions it does store — the value they imply if the parameter's two axes do not
+interact, which for an unauthored fourth corner is `f(1, 0) + f(0, 1) − f(0, 0)`. Where there is
+nothing stored to extend from, the contribution is the **identity**: zero for a deformation
+offset and for translation and rotation, and `1` for scale, because scale multiplies where the
+others sum. [evaluation.md](evaluation.md#3-binding-evaluation-proposed) carries the rule, why
+the identity alone was wrong, and why a literal zero collapses the node. The deformation half of
+*values are contributions* was already settled in [vocabulary.md](vocabulary.md); the transform
+half was stated nowhere until here, and was found when something first tried to evaluate one.
 
 **A keyframe is the opposite, and says so above**: it stores an absolute value, because a track's
 contribution is derived by subtracting the parameter's neutral keypoint rather than stored. The

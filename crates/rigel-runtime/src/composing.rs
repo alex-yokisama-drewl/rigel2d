@@ -4,9 +4,20 @@
 //! its parameter's current value: the keypoints bracketing that value,
 //! interpolated linearly — two on a one-dimensional axis, four bilinearly on a
 //! two-dimensional one, with a grid position carrying no stored keypoint
-//! contributing nothing. **Stage 4** sums the bindings on one node into that
-//! node's own composed transform and its accumulated deformation, in
-//! **ascending binding identifier**.
+//! taking the **separable extension** of the ones that do. **Stage 4** sums
+//! the bindings on one node into that node's own composed transform and its
+//! accumulated deformation, in **ascending binding identifier**.
+//!
+//! # An unstored grid position is not a hole
+//!
+//! `docs/evaluation.md` section 3: a stored position is used exactly as
+//! stored, and an unstored one takes the value the stored ones imply **if the
+//! two axes do not interact** — the least-squares fit of `f(u, v) = a(u) +
+//! b(v)`, derived at install in [`crate::resolve::Fill`]. Reading it here is a
+//! pair of loads and an add. The identity survives only where there is nothing
+//! to extend from: a binding storing no values at all, whose every corner then
+//! contributes `0` to translation, rotation and a deformation offset and `1`
+//! to scale.
 //!
 //! # The two stages are one loop
 //!
@@ -51,7 +62,7 @@ use rigel_format::{BindingValues, Puppet, Transform};
 
 use crate::handle::NodeHandle;
 use crate::pose::{Pose, PosedTransform};
-use crate::resolve::{Grid, Resolved, ResolvedNode};
+use crate::resolve::{Fill, Grid, Resolved, ResolvedNode};
 
 /// Stages 3 and 4, over every node.
 ///
@@ -103,7 +114,7 @@ fn compose_node(
             // values under it, so the two agree for anything that came
             // through a load.
             BindingValues::Transform(values) => {
-                let contribution = transform_at(values, grid, &corners);
+                let contribution = transform_at(values, grid, &corners, binding.fill.as_ref());
                 let composed = pose.composed_mut(handle);
                 composed.translation[0] += contribution.translation[0];
                 composed.translation[1] += contribution.translation[1];
@@ -114,7 +125,8 @@ fn compose_node(
             BindingValues::Deformation(values) => {
                 let offsets = pose.deformation_mut(handle);
                 for (vertex, offset) in offsets.iter_mut().enumerate() {
-                    let [x, y] = deformation_at(values, grid, &corners, vertex);
+                    let [x, y] =
+                        deformation_at(values, grid, &corners, binding.fill.as_ref(), vertex);
                     offset[0] += x;
                     offset[1] += y;
                 }
@@ -207,14 +219,24 @@ fn bracket(coordinates: &[f64], value: f64) -> (usize, usize, f64) {
 
 /// A transform binding's contribution at a point on the grid.
 ///
-/// **A contribution that changes nothing is `0` for translation and rotation
-/// and `1` for scale**, which is what a grid position with no stored keypoint
-/// contributes (`docs/evaluation.md`, sections 3 and 4). Interpolation is the
-/// weighted sum of the corners in every component, scale included, so an
-/// absent corner adds its own weight to each scale component and nothing to
-/// the rest — which leaves a binding whose corners are all absent at exactly
-/// the identity rather than collapsing the node to zero scale.
-fn transform_at(values: &[Transform], grid: &Grid, corners: &Corners) -> PosedTransform {
+/// A grid position with no stored keypoint takes the **separable extension**
+/// of the stored ones, in every component **including scale**: interpolation
+/// within a binding is a weighted sum in every component, so the extension is
+/// one too. A multiplicative reading of the scale half is arguable and nothing
+/// in the corpus tells them apart, since no fixture carries a scale delta
+/// other than `1.0` — and the two agree there, because an additive fit over
+/// values that are all `1.0` is `1.0` everywhere.
+///
+/// Where there is **no fill**, which is a binding storing no values at all,
+/// the corner contributes the identity: `0` for translation and rotation and
+/// `1` for scale (`docs/evaluation.md`, sections 3 and 4). A literal zero in
+/// the scale slot would multiply the node's scale by `1 - w` and collapse it.
+fn transform_at(
+    values: &[Transform],
+    grid: &Grid,
+    corners: &Corners,
+    fill: Option<&Fill>,
+) -> PosedTransform {
     let mut translation = [0.0f64; 2];
     let mut rotation = 0.0f64;
     let mut scale = [0.0f64; 2];
@@ -227,10 +249,19 @@ fn transform_at(values: &[Transform], grid: &Grid, corners: &Corners) -> PosedTr
                 scale[0] += weight * value.scale[0];
                 scale[1] += weight * value.scale[1];
             }
-            None => {
-                scale[0] += weight;
-                scale[1] += weight;
-            }
+            None => match fill.and_then(|fill| fill.transform(grid.position(*cell))) {
+                Some(value) => {
+                    translation[0] += weight * value[0];
+                    translation[1] += weight * value[1];
+                    rotation += weight * value[2];
+                    scale[0] += weight * value[3];
+                    scale[1] += weight * value[4];
+                }
+                None => {
+                    scale[0] += weight;
+                    scale[1] += weight;
+                }
+            },
         }
     }
     PosedTransform {
@@ -242,20 +273,23 @@ fn transform_at(values: &[Transform], grid: &Grid, corners: &Corners) -> PosedTr
 
 /// A deformation binding's offset for one vertex, at a point on the grid.
 ///
-/// A grid position with no stored keypoint contributes zero, which for an
-/// offset from the [rest pose](../../../docs/vocabulary.md) is the
-/// contribution that changes nothing.
+/// A grid position with no stored keypoint takes the separable extension, as a
+/// transform binding's does. Where there is none the corner contributes zero,
+/// which for an offset from the [rest pose](../../../docs/vocabulary.md) is
+/// the identity.
 fn deformation_at(
     values: &[Vec<[f64; 2]>],
     grid: &Grid,
     corners: &Corners,
+    fill: Option<&Fill>,
     vertex: usize,
 ) -> [f32; 2] {
     let mut offset = [0.0f64; 2];
     for (cell, weight) in &corners.cells[..corners.used] {
         let found = stored(grid, *cell)
             .and_then(|keypoint| values.get(keypoint))
-            .and_then(|per_vertex| per_vertex.get(vertex));
+            .and_then(|per_vertex| per_vertex.get(vertex).copied())
+            .or_else(|| fill.and_then(|fill| fill.offset(grid.position(*cell), vertex)));
         if let Some(value) = found {
             offset[0] += weight * value[0];
             offset[1] += weight * value[1];
@@ -387,6 +421,24 @@ mod tests {
         }
     }
 
+    /// [`subject`] with its two-dimensional parameter rebuilt over the stated
+    /// keypoint positions, which is how a case names the grid it wants: the
+    /// grid is derived from the keypoints, so the positions **are** the grid.
+    ///
+    /// The first position is the neutral keypoint, and the axis ranges span
+    /// `0..1`, so a case can drive the parameter to a corner.
+    fn cornered(positions: &[[f64; 2]]) -> Puppet {
+        let mut puppet = subject();
+        puppet.parameters[1].axes[0].range = [0.0, 1.0];
+        puppet.parameters[1].axes[0].polarity = AxisPolarity::Unipolar;
+        puppet.parameters[1].keypoints = positions
+            .iter()
+            .enumerate()
+            .map(|(at, position)| keypoint(210 + at as u64, position.to_vec(), at == 0))
+            .collect();
+        puppet
+    }
+
     fn transform_binding(id: u64, parameter: u64, values: Vec<Transform>, stale: bool) -> Binding {
         Binding {
             id: Id(id),
@@ -489,10 +541,19 @@ mod tests {
     }
 
     /// `docs/evaluation.md` section 3: a grid position with no stored keypoint
-    /// is legal and contributes nothing — the interpolation is over the four
-    /// corners rather than over however many happen to be there.
+    /// takes the **separable extension** of the stored ones — the value they
+    /// imply if the two axes do not interact.
+    ///
+    /// The subject's sixth position, `[1, 1]`, carries no keypoint, and its
+    /// row neighbour `[1, 0]` carries an offset of 16 while everything else
+    /// carries nothing. The extension of that is 16: moving along the first
+    /// axis does what it does whatever the second axis is at. **Three builds
+    /// differ here and the figures are chosen so that no two agree** — the
+    /// identity rule this task replaced gives 0 at the position and 4 at the
+    /// centre of the cell, dropping the position and renormalising over the
+    /// three that are there gives 5.33, and the extension gives 16 and 8.
     #[test]
-    fn an_unstored_grid_position_contributes_nothing() {
+    fn an_unstored_grid_position_is_the_separable_extension_of_the_stored_ones() {
         let mut puppet = subject();
         puppet.bindings.push(deformation_binding(
             300,
@@ -507,32 +568,140 @@ mod tests {
         ));
         let node = node_of(&puppet);
 
-        // The cell spanning x in [0, 1] and y in [0, 1] has three stored
-        // corners and one — `[1, 1]` — with nothing at it. At the centre the
-        // stored `[1, 0]` is worth a quarter of its 16 and the absent corner
-        // is worth nothing, so a build that fell back on *however many are
-        // there* and divided by three would give 5.333 instead.
-        let pose = evaluate(&puppet, &[(TWO_AXIS, vec![0.5, 0.5])]);
-        assert_eq!(pose.deformation(node)[0], [4.0, 0.0]);
-
-        // Standing exactly on the unstored position, nothing at all.
+        // Standing exactly on the unstored position.
         let pose = evaluate(&puppet, &[(TWO_AXIS, vec![1.0, 1.0])]);
-        assert_eq!(pose.deformation(node)[0], [0.0, 0.0]);
+        assert_eq!(pose.deformation(node)[0], [16.0, 0.0]);
+
+        // And at the centre of the cell spanning x in [0, 1] and y in [0, 1],
+        // where two of the four corners are worth 16 and two are worth
+        // nothing.
+        let pose = evaluate(&puppet, &[(TWO_AXIS, vec![0.5, 0.5])]);
+        assert_eq!(pose.deformation(node)[0], [8.0, 0.0]);
     }
 
-    /// An absent corner of a **transform** binding is the identity
-    /// contribution, which `docs/evaluation.md` section 4 fixes as `0` for
-    /// translation and rotation and `1` for scale. Zero scale would collapse
-    /// the node.
+    /// The first of the two cases that pin the rule: **a missing fourth
+    /// corner, three stored, gives `f(1, 0) + f(0, 1) − f(0, 0)`**.
+    ///
+    /// This is the case two-dimensional parameters exist for, and the one the
+    /// identity rule was visibly wrong on: a `pupil_position` grid whose
+    /// fourth corner nobody authored gave `offsetX = u(1 − v)`, so the pupil
+    /// returned to dead centre as the eye looked diagonally. Here the stored
+    /// corners put the pupil 5 to the side and 7 up, and the corner nobody
+    /// authored has to be both at once.
     #[test]
-    fn an_unstored_grid_position_leaves_scale_alone() {
-        let mut puppet = subject();
+    fn a_missing_fourth_corner_is_the_sum_of_its_two_neighbours_less_the_origin() {
+        let mut puppet = cornered(&[[0.0, 0.0], [0.0, 1.0], [1.0, 0.0]]);
+        puppet.bindings.push(deformation_binding(
+            300,
+            TWO_AXIS,
+            vec![
+                vec![[1.0, 2.0], [0.0, 0.0]], // (0, 0)
+                vec![[1.0, 9.0], [0.0, 0.0]], // (0, 1), seven up
+                vec![[6.0, 2.0], [0.0, 0.0]], // (1, 0), five across
+            ],
+        ));
+        let node = node_of(&puppet);
+
+        let pose = evaluate(&puppet, &[(TWO_AXIS, vec![1.0, 1.0])]);
+        assert_eq!(
+            pose.deformation(node)[0],
+            [6.0, 9.0],
+            "the unauthored corner is not f(1,0) + f(0,1) - f(0,0)"
+        );
+
+        // Along the far edge of the grid the offset no longer collapses: at
+        // the top of the diagonal the pupil is still fully across.
+        let pose = evaluate(&puppet, &[(TWO_AXIS, vec![1.0, 0.5])]);
+        assert_eq!(pose.deformation(node)[0], [6.0, 5.5]);
+    }
+
+    /// The second: **four corners stored reproduces the bilinear surface
+    /// through those corners** — set the corners, get a rectangle.
+    ///
+    /// The content of this case is that a **stored** position is used exactly
+    /// as stored and nothing is derived for it. The four corners here carry an
+    /// interaction — `c(0,0) + c(1,1) - c(0,1) - c(1,0)` is 1 rather than zero
+    /// — which no separable surface can reproduce, so a build that fitted
+    /// every position rather than only the unstored ones would move all four
+    /// corners by a quarter and the rigger's authored values would not come
+    /// back.
+    #[test]
+    fn four_stored_corners_are_used_as_stored_and_interpolate_bilinearly() {
+        let mut puppet = cornered(&[[0.0, 0.0], [0.0, 1.0], [1.0, 0.0], [1.0, 1.0]]);
+        puppet.bindings.push(deformation_binding(
+            300,
+            TWO_AXIS,
+            vec![
+                vec![[0.0, 0.0], [0.0, 0.0]], // (0, 0)
+                vec![[0.0, 0.0], [0.0, 0.0]], // (0, 1)
+                vec![[0.0, 0.0], [0.0, 0.0]], // (1, 0)
+                vec![[1.0, 0.0], [0.0, 0.0]], // (1, 1)
+            ],
+        ));
+        let node = node_of(&puppet);
+
+        for (at, want) in [
+            ([0.0, 0.0], 0.0),
+            ([0.0, 1.0], 0.0),
+            ([1.0, 0.0], 0.0),
+            ([1.0, 1.0], 1.0),
+            // The edges and the centre, which no keypoint sits at: the
+            // bilinear surface through those four corners.
+            ([0.5, 0.0], 0.0),
+            ([0.5, 1.0], 0.5),
+            ([0.0, 0.5], 0.0),
+            ([1.0, 0.5], 0.5),
+            ([0.5, 0.5], 0.25),
+        ] {
+            let pose = evaluate(&puppet, &[(TWO_AXIS, at.to_vec())]);
+            assert_eq!(
+                pose.deformation(node)[0],
+                [want, 0.0],
+                "at {at:?} the surface through four stored corners is not the bilinear one"
+            );
+        }
+    }
+
+    /// **Scale is extended additively**, like every other component, because
+    /// interpolation within a binding is a weighted sum in every component
+    /// including scale.
+    ///
+    /// Recorded rather than settled: the multiplicative reading is arguable
+    /// and nothing in the corpus tells the two apart, because no fixture
+    /// carries a scale delta other than `1.0` and an additive fit over values
+    /// that are all `1.0` is `1.0` everywhere — which the test below is.
+    #[test]
+    fn scale_is_extended_additively() {
+        let mut puppet = cornered(&[[0.0, 0.0], [0.0, 1.0], [1.0, 0.0]]);
         puppet.bindings.push(transform_binding(
             300,
             TWO_AXIS,
             vec![
-                transform(0.0, 0.0, 1.0),
-                transform(0.0, 0.0, 1.0),
+                transform(0.0, 0.0, 1.0), // (0, 0)
+                transform(0.0, 0.0, 3.0), // (0, 1)
+                transform(0.0, 0.0, 2.0), // (1, 0)
+            ],
+            false,
+        ));
+        let node = node_of(&puppet);
+
+        let pose = evaluate(&puppet, &[(TWO_AXIS, vec![1.0, 1.0])]);
+        assert_eq!(
+            pose.composed_transform(node).scale,
+            [4.0, 4.0],
+            "the unstored corner is not 2 + 3 - 1; a multiplicative extension would be 6"
+        );
+
+        // And the case the whole corpus is: every stored scale is the delta
+        // that changes nothing, and the extension of values that are all
+        // `1.0` has to be exactly `1.0` rather than nearly it. A fit that
+        // arrived at `0.9999999` would shrink every node it touched, by an
+        // amount nobody would look for in an interpolation.
+        let mut puppet = cornered(&[[0.0, 0.0], [0.0, 1.0], [1.0, 0.0]]);
+        puppet.bindings.push(transform_binding(
+            300,
+            TWO_AXIS,
+            vec![
                 transform(0.0, 0.0, 1.0),
                 transform(0.0, 0.0, 1.0),
                 transform(0.0, 0.0, 1.0),
@@ -541,11 +710,54 @@ mod tests {
         ));
         let node = node_of(&puppet);
         let pose = evaluate(&puppet, &[(TWO_AXIS, vec![1.0, 1.0])]);
+        assert_eq!(pose.composed_transform(node).scale, [1.0, 1.0]);
+    }
+
+    /// A transform binding whose corners are **all** unstored has nothing to
+    /// extend from, and that is the one place the identity survives: `0` for
+    /// translation and rotation and `1` for scale (`docs/evaluation.md`
+    /// sections 3 and 4). Zero scale would collapse the node.
+    #[test]
+    fn with_nothing_stored_to_extend_from_a_corner_is_the_identity() {
+        let mut puppet = subject();
+        puppet
+            .bindings
+            .push(transform_binding(300, TWO_AXIS, Vec::new(), false));
+        let node = node_of(&puppet);
+        let pose = evaluate(&puppet, &[(TWO_AXIS, vec![1.0, 1.0])]);
+        let composed = pose.composed_transform(node);
         assert_eq!(
-            pose.composed_transform(node).scale,
+            composed.scale,
             [1.0, 1.0],
-            "a binding evaluated entirely at unstored positions collapsed the node"
+            "a binding with no values at all collapsed the node"
         );
+        assert_eq!(composed.translation, [100.0, 0.0], "the authored transform");
+        assert_eq!(composed.rotation, 0.0);
+    }
+
+    /// Two stored positions on a diagonal leave the other two corners with a
+    /// row fitted from one of them and a column fitted from the other, and
+    /// nothing ties the two fits together. The minimum-norm solution is what
+    /// settles it, and it puts both corners at the mean — the answer that is
+    /// symmetric between the two axes, which is the only property there is to
+    /// choose by.
+    #[test]
+    fn two_positions_on_a_diagonal_leave_the_other_corners_at_the_mean() {
+        let mut puppet = cornered(&[[0.0, 0.0], [1.0, 1.0]]);
+        puppet.bindings.push(deformation_binding(
+            300,
+            TWO_AXIS,
+            vec![
+                vec![[2.0, 0.0], [0.0, 0.0]], // (0, 0)
+                vec![[6.0, 0.0], [0.0, 0.0]], // (1, 1)
+            ],
+        ));
+        let node = node_of(&puppet);
+
+        for at in [[0.0, 1.0], [1.0, 0.0]] {
+            let pose = evaluate(&puppet, &[(TWO_AXIS, at.to_vec())]);
+            assert_eq!(pose.deformation(node)[0], [4.0, 0.0], "at {at:?}");
+        }
     }
 
     /// `docs/evaluation.md`, *What a stale binding does*: nothing. The puppet

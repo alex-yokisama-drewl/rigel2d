@@ -1512,3 +1512,58 @@ fn the_marked_material_sits_beside_what_the_build_reads() {
         "the annotated parameter carries no order, so a reordering would disturb nothing"
     );
 }
+
+/// `rigged:sparse-grid` exists to be the one fixture a complete grid cannot
+/// stand in for, so this holds it to being sparse — and to committing three
+/// answers no two of which agree anywhere.
+///
+/// Without this, a builder edit that authored the fourth keypoint would leave
+/// a fixture that loads, evaluates and asserts exactly nothing: every rule
+/// anyone has proposed for an unstored position agrees over a complete grid,
+/// which is why the corpus could not tell them apart before this fixture
+/// existed.
+#[test]
+fn the_sparse_grid_fixture_is_sparse_and_its_three_answers_differ() {
+    let puppet = parsed("rigged:sparse-grid");
+    let parameter = array(&puppet, "parameters")
+        .iter()
+        .find(|p| p["name"].as_str() == Some("pupil_position"))
+        .expect("the fixture carries the pupil parameter");
+
+    let axes = array(parameter, "axes").len();
+    let keypoints = array(parameter, "keypoints");
+    let mut along: Vec<Vec<String>> = vec![Vec::new(); axes];
+    for keypoint in keypoints {
+        for (axis, coordinate) in array(keypoint, "position").iter().enumerate() {
+            let coordinate = coordinate.to_string();
+            if !along[axis].contains(&coordinate) {
+                along[axis].push(coordinate);
+            }
+        }
+    }
+    let positions: usize = along.iter().map(Vec::len).product();
+    assert_eq!(axes, 2, "the parameter is no longer two-dimensional");
+    assert!(
+        keypoints.len() < positions,
+        "the grid is complete — {} keypoints over {positions} positions — so every rule for \
+         an unstored position agrees over this fixture",
+        keypoints.len()
+    );
+
+    let expectations = &puppet["x"]["com.rigel2d.fixture-expectations"]["data"];
+    let cases = array(expectations, "cases");
+    assert!(!cases.is_empty(), "the fixture commits no case");
+    for case in cases {
+        let name = case["name"].as_str().expect("a case names itself");
+        for other in ["identity", "renormalised"] {
+            if case[other].is_null() {
+                continue;
+            }
+            assert_ne!(
+                case["expected"], case[other],
+                "{name}: the separable extension and {other} agree here, so the case \
+                 distinguishes nothing"
+            );
+        }
+    }
+}

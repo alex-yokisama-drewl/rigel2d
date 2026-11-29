@@ -273,30 +273,59 @@ keypoints exist around a value. Settled 2026-11-29. Both incumbents work this wa
 own documentation, and the corpus records inochi2d's keypoint count as the product of its axis
 lengths.
 
-**A grid position with no stored keypoint is legal and contributes nothing.** A derived grid
-means an absence is an absence rather than a violation, so **the format adds no completeness
-rule and the validator refuses no sparse parameter** — an author is not made to record
-intersections that do nothing. Bilinear always has four corners; the ones with no stored
-keypoint contribute **the identity**, and the interpolation is over the four values rather than
-over however many happen to be there.
+**A grid position with no stored keypoint is legal.** A derived grid means an absence is an
+absence rather than a violation, so **the format adds no completeness rule and the validator
+refuses no sparse parameter** — an author is not made to record intersections that do nothing.
+Bilinear always has four corners, and the interpolation is over four values rather than over
+however many happen to be there.
 
-**The identity is `0` for translation and rotation and `1` for scale** — the contribution that
-changes nothing, as [stage 4](#4-composition-is-additive-and-the-order-of-every-sum-is-fixed-proposed)
-defines it, and for a deformation offset it is zero. *Zero* is what this section said until
-2026-11-29, written before scale was settled as multiplying; taken literally against a transform
-binding it is not a non-contribution at all, because an absent corner carrying a scale of zero
-multiplies the node's scale by `1 - w` and collapses it — the exact failure the argument against
-summing scale names. Dropping the absent corner and averaging the rest is the other wrong answer,
-and the more plausible one: it passes over every full grid, which is the whole corpus, and
-differs only where a grid is sparse.
+**A stored position is used exactly as stored, and an unstored one is the separable extension of
+the stored ones** — the value they imply if the two axes do not interact. Precisely: per
+component, the least-squares fit of `f(u, v) = a(u) + b(v)` over that parameter's stored
+positions. For the case riggers meet, a grid whose fourth corner nobody authored, that is
+`f(1, 0) + f(0, 1) − f(0, 0)`. **It is derived at install and never in the frame loop**, like the
+grid itself.
 
-**The identity is a contribution because a binding's values are contributions.** A deformation
-binding's value is a per-vertex offset from the [rest pose](vocabulary.md); a transform
-binding's is a delta on each component, which is what
+**Because the alternative is visibly wrong on the case two-dimensional parameters exist for.** An
+unstored corner contributing the identity — which is what this section said between 2026-11-29
+and the same day's correction — gives `offsetX = u(1 − v)` on a `pupil_position` grid with the
+corner unauthored, so the further the eye looks up the less it can look sideways and **the pupil
+returns to dead centre at full diagonal**. An unauthored corner means *these two axes do not
+interact*, which is both what a rigger means by not authoring it and what the arithmetic should
+say.
+
+**Scale is extended additively, like every other component**, because interpolation within a
+binding is a weighted sum in every component including scale, and an extension of a weighted sum
+is one too. A multiplicative reading is arguable; it is recorded rather than settled, because
+nothing distinguishes them — no fixture carries a scale delta other than `1.0`, and an additive
+fit over values that are all `1.0` is `1.0` everywhere.
+
+**Where nothing is stored there is nothing to extend from, and the contribution is the
+identity**: `0` for translation, rotation and a deformation offset, and `1` for scale, which is
+the contribution that changes nothing as
+[stage 4](#4-composition-is-additive-and-the-order-of-every-sum-is-fixed-proposed) defines it.
+A literal zero in the scale slot is not a non-contribution at all — an absent corner of weight
+*w* would multiply the node's scale by `1 - w` and collapse it, the exact failure the argument
+against summing scale names.
+
+**Where the stored positions leave the fit underdetermined the minimum-norm one is taken.** Two
+stored positions on a diagonal tie neither of the other corners to anything: each has its row
+fitted from one of them and its column from the other, with nothing relating the two halves. The
+minimum-norm fit is the one choice symmetric between the two axes, and it puts both corners at
+the mean of what the two imply.
+
+**Dropping the unstored position and renormalising over the stored ones is the other wrong
+answer**, and the more plausible one: it agrees with every other rule over a complete grid, which
+is most of any corpus, and it divides by a weight that goes to zero exactly at the missing
+position — so it is singular there rather than merely different.
+
+**All of this is about contributions because a binding's values are contributions.** A
+deformation binding's value is a per-vertex offset from the [rest pose](vocabulary.md); a
+transform binding's is a delta on each component, which is what
 [stage 4](#4-composition-is-additive-and-the-order-of-every-sum-is-fixed-proposed)
 then combines. Absolute transforms could not be summed at all — two bindings each storing a 10°
-rotation would give 20° — so composition forces this, and it is what makes *an absent corner
-contributes nothing* mean something rather than beg the question. A **keyframe** is the opposite
+rotation would give 20° — so composition forces this, and it is what makes an extension of the
+stored values mean something rather than beg the question. A **keyframe** is the opposite
 and [driving](#a-track-adds-to-its-parameter-proposed) says why: it stores a pose, and its
 contribution is derived by subtracting the neutral keypoint.
 
