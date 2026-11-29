@@ -445,10 +445,11 @@ impl Dimensions {
     ///
     /// # Why the dense animation sits on few tracks
     ///
-    /// `platform.md` promises the extreme density **per animation** and cannot
-    /// also promise it across every track of one: a minute at 60 fps over the
-    /// stress track count is 540,150 keyframes, which `docs/format.md`'s
-    /// aggregate keyframe limit refuses. Here the track count is the rig's
+    /// `platform.md` makes the extreme density a workload of its own rather
+    /// than a property of `stress`, and this is that workload. It could not
+    /// have been `stress`'s in any case: a minute at 60 fps over the stress
+    /// track count is 540,150 keyframes, which `docs/format.md`'s aggregate
+    /// keyframe limit refuses. Here the track count is the rig's
     /// whole parameter list — a track drives one parameter — so the dense
     /// animation comes to [`LONG_TRACKS`] × [`per_frame`](KeyframeShape::per_frame),
     /// an order of magnitude under that limit. Nothing about this declaration

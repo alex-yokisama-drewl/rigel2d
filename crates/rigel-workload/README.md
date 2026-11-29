@@ -57,22 +57,26 @@ is written, and every reason is reported at once. `Dimensions::problems` is that
 
 ## What the declaration chooses that the table does not state
 
-`platform.md`'s table is not a complete rig. Keypoints per parameter, the split between
-bilateral and unipolar axes, the mix of interpolation modes within a track, the physics chain
-length, the response-curve point count, the tree's branching, the clip lengths, the number of
-textures per part and the channel names are all chosen here and measured by nothing. Each is
-visible in `Dimensions::reference` and `Dimensions::stress`, and **each would move a counter** —
-which is the thing to know, because the per-frame counters are measured against these files. A
-figure that turns out wrong is a change to a declaration rather than to the generator, and it
-moves the digests.
+`platform.md`'s table is not a complete rig, and what fills the gap is chosen here and measured
+by nothing. **Each of these would move a per-frame counter**, which is the thing to know,
+because the counters are measured against these files.
 
-Two of them have an argument behind them rather than a guess. **One texture per part** is what
+They are chosen in two different places, and that decides what changing one costs:
+
+| Chosen in | What |
+|---|---|
+| `Dimensions::reference` and `Dimensions::stress` | `channel_mappings`, `physics_outputs`, `two_dimensional_parameters`, the texture count, and each animation's `seconds`. None of these is a row of `platform.md`. Changing one is an edit to a declaration |
+| `src/puppet.rs`, hard-coded for every declaration alike | The split between bilateral and unipolar axes, keypoints per parameter, the tree's branching, the physics chain length, the mix of interpolation modes within a track, the response-curve point count, and the channel names. Changing one is an edit to the **generator**, and it moves every workload at once |
+
+Either way it moves the digests, so `scripts/workloads-check.sh` names the change rather than
+letting it pass.
+
+Three of them have an argument behind them rather than a guess. **One texture per part** is what
 both corpus rigs with unpacked per-part artwork do, and those two are the only datapoint the
 artwork rows themselves rest on. **End behaviour is cycled over all three** rather than fixed,
 because a workload carrying one of them would leave the other two out of every figure measured
-against it — the same argument the artwork entropy choice rests on.
-
-Channel names are deliberately generic (`channel_0`). The names a source actually supplies are
+against it — the same argument the artwork entropy choice rests on. **Channel names are
+deliberately generic** (`channel_0`): the names a source actually supplies are
 [`docs/requirements/performing.md`](../../docs/requirements/performing.md)'s, and a generated
 workload inventing one would put a name into the corpus that nothing sanctions.
 
@@ -94,17 +98,18 @@ them in the acceptance suite is a different figure and is not recorded here.
 its own — a minute at two keyframes beside a minute at a keyframe per frame — and `LONG-1`
 asserts over it. Its rig is `probe`'s, because nothing but its two animations is read.
 
-**The dense animation sits on few tracks, and it has to.** `platform.md` promises extreme density
-per animation and cannot also promise it across every track of one: a minute at 60 fps over the
-stress track count is 540,150 keyframes, which the aggregate keyframe limit in
-[`docs/format.md`](../../docs/format.md) refuses. The declaration is checked against that ceiling
-and derives nothing from it.
+**The dense animation sits on few tracks, and it has to.**
+[`docs/requirements/platform.md`](../../docs/requirements/platform.md) makes the extreme keyframe
+density a workload of its own rather than a property of `stress`, and this is that workload. It
+could not be `stress`'s in any case: a minute at 60 fps over the stress track count is far past
+the aggregate keyframe limit in [`docs/format.md`](../../docs/format.md), which would refuse the
+file. The declaration is checked against that ceiling and derives nothing from it.
 
 ## The keyframe distribution
 
-`docs/requirements/platform.md` states keyframes per track as a median and says in the row itself
-that a generator emitting a flat figure produces about half the keyframe data a real animation
-holds. `src/distribution.rs` carries the histogram from
+`docs/requirements/platform.md` states keyframes per track as a median **and** a longest, in two
+rows, because one figure cannot carry both; the longest row is where it says that a generator
+emitting a flat median produces about half the keyframe data a real animation holds. `src/distribution.rs` carries the histogram from
 [`docs/research/2026-11-28-animation-dimensions.md`](../../docs/research/2026-11-28-animation-dimensions.md)
 and draws from it, then settles the difference against the declared keyframes-per-animation total
 **on the tail**, so that the median stays where the histogram put it. What the draw actually came

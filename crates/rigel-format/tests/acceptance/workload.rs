@@ -1,9 +1,10 @@
 //! `TOOL-1` — the generated workloads validate, load, and reproduce what they
 //! declare.
 //!
-//! Criterion: *`reference` and `stress`, written by the committed generator
-//! with no project code, validate and load, and **the loaded puppet reproduces
-//! every dimension declared for that workload**.*
+//! Criterion: *every generated workload — `reference`, `stress` and
+//! `long-animation` — written by the committed generator with no project code,
+//! validates and loads, and **the loaded puppet reproduces every dimension
+//! declared for that workload**.*
 //!
 //! # The last clause is the whole test
 //!
@@ -104,20 +105,17 @@ fn tool_1_the_stress_workload_validates_loads_and_reproduces_its_dimensions() {
 
 /// `long-animation`, under the same comparison.
 ///
-/// **The criterion names `reference` and `stress` and not this fixture** — it
-/// was written before the generator produced a third, and the fixture table of
-/// the same document lists `long-animation` as another file the committed
-/// generator writes with no project code. The claim is the same claim, the
-/// comparison below is already general, and the fixture generates in
-/// milliseconds, so running it here costs nothing and leaves nothing produced
-/// by this generator unasserted until `LONG-1` is written. Whether the
-/// criterion's own text should say so is `docs/requirements/puppet-acceptance.md`'s
-/// and is reported for routing rather than decided here.
+/// The criterion's text covers this fixture: it names every generated
+/// workload, `long-animation` among them. It did not when this test was
+/// written — it named `reference` and `stress`, and the third file was
+/// asserted here anyway because the claim is the same claim and the comparison
+/// below is already general. `puppet-acceptance.md` was widened at the end of
+/// S3 so the test and the criterion agree.
 ///
 /// `LONG-1` is the criterion this fixture exists for, and it belongs to the
 /// evaluation pass. Nothing here plays an animation.
 #[test]
-fn the_long_animation_fixture_validates_loads_and_reproduces_its_dimensions() {
+fn tool_1_the_long_animation_workload_validates_loads_and_reproduces_its_dimensions() {
     assert_workload(&Dimensions::long_animation());
 }
 
