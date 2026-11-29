@@ -16,20 +16,25 @@ use rigel_format::Transform;
 use crate::handle::{NodeHandle, ParameterHandle};
 use crate::resolve::Resolved;
 
-/// One node's transform, in the componentwise form the pass composes in.
+/// One node's **own** transform, in the componentwise form stage 4 composes
+/// in.
 ///
-/// **Not a matrix.** `docs/evaluation.md` composes transforms componentwise —
-/// translation, rotation angle and scale **each accumulated on its own**,
-/// translation and rotation summing and **scale multiplying** — and builds the
-/// matrix once, afterwards, from the accumulated components. Matrix
-/// multiplication is order-dependent, so two bindings rotating one node would
-/// give a different result depending on which applied first, and the rigger's
+/// **Not a matrix, and it must not become one.** `docs/evaluation.md` section
+/// 4 composes the bindings on one node componentwise — translation, rotation
+/// angle and scale **each accumulated on its own**, translation and rotation
+/// summing and **scale multiplying**. Matrix multiplication is
+/// order-dependent, so two bindings rotating one node would give a different
+/// result depending on which applied first, and the rigger's
 /// adjust-look-adjust loop would sit on top of something they cannot predict.
 /// `docs/decisions.md` carries why, and names it as the one most likely to be
 /// "fixed" by somebody who knows graphics.
 ///
-/// This type exists so that what the pass produces is the accumulated
-/// components rather than a matrix somebody has to decompose to check.
+/// **Where the matrix is built is stage 5**, one node at a time, out of these
+/// accumulated components: see [`AccumulatedTransform`], which is what that
+/// stage composes down the tree and what [`Pose::transform`] returns. The two
+/// stages take opposite answers to what looks like one question, and
+/// `docs/evaluation.md` gives the reason for each — the bindings on one node
+/// have no order a rigger can see, and a parent and a child do.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PosedTransform {
     pub translation: [f32; 2],
@@ -49,6 +54,87 @@ impl PosedTransform {
             rotation: stored.rotation as f32,
             scale: [stored.scale[0] as f32, stored.scale[1] as f32],
         }
+    }
+}
+
+/// One node's **accumulated** transform: stage 5's output, an affine matrix.
+///
+/// `docs/evaluation.md` section 5–6 accumulates transforms from the root down
+/// **by composing matrices**, and this is the form that holds the result. A
+/// [`PosedTransform`] cannot: the product of an unevenly scaled ancestor with
+/// a rotated descendant is a **shear**, and a translate-rotate-scale triple
+/// has no slot for one. The triple agreed with the product wherever an
+/// ancestor's scale is uniform or its descendants are unrotated, and
+/// approximated it otherwise — which is exactly the case matrix composition
+/// was chosen for.
+///
+/// # The layout, and what reads it
+///
+/// The linear part is held **by column**, as two images of the basis vectors,
+/// and the translation is the third column kept beside it. A point is placed
+/// by `linear[0] * x + linear[1] * y + translation`, which is one multiply-add
+/// per component and no decomposition — nothing in the frame loop ever needs
+/// an angle or a scale back out of this, and under a shear there is none to
+/// give.
+///
+/// The translation column is a node's **origin in puppet space**, so
+/// `.translation` still answers directly what physics asks of its
+/// [anchor](../../../docs/vocabulary.md) and what a vertex falls back to.
+///
+/// Every component is a plain `f32` and the whole value is `Copy`, so
+/// `DET-1`'s digest hashes it the same way it hashed the triple: component by
+/// component, over the bits.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AccumulatedTransform {
+    /// The linear part, **by column**: `linear[0]` is where the x basis vector
+    /// lands and `linear[1]` where the y one does.
+    ///
+    /// A shear is representable here and is the whole reason this is two
+    /// columns rather than an angle and a scale.
+    pub linear: [[f32; 2]; 2],
+    /// The translation column: the node's origin, in puppet space.
+    pub translation: [f32; 2],
+}
+
+impl AccumulatedTransform {
+    /// A node's own composed transform, as the matrix stage 5 composes.
+    ///
+    /// Scale, then rotate, then translate — the order a translate-rotate-scale
+    /// transform is read in, and what makes this matrix the one the authored
+    /// and composed forms have always meant.
+    ///
+    /// **Finite whenever its argument is:** each column component is a scale
+    /// multiplied by a sine or a cosine, so its magnitude never exceeds that
+    /// scale's. That is what lets stage 5's first fallback — resting a node at
+    /// its authored transform — be finite by construction.
+    pub(crate) fn of(composed: &PosedTransform) -> AccumulatedTransform {
+        let (sin, cos) = composed.rotation.sin_cos();
+        AccumulatedTransform {
+            linear: [
+                [composed.scale[0] * cos, composed.scale[0] * sin],
+                [composed.scale[1] * -sin, composed.scale[1] * cos],
+            ],
+            translation: composed.translation,
+        }
+    }
+
+    /// This matrix applied to a point, without the translation: the linear
+    /// part alone.
+    pub(crate) fn linear_at(&self, point: [f32; 2]) -> [f32; 2] {
+        [
+            self.linear[0][0] * point[0] + self.linear[1][0] * point[1],
+            self.linear[0][1] * point[0] + self.linear[1][1] * point[1],
+        ]
+    }
+
+    /// Whether every component of the matrix is a finite number.
+    pub(crate) fn finite(&self) -> bool {
+        self.linear[0][0].is_finite()
+            && self.linear[0][1].is_finite()
+            && self.linear[1][0].is_finite()
+            && self.linear[1][1].is_finite()
+            && self.translation[0].is_finite()
+            && self.translation[1].is_finite()
     }
 }
 
@@ -81,12 +167,15 @@ pub struct Pose {
     parameter_spans: Vec<usize>,
     /// Stage 4's output: each node's own composed transform.
     composed: Vec<PosedTransform>,
-    /// Stage 5's output: each node's transform accumulated from its ancestors.
+    /// Stage 5's output: each node's transform accumulated from its
+    /// ancestors, as an affine matrix.
     ///
     /// Allocated here and swapped out whole at the start of a frame, which is
     /// what gives physics its previous-frame read **without copying** anything
-    /// (`docs/concerns/performance.md`, *Physics timing*).
-    accumulated: Vec<PosedTransform>,
+    /// (`docs/concerns/performance.md`, *Physics timing*). A matrix is six
+    /// `f32`s where the triple was five, and the swap is a pointer exchange
+    /// either way.
+    accumulated: Vec<AccumulatedTransform>,
     /// Stage 4's other output: per-vertex offsets from the rest pose, one run
     /// per node.
     deformation: Vec<[f32; 2]>,
@@ -94,10 +183,9 @@ pub struct Pose {
     /// deformation.
     ///
     /// Written whole every frame, from the rest vertices, stage 4's
-    /// deformation and stage 5's transform. **Stage 6 — the offsets a mesh
-    /// group and a chain deformer produce — is not in it**, because the
-    /// deformation model is specified nowhere and is task 6b of
-    /// `docs/wip/s4-evaluation-pass.md`. See [`Pose::vertices`].
+    /// deformation and stage 5's transform. **Stage 6 — the displacement a
+    /// deformer contributes to everything beneath it — is not in it**, and is
+    /// S4c's. See [`Pose::vertices`].
     vertices: Vec<[f32; 2]>,
     /// Where each node's run of vertices starts, with the total at the end.
     node_spans: Vec<usize>,
@@ -124,7 +212,7 @@ impl Pose {
             parameters: vec![0.0; *parameter_spans.last().expect("a total")],
             parameter_spans,
             composed: vec![REST; resolved.nodes.len()],
-            accumulated: vec![REST; resolved.nodes.len()],
+            accumulated: vec![REST_ACCUMULATED; resolved.nodes.len()],
             deformation: vec![[0.0, 0.0]; vertices],
             vertices: vec![[0.0, 0.0]; vertices],
             node_spans,
@@ -150,7 +238,7 @@ impl Pose {
     /// **Swapped rather than copied** (`docs/concerns/performance.md`,
     /// *Physics timing*), which is what makes a previous-frame read constant
     /// time per node and costs nothing per frame however deep the chain.
-    pub(crate) fn swap_accumulated(&mut self, previous: &mut Vec<PosedTransform>) {
+    pub(crate) fn swap_accumulated(&mut self, previous: &mut Vec<AccumulatedTransform>) {
         std::mem::swap(&mut self.accumulated, previous);
     }
 
@@ -164,7 +252,12 @@ impl Pose {
         // `reference-resolves` refuses and install cannot. The copy is what
         // makes that case the authored transform rather than whatever two
         // frames ago left behind.
-        self.accumulated.copy_from_slice(&resolved.rest_transforms);
+        //
+        // The matrices are built at install rather than here: a frame's reset
+        // is a copy, and turning five components into six would put a sine and
+        // a cosine per node inside the frame loop for a value every node then
+        // overwrites.
+        self.accumulated.copy_from_slice(&resolved.rest_accumulated);
         self.deformation.fill([0.0, 0.0]);
         // The geometry buffer is not reset: stage 5's geometry writes every
         // node's whole run every frame, so a reset would be a copy nothing
@@ -236,30 +329,35 @@ impl Pose {
     }
 
     /// A node's final transform, stage 5: its own composed transform
-    /// accumulated with every ancestor's, root down.
+    /// accumulated with every ancestor's, root down, as an affine matrix.
     ///
     /// **Accumulated by composing matrices** (`docs/evaluation.md`, section
     /// 5–6), which is the opposite answer to stage 4's and for a stated
     /// reason: a parent and a child have an order the tree states, so a
-    /// child's local translation is rotated and scaled by its parent before
-    /// it means anything. This crate's `tree` module carries what that costs
-    /// in this componentwise form.
+    /// child's local translation is rotated and scaled by its parent before it
+    /// means anything. [`AccumulatedTransform`] says why the result cannot be
+    /// a translate-rotate-scale triple.
+    ///
+    /// A caller that wants a node's **own** transform — what a binding and a
+    /// physics displacement left on it, without its ancestors — wants
+    /// [`Pose::composed_transform`], which is still the triple. Nothing
+    /// decomposes this one.
     ///
     /// Always finite, on every path — a non-finite state never reaches
     /// geometry ([I2](../../../docs/invariants.md)), and this is what the
     /// geometry is built from.
-    pub fn transform(&self, node: NodeHandle) -> PosedTransform {
+    pub fn transform(&self, node: NodeHandle) -> AccumulatedTransform {
         self.accumulated[node.0]
     }
 
     /// The accumulated transforms, for the stage that writes them and for the
     /// install that seeds the previous-frame store from the rest pose.
-    pub(crate) fn accumulated(&self) -> &[PosedTransform] {
+    pub(crate) fn accumulated(&self) -> &[AccumulatedTransform] {
         &self.accumulated
     }
 
     /// One node's accumulated transform, for stage 5 to write.
-    pub(crate) fn set_transform(&mut self, node: NodeHandle, transform: PosedTransform) {
+    pub(crate) fn set_transform(&mut self, node: NodeHandle, transform: AccumulatedTransform) {
         self.accumulated[node.0] = transform;
     }
 
@@ -287,15 +385,14 @@ impl Pose {
     /// reaching geometry (`CLAMP-3`, `UNF-1`, the physics bounds). Every
     /// coordinate here is finite for every file, on every path.
     ///
-    /// **Stage 6 is not in it, and is owed.** A mesh group deforms everything
-    /// beneath it with its own mesh and a chain deformer deforms the geometry
-    /// along it, and **nothing anywhere says how either does it** — a chain
-    /// deformer carries joints with no per-vertex weights and no influence
-    /// rule, and no document describes the mapping from a group's mesh onto
-    /// the vertices beneath it. That is the deformation model, it is a design
-    /// decision rather than an implementation one, and it is task 6b of
-    /// `docs/wip/s4-evaluation-pass.md`. Until it lands, a chain deformer is
-    /// inert and `CHAIN-3` is red, which is the one thing saying so.
+    /// **Stage 6 is not in it, and is owed.** A deformer contributes a
+    /// displacement taken from a point's rest coordinates to everything
+    /// beneath it; the stored form that displacement is derived from is
+    /// S4b's and the evaluation half is S4c's. Until it lands a deformer is
+    /// inert, and it is deliberately **not stubbed as a no-op**: a deformer
+    /// at rest contributes zero offset, so a no-op would make every fixture's
+    /// geometry correct at rest with nothing betraying that the model is
+    /// missing.
     ///
     /// Empty for a node with no mesh.
     pub fn vertices(&self, node: NodeHandle) -> &[[f32; 2]] {
@@ -325,4 +422,15 @@ const REST: PosedTransform = PosedTransform {
     translation: [0.0, 0.0],
     rotation: 0.0,
     scale: [1.0, 1.0],
+};
+
+/// The identity, which is what the accumulated buffer is **sized** with.
+///
+/// Only a size: the frame's reset copies `Resolved::rest_accumulated` over
+/// every entry before any stage reads one, so this value never reaches a pose.
+/// It is written out rather than taken from [`AccumulatedTransform::of`]
+/// because a `const` cannot call `sin_cos`.
+const REST_ACCUMULATED: AccumulatedTransform = AccumulatedTransform {
+    linear: [[1.0, 0.0], [0.0, 1.0]],
+    translation: [0.0, 0.0],
 };

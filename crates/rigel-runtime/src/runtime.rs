@@ -14,7 +14,7 @@ use crate::counters::Counters;
 use crate::driving::{self, Playback};
 use crate::handle::{AnimationHandle, ChannelHandle, NodeHandle, ParameterHandle};
 use crate::input::{InputRefused, SceneEvent, Timestep};
-use crate::pose::{Pose, PosedTransform};
+use crate::pose::{AccumulatedTransform, Pose};
 use crate::resolve::Resolved;
 use crate::tree;
 
@@ -88,7 +88,7 @@ pub struct Runtime {
     /// (`docs/concerns/performance.md`, *Physics timing*). It is **swapped**
     /// with the pose's own buffer at the start of each frame, so neither is
     /// ever copied.
-    previous: Vec<PosedTransform>,
+    previous: Vec<AccumulatedTransform>,
     /// The clamp edges this frame crossed, cleared at the start of each one.
     ///
     /// At most one edge per axis per frame, so the capacity reserved at
@@ -548,15 +548,13 @@ impl Runtime {
         composing::composing(&self.puppet, &self.resolved, &mut self.pose);
 
         // Stage 5, the tree transform: each node's own composed transform
-        // accumulated with every ancestor's, root down, by composing
-        // matrices.
+        // composed with every ancestor's, root down, as an affine matrix.
         tree::tree_transform(&self.resolved, &mut self.pose);
 
         // The geometry stage 7 draws: rest vertices, stage 4's deformation and
-        // stage 5's transform. **Stage 6 — the offsets a mesh group and a
-        // chain deformer produce — is missing**, because nothing specifies the
-        // deformation model; it is task 6b of
-        // `docs/wip/s4-evaluation-pass.md` and `CHAIN-3` is what says so.
+        // stage 5's transform. **Stage 6 — the displacement a deformer
+        // contributes to everything beneath it — is missing**: the stored
+        // form is S4b's and the evaluation half S4c's.
         tree::geometry(&self.resolved, &mut self.pose);
 
         // Physics is task 7 — a physics node's displacement joins the sum at
@@ -595,6 +593,7 @@ mod tests {
     use rigel_format::NodeBody;
 
     use super::*;
+    use crate::pose::PosedTransform;
 
     /// A directory outside the repository, removed however the test leaves.
     ///

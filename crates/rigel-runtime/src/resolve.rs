@@ -46,7 +46,7 @@
 use rigel_format::{BindingKind, BindingValues, EndBehaviour, Id, Interpolation, NodeBody, Puppet};
 
 use crate::handle::{AnimationHandle, ChannelHandle, NodeHandle, ParameterHandle};
-use crate::pose::PosedTransform;
+use crate::pose::{AccumulatedTransform, PosedTransform};
 
 /// One node, with every identifier it carries already resolved.
 pub(crate) struct ResolvedNode {
@@ -379,7 +379,19 @@ pub(crate) struct Resolved {
     pub(crate) parameter_track_spans: Vec<usize>,
     /// Each node's authored local transform, narrowed to the precision the
     /// pass evaluates in. What stage 4 sums its contributions onto.
+    ///
+    /// A **triple**, and it stays one: it seeds the composed buffer, which is
+    /// the form stage 4 composes in, and it is stage 5's fallback for a node
+    /// whose own composition went non-finite.
     pub(crate) rest_transforms: Vec<PosedTransform>,
+    /// The same transforms as matrices, which is what the **accumulated**
+    /// buffer is reset to at the start of each frame.
+    ///
+    /// Derived here rather than in the reset so that a frame's reset stays a
+    /// copy: building six components out of five is a sine and a cosine per
+    /// node, and the reset's values are ones stage 5 then writes over
+    /// (`docs/concerns/performance.md`, *The frame loop*).
+    pub(crate) rest_accumulated: Vec<AccumulatedTransform>,
     /// Each node's mesh as authored — the [rest
     /// pose](../../../docs/vocabulary.md) — narrowed to the precision the
     /// pass evaluates in. Flat, one run per node, laid out by
@@ -560,6 +572,17 @@ impl Resolved {
         }
 
         let (parameter_tracks, parameter_track_spans) = parameter_tracks(&parameters, &animations);
+        // Narrowed once, here, and held in both forms the pass reads: the
+        // triple stage 4 composes onto, and the matrix stage 5 accumulates in.
+        let rest_transforms: Vec<PosedTransform> = puppet
+            .nodes
+            .iter()
+            .map(|node| PosedTransform::of(&node.transform))
+            .collect();
+        let rest_accumulated: Vec<AccumulatedTransform> = rest_transforms
+            .iter()
+            .map(AccumulatedTransform::of)
+            .collect();
 
         let resolved = Resolved {
             preorder: preorder(&nodes),
@@ -568,11 +591,8 @@ impl Resolved {
             parameter_spans: spans(parameters.iter().map(|parameter| parameter.axes)),
             parameter_tracks,
             parameter_track_spans,
-            rest_transforms: puppet
-                .nodes
-                .iter()
-                .map(|node| PosedTransform::of(&node.transform))
-                .collect(),
+            rest_transforms,
+            rest_accumulated,
             rest_vertices: rest_vertices(puppet),
             node_spans: spans(nodes.iter().map(|node| node.vertices)),
             nodes,

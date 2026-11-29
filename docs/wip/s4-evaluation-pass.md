@@ -20,8 +20,22 @@ contributes nothing; and the name-resolution counter is zero.
 
 ## Status
 
-**Current task:** 6c — the accumulated transform is an affine matrix. Tasks 1 to 6 are done.
+**Current task:** 7 — physics, and the integrator-stability sweep. Tasks 1 to 6c are done.
 **Blocked on:** nothing. **Task 6b is withdrawn** — see below.
+
+**Stage 5 now composes matrices** (task 6c), so `Pose::transform` returns an
+`AccumulatedTransform` and a node's own `composed_transform` is still a triple. Two things that
+outlive this branch:
+
+- **The matrix convention is stated nowhere durable.** Column-major linear part, `above * own`,
+  parent applied to child. No document on disk says anything about transform matrices —
+  [runtime.md](../runtime.md)'s *The frame has one convention* is about colour and alpha. It
+  lives only in `AccumulatedTransform`'s doc comment, and **S5's renderer has to agree with it**.
+  Route it somewhere durable at task 9.
+- **`-0.0` appears in a matrix that looks like an identity.** `AccumulatedTransform::of` computes
+  `linear[1][0]` as `scale[1] * -sin`, which is `-0.0` for an unrotated node. `==` ignores the
+  sign and `to_bits` does not, so a bit-wise comparison against a hand-written identity will
+  surprise. `DET-1` is unaffected, both sides running the same code.
 
 **`master` is merged**, as the resume note required. What that merge settled, so a session
 arriving now does not re-derive it:
@@ -165,9 +179,16 @@ From [concerns/security.md](../concerns/security.md):
 
 ### Already ruled out
 
-- **Composing transforms by multiplying matrices.** [decisions.md](../decisions.md) carries why,
-  and [evaluation.md](../evaluation.md) names it as the one most likely to be "fixed" by someone
-  who knows graphics. Transforms sum componentwise and the matrix is built once afterwards.
+- **Composing transforms by multiplying matrices — *at stage 4*.** The qualifier is load-bearing
+  and was missing here until task 6c: **stage 5 composes matrices and is specified to**, because
+  a parent and a child have an order the tree states, while two bindings on one node do not.
+  [decisions.md](../decisions.md) carries why, and it is correctly scoped — *where several
+  bindings drive one node's transform* — and its *Rejected* clause already anticipates this
+  stage, calling matrix composition "the right answer for a scene graph, where one transform has
+  one parent". **Checked at task 6c; it needs no amendment.** What stays ruled out is a node's
+  *own* composed transform becoming a matrix: [evaluation.md](../evaluation.md) section 4 names
+  that the one most likely to be "fixed" by someone who knows graphics, and `PHYS-2` reads
+  `composed_transform` as a triple for exactly that reason.
 - **Summing in collection order.** Summation is commutative but not associative, and three
   bindings on one node is the ordinary case. Bindings on a node sum in ascending binding
   identifier; a physics node's displacement joins after them, having no identifier to sort by.
@@ -560,28 +581,45 @@ silent no-op, because a deformer at rest contributes zero and a no-op would leav
 correct at rest with one criterion betraying it. That is still true and is now **S4c's** to
 honour.
 
-### 6c. The accumulated transform is an affine matrix — `todo`
+### 6c. The accumulated transform is an affine matrix — `done`
 
-**Before task 7**, for task 4b's and task 5b's reason, and because physics reads the accumulated
-transform to find its anchor.
+[evaluation.md](../evaluation.md) says stage 5 accumulates **by composing matrices**, and the
+form it accumulated into could not hold the result: the product of an unevenly scaled ancestor
+with a rotated descendant is a shear, which a translate-rotate-scale triple has no slot for.
+Task 6 implemented the triple and flagged it rather than choosing quietly.
 
-[evaluation.md](../evaluation.md) says stage 5 accumulates **by composing matrices**, and the form
-it accumulates into cannot hold the result. `PosedTransform` is a translation, one angle and a
-per-axis scale; the product of an unevenly scaled ancestor with a rotated descendant is a shear,
-which that triple cannot represent. Task 6 implemented the triple, exactly matching the product
-wherever an ancestor's scale is uniform or its descendants are unrotated and approximating
-otherwise — **which is precisely the case matrix composition was chosen for**. The implementer
-flagged it rather than choosing quietly, and made the translation exactly the product's.
+**`Pose::transform` now returns `AccumulatedTransform`** — an affine matrix, the 2×2 linear part
+held **by column** (`linear[0]` is where the x basis vector lands) with the translation column
+beside it. `compose` is the matrix product and `place` applies it to a point; neither decomposes
+anything. **A node's own composed transform is still a triple**, which is the half that must not
+move: stage 4 refuses matrix composition deliberately and `PHYS-2` reads `composed_transform`
+for that reason.
 
-**The change is contained.** Only the **accumulated** form needs to be a matrix. A node's **own**
-composed transform stays a triple and must — stage 4 refuses matrix composition deliberately, and
-`PHYS-2` reads `composed_transform` for exactly that reason. What reads the accumulated form wants
-to *apply* it to a point rather than decompose it: `geometry`, and physics finding its anchor.
-`support::digest` reads its components to hash them and hashes a matrix as readily.
+`resolve.rs` gained `rest_accumulated`, the rest transforms as matrices built once at install,
+so the frame's reset of the accumulated buffer stays a `copy_from_slice` rather than a `sin_cos`
+per node for values stage 5 immediately overwrites.
 
-**Done when** `Pose::transform` carries an affine matrix, stage 5 is a true product, and a test
-covers an unevenly scaled ancestor with a rotated descendant — the one case the two readings
-differ on, which no fixture has.
+**The test that holds the two readings apart** is
+`a_rotated_descendant_of_an_unevenly_scaled_ancestor_shears`, in `tree.rs`'s own test module:
+ancestor scale `[2, 1]`, descendant rotated an eighth turn, expectations derived by hand from
+the product — columns `[2c, c]` and `[-2c, c]` for `c = √2/2`, a column dot product of `-1.5`
+proving no rotation-and-scale describes them, and the placed vertex at `[2c, c]`. The triple
+would have given `[2c, 2c]`, and it fails all three.
+
+**One unit test could not be adapted and was replaced.**
+`rotations_sum_and_scales_multiply_down_the_tree` asserted `rotation == 0.75` and
+`scale == [6, 2]` over an ancestor scaled `[2, 4]` with a rotated descendant — the approximation,
+asserted on precisely the shear case. It was a unit test and so the implementer's to replace;
+**had it been an acceptance test it would have been a finding.** The replacement keeps what was
+true on a uniform ancestor scale and says where the agreement ends.
+
+Two acceptance-suite readers were adapted to the matrix's six components and **neither changed
+what it claims**: `support::digest` hashes them for `DET-1`'s bit-exactness, and `concerns.rs`
+asserts them finite. `physics.rs` reads `.translation`, which is still a field, and needed no
+change.
+
+**Done** — `cargo fmt`, `clippy` and the suite all run, and the red set is unchanged at the nine
+criteria belonging to tasks 7 and 8.
 
 ### 7. Physics, and the integrator-stability sweep — `todo`
 
@@ -592,6 +630,13 @@ rotation `0` and scale `[1,1]`, where plain addition and composition agree.
 bob's angle* — which is what makes that rotation non-zero — and the tip's arm is `[0,40]`, so a
 tenth of a radian puts the two readings about four units apart. Its second assertion is the one
 that must **compose** rather than add.
+
+**Task 6c sharpened what `PHYS-2`'s second assertion needs.** It compares
+`accumulated_tip.translation` against `accumulated_anchor.translation` **plus**
+`composed_tip.translation` — a plain addition, which stage 5 does not perform. Under the matrix
+the correct expression is the anchor's translation plus **the anchor's linear part applied to**
+the tip's composed translation. `linear` is a public field, so the test does that arithmetic by
+hand without reaching into the implementation.
 
 **`DET-5` and `PHYS-9` went green at task 6 and are vacuous about physics**, joining `PHYS-10` on
 this task's re-read list. Nothing simulates yet, so *bit-identical under a fixed sequence of

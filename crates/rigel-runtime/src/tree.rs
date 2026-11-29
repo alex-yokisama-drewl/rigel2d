@@ -9,28 +9,32 @@
 //! because a child's local translation has to be rotated and scaled by its
 //! parent before it means anything.
 //!
-//! # What the composed form can and cannot carry
+//! # The form this stage accumulates in
 //!
-//! A [`PosedTransform`] is a translation, a rotation **angle** and a scale per
-//! axis, which is the form `rigel_format::Transform` stores and the form
-//! stage 4 composes in. Composing two of them here means:
+//! An [`AccumulatedTransform`]: an affine matrix, the linear part held as two
+//! columns with the translation beside it. [`compose`] is the matrix product
+//! and nothing here approximates it.
 //!
-//! - **translation** — the parent's, plus the child's own rotated by the
-//!   parent's accumulated rotation and scaled by its accumulated scale. This
-//!   is exactly the matrix product's translation, and it is the clause the
-//!   document names: a rotated parent carries its child around with it;
-//! - **rotation** — the two angles summed;
-//! - **scale** — the two scales multiplied per axis.
+//! **A triple could not hold the result.** The product of an unevenly scaled
+//! ancestor with a rotated descendant is a **shear**, and a
+//! translate-rotate-scale triple has no slot for one. Stage 5 accumulated into
+//! a triple until task 6c, matching the product wherever an ancestor's scale
+//! was uniform or its descendants unrotated and approximating it otherwise —
+//! which is precisely the case matrix composition was chosen for.
+//! `a_rotated_descendant_of_an_unevenly_scaled_ancestor_shears` is the test
+//! that holds the two apart.
 //!
-//! **Where the matrix product is a shear, this form cannot hold it.** A parent
-//! scaled unevenly with a rotated child composes to a matrix with no
-//! translate-rotate-scale decomposition, and the two readings diverge there
-//! and nowhere else — they agree wherever an ancestor's scale is uniform or
-//! its descendants are unrotated, which is every rig in the corpus. Neither
-//! the stored form nor the posed one has a slot for a shear, so holding the
-//! product would mean a second representation of a node's transform and a
-//! decomposition in the frame loop. Reported as a finding rather than decided
-//! here.
+//! **A node's own composed transform stays a triple**, and must: stage 4
+//! refuses matrix composition on purpose, and `PHYS-2` reads
+//! [`crate::Pose::composed_transform`] for exactly that reason. The matrix is
+//! built once per node, here, out of the components stage 4 accumulated —
+//! which is what `docs/evaluation.md` section 4 means by *the matrix is built
+//! once, afterwards*.
+//!
+//! Nothing downstream decomposes it. [`place`] applies it to a point, and
+//! physics reads its translation column, which is the node's origin and so its
+//! [anchor](../../../docs/vocabulary.md). There is no angle or scale to read
+//! back out of a shear, and nothing asks for one.
 //!
 //! # Geometry is where [I2](../../../docs/invariants.md) bites
 //!
@@ -47,9 +51,9 @@
 //!
 //! | Where | Falls back to |
 //! |---|---|
-//! | A node's own composed transform | Its **authored** transform, which a load has already checked is finite once narrowed (`VAL-18`) |
-//! | The composition with its parent, if that overflows anyway | The **parent's** accumulated transform, finite by induction from the root |
-//! | A vertex, if the transform overflows it | The node's **origin**, which is that accumulated translation |
+//! | A node's own composed transform | Its **authored** transform, which a load has already checked is finite once narrowed (`VAL-18`), and whose matrix is finite with it ([`AccumulatedTransform::of`]) |
+//! | The composition with its parent, if that overflows anyway | The **parent's** accumulated matrix, finite by induction from the root |
+//! | A vertex, if the transform overflows it | The node's **origin**, which is that matrix's translation column |
 //!
 //! A non-finite deformation offset contributes nothing, which is what
 //! `docs/evaluation.md` section 4 means by a contribution that changes
@@ -57,23 +61,19 @@
 //!
 //! # Stage 6 is not here, and is not stubbed
 //!
-//! A mesh group deforms everything beneath it with its own mesh and a chain
-//! deformer deforms the geometry along it — and nothing states **how**. A
-//! chain deformer carries joints and no per-vertex weights; no document maps a
-//! group's mesh onto the vertices beneath it. That is the deformation model
-//! and it is a design decision, task 6b of
-//! `docs/wip/s4-evaluation-pass.md`. A no-op stage 6 would be worse than an
-//! absent one: a chain deformer at rest contributes zero offset, so every
-//! fixture's geometry would be correct at rest and only `CHAIN-3` would betray
-//! that the model does not exist.
+//! A deformer contributes a displacement taken from a point's rest
+//! coordinates, and that is S4c's to build — the stored form it reads is
+//! S4b's. A no-op stage 6 would be worse than an absent one: a deformer at
+//! rest contributes zero offset, so every fixture's geometry would be correct
+//! at rest and nothing would betray that the model is missing.
 //!
 //! # Nothing here allocates, resolves a name, or searches by identifier
 //!
-//! The preorder is computed at install and so are the rest vertices and the
-//! spans; the buffers written are the pose's own.
+//! The preorder is computed at install and so are the rest vertices, the rest
+//! matrices and the spans; the buffers written are the pose's own.
 
 use crate::handle::NodeHandle;
-use crate::pose::{Pose, PosedTransform};
+use crate::pose::{AccumulatedTransform, Pose, PosedTransform};
 use crate::resolve::Resolved;
 
 /// Stage 5, over every node in the tree's own preorder.
@@ -85,25 +85,28 @@ use crate::resolve::Resolved;
 /// canonical file.
 pub(crate) fn tree_transform(resolved: &Resolved, pose: &mut Pose) {
     for node in &resolved.preorder {
-        let own = pose.composed_transform(*node);
+        let composed = pose.composed_transform(*node);
         // A node whose own composition went non-finite is evaluated at rest
         // for this frame, which is the rule `docs/evaluation.md` already
         // states for a non-finite physics state.
-        let own = if finite(&own) {
-            own
+        let composed = if finite(&composed) {
+            composed
         } else {
             resolved.rest_transforms[node.0]
         };
+        // The matrix is built once, here, from the components stage 4
+        // accumulated — and it is finite because that triple is.
+        let own = AccumulatedTransform::of(&composed);
         let accumulated = match resolved.nodes[node.0].parent {
             Some(parent) if parent != *node => {
                 let above = pose.transform(parent);
-                let composed = compose(&above, &own);
-                // Finite by induction everywhere the composition does not
-                // overflow on its own; where it does, the node collapses onto
-                // its parent rather than reaching geometry non-finite.
-                if finite(&composed) { composed } else { above }
+                let product = compose(&above, &own);
+                // Finite by induction everywhere the product does not overflow
+                // on its own; where it does, the node collapses onto its
+                // parent rather than reaching geometry non-finite.
+                if product.finite() { product } else { above }
             }
-            // A root composes with nothing, so its own transform is its
+            // A root composes with nothing, so its own matrix is its
             // accumulated one.
             _ => own,
         };
@@ -140,44 +143,46 @@ pub(crate) fn geometry(resolved: &Resolved, pose: &mut Pose) {
     }
 }
 
-/// A parent's accumulated transform composed with a child's own.
+/// A parent's accumulated matrix composed with a child's own: the matrix
+/// product, `above * own`.
 ///
-/// The translation is the matrix product's: the child's, rotated by the
-/// parent's accumulated rotation and scaled by its accumulated scale, then
-/// offset by the parent's. The angles sum and the scales multiply, which is
-/// the product wherever the product is a translate-rotate-scale — see the
-/// module documentation for where it is not.
-fn compose(above: &PosedTransform, own: &PosedTransform) -> PosedTransform {
-    let scaled = [
-        above.scale[0] * own.translation[0],
-        above.scale[1] * own.translation[1],
-    ];
-    let (sin, cos) = above.rotation.sin_cos();
-    PosedTransform {
-        translation: [
-            above.translation[0] + scaled[0] * cos - scaled[1] * sin,
-            above.translation[1] + scaled[0] * sin + scaled[1] * cos,
+/// Each of the child's columns is carried through the parent's linear part,
+/// and its translation through the whole affine map — which is the clause the
+/// document names, a rotated parent carrying its child around with it.
+///
+/// **Nothing about the result is decomposed back into an angle and a scale**,
+/// and under a shear there would be nothing to decompose it into. See the
+/// module documentation.
+fn compose(above: &AccumulatedTransform, own: &AccumulatedTransform) -> AccumulatedTransform {
+    let origin = above.linear_at(own.translation);
+    AccumulatedTransform {
+        linear: [
+            above.linear_at(own.linear[0]),
+            above.linear_at(own.linear[1]),
         ],
-        rotation: above.rotation + own.rotation,
-        scale: [above.scale[0] * own.scale[0], above.scale[1] * own.scale[1]],
+        translation: [
+            above.translation[0] + origin[0],
+            above.translation[1] + origin[1],
+        ],
     }
 }
 
 /// One point of a node's own mesh, in puppet space.
 ///
-/// Scale, then rotate, then translate — the order a translate-rotate-scale
-/// transform is read in, and the one [`compose`] accumulates under.
+/// The accumulated matrix applied to the point: its linear part, then its
+/// translation column. **No decomposition** — a shear has no angle and no
+/// per-axis scale to apply in turn, which is the whole reason the accumulated
+/// form is a matrix.
 ///
 /// A coordinate that overflows falls back to the node's origin, which is that
-/// transform's translation and is finite: geometry is the cliff
+/// matrix's translation column and is finite: geometry is the cliff
 /// [I2](../../../docs/invariants.md) guards, and a `NaN` reaching the render
 /// surface is what it forbids on every failure path.
-fn place(transform: &PosedTransform, local: [f32; 2]) -> [f32; 2] {
-    let scaled = [transform.scale[0] * local[0], transform.scale[1] * local[1]];
-    let (sin, cos) = transform.rotation.sin_cos();
+fn place(transform: &AccumulatedTransform, local: [f32; 2]) -> [f32; 2] {
+    let linear = transform.linear_at(local);
     let placed = [
-        transform.translation[0] + scaled[0] * cos - scaled[1] * sin,
-        transform.translation[1] + scaled[0] * sin + scaled[1] * cos,
+        transform.translation[0] + linear[0],
+        transform.translation[1] + linear[1],
     ];
     if placed[0].is_finite() && placed[1].is_finite() {
         placed
@@ -186,7 +191,10 @@ fn place(transform: &PosedTransform, local: [f32; 2]) -> [f32; 2] {
     }
 }
 
-/// Whether every component of a transform is a finite number.
+/// Whether every component of a node's **own** composed transform is a finite
+/// number.
+///
+/// The accumulated form answers for itself — [`AccumulatedTransform::finite`].
 fn finite(transform: &PosedTransform) -> bool {
     transform.translation[0].is_finite()
         && transform.translation[1].is_finite()
@@ -328,16 +336,96 @@ mod tests {
         );
     }
 
+    /// A rotation and a **uniform** scale compose down the tree into the
+    /// matrix of the summed angle and the multiplied scale.
+    ///
+    /// This is the case where the matrix product and a translate-rotate-scale
+    /// triple agree, and the agreement is not general — see
+    /// [`a_rotated_descendant_of_an_unevenly_scaled_ancestor_shears`] for
+    /// where it ends. The expectation is built from the angle and the scale a
+    /// rigger would predict, never from what this module returns.
     #[test]
-    fn rotations_sum_and_scales_multiply_down_the_tree() {
+    fn a_rotation_and_a_uniform_scale_compose_as_the_angle_and_the_scale_predict() {
         let puppet = subject(
-            transform([0.0, 0.0], 0.25, [2.0, 4.0]),
-            transform([0.0, 0.0], 0.5, [3.0, 0.5]),
+            transform([0.0, 0.0], 0.25, [2.0, 2.0]),
+            transform([0.0, 0.0], 0.5, [3.0, 3.0]),
         );
         let (resolved, pose) = evaluate(&puppet, &[]);
         let leaf = pose.transform(handle(&resolved, LEAF));
-        assert_eq!(leaf.rotation, 0.75);
-        assert_eq!(leaf.scale, [6.0, 2.0]);
+
+        let (sin, cos) = 0.75f32.sin_cos();
+        let expected = [[6.0 * cos, 6.0 * sin], [6.0 * -sin, 6.0 * cos]];
+        for (column, (was, wanted)) in leaf.linear.iter().zip(expected).enumerate() {
+            assert!(
+                (was[0] - wanted[0]).abs() < 1e-5 && (was[1] - wanted[1]).abs() < 1e-5,
+                "column {column} is {was:?} and not the predicted {wanted:?}"
+            );
+        }
+    }
+
+    /// **An unevenly scaled ancestor with a rotated descendant composes to a
+    /// shear**, and the accumulated form holds it.
+    ///
+    /// This is the one case the two readings of `docs/evaluation.md`
+    /// section 5–6 differ on, and no fixture has it. A matrix product is what
+    /// the document specifies; a translate-rotate-scale triple — what stage 5
+    /// accumulated into before task 6c — has **no slot for a shear**, so it
+    /// could only approximate this and did: it would scale the descendant's
+    /// own axes *after* rotating them instead of before, which is a different
+    /// pose rather than a rounding.
+    ///
+    /// Derived by hand. The ancestor's matrix has columns `[2, 0]` and
+    /// `[0, 1]`; the descendant's eighth turn has columns `[c, c]` and
+    /// `[-c, c]` for `c = cos 45° = √2/2`. Carrying each of the descendant's
+    /// columns through the ancestor's scale gives `[2c, c]` and `[-2c, c]` —
+    /// whose dot product is `-4c² + c² = -1.5`, so the columns are **not
+    /// perpendicular** and no rotation-and-scale describes them.
+    ///
+    /// A triple would have given the matrix of *angle 45°, scale [2, 1]*,
+    /// whose columns are `[2c, 2c]` and `[-c, c]`: it agrees on neither.
+    #[test]
+    fn a_rotated_descendant_of_an_unevenly_scaled_ancestor_shears() {
+        let eighth = std::f32::consts::FRAC_PI_4;
+        let mut puppet = subject(
+            transform([0.0, 0.0], 0.0, [2.0, 1.0]),
+            transform([0.0, 0.0], f64::from(eighth), [1.0, 1.0]),
+        );
+        // The leaf is stored first, and its one vertex sits on its own x axis
+        // so that the placement reads the sheared column rather than the
+        // origin.
+        puppet.nodes[0] = part(
+            LEAF,
+            MIDDLE,
+            transform([0.0, 0.0], f64::from(eighth), [1.0, 1.0]),
+            vec![[1.0, 0.0]],
+        );
+        let (resolved, pose) = evaluate(&puppet, &[]);
+        let leaf = pose.transform(handle(&resolved, LEAF));
+
+        let c = std::f32::consts::FRAC_1_SQRT_2;
+        let expected = [[2.0 * c, c], [2.0 * -c, c]];
+        for (column, (was, wanted)) in leaf.linear.iter().zip(expected).enumerate() {
+            assert!(
+                (was[0] - wanted[0]).abs() < 1e-5 && (was[1] - wanted[1]).abs() < 1e-5,
+                "column {column} is {was:?} and not the hand-derived {wanted:?}"
+            );
+        }
+        // The columns a triple cannot hold: perpendicular columns have a zero
+        // dot product, and these do not.
+        let dot = leaf.linear[0][0] * leaf.linear[1][0] + leaf.linear[0][1] * leaf.linear[1][1];
+        assert!(
+            (dot + 1.5).abs() < 1e-5,
+            "the accumulated transform is not the shear it was derived to be: {dot}"
+        );
+
+        // And the vertex it places: the leaf's own x axis, carried through the
+        // ancestor's uneven scale. A triple would have put it at [2c, 2c].
+        let placed = pose.vertices(handle(&resolved, LEAF))[0];
+        assert!(
+            (placed[0] - 2.0 * c).abs() < 1e-5 && (placed[1] - c).abs() < 1e-5,
+            "the sheared vertex is at {placed:?} and not the hand-derived [{}, {c}]",
+            2.0 * c
+        );
     }
 
     #[test]

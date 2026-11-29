@@ -22,19 +22,17 @@
 //! parameter — the base driver, every playing track added, then one clamp —
 //! each node's own composed transform and accumulated deformation, summed from
 //! the bindings on it in ascending binding identifier, and that transform
-//! accumulated down the tree into the geometry [`Pose::vertices`] returns.
+//! composed down the tree — as an [`AccumulatedTransform`], the affine matrix
+//! stage 5 produces — into the geometry [`Pose::vertices`] returns.
 //!
-//! **Stage 6 is not built**, and neither is physics. A mesh group and a chain
-//! deformer are both producers of per-vertex offsets and **nothing states how
-//! either produces them** — a chain deformer carries joints with no per-vertex
-//! weights and no influence rule — so the deformation model is a design
-//! decision rather than an implementation one, and it is task 6b of
-//! `docs/wip/s4-evaluation-pass.md`. It is deliberately **not stubbed as a
-//! no-op**: a chain deformer at rest contributes zero offset, so a no-op would
-//! make every fixture's geometry correct at rest and leave `CHAIN-3` as the
-//! only thing betraying that the model does not exist. Where a type is shaped
-//! the way it is because a criterion demands it, the doc comment says which
-//! criterion.
+//! **Stage 6 is not built**, and neither is physics. Both deformer kinds
+//! contribute a displacement to everything beneath them, taken from a point's
+//! rest coordinates: the stored form they are derived from is S4b's and the
+//! evaluation half is S4c's. It is deliberately **not stubbed as a no-op**: a
+//! deformer at rest contributes zero offset, so a no-op would make every
+//! fixture's geometry correct at rest with nothing betraying that the model
+//! does not exist. Where a type is shaped the way it is because a criterion
+//! demands it, the doc comment says which criterion.
 //!
 //! # The pass
 //!
@@ -48,9 +46,9 @@
 //! | 1 | Input | A value for every channel a source is sending |
 //! | 2 | Driving | One value per parameter: base driver, tracks added, then one clamp |
 //! | 3 | Binding evaluation | Each binding's interpolated contribution |
-//! | 4 | Composition | One accumulated transform and one accumulated deformation per node |
-//! | 5 | Tree transform | Each node's final transform, accumulated from its ancestors |
-//! | 6 | Group deformation | Mesh groups and chain deformers applied beneath them |
+//! | 4 | Composition | Each node's own composed transform, and one accumulated deformation per node |
+//! | 5 | Tree transform | Each node's final transform, an affine matrix composed from its ancestors' |
+//! | 6 | Deformer evaluation | Each deformer's displacement, applied beneath it |
 //! | 7 | Render | The frame — **S5's, and nothing here produces it** |
 //!
 //! [`Runtime::advance`] runs stages 1 to 5 and yields a [`Pose`]. It will run
@@ -85,5 +83,5 @@ pub use clamp::{ClampPrediction, ClampReport, ClampState, predicted_clamps};
 pub use counters::Counters;
 pub use handle::{AnimationHandle, ChannelHandle, NodeHandle, ParameterHandle};
 pub use input::{InputRefused, SceneEvent, Timestep};
-pub use pose::{Pose, PosedTransform};
+pub use pose::{AccumulatedTransform, Pose, PosedTransform};
 pub use runtime::{Embedding, Runtime};

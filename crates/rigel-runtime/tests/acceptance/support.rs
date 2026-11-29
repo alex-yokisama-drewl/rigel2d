@@ -270,13 +270,18 @@ pub fn digest(runtime: &Runtime, pose: &Pose) -> u64 {
         }
     };
     for node in runtime.nodes() {
+        // The accumulated transform is an affine matrix, so its components
+        // are the two linear columns and the translation one. Hashing a
+        // matrix is the same claim as hashing the triple it replaced — every
+        // component, over its bits.
         let transform = pose.transform(node);
         for value in [
             transform.translation[0],
             transform.translation[1],
-            transform.rotation,
-            transform.scale[0],
-            transform.scale[1],
+            transform.linear[0][0],
+            transform.linear[0][1],
+            transform.linear[1][0],
+            transform.linear[1][1],
         ] {
             eat(value.to_bits());
         }

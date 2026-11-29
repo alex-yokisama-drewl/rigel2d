@@ -161,13 +161,17 @@ fn concern_physics_cannot_produce_a_non_finite_or_out_of_range_value() {
             support::frame()
         });
         for node in runtime.nodes() {
+            // The accumulated transform is an affine matrix: its components
+            // are the two linear columns and the translation one, and every
+            // one of them must be finite.
             let transform = runtime.pose().transform(node);
             assert!(
                 transform.translation[0].is_finite()
                     && transform.translation[1].is_finite()
-                    && transform.rotation.is_finite()
-                    && transform.scale[0].is_finite()
-                    && transform.scale[1].is_finite(),
+                    && transform.linear[0][0].is_finite()
+                    && transform.linear[0][1].is_finite()
+                    && transform.linear[1][0].is_finite()
+                    && transform.linear[1][1].is_finite(),
                 "frame {frame}: a node's transform is not finite"
             );
             for vertex in runtime.pose().vertices(node) {
