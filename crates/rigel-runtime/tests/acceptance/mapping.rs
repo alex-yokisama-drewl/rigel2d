@@ -20,6 +20,22 @@ fn offered(runtime: &Runtime) -> Vec<Id> {
         .collect()
 }
 
+/// Connects every channel a mapping names and sends `value` on each.
+///
+/// A mapping names one channel **per axis** of the parameter it feeds, so
+/// *the channel the mapping names* is a list: driving the parameter means
+/// driving all of them.
+fn send(runtime: &mut Runtime, mapping: &rigel_format::ChannelMapping, value: f64) {
+    for name in &mapping.channel {
+        let channel = runtime
+            .connect_channel(name)
+            .expect("the channel the mapping names");
+        runtime
+            .set_channel(channel, value)
+            .expect("a channel value on its own range is accepted");
+    }
+}
+
 /// Every parameter a channel mapping feeds.
 fn mapped(puppet: &Puppet) -> Vec<Id> {
     puppet
@@ -167,12 +183,7 @@ fn map_2_a_mapped_parameter_is_offered_whatever_the_flag_says() {
         .pose()
         .parameter(support::parameter_handle(&runtime, mapping.parameter))
         .to_vec();
-    let channel = runtime
-        .connect_channel(&mapping.channel)
-        .expect("the channel the mapping names");
-    runtime
-        .set_channel(channel, 1.0)
-        .expect("a channel value on its own range is accepted");
+    send(&mut runtime, &mapping, 1.0);
     runtime.advance(support::frame());
     assert_ne!(
         runtime
@@ -201,10 +212,7 @@ fn map_3_the_derived_mappable_value_is_never_stored() {
         .clone();
 
     let mut runtime = Runtime::install(support::puppet("rigged:ordered-parameters"));
-    let channel = runtime
-        .connect_channel(&mapping.channel)
-        .expect("the channel");
-    runtime.set_channel(channel, 1.0).expect("accepted");
+    send(&mut runtime, &mapping, 1.0);
     runtime.advance(support::frame());
 
     let scratch = support::Scratch::new("map-3");
@@ -474,5 +482,178 @@ fn lost_4_a_trigger_starts_its_own_animation_and_no_other() {
                 "raising {event} started the wrong set of animations"
             );
         }
+    }
+}
+
+/// Every case `rigged:two-axis-mapping` commits: the values to send on each
+/// of the parameter's channels, and what each axis must then read.
+fn two_axis_cases(expected: &serde_json::Value) -> Vec<(String, Vec<f64>, Vec<f32>)> {
+    expected["cases"]
+        .as_array()
+        .expect("the fixture commits its cases")
+        .iter()
+        .map(|case| {
+            let name = case["name"].as_str().expect("a case name").to_owned();
+            let sent: Vec<f64> = case["channel_values"]
+                .as_array()
+                .expect("a channel value per axis")
+                .iter()
+                .map(|v| v.as_f64().expect("a channel value"))
+                .collect();
+            let reads: Vec<f32> = case["expected"]
+                .as_array()
+                .expect("an expected value per axis")
+                .iter()
+                .map(|v| v.as_f64().expect("an expected value") as f32)
+                .collect();
+            (name, sent, reads)
+        })
+        .collect()
+}
+
+/// Installs `rigged:two-axis-mapping` and connects the channels it names, in
+/// the order the fixture names them — which is axis order.
+fn two_axis_runtime(expected: &serde_json::Value) -> (Runtime, Vec<rigel_runtime::ChannelHandle>) {
+    let mut runtime = Runtime::install(support::puppet("rigged:two-axis-mapping"));
+    let channels = expected["channels"]
+        .as_array()
+        .expect("the fixture names a channel per axis")
+        .iter()
+        .map(|name| {
+            runtime
+                .connect_channel(name.as_str().expect("a channel name"))
+                .expect("the channel the mapping names")
+        })
+        .collect();
+    (runtime, channels)
+}
+
+/// MAP-5 — **a channel reaches every axis of the parameter it feeds.**
+///
+/// A mapping carries a channel and a response curve per axis, as a physics
+/// output already does, so one mapping drives a two-dimensional parameter
+/// whole. Without that, *at most one base driver per parameter* leaves the
+/// remaining axes with nothing that could reach them, and the case
+/// two-dimensional parameters exist for is inexpressible from a tracker.
+///
+/// The rejection half — a mapping whose lists disagree with the parameter's
+/// axes — is `crates/rigel-format/tests/acceptance/`'s, at `VAL-31`.
+#[test]
+fn map_5_each_axis_of_a_two_dimensional_parameter_takes_its_own_channel() {
+    let puppet = support::puppet("rigged:two-axis-mapping");
+    let expected = support::expectations(&puppet);
+    let parameter = support::id(&expected, "parameter");
+    assert_eq!(
+        puppet
+            .parameters
+            .iter()
+            .find(|p| p.id == parameter)
+            .expect("the parameter")
+            .axes
+            .len(),
+        2,
+        "the fixture's parameter must declare two axes, or this asserts nothing"
+    );
+
+    let (mut runtime, channels) = two_axis_runtime(&expected);
+    let handle = support::parameter_handle(&runtime, parameter);
+    for (name, sent, reads) in two_axis_cases(&expected) {
+        for (channel, value) in channels.iter().zip(&sent) {
+            runtime.set_channel(*channel, *value).expect("accepted");
+        }
+        runtime.advance(support::frame());
+        assert_eq!(
+            runtime.pose().parameter(handle).to_vec(),
+            reads,
+            "{name}: the axes are not what the fixture commits"
+        );
+    }
+
+    // Moving one channel moves one axis. A build feeding the one value to
+    // axis zero passes nothing here, and a build feeding it to both fails on
+    // the axis it did not move.
+    let neutral: Vec<f32> = expected["neutral"]
+        .as_array()
+        .expect("the fixture commits the resting value")
+        .iter()
+        .map(|v| v.as_f64().expect("a coordinate") as f32)
+        .collect();
+    let (mut runtime, channels) = two_axis_runtime(&expected);
+    let handle = support::parameter_handle(&runtime, parameter);
+    let (_, sent, reads) = two_axis_cases(&expected)
+        .into_iter()
+        .next()
+        .expect("the fixture commits at least one case");
+    runtime.set_channel(channels[1], sent[1]).expect("accepted");
+    runtime.advance(support::frame());
+    let partial = runtime.pose().parameter(handle).to_vec();
+    assert_eq!(
+        partial[1], reads[1],
+        "the second axis did not take the channel its own curve shapes"
+    );
+    assert_eq!(
+        partial[0], neutral[0],
+        "the first axis moved although nothing is sending on its channel"
+    );
+}
+
+/// MAP-6 — **outside its stored domain a curve holds its first and last
+/// value**, which is the rule a track already takes before its first
+/// keyframe.
+///
+/// `rigged:two-axis-mapping`'s second axis carries a curve stored over part
+/// of the normalised channel only, so the cases below and above it are the
+/// ones that tell a holding build from an extrapolating one. The expectation
+/// is read out of the fixture, so this test holds no copy of the arithmetic.
+#[test]
+fn map_6_a_curve_holds_its_end_values_outside_its_stored_domain() {
+    let puppet = support::puppet("rigged:two-axis-mapping");
+    let expected = support::expectations(&puppet);
+    let parameter = support::id(&expected, "parameter");
+
+    // The stored domain of the curve on each axis, read from the file.
+    let mapping = puppet
+        .channel_mappings
+        .iter()
+        .find(|mapping| mapping.parameter == parameter)
+        .expect("the fixture's mapping");
+    let domains: Vec<[f64; 2]> = mapping
+        .response_curve
+        .iter()
+        .map(|curve| {
+            [
+                curve.points.first().expect("a first point")[0],
+                curve.points.last().expect("a last point")[0],
+            ]
+        })
+        .collect();
+
+    let cases = two_axis_cases(&expected);
+    let outside: Vec<&(String, Vec<f64>, Vec<f32>)> = cases
+        .iter()
+        .filter(|(_, sent, _)| {
+            sent.iter()
+                .zip(&domains)
+                .any(|(value, [low, high])| value < low || value > high)
+        })
+        .collect();
+    assert!(
+        outside.len() >= 2,
+        "the fixture must commit a case below a stored domain and one above it, \
+         or nothing here distinguishes holding from extrapolating"
+    );
+
+    let (mut runtime, channels) = two_axis_runtime(&expected);
+    let handle = support::parameter_handle(&runtime, parameter);
+    for (name, sent, reads) in outside {
+        for (channel, value) in channels.iter().zip(sent) {
+            runtime.set_channel(*channel, *value).expect("accepted");
+        }
+        runtime.advance(support::frame());
+        assert_eq!(
+            runtime.pose().parameter(handle).to_vec(),
+            *reads,
+            "{name}: outside its stored domain the curve did not hold its end value"
+        );
     }
 }

@@ -338,6 +338,48 @@
     },
     {
       "expect": "accepted",
+      "file": "rigged.two-axis-mapping.rigel2d",
+      "name": "rigged:two-axis-mapping",
+      "note": "a channel and a response curve per axis of a two-dimensional parameter, with the value each axis takes committed"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.mapping-channels-too-few.rigel2d",
+      "name": "rigged:mapping-channels-too-few",
+      "note": "a channel mapping naming one channel where its parameter declares two axes"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.mapping-channels-too-many.rigel2d",
+      "name": "rigged:mapping-channels-too-many",
+      "note": "a channel mapping naming two channels where its parameter declares one axis"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.mapping-curves-too-few.rigel2d",
+      "name": "rigged:mapping-curves-too-few",
+      "note": "a channel mapping carrying one response curve where its parameter declares two axes"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.mapping-curves-too-many.rigel2d",
+      "name": "rigged:mapping-curves-too-many",
+      "note": "a channel mapping carrying two response curves where its parameter declares one axis"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.curve-points-unordered.rigel2d",
+      "name": "rigged:curve-points-unordered",
+      "note": "a response curve whose points descend by input"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.curve-one-point.rigel2d",
+      "name": "rigged:curve-one-point",
+      "note": "a response curve of one point, which is not a function over a domain"
+    },
+    {
+      "expect": "accepted",
       "file": "rigged.mixed-interpolation.rigel2d",
       "name": "rigged:mixed-interpolation",
       "note": "one track carrying every interpolation mode, a symmetric Bézier and a degenerate one, with the sample expectations committed as extension data"

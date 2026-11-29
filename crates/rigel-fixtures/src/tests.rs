@@ -474,8 +474,26 @@ fn rigged_carries_everything_the_catalogue_row_names() {
     // drives, with a response curve"
     let mappings = array(puppet, "channel_mappings");
     assert_eq!(mappings.len(), 1);
-    assert!(!mappings[0]["channel"].as_str().unwrap().is_empty());
-    assert!(mappings[0].get("response_curve").is_some());
+    // One channel and one response curve per axis of the parameter the
+    // mapping feeds, which here is one of each.
+    let channels = mappings[0]["channel"].as_array().expect("a channel list");
+    let curves = mappings[0]["response_curve"]
+        .as_array()
+        .expect("a curve list");
+    let axes = array(puppet, "parameters")
+        .iter()
+        .find(|p| p["id"] == mappings[0]["parameter"])
+        .expect("the parameter the mapping feeds")["axes"]
+        .as_array()
+        .expect("axes")
+        .len();
+    assert_eq!(channels.len(), axes);
+    assert_eq!(curves.len(), axes);
+    assert!(
+        channels
+            .iter()
+            .all(|name| !name.as_str().expect("a channel name").is_empty())
+    );
     let physics_outputs: BTreeSet<u64> = array(puppet, "nodes")
         .iter()
         .filter_map(|n| n.get("output").and_then(Value::as_u64))
@@ -1114,6 +1132,109 @@ fn each_arity_fixture_disagrees_with_its_parameters_axes_by_one() {
             "{name} departs by {held} against {declared}, which its name does not say"
         );
     }
+}
+
+/// Each mapping-arity fixture disagrees with its parameter's axes by exactly
+/// one, on exactly one of the two per-axis lists, in the direction its name
+/// says.
+///
+/// Here for the reason the keypoint arity test above is: the defect is a
+/// relation between a mapping's lists and a parameter's axes, so reading the
+/// fixture alone cannot show it, and a builder edit that departed on both
+/// lists at once would still produce a rejected file naming the right rule —
+/// twice, from one fixture that is supposed to carry one defect.
+#[test]
+fn each_mapping_arity_fixture_disagrees_with_its_parameters_axes_by_one() {
+    /// Every mapping's two per-axis list lengths, against the axis count of
+    /// the parameter it feeds: `(channels, curves, axes)`.
+    fn arities(puppet: &Value) -> Vec<(usize, usize, usize)> {
+        let axes: std::collections::BTreeMap<u64, usize> = array(puppet, "parameters")
+            .iter()
+            .map(|p| {
+                (
+                    p["id"].as_u64().expect("an identifier"),
+                    array(p, "axes").len(),
+                )
+            })
+            .collect();
+        array(puppet, "channel_mappings")
+            .iter()
+            .map(|mapping| {
+                (
+                    array(mapping, "channel").len(),
+                    array(mapping, "response_curve").len(),
+                    axes[&mapping["parameter"].as_u64().expect("an identifier")],
+                )
+            })
+            .collect()
+    }
+
+    for control in ["rigged", "rigged:two-axis-mapping"] {
+        assert!(
+            arities(&parsed(control))
+                .iter()
+                .all(|(channels, curves, axes)| channels == axes && curves == axes),
+            "{control} must carry the arity every variant below departs from"
+        );
+    }
+
+    for (name, list, offset) in [
+        ("rigged:mapping-channels-too-few", "channel", -1i64),
+        ("rigged:mapping-channels-too-many", "channel", 1),
+        ("rigged:mapping-curves-too-few", "curve", -1),
+        ("rigged:mapping-curves-too-many", "curve", 1),
+    ] {
+        let departures: Vec<(i64, i64)> = arities(&parsed(name))
+            .into_iter()
+            .filter(|(channels, curves, axes)| channels != axes || curves != axes)
+            .map(|(channels, curves, axes)| {
+                (channels as i64 - axes as i64, curves as i64 - axes as i64)
+            })
+            .collect();
+        assert_eq!(departures.len(), 1, "{name} carries more than one defect");
+        let expected = if list == "channel" {
+            (offset, 0)
+        } else {
+            (0, offset)
+        };
+        assert_eq!(
+            departures[0], expected,
+            "{name} departs on a list or by an amount its name does not say"
+        );
+    }
+}
+
+/// The two curve-shape fixtures each break exactly one of the two curve rules,
+/// and the base fixture breaks neither.
+///
+/// A curve whose points descend is easy to build so that it also carries one
+/// point, or so that a second mapping drifted with it; this is what pins both.
+#[test]
+fn each_curve_shape_fixture_breaks_exactly_one_curve_rule() {
+    /// `(points below two, points not strictly ascending)`, over every curve
+    /// of every mapping.
+    fn broken(puppet: &Value) -> (usize, usize) {
+        let mut short = 0;
+        let mut unordered = 0;
+        for mapping in array(puppet, "channel_mappings") {
+            for curve in array(mapping, "response_curve") {
+                let points = array(curve, "points");
+                if points.len() < 2 {
+                    short += 1;
+                }
+                if points.windows(2).any(|pair| {
+                    pair[1][0].as_f64().expect("an input") <= pair[0][0].as_f64().expect("an input")
+                }) {
+                    unordered += 1;
+                }
+            }
+        }
+        (short, unordered)
+    }
+
+    assert_eq!(broken(&parsed("rigged")), (0, 0));
+    assert_eq!(broken(&parsed("rigged:curve-one-point")), (1, 0));
+    assert_eq!(broken(&parsed("rigged:curve-points-unordered")), (0, 1));
 }
 
 /// The coordinate-list fixture is one over its figure, and clear of every

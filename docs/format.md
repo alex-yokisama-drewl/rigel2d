@@ -501,9 +501,50 @@ see [runtime.md](runtime.md).
 
 ## A channel mapping **[proposed]**
 
-A mapping stores the channel's name, the identifier of the parameter it feeds, and a response
-curve. It may also name a source, and that field is empty in almost every puppet. See
+A mapping stores the identifier of the parameter it feeds, and **per axis of that parameter, a
+channel's name and a response curve**. It may also name a source, and that field is empty in
+almost every puppet. See
 [performing.md](requirements/performing.md#channels-have-default-names-and-those-names-are-what-travels-proposed).
+
+**Per axis, because a curve takes one number to one number and a parameter may declare two.**
+A mapping carrying one of each could drive only one axis, and *every parameter carrying at most
+one base driver* — below, under [Validation](#validation-proposed) — forbids a second mapping
+alongside it, so the remaining axis had nothing that could reach it: **a two-dimensional
+parameter was not drivable from a tracker at all**, which is the case two-dimensional parameters
+exist for. The shape is the one a physics node already uses for the other base driver the format
+defines — `output_source` and `output_scale`, one entry each per axis of the parameter it drives
+— so this is the format's existing answer to its own problem rather than a new idea. *At most
+one base driver per parameter* is unchanged: one mapping still covers the whole parameter.
+
+The alternative considered and rejected was moving the driver into the parameter's axis, so that
+two drivers on one axis become unrepresentable. It is the better shape in the abstract and it
+does not pay: physics drives per axis from the node, so the validation rule survives unless
+physics inverts too, which reopens the deletion cascade and the rest of the node-side design.
+
+**One entry per axis in each list, and anything else refused** — `one-entry-per-axis`, a
+*sibling* of the coordinate rule rather than the same rule. `one-coordinate-per-axis` is about a
+coordinate, a number in the parameter's own space, which is why one rule covers a keypoint's
+position, a keyframe's value and a control point's value alike; a channel's name is neither a
+number nor in that space. The two lists are positional, like a keypoint's coordinates: **never
+sorted**, since position *is* which axis an entry belongs to.
+
+**The source is one per mapping, not one per axis.** Taking two axes of one parameter from two
+different sources is the niche case of a niche case — renaming a channel is already *an
+experiment rather than a setup*
+([performing.md](requirements/performing.md#channels-have-default-names-and-those-names-are-what-travels-proposed))
+— and the field is cheap to split later if anything ever asks.
+
+**A response curve carries at least two points, ascending strictly by input.** Fewer is not a
+function over a domain, and two points at one input have no defined value between them — the
+rule a parameter's keypoints already take along an axis. `response-curve-at-least-two-points`
+and `response-curve-points-ordered`. Settled 2026-11-29; before that the validator required only
+that each pair be finite, and the runtime sorted the points at load because nothing said a
+writer ordered them, which silently turned a curve the rigger cannot have meant into one nobody
+could see in the file.
+
+**Between its stored points a curve is linear, and outside them it holds its first and last
+value** — the rule a track already takes before its first keyframe
+([evaluation.md](evaluation.md#1-input-proposed)).
 
 **A channel is referenced by name, which is outside what [I3](invariants.md) binds rather than
 an exception to it.** Everything *inside* a puppet is referenced by identifier; a channel is not
@@ -562,6 +603,15 @@ rules it cannot:
 - keypoints ordered and within their parameter's range;
 - **every parameter carrying at most one base driver** — a channel mapping, a physics output, or
   none. Two is the validation failure [evaluation.md](evaluation.md) relies on;
+- **a channel mapping carrying one channel and one response curve per axis** of the parameter it
+  feeds, and anything else refused, in both directions on both lists. Settled 2026-11-29 with
+  the per-axis mapping itself — see [A channel mapping](#a-channel-mapping-proposed) for why
+  it is a rule of its own and not the coordinate rule below. Like that one it is the
+  validator's rather than the reader's, since it needs the parameter resolved;
+- **a response curve carrying at least two points**, and **its points ascending strictly by
+  input** — separate rules, because a one-point curve and a descending one are different
+  defects and a rejection names one. Neither reaches a physics node's per-axis lists, which
+  carry no curve;
 - a track's keyframes ordered in time, with values within the parameter's range;
 - **a Bézier segment's control times inside the segment, endpoints included.** The reader checks it because Cubism
   guarantees it and a stranger's writer need not. This rule is gated on the mode, deliberately: a

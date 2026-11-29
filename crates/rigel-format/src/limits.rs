@@ -80,9 +80,17 @@ pub enum LimitKind {
     TreeDepth,
     /// Parameters in one puppet.
     ParameterCount,
-    /// Axes on one parameter, and so also the length of a physics node's
-    /// `output_source` and `output_scale`, which `docs/format.md` states are
-    /// *per axis of that parameter*.
+    /// Axes on one parameter, and so also the length of every list the format
+    /// states is *per axis of that parameter*: a physics node's
+    /// `output_source` and `output_scale`, and a channel mapping's `channel`
+    /// and `response_curve`.
+    ///
+    /// Bounding those four here rather than by the arity rule is the same
+    /// division [`LimitKind::CoordinateCount`]'s note draws: this figure
+    /// bounds an allocation sized from the file, before any parameter is
+    /// resolved. It happens to equal the axis maximum because a parameter is
+    /// one- or two-dimensional, which is a fact about the format rather than
+    /// the rule being enforced here.
     AxisCount,
     /// Keypoints on one parameter.
     KeypointCount,

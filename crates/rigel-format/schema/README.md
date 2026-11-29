@@ -33,6 +33,7 @@ Each rule the validator names, and which side of the line it falls on. The rule 
 | `extension-declares-version`, `extension-declares-name` | yes | both are required members of an `x` entry |
 | `numbers-finite` | yes | every interpreted number is bounded at the single-precision limits, which is the rule stated rather than approximated: finiteness is judged at the precision evaluation uses, so a value finite as a double and infinite as a single is out of range here too |
 | `blend-duration-non-negative` | yes | a minimum of zero |
+| `response-curve-at-least-two-points` | yes | `minItems: 2` on a curve's `points`, which is the whole rule: fewer is not a function over a domain |
 | `physics-constant-within-range` | lower bounds | `length` and `frequency` above zero, `gravity` and the dampings at or above it. Upper bounds are `[open]` in `docs/format.md` pending the integrator-stability sweep, so neither the schema nor the validator states one |
 | `identifiers-unique` | no | identifiers are unique across every kind of entity at once, which is a relation over the whole document |
 | `identifier-within-high-water-mark` | no | compares each identifier against a value stored elsewhere in the file |
@@ -45,6 +46,8 @@ Each rule the validator names, and which side of the line it falls on. The rule 
 | `keypoint-within-declared-range`, `keyframe-within-declared-range` | no | the range is declared by the parameter, elsewhere in the document |
 | `exactly-one-neutral-keypoint` | no | a count over a sibling array |
 | `one-coordinate-per-axis` | no | compares the length of one array against the length of another — a keypoint's `position`, a keyframe's `value` or a control point's `value` against the `axes` of a parameter, which a track reaches through a reference |
+| `one-entry-per-axis` | no | compares the length of one array against the length of another — a channel mapping's `channel` and its `response_curve` against the `axes` of the parameter it reaches through a reference |
+| `response-curve-points-ordered` | no | an order over array elements, not a constraint on one |
 | `at-most-one-base-driver` | no | counts channel mappings and physics outputs that name one parameter |
 | `binding-value-count-agrees-with-stale-mark` | no | compares a count against a mesh reached through a reference, in both directions |
 | `at-most-one-track-per-parameter` | no | a uniqueness rule over a referenced value |

@@ -328,9 +328,17 @@ impl Runtime {
         if value.iter().any(|coordinate| !coordinate.is_finite()) {
             return Err(InputRefused::NotFinite);
         }
+        // Studio's drive takes the **whole** parameter's base-driver slot, so
+        // a mapping sending on any one of its axes occupies it: a drive that
+        // took the axes nothing was sending on would be two base drivers on
+        // one parameter, decided per axis and per frame.
         let occupied = by_physics
-            || mapping
-                .is_some_and(|at| self.channels[self.resolved.mappings[at].channel.0].is_some());
+            || mapping.is_some_and(|at| {
+                self.resolved.mappings[at]
+                    .channels
+                    .iter()
+                    .any(|channel| self.channels[channel.0].is_some())
+            });
         if occupied {
             return Err(InputRefused::AlreadyDriven { parameter: id });
         }
@@ -700,11 +708,15 @@ mod tests {
     fn the_name_resolution_counter_does_not_move_across_a_frame() {
         let scratch = Scratch::new("counter");
         let puppet = generated(&scratch);
-        let names: Vec<String> = puppet
+        let mut names: Vec<String> = puppet
             .channel_mappings
             .iter()
-            .map(|mapping| mapping.channel.clone())
+            .flat_map(|mapping| mapping.channel.iter().cloned())
             .collect();
+        // A mapping names one channel per axis, and two mappings may name
+        // one channel: what a source connects is the distinct names.
+        names.sort();
+        names.dedup();
         assert!(
             !names.is_empty(),
             "the subject must carry a channel to connect"
@@ -866,6 +878,9 @@ mod tests {
         const WIDE: Id = Id(22);
         const PHYSICS_DRIVEN: Id = Id(23);
         const TWO_D: Id = Id(24);
+        /// A second two-dimensional parameter, this one fed by a channel
+        /// mapping, so that stage 1's per-axis path has a subject in-crate.
+        const TWO_D_MAPPED: Id = Id(25);
 
         const UP: Id = Id(60);
         const SMALL: Id = Id(64);
@@ -932,13 +947,15 @@ mod tests {
             }
         }
 
+        /// A mapping onto a **one-dimensional** parameter: one channel and
+        /// one curve, which is one per axis.
         fn mapping(id: Id, channel: &str, parameter: Id, points: Vec<[f64; 2]>) -> ChannelMapping {
             ChannelMapping {
                 id,
-                channel: channel.to_owned(),
+                channel: vec![channel.to_owned()],
                 parameter,
                 source: String::new(),
-                response_curve: ResponseCurve { points },
+                response_curve: vec![ResponseCurve { points }],
             }
         }
 
@@ -1002,6 +1019,11 @@ mod tests {
                     parameter(WIDE, vec![axis(-NEAR_LIMIT, NEAR_LIMIT)], vec![0.0]),
                     parameter(PHYSICS_DRIVEN, vec![axis(-1.0, 1.0)], vec![0.0]),
                     parameter(TWO_D, vec![axis(-1.0, 1.0), axis(0.0, 1.0)], vec![0.0, 0.0]),
+                    parameter(
+                        TWO_D_MAPPED,
+                        vec![axis(-1.0, 1.0), axis(0.0, 1.0)],
+                        vec![0.0, 0.0],
+                    ),
                 ],
                 bindings: Vec::new(),
                 animations: vec![
@@ -1052,6 +1074,27 @@ mod tests {
                 channel_mappings: vec![
                     mapping(Id(30), "in", BASE, vec![[0.0, 0.0], [0.5, 0.5], [1.0, 3.0]]),
                     mapping(Id(31), "order_in", ORDER, vec![[0.0, 0.0], [1.0, LARGE]]),
+                    // One channel and one curve **per axis**: the shape a
+                    // physics node's `output_source` and `output_scale`
+                    // already take, and what lets one mapping drive both
+                    // axes where *at most one base driver per parameter*
+                    // forbids a second mapping.
+                    ChannelMapping {
+                        id: Id(32),
+                        channel: vec!["lean_x".to_owned(), "lean_y".to_owned()],
+                        parameter: TWO_D_MAPPED,
+                        source: String::new(),
+                        response_curve: vec![
+                            ResponseCurve {
+                                points: vec![[0.0, -1.0], [0.5, 0.25], [1.0, 1.0]],
+                            },
+                            // Stored over part of the channel only, so the
+                            // hold outside the domain is visible.
+                            ResponseCurve {
+                                points: vec![[0.25, 0.4], [0.75, 0.9]],
+                            },
+                        ],
+                    },
                 ],
                 textures: Vec::new(),
                 extensions: Extensions::default(),
@@ -1103,6 +1146,91 @@ mod tests {
             runtime.set_channel(channel, 1.0).expect("accepted");
             runtime.advance(frame());
             assert_eq!(value(&runtime, BASE), vec![1.0]);
+        }
+
+        /// Stage 1 drives **every axis** of a two-dimensional parameter, each
+        /// from its own channel through its own curve.
+        ///
+        /// A build that feeds the one value to axis zero reads `[_, 0.0]`
+        /// here, which no one-dimensional subject can tell from correct.
+        #[test]
+        fn each_axis_of_a_two_dimensional_parameter_takes_its_own_channel() {
+            let mut runtime = playing(&[]);
+            let x = runtime.connect_channel("lean_x").expect("the channel");
+            let y = runtime.connect_channel("lean_y").expect("the channel");
+
+            runtime.set_channel(x, 0.5).expect("accepted");
+            runtime.set_channel(y, 0.25).expect("accepted");
+            runtime.advance(frame());
+            assert_eq!(value(&runtime, TWO_D_MAPPED), vec![0.25, 0.4]);
+
+            // One channel moves, one axis moves.
+            runtime.set_channel(y, 0.75).expect("accepted");
+            runtime.advance(frame());
+            assert_eq!(value(&runtime, TWO_D_MAPPED), vec![0.25, 0.9]);
+        }
+
+        /// An axis whose channel is sending nothing rests at its **neutral
+        /// coordinate** while its neighbour is driven — the per-axis reading
+        /// of *a parameter whose base driver has no data rests at its neutral
+        /// keypoint*.
+        #[test]
+        fn an_axis_with_no_data_rests_while_its_neighbour_is_driven() {
+            let mut runtime = playing(&[]);
+            let y = runtime.connect_channel("lean_y").expect("the channel");
+            runtime.set_channel(y, 0.75).expect("accepted");
+            runtime.advance(frame());
+            assert_eq!(
+                value(&runtime, TWO_D_MAPPED),
+                vec![0.0, 0.9],
+                "the first axis is its neutral coordinate and the second its curve's value"
+            );
+        }
+
+        /// Outside a curve's stored domain the first and last values are
+        /// held, which is the rule a track's keyframes already follow.
+        #[test]
+        fn a_curve_holds_its_end_values_outside_its_stored_domain() {
+            let mut runtime = playing(&[]);
+            let x = runtime.connect_channel("lean_x").expect("the channel");
+            let y = runtime.connect_channel("lean_y").expect("the channel");
+
+            runtime.set_channel(x, 0.0).expect("accepted");
+            runtime.set_channel(y, 0.0).expect("accepted");
+            runtime.advance(frame());
+            assert_eq!(
+                value(&runtime, TWO_D_MAPPED),
+                vec![-1.0, 0.4],
+                "below the stored domain the curve did not hold its first value"
+            );
+
+            runtime.set_channel(y, 1.0).expect("accepted");
+            runtime.advance(frame());
+            assert_eq!(
+                value(&runtime, TWO_D_MAPPED),
+                vec![-1.0, 0.9],
+                "above the stored domain the curve did not hold its last value"
+            );
+        }
+
+        /// Studio's drive takes the **whole** parameter's base-driver slot, so
+        /// a mapping sending on any one axis refuses it. Deciding it per axis
+        /// would be two base drivers on one parameter, settled per frame.
+        #[test]
+        fn a_mapping_sending_on_one_axis_refuses_studios_drive_on_the_parameter() {
+            let mut runtime = playing(&[]);
+            let handle = runtime.parameter(TWO_D_MAPPED).expect("the parameter");
+            assert_eq!(runtime.drive_parameter(handle, &[0.5, 0.5]), Ok(()));
+            runtime.release_parameter(handle);
+
+            let y = runtime.connect_channel("lean_y").expect("the channel");
+            runtime.set_channel(y, 0.5).expect("accepted");
+            assert_eq!(
+                runtime.drive_parameter(handle, &[0.5, 0.5]),
+                Err(InputRefused::AlreadyDriven {
+                    parameter: TWO_D_MAPPED
+                })
+            );
         }
 
         /// The finite check is the **first** step of stage 1 and happens at

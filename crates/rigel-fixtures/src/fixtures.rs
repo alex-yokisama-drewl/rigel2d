@@ -240,6 +240,7 @@ pub fn all() -> Vec<Fixture> {
     extensions(&mut c);
     tree(&mut c);
     parameters_and_tracks(&mut c);
+    channel_mappings(&mut c);
     animation_shape(&mut c);
     evaluation(&mut c);
     numbers(&mut c);
@@ -639,7 +640,7 @@ fn extensions(c: &mut Catalogue) {
             doc.entity("animations", A_IDLE)
                 .insert("name".into(), json!(HOSTILE[3]));
             let mapping = doc.entity("channel_mappings", CM_MOUTH);
-            mapping.insert("channel".into(), json!(HOSTILE[2]));
+            mapping.insert("channel".into(), json!([HOSTILE[2]]));
             mapping.insert("source".into(), json!(HOSTILE[1]));
             for (index, id) in [N_FACE, N_HAIR, N_HAIR_BACK, N_FACE_MASK]
                 .iter()
@@ -1020,6 +1021,183 @@ fn parameters_and_tracks(c: &mut Catalogue) {
         |doc| {
             doc.entity("channel_mappings", CM_MOUTH)
                 .insert("parameter".into(), json!(P_HAIR_SWAY));
+        },
+    );
+}
+
+// ------------------------------------------------ the channel mappings
+//
+// A mapping carries one channel and one response curve **per axis** of the
+// parameter it feeds, and a curve is a function over a domain: at least two
+// points, ascending strictly by input. `VAL-31` and `VAL-32`.
+
+/// The channel mapping onto `rigged`'s two-dimensional parameter.
+///
+/// Its identifier is above everything `rigged` carries and below the
+/// high-water mark, like every other identifier a variant allocates.
+const CM_LEAN: u64 = 1370;
+
+/// A mapping onto the two-dimensional body-lean parameter, with whatever
+/// channels and curves the caller wants in its two per-axis lists.
+///
+/// `P_BODY_LEAN` is the subject of all of these because the rule is about a
+/// count against a parameter's axes: on a one-dimensional parameter *too few*
+/// is no entries at all, which is a mapping naming no channel rather than a
+/// mapping whose arity is wrong. Against two axes each fixture departs by
+/// exactly one in the direction its name says, which is what task 1's
+/// keypoint fixtures do and for the same reason.
+///
+/// `P_BODY_LEAN` carries no base driver in `rigged` — the physics node drives
+/// `P_HAIR_SWAY` and the only mapping feeds `P_MOUTH_OPEN` — so adding this
+/// one breaks no other rule.
+fn lean_mapping(doc: &mut Doc, channels: Value, curves: Value) {
+    push_channel_mapping(
+        doc,
+        json!({
+            "channel": channels,
+            "id": CM_LEAN,
+            "parameter": P_BODY_LEAN,
+            "response_curve": curves,
+            "source": "",
+        }),
+    );
+}
+
+/// The two curves `rigged:two-axis-mapping` and its defect variants use.
+///
+/// Axis zero's spans the whole normalised channel and bends in the middle, so
+/// that a case at `0.5` reads `0.25` rather than the midpoint a two-point line
+/// would give. Axis one's spans `0.25..0.75` only, so a channel at `0.0` or
+/// `1.0` is **outside its stored domain** and the curve holds its first and
+/// last value there — which a build extrapolating instead would read as `0.15`
+/// and `1.15`, both of them distinguishable from the held values and the
+/// second only after the range clamp.
+fn lean_curves() -> Value {
+    json!([
+        {"points": [[0.0, -1.0], [0.5, 0.25], [1.0, 1.0]]},
+        {"points": [[0.25, 0.4], [0.75, 0.9]]},
+    ])
+}
+
+fn lean_channels() -> Value {
+    json!(["body_lean_x", "body_lean_y"])
+}
+
+fn channel_mappings(c: &mut Catalogue) {
+    c.variant(
+        "rigged:two-axis-mapping",
+        Expect::Accepted,
+        "a channel and a response curve per axis of a two-dimensional parameter, with the \
+         value each axis takes committed",
+        |doc| {
+            lean_mapping(doc, lean_channels(), lean_curves());
+            expect_evaluation(
+                doc,
+                json!({
+                    "parameter": P_BODY_LEAN,
+                    "channels": ["body_lean_x", "body_lean_y"],
+                    // What each axis rests at with nothing sending.
+                    "neutral": [0.0, 0.0],
+                    "cases": [
+                        {
+                            "name": "each_axis_takes_its_own_channel",
+                            "channel_values": [0.5, 0.25],
+                            "expected": [0.25, 0.4],
+                        },
+                        {
+                            "name": "and_moves_with_it_independently",
+                            "channel_values": [1.0, 0.75],
+                            "expected": [1.0, 0.9],
+                        },
+                        {
+                            "name": "below_a_curves_stored_domain_it_holds_its_first_value",
+                            "channel_values": [0.0, 0.0],
+                            "expected": [-1.0, 0.4],
+                        },
+                        {
+                            "name": "above_a_curves_stored_domain_it_holds_its_last_value",
+                            "channel_values": [0.5, 1.0],
+                            "expected": [0.25, 0.9],
+                        },
+                    ],
+                }),
+            );
+        },
+    );
+
+    // **Too few goes on the two-dimensional parameter and too many on the
+    // one-dimensional one**, which is where task 1's keypoint fixtures put
+    // the same pair and here for a second reason as well: `AxisCount` is two,
+    // because a parameter is one- or two-dimensional, so a third entry is
+    // refused by the **reader** before the validator sees it and the fixture
+    // would be attributable to the limit rather than to the rule.
+    c.variant(
+        "rigged:mapping-channels-too-few",
+        Expect::Rejected,
+        "a channel mapping naming one channel where its parameter declares two axes",
+        |doc| lean_mapping(doc, json!(["body_lean_x"]), lean_curves()),
+    );
+
+    c.variant(
+        "rigged:mapping-channels-too-many",
+        Expect::Rejected,
+        "a channel mapping naming two channels where its parameter declares one axis",
+        |doc| {
+            doc.entity("channel_mappings", CM_MOUTH)
+                .insert("channel".into(), json!(["mouth_open", "mouth_wide"]));
+        },
+    );
+
+    c.variant(
+        "rigged:mapping-curves-too-few",
+        Expect::Rejected,
+        "a channel mapping carrying one response curve where its parameter declares two axes",
+        |doc| {
+            lean_mapping(
+                doc,
+                lean_channels(),
+                json!([{"points": [[0.0, -1.0], [1.0, 1.0]]}]),
+            );
+        },
+    );
+
+    c.variant(
+        "rigged:mapping-curves-too-many",
+        Expect::Rejected,
+        "a channel mapping carrying two response curves where its parameter declares one axis",
+        |doc| {
+            doc.entity("channel_mappings", CM_MOUTH).insert(
+                "response_curve".into(),
+                json!([
+                    {"points": [[0.0, 0.0], [0.5, 0.7], [1.0, 1.0]]},
+                    {"points": [[0.0, 0.0], [1.0, 1.0]]},
+                ]),
+            );
+        },
+    );
+
+    // The two curve-shape defects go on the mapping `rigged` already carries,
+    // which is the smallest edit that carries one defect: a curve of the wrong
+    // shape says nothing about how many curves there are.
+    c.variant(
+        "rigged:curve-points-unordered",
+        Expect::Rejected,
+        "a response curve whose points descend by input",
+        |doc| {
+            doc.entity("channel_mappings", CM_MOUTH).insert(
+                "response_curve".into(),
+                json!([{"points": [[1.0, 1.0], [0.5, 0.7], [0.0, 0.0]]}]),
+            );
+        },
+    );
+
+    c.variant(
+        "rigged:curve-one-point",
+        Expect::Rejected,
+        "a response curve of one point, which is not a function over a domain",
+        |doc| {
+            doc.entity("channel_mappings", CM_MOUTH)
+                .insert("response_curve".into(), json!([{"points": [[0.5, 0.7]]}]));
         },
     );
 }
@@ -2512,7 +2690,7 @@ fn three_deform(doc: &mut Doc) {
 fn off_centre_curve(doc: &mut Doc) {
     doc.entity("channel_mappings", CM_MOUTH).insert(
         "response_curve".into(),
-        json!({"points": [[0.0, 0.4], [0.5, 0.7], [1.0, 1.0]]}),
+        json!([{"points": [[0.0, 0.4], [0.5, 0.7], [1.0, 1.0]]}]),
     );
     expect_evaluation(
         doc,
@@ -2561,7 +2739,7 @@ fn layered(doc: &mut Doc) {
     // them would be asserting an answer to a question nobody has settled.
     doc.entity("channel_mappings", CM_MOUTH).insert(
         "response_curve".into(),
-        json!({"points": [[0.0, 0.0], [0.5, 0.5], [0.75, 0.75], [1.0, 1.0]]}),
+        json!([{"points": [[0.0, 0.0], [0.5, 0.5], [0.75, 0.75], [1.0, 1.0]]}]),
     );
 
     push_parameter(
@@ -2676,10 +2854,10 @@ fn order_sensitive(doc: &mut Doc) {
     push_channel_mapping(
         doc,
         json!({
-            "channel": "order_in",
+            "channel": ["order_in"],
             "id": CMO_ORDER,
             "parameter": PO_ORDER,
-            "response_curve": {"points": [[0.0, 0.0], [1.0, LARGE]]},
+            "response_curve": [{"points": [[0.0, 0.0], [1.0, LARGE]]}],
             "source": "",
         }),
     );

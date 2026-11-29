@@ -94,11 +94,15 @@ pub(crate) fn advance_playheads(resolved: &Resolved, playback: &mut [Playback], 
     }
 }
 
-/// Stage 1: every parameter with a base driver takes its value.
+/// Stage 1: every parameter with a base driver takes its value, **per axis**.
 ///
-/// A parameter whose base driver has **no data** is left where the frame's
-/// reset put it, which is its neutral keypoint — not whatever a channel value
-/// of zero maps to, because a response curve need not be centred on zero
+/// A channel mapping carries one channel and one response curve per axis of
+/// the parameter it feeds, so one mapping drives a two-dimensional parameter
+/// whole (`MAP-5`).
+///
+/// An axis whose base driver has **no data** is left where the frame's reset
+/// put it, which is its neutral coordinate — not whatever a channel value of
+/// zero maps to, because a response curve need not be centred on zero
 /// (`LOST-1`).
 ///
 /// The clamp at the end of this stage bounds a **mapped channel**; the one at
@@ -124,18 +128,30 @@ pub(crate) fn input(
             pose.parameter_mut(handle).copy_from_slice(&drive[span]);
         } else if let Some(mapping) = parameter.mapping {
             let mapping = &resolved.mappings[mapping];
-            let Some(value) = channels[mapping.channel.0] else {
-                continue;
-            };
-            let Some(curved) = curve_at(&mapping.curve, value) else {
-                continue;
-            };
-            // A mapping produces one number and a parameter may declare two
-            // axes, and **nothing states which axis a mapping feeds** — the
-            // stored form carries no axis field. The first, with the rest
-            // left at their neutral coordinate. Reported as a gap in
-            // `docs/wip/s4-evaluation-pass.md`.
-            pose.parameter_mut(handle)[0] = curved as f32;
+            // **One channel and one curve per axis**, so a two-dimensional
+            // parameter is driven on both from the one mapping *at most one
+            // base driver per parameter* allows it. An axis whose channel is
+            // sending nothing is left where the frame's reset put it, which
+            // is its neutral coordinate — the per-axis reading of *a
+            // parameter whose base driver has no data rests at its neutral
+            // keypoint*, and the same per-axis treatment the clamp, the clamp
+            // report and the non-finite rest already take.
+            let run = pose.parameter_mut(handle);
+            for (axis, held) in run.iter_mut().enumerate() {
+                let Some(channel) = mapping.channels.get(axis) else {
+                    continue;
+                };
+                let Some(curve) = mapping.curves.get(axis) else {
+                    continue;
+                };
+                let Some(value) = channels[channel.0] else {
+                    continue;
+                };
+                let Some(curved) = curve_at(curve, value) else {
+                    continue;
+                };
+                *held = curved as f32;
+            }
         } else {
             continue;
         }
@@ -242,9 +258,12 @@ pub(crate) fn driving(
 /// defines no other mode between stored points anywhere else
 /// (`docs/evaluation.md`).
 ///
-/// `None` for a curve with no points at all, which is a mapping that produces
-/// nothing and leaves its parameter resting at neutral. Nothing in the format
-/// requires a curve to carry any, which is reported as a gap.
+/// `None` for a curve with no points at all, which produces nothing and
+/// leaves that axis resting at its neutral coordinate.
+/// `response-curve-at-least-two-points` makes an empty curve unreachable from
+/// a file that came through a load; the branch stays because install cannot
+/// fail ([I4](../../../docs/invariants.md)) and takes a puppet a caller may
+/// have built.
 pub(crate) fn curve_at(points: &[[f64; 2]], input: f64) -> Option<f64> {
     let first = *points.first()?;
     let last = *points.last()?;

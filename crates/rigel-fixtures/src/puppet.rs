@@ -640,12 +640,17 @@ fn animations() -> Vec<Value> {
 
 /// A channel mapping from one named channel to a parameter no physics node
 /// drives, with a response curve over the normalised channel.
+///
+/// `channel` and `response_curve` are lists because a mapping carries one of
+/// each **per axis** of the parameter it feeds; `P_MOUTH_OPEN` declares one
+/// axis, so each list holds one entry. `rigged:two-axis-mapping` is the
+/// fixture where both hold two.
 fn channel_mappings() -> Vec<Value> {
     vec![json!({
-        "channel": "mouth_open",
+        "channel": ["mouth_open"],
         "id": CM_MOUTH,
         "parameter": P_MOUTH_OPEN,
-        "response_curve": {"points": [[0.0, 0.0], [0.5, 0.7], [1.0, 1.0]]},
+        "response_curve": [{"points": [[0.0, 0.0], [0.5, 0.7], [1.0, 1.0]]}],
         "source": "",
     })]
 }

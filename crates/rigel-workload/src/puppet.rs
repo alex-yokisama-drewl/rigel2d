@@ -795,19 +795,42 @@ impl<'a> Builder<'a> {
             .collect()
     }
 
+    /// One mapping per declared channel mapping, each carrying a channel and
+    /// a response curve **per axis** of the parameter it feeds.
+    ///
+    /// The per-axis lists are what `one-entry-per-axis` counts, and the
+    /// generated corpus reaches the two-axis case on its own: the parameters a
+    /// mapping lands on are the first ones built, which are the
+    /// two-dimensional ones.
     fn channel_mappings(&mut self, plans: &[ParameterPlan]) -> Vec<Value> {
         (0..self.dimensions.channel_mappings)
             .map(|index| {
-                json!({
+                let axes = plans[index].ranges.len();
+                let channels: Vec<Value> = (0..axes)
                     // A channel is named outward, never identified: it is
                     // supplied by a source the puppet has never met. The names
                     // a source actually supplies belong to
                     // docs/requirements/performing.md, and a generated workload
                     // has no business inventing one.
-                    "channel": format!("channel_{index}"),
+                    .map(|axis| json!(format!("channel_{index}_{axis}")))
+                    .collect();
+                let curves: Vec<Value> = (0..axes)
+                    .map(|_| {
+                        // Three points ascending strictly by input, which
+                        // `response-curve-points-ordered` and
+                        // `response-curve-at-least-two-points` both require.
+                        json!({"points": [
+                            [0.0, 0.0],
+                            [0.5, self.rng.real(0.2, 0.8)],
+                            [1.0, 1.0],
+                        ]})
+                    })
+                    .collect();
+                json!({
+                    "channel": channels,
                     "id": self.ids.next(),
                     "parameter": plans[index].id,
-                    "response_curve": {"points": [[0.0, 0.0], [0.5, self.rng.real(0.2, 0.8)], [1.0, 1.0]]},
+                    "response_curve": curves,
                     "source": "",
                 })
             })

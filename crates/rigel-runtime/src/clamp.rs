@@ -88,10 +88,12 @@ pub struct ClampPrediction {
 ///
 /// Per axis, the smallest and largest the sum stage 2 takes could reach:
 ///
-/// - the **base driver**'s own extent — the response curve's stored output
-///   range for a channel mapping, the parameter's declared range for a
+/// - the **base driver**'s own extent — that axis's response curve's stored
+///   output range for a channel mapping, the parameter's declared range for a
 ///   physics output, which is what the simulation's own clamp bounds it to,
-///   and the neutral keypoint for a parameter with neither;
+///   and the neutral keypoint for a parameter with neither. A physics output
+///   is still read on the first axis only, which is a gap reported in
+///   `docs/wip/s4-evaluation-pass.md` rather than fixed here;
 /// - plus, for **every track on that parameter in every animation**, the
 ///   extent of its keyframe values less the neutral keypoint, because that is
 ///   a track's contribution.
@@ -115,10 +117,17 @@ pub fn predicted_clamps(puppet: &Puppet) -> Vec<ClampPrediction> {
             .iter()
             .find(|mapping| mapping.parameter == parameter.id)
         {
-            if let Some(extent) = extent(mapping.response_curve.points.iter().map(|point| point[1]))
-                && let Some(first) = reach.first_mut()
-            {
-                *first = extent;
+            // Per axis, because a mapping carries a curve per axis: the extent
+            // of axis one's curve says nothing about axis two's, and reading
+            // only the first would predict against the neutral coordinate on
+            // every axis after it.
+            for (axis, span) in reach.iter_mut().enumerate() {
+                let Some(curve) = mapping.response_curve.get(axis) else {
+                    continue;
+                };
+                if let Some(found) = extent(curve.points.iter().map(|point| point[1])) {
+                    *span = found;
+                }
             }
         } else if drives(puppet, parameter.id)
             && let Some(first) = reach.first_mut()

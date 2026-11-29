@@ -94,6 +94,37 @@ pub enum Rule {
     /// once already, and a rigger changing a segment to Bézier must not be
     /// able to turn a valid file into one whose solve indexes past an array.
     OneCoordinatePerAxis,
+    /// A channel mapping carries **one entry per axis** of the parameter it
+    /// feeds in each of its per-axis lists — one channel and one response
+    /// curve — and anything else is refused, in both directions (`VAL-31`).
+    ///
+    /// **A sibling of [`Rule::OneCoordinatePerAxis`] and deliberately not the
+    /// same rule.** That one is about a *coordinate*: a number in the
+    /// parameter's own space, which is why one rule reaches a keypoint's
+    /// position, a keyframe's value and a control point's value alike. A
+    /// channel name is not a coordinate and neither is a curve, so the reason
+    /// that rule gives for covering three sites does not reach these two, and
+    /// a rejection naming `one-coordinate-per-axis` for a missing channel
+    /// would be naming the wrong thing.
+    ///
+    /// Named for *entry* rather than for the mapping, so that a physics node's
+    /// `output_source` and `output_scale` — which `docs/format.md` already
+    /// states are per axis and which nothing yet checks — can join it without
+    /// a second rename.
+    OneEntryPerAxis,
+    /// A response curve's points ascend **strictly by input** (`VAL-32`).
+    ///
+    /// The rule a parameter's keypoints already take along an axis: two points
+    /// at one input have no defined value between them, and a curve whose
+    /// points descend is not a function of its input at all. Stage 1 finds the
+    /// bracketing pair by binary search, which a scan would silently answer
+    /// wrongly rather than fail on.
+    ResponseCurvePointsOrdered,
+    /// A response curve carries **at least two points** (`VAL-32`).
+    ///
+    /// Fewer is not a function over a domain: one point is a constant wearing
+    /// a curve's shape, and none produces nothing at all.
+    ResponseCurveAtLeastTwoPoints,
     /// Each of a parameter's axes **declares** a polarity. An absence is not the
     /// value *unknown* (`VAL-17`, `VAL-21`).
     AxisPolarityDeclared,
@@ -188,6 +219,9 @@ impl Rule {
             Rule::KeypointWithinDeclaredRange => "keypoint-within-declared-range",
             Rule::ExactlyOneNeutralKeypoint => "exactly-one-neutral-keypoint",
             Rule::OneCoordinatePerAxis => "one-coordinate-per-axis",
+            Rule::OneEntryPerAxis => "one-entry-per-axis",
+            Rule::ResponseCurvePointsOrdered => "response-curve-points-ordered",
+            Rule::ResponseCurveAtLeastTwoPoints => "response-curve-at-least-two-points",
             Rule::AxisPolarityDeclared => "axis-polarity-declared",
             Rule::EnumeratedValueKnown => "enumerated-value-known",
             Rule::UnmarkedData => "unmarked-data",
@@ -380,6 +414,7 @@ pub fn validate(puppet: &Puppet) -> Result<(), Vec<Violation>> {
     checks.parameters();
     checks.bindings();
     checks.animations();
+    checks.channel_mappings();
     checks.base_drivers();
     checks.physics();
     checks.numbers();
@@ -1184,6 +1219,85 @@ impl<'a> Checks<'a> {
         }
     }
 
+    // ---------------------------------------------- channel mappings
+
+    /// One channel and one response curve per axis, and each curve a function
+    /// over a domain (`VAL-31`, `VAL-32`).
+    ///
+    /// The arity half needs the parameter resolved, so it is here rather than
+    /// in the reader, exactly as [`Rule::OneCoordinatePerAxis`] is. A mapping
+    /// naming a parameter the puppet does not carry is already
+    /// [`Rule::ReferenceResolves`]'s, and is skipped here so that one defect
+    /// names one rule.
+    ///
+    /// The curve rules are checked on **every** stored curve, including one
+    /// the arity rule has already refused: a surplus curve is still a curve
+    /// somebody wrote, and the two rules are about different things.
+    fn channel_mappings(&mut self) {
+        for mapping in &self.puppet.channel_mappings {
+            let Some((parameter, axes)) = self
+                .parameters
+                .get(&mapping.parameter)
+                .map(|parameter| (parameter.id, parameter.axes.len()))
+            else {
+                continue;
+            };
+            let counts = [
+                ("channel", mapping.channel.len()),
+                ("response_curve", mapping.response_curve.len()),
+            ];
+            for (field, found) in counts {
+                if found != axes {
+                    self.violate(
+                        Rule::OneEntryPerAxis,
+                        vec![mapping.id, parameter],
+                        Some(field),
+                        entry_detail(found, axes),
+                    );
+                }
+            }
+        }
+
+        for mapping in &self.puppet.channel_mappings {
+            for (axis, curve) in mapping.response_curve.iter().enumerate() {
+                if curve.points.len() < 2 {
+                    let found = curve.points.len();
+                    self.violate(
+                        Rule::ResponseCurveAtLeastTwoPoints,
+                        vec![mapping.id],
+                        Some("response_curve"),
+                        format!(
+                            "the curve on axis {axis} carries {found} points, and a function \
+                             over a domain needs two"
+                        ),
+                    );
+                    continue;
+                }
+                for pair in curve.points.windows(2) {
+                    // A non-finite input is [`Rule::NumbersFinite`]'s and only
+                    // its: it compares as neither before nor after, so without
+                    // this guard one defect would name two rules, which is the
+                    // opposite of what the one-defect corpus is for.
+                    if !finite(pair[0][0]) || !finite(pair[1][0]) {
+                        continue;
+                    }
+                    if !follows(pair[0][0], pair[1][0]) {
+                        let (before, after) = (pair[0][0], pair[1][0]);
+                        self.violate(
+                            Rule::ResponseCurvePointsOrdered,
+                            vec![mapping.id],
+                            Some("response_curve"),
+                            format!(
+                                "on axis {axis} an input of {after} does not come after {before}"
+                            ),
+                        );
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
     // ----------------------------------------------------- physics
 
     /// A physics node's simulation constants are within their declared ranges,
@@ -1333,8 +1447,10 @@ impl<'a> Checks<'a> {
         }
 
         for mapping in &puppet.channel_mappings {
-            for point in &mapping.response_curve.points {
-                self.pair(mapping.id, "response_curve", *point);
+            for curve in &mapping.response_curve {
+                for point in &curve.points {
+                    self.pair(mapping.id, "response_curve", *point);
+                }
             }
         }
     }
@@ -1379,6 +1495,15 @@ impl<'a> Checks<'a> {
 /// of one as well as at any other.
 fn arity_detail(found: usize, axes: usize) -> String {
     format!("a coordinate count of {found} against an axis count of {axes}")
+}
+
+/// The detail [`Rule::OneEntryPerAxis`] carries.
+///
+/// Worded around the counts for the reason [`arity_detail`] is, and saying
+/// *entry* rather than *coordinate* because a channel name is not a number in
+/// the parameter's space.
+fn entry_detail(found: usize, axes: usize) -> String {
+    format!("an entry count of {found} against an axis count of {axes}")
 }
 
 /// Whether one keypoint position comes strictly after another.
@@ -1627,12 +1752,12 @@ mod tests {
             }],
             channel_mappings: vec![ChannelMapping {
                 id: Id(50),
-                channel: String::from("head_turn"),
+                channel: vec![String::from("head_turn")],
                 parameter: Id(20),
                 source: String::new(),
-                response_curve: ResponseCurve {
+                response_curve: vec![ResponseCurve {
                     points: vec![[0.0, 0.0], [1.0, 1.0]],
-                },
+                }],
             }],
             textures: vec![TextureRecord {
                 id: Id(10),
@@ -1907,6 +2032,18 @@ mod tests {
             for keyframe in &mut puppet.animations[0].tracks[0].keyframes {
                 keyframe.value.push(0.0);
             }
+            // The mapping onto this parameter carries one channel and one
+            // curve per axis, so a second axis needs a second of each
+            // ([`Rule::OneEntryPerAxis`]) — otherwise this subject is invalid
+            // for a reason that has nothing to do with coordinate counts.
+            for mapping in &mut puppet.channel_mappings {
+                if mapping.parameter == Id(20) {
+                    mapping.channel.push(String::from("head_tilt"));
+                    mapping.response_curve.push(ResponseCurve {
+                        points: vec![[0.0, 0.0], [1.0, 1.0]],
+                    });
+                }
+            }
             puppet
         };
         assert_eq!(rules(&two_dimensional()), Vec::new());
@@ -1993,6 +2130,137 @@ mod tests {
             "and the detail locates which of the pair: {}",
             found[0].detail
         );
+    }
+
+    // ---------------------------------------------- channel mappings
+
+    /// A puppet whose one mapping feeds a parameter of `axes` axes, with the
+    /// channels and curves the caller names.
+    ///
+    /// The parameter's keypoints, and the keyframes of the track on it, are
+    /// widened with it, so that the only thing a case departs from is the
+    /// mapping's own arity.
+    fn mapped(axes: usize, channels: usize, curves: usize) -> Puppet {
+        let mut puppet = subject();
+        while puppet.parameters[0].axes.len() < axes {
+            puppet.parameters[0].axes.push(Axis {
+                range: [0.0, 1.0],
+                polarity: AxisPolarity::Unipolar,
+            });
+            for keypoint in &mut puppet.parameters[0].keypoints {
+                keypoint.position.push(0.0);
+            }
+            for keyframe in &mut puppet.animations[0].tracks[0].keyframes {
+                keyframe.value.push(0.0);
+            }
+        }
+        let mapping = &mut puppet.channel_mappings[0];
+        mapping.channel = (0..channels).map(|at| format!("channel_{at}")).collect();
+        mapping.response_curve = (0..curves)
+            .map(|_| ResponseCurve {
+                points: vec![[0.0, 0.0], [1.0, 1.0]],
+            })
+            .collect();
+        puppet
+    }
+
+    /// `VAL-31` — a channel mapping carries one channel and one response
+    /// curve per axis of the parameter it feeds, in both directions and on
+    /// both lists.
+    #[test]
+    fn a_channel_mapping_carries_one_entry_per_axis() {
+        assert_eq!(rules(&mapped(1, 1, 1)), Vec::new());
+        assert_eq!(rules(&mapped(2, 2, 2)), Vec::new());
+
+        for (axes, channels, curves, field) in [
+            (2, 1, 2, "channel"),
+            (2, 3, 2, "channel"),
+            (2, 2, 1, "response_curve"),
+            (2, 2, 3, "response_curve"),
+            (1, 0, 1, "channel"),
+        ] {
+            let subject = mapped(axes, channels, curves);
+            let found = validate(&subject).expect_err("the arity is wrong");
+            assert_eq!(
+                found.len(),
+                1,
+                "{channels}/{curves} against {axes}: {found:?}"
+            );
+            assert_eq!(found[0].rule, Rule::OneEntryPerAxis);
+            assert_eq!(found[0].field.as_deref(), Some(field));
+            assert_eq!(
+                found[0].offenders,
+                vec![Id(50), Id(20)],
+                "the mapping and the parameter, so the rejection can be acted on"
+            );
+            assert!(
+                found[0].detail.contains("entry count"),
+                "the detail says entries rather than coordinates: {}",
+                found[0].detail
+            );
+        }
+    }
+
+    /// The arity rule reads the **axis count**, not a fixed number: the same
+    /// pair of entries is right against two axes and wrong against one.
+    #[test]
+    fn the_entry_count_is_read_from_the_parameters_axes() {
+        assert_eq!(rules(&mapped(2, 2, 2)), Vec::new());
+        assert_eq!(
+            rules(&mapped(1, 2, 2)),
+            vec![Rule::OneEntryPerAxis, Rule::OneEntryPerAxis],
+            "both lists are counted, and both are wrong here"
+        );
+    }
+
+    /// `VAL-32` — a response curve carries at least two points.
+    #[test]
+    fn a_response_curve_carries_at_least_two_points() {
+        for points in [Vec::new(), vec![[0.5, 0.5]]] {
+            let mut subject = subject();
+            subject.channel_mappings[0].response_curve[0].points = points;
+            let found = validate(&subject).expect_err("a curve of fewer than two points");
+            assert_eq!(found.len(), 1, "{found:?}");
+            assert_eq!(found[0].rule, Rule::ResponseCurveAtLeastTwoPoints);
+            assert_eq!(found[0].offenders, vec![Id(50)]);
+            assert_eq!(found[0].field.as_deref(), Some("response_curve"));
+        }
+    }
+
+    /// `VAL-32` — a response curve's points ascend **strictly** by input, so
+    /// two at one input are as wrong as two in the wrong order.
+    #[test]
+    fn a_response_curves_points_ascend_strictly_by_input() {
+        for points in [
+            vec![[1.0, 1.0], [0.0, 0.0]],
+            vec![[0.0, 0.0], [0.5, 0.5], [0.5, 0.9], [1.0, 1.0]],
+        ] {
+            let mut subject = subject();
+            subject.channel_mappings[0].response_curve[0].points = points;
+            let found = validate(&subject).expect_err("the points do not ascend");
+            assert_eq!(found.len(), 1, "{found:?}");
+            assert_eq!(found[0].rule, Rule::ResponseCurvePointsOrdered);
+            assert_eq!(found[0].offenders, vec![Id(50)]);
+        }
+
+        let mut ascending = subject();
+        ascending.channel_mappings[0].response_curve[0].points =
+            vec![[0.0, 1.0], [0.5, 0.0], [1.0, 1.0]];
+        assert_eq!(
+            rules(&ascending),
+            Vec::new(),
+            "the rule is about the input, and an output may go either way"
+        );
+    }
+
+    /// A non-finite input is [`Rule::NumbersFinite`]'s alone: it compares as
+    /// neither before nor after, and without the guard in
+    /// [`Checks::channel_mappings`] one defect would name two rules.
+    #[test]
+    fn a_non_finite_curve_input_names_only_the_finiteness_rule() {
+        let mut subject = subject();
+        subject.channel_mappings[0].response_curve[0].points[0] = [f64::NAN, 0.0];
+        assert_eq!(rules(&subject), vec![Rule::NumbersFinite]);
     }
 
     #[test]
@@ -2352,7 +2620,7 @@ mod tests {
         assert_names(&keyframe, Rule::NumbersFinite);
 
         let mut curve = subject();
-        curve.channel_mappings[0].response_curve.points[0] = [f64::INFINITY, 0.0];
+        curve.channel_mappings[0].response_curve[0].points[0] = [f64::INFINITY, 0.0];
         assert_names(&curve, Rule::NumbersFinite);
     }
 
@@ -2721,6 +2989,9 @@ mod tests {
         Rule::KeypointWithinDeclaredRange,
         Rule::ExactlyOneNeutralKeypoint,
         Rule::OneCoordinatePerAxis,
+        Rule::OneEntryPerAxis,
+        Rule::ResponseCurvePointsOrdered,
+        Rule::ResponseCurveAtLeastTwoPoints,
         Rule::AxisPolarityDeclared,
         Rule::EnumeratedValueKnown,
         Rule::UnmarkedData,
@@ -2761,6 +3032,9 @@ mod tests {
                 Rule::KeypointWithinDeclaredRange => "",
                 Rule::ExactlyOneNeutralKeypoint => "",
                 Rule::OneCoordinatePerAxis => "",
+                Rule::OneEntryPerAxis => "",
+                Rule::ResponseCurvePointsOrdered => "",
+                Rule::ResponseCurveAtLeastTwoPoints => "",
                 Rule::AxisPolarityDeclared => "",
                 Rule::EnumeratedValueKnown => "",
                 Rule::UnmarkedData => "",

@@ -163,21 +163,30 @@ pub(crate) struct ResolvedChannel {
     pub(crate) mappings: Vec<usize>,
 }
 
-/// One channel mapping, with its channel and its parameter resolved.
+/// One channel mapping, with its channels and its parameter resolved.
+///
+/// **Per axis of the parameter it feeds**, as the stored form is: a channel
+/// and a curve each, so that stage 1 reaches every axis without a second
+/// mapping, which *at most one base driver per parameter* forbids.
 pub(crate) struct ResolvedMapping {
     pub(crate) id: Id,
-    pub(crate) channel: ChannelHandle,
+    /// One per axis, in axis order. Shorter than the parameter's axes only
+    /// for a puppet nothing validated — `one-entry-per-axis` — and stage 1
+    /// leaves an axis this does not reach resting at its neutral coordinate.
+    pub(crate) channels: Vec<ChannelHandle>,
     pub(crate) parameter: Option<ParameterHandle>,
     /// Where this mapping sits in [`rigel_format::Puppet::channel_mappings`],
-    /// so stage 1 reaches its response curve without searching for it.
+    /// so a report reaches the stored mapping without searching for it.
     pub(crate) stored: usize,
-    /// The response curve's points, **sorted by input**.
+    /// Per axis, that axis's response curve points, **sorted by input**.
     ///
-    /// Sorted here because nothing in the format says a writer orders them —
-    /// [`rigel_format`] validates that each pair is finite and nothing else —
-    /// and stage 1 finds the bracketing pair by binary search. Reported as a
-    /// gap in `docs/wip/s4-evaluation-pass.md`.
-    pub(crate) curve: Vec<[f64; 2]>,
+    /// `response-curve-points-ordered` makes a validated file's points
+    /// already ascend, so the sort is defensive rather than required: install
+    /// cannot fail ([I4](../../../docs/invariants.md)) and takes a puppet a
+    /// caller may have built or edited, while stage 1 finds the bracketing
+    /// pair by binary search, which answers unordered points wrongly rather
+    /// than failing on them.
+    pub(crate) curves: Vec<Vec<[f64; 2]>>,
 }
 
 /// A puppet's identifiers, resolved.
@@ -430,7 +439,7 @@ fn resolve_channels(
     let mut names: Vec<&str> = puppet
         .channel_mappings
         .iter()
-        .map(|mapping| mapping.channel.as_str())
+        .flat_map(|mapping| mapping.channel.iter().map(String::as_str))
         .collect();
     names.sort_unstable();
     names.dedup();
@@ -445,21 +454,38 @@ fn resolve_channels(
     let mut resolutions = 0;
     let mut mappings = Vec::with_capacity(puppet.channel_mappings.len());
     for (at, mapping) in puppet.channel_mappings.iter().enumerate() {
-        // One name resolution, here at install, so that nothing resolves this
-        // name again for the life of the puppet.
-        resolutions += 1;
-        let channel = names
-            .binary_search(&mapping.channel.as_str())
-            .expect("every mapping's channel name is in the deduplicated list");
-        channels[channel].mappings.push(at);
-        let mut curve = mapping.response_curve.points.clone();
-        curve.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        let mut resolved_channels = Vec::with_capacity(mapping.channel.len());
+        for name in &mapping.channel {
+            // One name resolution **per axis**, here at install, so that
+            // nothing resolves this name again for the life of the puppet. Per
+            // axis rather than per mapping because each axis names its own
+            // channel and each name is a separate resolution.
+            resolutions += 1;
+            let channel = names
+                .binary_search(&name.as_str())
+                .expect("every mapping's channel name is in the deduplicated list");
+            // A mapping reading one channel on both axes is one entry here:
+            // this list is *which mappings read this channel*, not how often.
+            if !channels[channel].mappings.contains(&at) {
+                channels[channel].mappings.push(at);
+            }
+            resolved_channels.push(ChannelHandle(channel));
+        }
+        let curves = mapping
+            .response_curve
+            .iter()
+            .map(|curve| {
+                let mut points = curve.points.clone();
+                points.sort_by(|a, b| a[0].total_cmp(&b[0]));
+                points
+            })
+            .collect();
         mappings.push(ResolvedMapping {
             id: mapping.id,
-            channel: ChannelHandle(channel),
+            channels: resolved_channels,
             parameter: parameter_of(mapping.parameter),
             stored: at,
-            curve,
+            curves,
         });
     }
     (channels, mappings, resolutions)
@@ -694,15 +720,17 @@ mod tests {
         }
     }
 
+    /// A mapping onto a **one-dimensional** parameter: one channel and one
+    /// curve, which is one per axis.
     fn mapping(id: u64, channel: &str, parameter: u64) -> ChannelMapping {
         ChannelMapping {
             id: Id(id),
-            channel: channel.to_owned(),
+            channel: vec![channel.to_owned()],
             parameter: Id(parameter),
             source: "tracker".to_owned(),
-            response_curve: ResponseCurve {
+            response_curve: vec![ResponseCurve {
                 points: vec![[0.0, 0.0], [1.0, 1.0]],
-            },
+            }],
         }
     }
 
@@ -928,7 +956,7 @@ mod tests {
         let head = resolved.channel("head_x").expect("the channel resolves");
         assert_eq!(resolved.channels[head.0].mappings, vec![0, 1]);
         assert_eq!(resolved.channel("nothing_sends_this"), None);
-        assert_eq!(resolved.mappings[0].channel, head);
+        assert_eq!(resolved.mappings[0].channels, vec![head]);
         assert_eq!(resolved.mappings[0].parameter, resolved.parameter(Id(22)));
     }
 

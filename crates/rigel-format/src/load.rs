@@ -756,7 +756,7 @@ mod tests {
         assert_eq!(puppet.animations.len(), 1);
         assert_eq!(puppet.animations[0].tracks.len(), 2);
         assert_eq!(puppet.channel_mappings.len(), 1);
-        assert_eq!(puppet.channel_mappings[0].channel, "mouth_open");
+        assert_eq!(puppet.channel_mappings[0].channel, vec!["mouth_open"]);
         assert_eq!(
             puppet.channel_mappings[0].source, "",
             "a mapping names no source in almost every puppet"

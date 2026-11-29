@@ -20,7 +20,7 @@ contributes nothing; and the name-resolution counter is zero.
 
 ## Status
 
-**Current task:** 5 — stages 3 and 4, binding evaluation and composition. Tasks 1 to 4 are done.
+**Current task:** 5 — stages 3 and 4, binding evaluation and composition. Tasks 1 to 4b are done.
 **Blocked on:** nothing. **Gate 2 is red and must be**, until task 8 — see task 2.
 
 ---
@@ -233,7 +233,14 @@ there immediately.
 
 Approaches discarded during this branch.
 
-- *(none yet)*
+- **Task 4b: folding a channel mapping's arity into `one-coordinate-per-axis`.** The brief
+  offered it. A channel's name is not a coordinate, and task 1's reason for one rule over
+  three sites — *a value in the same parameter space* — does not reach it, so a rejection
+  would name the wrong thing. `one-entry-per-axis` is the sibling.
+- **Task 4b: `axes: [{channel, response_curve}]` on a mapping**, instead of two parallel
+  lists. Cannot go out of step with itself, and discarded anyway: the format already answers
+  this question with `output_source` beside `output_scale`, and a second shape for one idea is
+  how independently-written code stops composing.
 
 ## Caught at gate
 
@@ -304,7 +311,7 @@ Of those criteria, the ones still red are red on a **later task**, not on this o
 `CLAMP-1` on stage 4, `CLAMP-3` and `UNF-1` on stage 6's geometry — except `LOST-3`, which is red
 on a fixture defect this task found and must not fix. See *Contradicts docs*.
 
-### 4b. A channel mapping reaches every axis — `todo`
+### 4b. A channel mapping reaches every axis — `done`
 
 **Before task 5**, because every later task would otherwise encode a model known to be wrong.
 
@@ -551,6 +558,55 @@ event is ordinary — one animation naming one event **twice** is what is invali
 `crates/rigel-format/tests/acceptance/animation_shape.rs` does the same where it asserts the
 writer's order.
 
+Task 4b. A channel mapping reaches **every axis** of the parameter it feeds, and a response
+curve is a function over a domain.
+
+- **`ChannelMapping::channel` and `ChannelMapping::response_curve` are lists, one entry per
+  axis**, mirroring `PhysicsNode::output_source` and `output_scale`. The JSON keys stay
+  singular, which is this format's existing idiom for a per-axis list — `position`, `value`,
+  `output_source`, `output_scale` are all singular and all lists. Both are positional and
+  never sorted, since position *is* the axis. `source` stays one per mapping.
+- **`Rule::OneEntryPerAxis`**, rejection string `one-entry-per-axis`, in
+  `crates/rigel-format/src/validate.rs`: one channel and one curve per axis, both directions,
+  both lists, naming the mapping **and** the parameter. A **sibling** of
+  `one-coordinate-per-axis` rather than the same rule — see *Decisions*.
+- **`Rule::ResponseCurveAtLeastTwoPoints`** and **`Rule::ResponseCurvePointsOrdered`**, in the
+  same module: a curve carries at least two points, ascending strictly by input. A non-finite
+  input is `numbers-finite`'s alone, guarded so one defect names one rule.
+- **Both per-axis lists are bounded by `LimitKind::AxisCount`** in `decode.rs`, which is where
+  a physics node's two already are and which `limits.rs` already said covered *every list the
+  format states is per axis*. The curve's own `points` keep `ResponseCurvePoints`.
+- **Stage 1 drives per axis**, in `crates/rigel-runtime/src/driving.rs`: each axis takes its
+  own channel through its own curve, and an axis whose channel is sending nothing is left at
+  its neutral coordinate while its neighbour is driven. `ResolvedMapping` carries
+  `channels: Vec<ChannelHandle>` and `curves: Vec<Vec<[f64; 2]>>`, both built at install.
+- **`clamp.rs`'s `predicted_clamps` reads the curve per axis.** It previously took axis zero's
+  curve extent and left every later axis predicting against its neutral coordinate.
+- **Seven fixtures** in `crates/rigel-fixtures`: `rigged:two-axis-mapping`, which maps a
+  channel to each axis of `rigged`'s two-dimensional `body_lean` and commits what each axis
+  takes; `rigged:mapping-channels-too-few`, `rigged:mapping-channels-too-many`,
+  `rigged:mapping-curves-too-few`, `rigged:mapping-curves-too-many`;
+  `rigged:curve-points-unordered` and `rigged:curve-one-point`.
+- **`VAL-31`, `VAL-32`, `MAP-5` and `MAP-6`** in
+  [puppet-acceptance.md](../requirements/puppet-acceptance.md), with their acceptance tests in
+  `crates/rigel-format/tests/acceptance/validation.rs` and
+  `crates/rigel-runtime/tests/acceptance/mapping.rs`, and a fixture row for
+  `rigged:two-axis-mapping`.
+- **`crates/rigel-workload`** emits a channel and a curve per axis. It already mapped channels
+  onto two-dimensional parameters — the parameters a mapping lands on are the first ones
+  built, which are the two-dimensional ones — so every generated workload exercises the case,
+  and a unit test asserts it does.
+- **Unit tests**: in `validate.rs` over both lists in both directions, the axis count read from
+  the parameter, both curve rules and the non-finite guard; in `runtime.rs` over a second
+  two-dimensional parameter added to the in-crate subject and fed by a two-axis mapping — each
+  axis on its own channel, an axis with no data resting while its neighbour is driven, the
+  hold outside a stored domain, and Studio's drive refused when any one axis is sending; in
+  `rigel-fixtures` that each arity fixture departs on one list by one, and that each curve
+  fixture breaks one curve rule; in `rigel-workload` as above.
+- [format.md](../format.md) *A channel mapping* and its *Validation* list,
+  [evaluation.md](../evaluation.md) stage 1, `schema/puppet.schema.json` and
+  `schema/README.md`.
+
 **Decisions made:**
 
 The four settled before the branch are in *Decisions* above, each saying on its own line whether
@@ -724,6 +780,67 @@ Task 4.
   keyframes already follow.
 - **A channel mapping feeds axis 0 of its parameter.** Also a gap rather than a decision — see
   *Contradicts docs*.
+
+Task 4b.
+
+- **`one-entry-per-axis` is a sibling rule and not `one-coordinate-per-axis`.** The brief left
+  the call open. Task 1's reason for folding three sites into one rule is that all three store
+  *a coordinate* — a number in the parameter's own space — and that reason does not reach a
+  channel's name or a curve. A rejection telling a rigger their mapping breaks
+  *one-coordinate-per-axis* would be naming the wrong thing, and the one-defect corpus exists
+  so that a rule name is actable. Named for *entry* rather than for the mapping so that a
+  physics node's `output_source` and `output_scale` can join it later without a rename — see
+  *Contradicts docs*, which is where they stand today.
+- **Parallel lists rather than a list of per-axis records.** `axes: [{channel, curve}]` cannot
+  go out of step with itself and would need one rule rather than two checks. Rejected because
+  the format already answers this question twice — `output_source` beside `output_scale` — and
+  a second shape for the same idea is the thing `docs/vocabulary.md`'s argument is about, one
+  level down. The cost is that the two lists are counted separately, which the rule does.
+- **The JSON keys stay singular.** `channel` and `response_curve` now hold arrays. Every
+  per-axis list this format already has is a singular key holding one — `position`, `value`,
+  `output_source`, `output_scale` — so `channels` would be the odd one. Nothing has shipped
+  (`format.md`: *the format is at 1.1 and no file exists outside this repository's own
+  fixtures*), so a reader meeting the old string form fails loudly at the schema rather than
+  reading it wrongly.
+- **`source` stays one per mapping.** Two axes of one parameter fed from two different sources
+  is the niche case of a niche case; the brief scoped the change to the channel and the curve,
+  and splitting the field later costs one key. Recorded in `format.md` so it is a decision
+  rather than an oversight.
+- **An axis whose channel has no data rests at its neutral coordinate while its neighbour is
+  driven.** `docs/evaluation.md` says *a parameter whose base driver has no data rests at its
+  neutral keypoint* and does not say what a partly-fed parameter does. Per axis, because the
+  clamp, the clamp report and the non-finite rest are all per axis already (task 4 settled the
+  last of those the same way), and because resting an axis that is being driven would discard
+  a value that is fine. **Touches a `[proposed]` section** — `evaluation.md` stage 1, which now
+  states it.
+- **Studio's drive is refused when a mapping is sending on *any* axis**, not per axis. Deciding
+  it per axis would mean two base drivers on one parameter, settled per frame by which channels
+  happened to arrive — which is exactly the precedence rule `evaluation.md` refuses.
+- **The name-resolution counter rises once per axis at install**, not once per mapping. Each
+  axis names its own channel and each name is a separate resolution. Task 3 recorded the
+  per-mapping figure as an assumption nothing asserts; it is now per entry.
+- **Too-few goes on the two-dimensional parameter and too-many on the one-dimensional one.**
+  Not only task 1's reason — it is forced. `AxisCount` is 2, because a parameter is one- or
+  two-dimensional, so a third entry is refused by the **reader** and the fixture would be
+  attributable to the limit rather than to the rule. Found by `rigged:mapping-channels-too-many`
+  being rejected with no violations at all.
+- **The install-time sort of a curve's points stays**, although `response-curve-points-ordered`
+  now makes a validated file's points already ascend. Install cannot fail ([I4]) and takes a
+  puppet a caller may have built or edited, and stage 1 binary-searches, which answers
+  unordered points wrongly rather than failing. Its doc comment says this, the way `ascends`'s
+  unreachable branch does.
+- **The ordering check skips a non-finite input**, so a non-finite curve point names
+  `numbers-finite` and nothing else. `keyframes-ordered` has the same hazard and no such guard
+  — reported rather than changed, since no fixture reaches it.
+- **`VAL-31`, `VAL-32`, `MAP-5` and `MAP-6` were written by the implementer**, which task 1 did
+  for `VAL-30` and for the same reason: the criteria are this task's *Done when*, and a
+  criterion with no test is not coverage. What keeps them honest is that every expectation is
+  **committed in the fixture and read out of it**, hand-derived from `docs/evaluation.md`, so
+  no test holds its own copy of the arithmetic.
+- **`MAP-2` and `MAP-3`'s tests gained a `send` helper** that connects and feeds every channel
+  a mapping names. That is a type-driven widening — `mapping.channel` is a list now — and not
+  a weakening: both still assert exactly what they asserted.
+
 
 **Contradicts docs:**
 
@@ -914,6 +1031,65 @@ Task 2, found when `LOST-3` and `LOST-4` were run against the first implementati
   the same assumption is easy to make again: no collection in this format is ordered across the
   entities that own it.
 
+Task 4b. The first two are the ones worth routing.
+
+- **A physics node's `output_source` and `output_scale` are stated to be per axis and nothing
+  checks it.** [format.md](../format.md) says they are *per axis of that parameter*,
+  `crates/rigel-format/src/limits.rs` says `AxisCount` bounds them *because* the document says
+  so, and `crates/rigel-format/src/puppet.rs` repeats it on both fields — and no rule compares
+  either length against the parameter's axes. The validator reads `output_scale` only for
+  finiteness. This is the *same* defect this task exists to fix, on the base driver whose shape
+  was copied: `rigged`'s own physics node drives a one-axis parameter with
+  `output_source: ["length"]`, and the in-crate subject in `runtime.rs` drives a one-axis
+  parameter with **both lists empty**, which no rule refuses. `one-entry-per-axis` is named so
+  that it can take them without a rename. **Not touched — physics is out of this task's
+  scope**, and the new rule is written to be extended rather than replaced.
+- **[vocabulary.md](../vocabulary.md)'s *Channel mapping* entry says *a puppet's assignment of
+  a channel to one of its parameters*.** It is now a channel **per axis** of one parameter. The
+  entry's negative half — not a binding, Studio edits bindings and Live edits mappings — is
+  unaffected. Worth fixing because that document governs, and because the singular reading is
+  exactly the assumption that produced the defect.
+- **[performing.md](../requirements/performing.md) *Normalisation is the recipient's, shaping
+  is the rigger's* speaks of a mapping's curve in the singular throughout**, and *Channels have
+  default names* says **a mapping names a channel, and may name a source**. Both now understate
+  it: a mapping names a channel per axis. The *source* half is unchanged and is now a stated
+  decision rather than a silence — one source per mapping, not per axis. Neither section's
+  argument changes; the arity in its sentences does.
+- **Nothing in any document gave a response curve an input domain, and the gap is wider than
+  task 4 recorded.** `performing.md` says the curve is *defined over the normalised channel*
+  and `evaluation.md` says it takes *the normalised channel onto the parameter's axis*. Neither
+  says the stored points must cover that channel, and the rules settled here deliberately do
+  **not** require it: a curve stored over part of the channel is legal and holds its end values
+  outside. So *defined over the normalised channel* is true of the mapping and false of the
+  stored points, and `rigged:two-axis-mapping` is a valid file whose second curve spans
+  `0.25..0.75`. `evaluation.md` now states the holding rule; `performing.md`'s sentence is the
+  one that still reads as though the stored curve spans the channel.
+- **`crates/rigel-runtime/src/clamp.rs` predicted a clamp from axis zero's curve alone.** Its
+  own doc comment says the prediction is *per axis*, and the body wrote the base driver's
+  extent into `reach.first_mut()`. Fixed for the mapping here. **The physics branch beside it
+  is still axis zero only** — it reads `parameter.axes[0].range` for a parameter a physics node
+  drives, whatever its axis count. Left alone as physics, and the doc comment now says so
+  rather than claiming otherwise.
+- **[format.md](../format.md)'s canonical-ordering section lists what is ordered by identifier
+  and what is exempt, and a per-axis list is neither.** A mapping's two lists, like a
+  keypoint's coordinates and a physics node's output lists, are positional — sorting them would
+  change which axis an entry belongs to. The section's exceptions name keypoints, keyframes and
+  triggers, and separately argue the control-point pair; it has no general statement that a
+  per-axis list is positional, which is now four places that rely on one. Stated in *A channel
+  mapping* for the mapping's own two.
+- **`docs/testing.md` says an acceptance test is written by an agent that has not seen the
+  implementation, and `VAL-31`, `VAL-32`, `MAP-5` and `MAP-6` were written by the
+  implementer** — as `VAL-30` was at task 1, for the same reason and with the same mitigation.
+  Flagged rather than hidden: if the rule is meant to hold without exception, these four and
+  `VAL-30` are what a reviewer should re-derive from the criteria text.
+- **`keyframes-ordered` has the non-finite hazard the curve-ordering rule is guarded against.**
+  A keyframe time of `NaN` compares as neither before nor after, so `follows` returns false and
+  the file names `keyframes-ordered` as well as `numbers-finite`. No fixture reaches it and
+  nothing asserts the pair, so it is a latent two-rules-from-one-defect rather than a live one.
+  Not changed — out of scope, and changing a rule's behaviour for a case no fixture covers is
+  how a corpus quietly stops meaning what it says.
+
+
 **Traps:**
 
 - **Where a defect fixture puts its wrong arity decides whether it carries one defect or two.**
@@ -1005,6 +1181,37 @@ Task 4.
   A `&mut [f32]` held while `Resolved` is read is fine; one held across a push into the clamp
   reports is not. Re-slicing is an index pair and costs nothing, and the shape is deliberate.
 
+Task 4b.
+
+- **`AxisCount` is 2, so a per-axis list cannot be made *too long* against a two-dimensional
+  parameter.** The reader refuses the third entry before the validator runs, and the fixture
+  comes back `Rejection::LimitExceeded` with **no violations at all** — which reads as *the
+  rule did not fire* rather than as *a different gate caught it*. The too-many fixtures
+  therefore sit on a one-dimensional parameter. The same trap is waiting for anyone who later
+  brings a physics node's output lists under the rule.
+- **The whole generated corpus already mapped channels onto two-dimensional parameters.**
+  `rigel-workload` lays the two-dimensional parameters out first and hands mappings
+  `plans[0..channel_mappings]`, so `probe` maps both of its mappings onto two-dimensional
+  parameters. Nothing caught the one-axis defect because the **validator** had no rule, not
+  because no workload reached the case — so the workload is a place a regression here will
+  surface loudly, and a place where forgetting to regenerate `digests.txt` looks like a
+  generator bug.
+- **A unit test that widens a parameter has to widen its mapping too.**
+  `the_coordinate_count_is_read_from_the_parameters_axes` pushes a second axis onto the subject's
+  parameter and went red naming `OneEntryPerAxis` twice — correctly. Any later test that gives
+  a mapped parameter another axis will do the same, and the failure reads as though the new
+  rule is wrong rather than as though the subject is now invalid.
+- **Two of `rigged:two-axis-mapping`'s committed values exist only to tell holding from
+  extrapolating.** Axis one's curve spans `0.25..0.75` with outputs `0.4` and `0.9`: holding
+  gives `0.4` at a channel of `0.0`, extrapolating gives `0.15`, and both are inside the axis's
+  declared range, so the **clamp cannot rescue an extrapolating build**. Had the curve been
+  `0.0`–`1.0` over that domain, extrapolation would clamp back to the held value at one end
+  and the fixture would assert nothing there. The same hazard as the order-sensitive triple.
+- **`MAP-5`'s *one channel moves one axis* half needs the fixture's `neutral`.** A build that
+  fed one value to both axes passes every whole-parameter case and fails only that assertion,
+  so the case that drives one channel and checks the *other* axis against its neutral
+  coordinate is the one doing the work.
+
 **Assumptions:**
 
 - ~~The rule covers a keypoint's `position` and a keyframe's `value` and **not** a Bézier
@@ -1060,6 +1267,21 @@ Task 4. Each is in *Contradicts docs* with the sentence the documents owe.
 - **`rigged:triggered` needs a second animation** carrying only the unraised event, which is
   what `LOST-3` is written against. Not made here, deliberately.
 
+Task 4b.
+
+- **A mapping's `source` qualifies every axis.** Nothing asks for two sources on one parameter
+  and nothing asserts it either way; stated in `format.md` so the next reader meets a decision.
+- **A physics node's per-axis lists are left unchecked**, and the new rule is named so they can
+  join it. If task 7 brings them under it, `rigged` and the `runtime.rs` subject both need
+  their output lists filled in first — the subject's are empty today.
+- **Nothing asserts the name-resolution counter's per-axis figure** beyond its being greater
+  than zero, which is where task 3 left the per-mapping one.
+- **No fixture has a two-dimensional parameter whose mapping can overflow**, so task 4's
+  *a non-finite sum rests the offending axis rather than the whole parameter* is still
+  unasserted. `rigged:two-axis-mapping` could carry it later; it was left out because the
+  fixture's job here is the per-axis drive and one fixture carrying two arguments is how a
+  committed expectation stops being readable by hand.
+
 **Deferred:**
 
 - **A completeness rule over the grid** — decision 3, deliberately refused, and
@@ -1104,6 +1326,17 @@ Task 4.
 - **Physics as a base driver.** A parameter a physics node drives has no base value until
   task 7, so it rests at its neutral keypoint. Stage 2 reads nothing about it beyond refusing
   Studio's drive onto it.
+
+Task 4b.
+
+- **Arity on a physics node's `output_source` and `output_scale`** — the same rule, the same
+  defect, out of this task's scope. See *Contradicts docs*; `one-entry-per-axis` is named to
+  take them.
+- **`predicted_clamps`'s physics branch reading axis zero only.** Fixed for the mapping,
+  reported for physics, whose own prediction is task 7's anyway.
+- **A per-axis `source`.** One key away if anything ever asks.
+- **`keyframes-ordered`'s non-finite guard.** The curve rule has one; the keyframe rule does
+  not. No fixture reaches it.
 
 ---
 

@@ -741,6 +741,97 @@ fn val_30_a_coordinate_list_carries_one_coordinate_per_axis() {
     }
 }
 
+/// VAL-31 — a channel mapping carries one channel and one response curve per
+/// axis of the parameter it feeds, refused in **both** directions on **both**
+/// lists.
+///
+/// The wrong build accepts one channel against two axes and drives the first,
+/// which is the state that made a two-dimensional parameter undrivable from a
+/// tracker: *at most one base driver per parameter* forbids a second mapping
+/// alongside it, so the remaining axes had nothing that could reach them.
+///
+/// Each fixture is asserted to name **only** this rule, and to name the
+/// mapping and the parameter, which is what makes the defect actionable: a
+/// count is wrong against something, and the something is the parameter.
+#[test]
+fn val_31_a_channel_mapping_carries_one_entry_per_axis() {
+    let base = load(&fixture("rigged")).expect("it loads").puppet;
+    let parameters: BTreeSet<Id> = base.parameters.iter().map(|p| p.id).collect();
+
+    for (name, field) in [
+        ("rigged:mapping-channels-too-few", "channel"),
+        ("rigged:mapping-channels-too-many", "channel"),
+        ("rigged:mapping-curves-too-few", "response_curve"),
+        ("rigged:mapping-curves-too-many", "response_curve"),
+    ] {
+        assert_rejected_naming(name, Rule::OneEntryPerAxis);
+
+        let rejection = load(&fixture(name)).expect_err("the arity is wrong");
+        let violations = rejection.violations();
+        assert_eq!(
+            violations.len(),
+            1,
+            "{name} carries one defect and must name one rule: {violations:?}"
+        );
+        let named = &violations[0];
+        assert_eq!(named.field.as_deref(), Some(field));
+        let offenders: BTreeSet<Id> = named.offenders.iter().copied().collect();
+        assert!(
+            offenders.intersection(&parameters).next().is_some(),
+            "{name}'s rejection names the parameter the count is wrong against"
+        );
+        assert!(
+            offenders.len() >= 2,
+            "and the mapping itself, so it can be acted on"
+        );
+    }
+}
+
+/// VAL-32 — a response curve's points ascend strictly by input, and a curve
+/// carries at least two of them.
+///
+/// The wrong build sorts the points at load and evaluates whatever comes out,
+/// which turns a curve the rigger cannot have meant into one nobody can see
+/// in the file.
+///
+/// A non-finite input is `VAL-18`'s alone and must **not** also name the
+/// ordering rule: a non-finite number compares as neither before nor after,
+/// so one defect would otherwise name two rules.
+#[test]
+fn val_32_a_response_curve_is_a_function_over_a_domain() {
+    for (name, rule) in [
+        (
+            "rigged:curve-points-unordered",
+            Rule::ResponseCurvePointsOrdered,
+        ),
+        (
+            "rigged:curve-one-point",
+            Rule::ResponseCurveAtLeastTwoPoints,
+        ),
+    ] {
+        assert_rejected_naming(name, rule);
+
+        let rejection = load(&fixture(name)).expect_err("the curve is malformed");
+        let violations = rejection.violations();
+        assert_eq!(
+            violations.len(),
+            1,
+            "{name} carries one defect and must name one rule: {violations:?}"
+        );
+        assert_eq!(violations[0].field.as_deref(), Some("response_curve"));
+    }
+
+    // A non-finite input names the finiteness rule and nothing beside it.
+    let mut broken = load(&fixture("rigged")).expect("it loads").puppet;
+    broken.channel_mappings[0].response_curve[0].points[0] = [f64::NAN, 0.0];
+    let found = rigel_format::validate(&broken).expect_err("a non-finite input is refused");
+    assert_eq!(
+        found.iter().map(|v| v.rule).collect::<Vec<_>>(),
+        vec![Rule::NumbersFinite],
+        "a non-finite input must not also read as out of order"
+    );
+}
+
 /// ART-5 — a stale deformation is not a malformed file: the validator accepts
 /// the puppet and a save succeeds.
 ///

@@ -45,8 +45,17 @@ this stage:
 |---|---|---|
 | 1 | **Finite check** | Reject anything that is not a finite number, as it arrives |
 | 2 | **Normalisation** | The source's own calibration, from Live's configuration, onto the channel's specified range |
-| 3 | **Response curve** | The mapping's authored shaping, from the normalised channel onto the parameter's axis |
+| 3 | **Response curve** | The mapping's authored shaping, from the normalised channel onto one axis of the parameter |
 | 4 | **Clamp** | To the parameter's range |
+
+**The stage runs per axis.** A channel mapping carries a channel and a response curve **per
+axis** of the parameter it feeds ([format.md](format.md#a-channel-mapping-proposed)), so a
+two-dimensional parameter takes one value on each axis from the one mapping *at most one base
+driver per parameter* permits it. An axis whose own channel is sending nothing is left at its
+neutral coordinate while its neighbour is driven, which is the per-axis reading of *a parameter
+whose base driver has no data rests at its neutral keypoint* below — and the reading everything
+else here already takes, since the clamp, the clamp report and the non-finite rest are all per
+axis.
 
 **The first and last positions are the load-bearing ones.** The finite check is first because
 a NaN entering normalisation propagates through everything after it and arrives as geometry.
@@ -59,6 +68,16 @@ and a NaN never reaches the renderer.
 Settled 2026-11-29: nothing stated it, and the format defines no other mode between stored
 points anywhere else either. Another mode here would be a format addition, exactly as it is for
 keypoints.
+
+**Outside its stored domain a curve holds its first and last value**, which is the rule a track
+already takes before its first keyframe and after its last. Settled 2026-11-29 with the shape
+rules in [format.md](format.md#a-channel-mapping-proposed) — the points ascend strictly by
+input, and a curve too short to span a domain is refused — so a curve always has a first and a
+last value to hold, and they are distinct. **Because** extrapolating the end segment puts the puppet at a pose the rigger never
+authored, at exactly the moment an uncalibrated source is sending past the channel's specified
+range; and the clamp that follows would hide the overshoot at whichever end the range happens
+to bound, making the error visible on one side of the face and not the other. A curve stored
+over part of the channel is an authored statement that the rest of it changes nothing.
 
 Every step happens **before stage 2 and therefore before any binding sees anything**, once, rather
 than defensively at each later stage. Steps 2 and 3 are defined in
