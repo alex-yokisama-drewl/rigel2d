@@ -14,7 +14,7 @@ structure as JSON, and textures are separate entries. A puppet file's extension 
 | Entry | Holds |
 |---|---|
 | `rigel2d.json` | The format name and version, and nothing else |
-| `puppet.json` | The node tree — parts, mesh groups, composites and physics — with parameters, bindings, animations, channel mappings, texture records, and the data only Studio acts on |
+| `puppet.json` | The node tree — parts, cages, chain deformers, composites and physics — with parameters, bindings, animations, channel mappings, texture records, and the data only Studio acts on |
 | `textures/<identifier>.png` | One entry per distinct texture, cropped to its own content |
 
 **Because** the requirement is that a third party can inspect, change and generate a puppet with
@@ -54,7 +54,15 @@ set is wider than the writer's output, so the two are tested separately.
 
 `rigel2d.json` exists so that deciding whether to refuse a file costs one small bounded read,
 before any load limit is at risk and before the manifest is parsed. It carries a major and a
-minor number and nothing a reader needs to interpret. The current format version is **1.1**.
+minor number and nothing a reader needs to interpret. The current format version is **2.0**.
+
+**The major went from 1 to 2 for the deformation model**, which reshaped the node tree: a mesh
+group became a [cage](#a-cage-proposed), a [chain deformer](#a-chain-deformer-proposed) became a
+node kind of its own, a part lost the chain deformer it used to carry, and a binding gained a
+target kind. A file written at 1.x carries shapes no rule at 2.0 admits, so it is refused by the
+major rule below rather than migrated — **no puppet exists outside this repository's generated
+fixtures**, which is what made a clean break available and what it costs when it stops being
+true ([requirements/deformation.md](requirements/deformation.md#the-format-breaks-cleanly-decided)).
 
 | | |
 |---|---|
@@ -192,7 +200,14 @@ whitespace, a fixed number format, UTF-8.
 **Ordering is part of the canonical form.** `nodes` is in depth-first preorder, and order among
 siblings is draw order — the one thing order is allowed to decide. Every other collection is
 ordered by identifier, with these exceptions: keypoints by position along their axis, keyframes
-by time, and an animation's triggers by event name, because a trigger has no identifier.
+by time, an animation's triggers by event name, because a trigger has no identifier, and **a
+chain deformer's `joints`, which are not sorted at all**.
+
+**`joints` is the second collection whose order is its meaning rather than a sort.** The order is
+the polyline, so a canonical sort by identifier would rewire the chain into a different shape
+with every value in the file unchanged — and a rigger inserting a joint mid-chain would find the
+rig bend somewhere else on the next save. It is written as authored, like a segment's two control
+points below and for the same reason.
 
 **A segment's two control points are not in this list**, and the distinction matters: they are
 not *sorted* by anything. The pair is the handle leaving the earlier keyframe and the handle
@@ -259,22 +274,28 @@ stranger's writer has no rule to match.
 
 ## The node tree **[proposed]**
 
-Four kinds of node — **part**, **mesh group**, **composite** and **physics**. Every node carries
-an identifier, a name and a local transform. What separates the kinds is what each draws and what
-each may contain.
+The kinds of node are **part**, **cage**, **chain deformer**, **composite** and **physics**.
+Every node carries an identifier, a name and a local transform. What separates the kinds is what
+each draws and what each may contain.
 
 **What a kind may contain is a property of the kind, declared in one table**, and the validator
 reads that table rather than carrying rules that name kinds.
 
-| Kind | Draws | May contain |
-|---|---|---|
-| Part | A mesh with a texture | Nothing — a part is a leaf |
-| Mesh group | Nothing of its own | Any kind |
-| Composite | Its children, to an offscreen buffer | Any kind |
-| Physics | Nothing | Physics only |
+| Kind | Draws | May contain | Deforms what is beneath it |
+|---|---|---|---|
+| Part | A mesh with a texture | Nothing — a part is a leaf | No |
+| Cage | Nothing of its own | Any kind | With a grid of points |
+| Chain deformer | Nothing of its own | Any kind | Along a sequence of joints |
+| Composite | Its children, to an offscreen buffer | Any kind | No |
+| Physics | Nothing | Physics only | No |
+
+**The deformer kinds are two rows, not one row with a mode.** The tree a rigger reads shows two
+things, and a validator and a deletion cascade that reason over kind would otherwise need an
+exception for the one kind that means two things — which is what the per-kind declaration exists
+to avoid ([requirements/deformation.md](requirements/deformation.md#there-are-two-deformer-node-kinds-and-the-tree-shows-two-decided)).
 
 **Because** a containment rule spelled out in code has to be found and edited by whoever adds a
-fifth kind, and whoever forgets leaves a kind that may contain anything. A table turns that
+kind, and whoever forgets leaves a kind that may contain anything. A table turns that
 omission into a missing row, which a check can refuse. It is the same shape as the
 constitutive-or-incidental declaration carried per reference kind, and exists for the same reason
 ([requirements/puppet.md](requirements/puppet.md#deletion-is-report-then-a-confirmed-cascade-decided)):
@@ -286,7 +307,10 @@ the acyclicity and one-root rules in [Validation](#validation-proposed) would ha
 reject and no file could carry the defect. Containment becomes a reference by identifier, which
 is what [I3](invariants.md) asks for anyway.
 
-**The root is a kind that contains** — a mesh group or a composite. **Because** adding artwork to
+**The root is a cage or a composite.** A chain deformer may not be the root: it bends geometry
+along a line, and a puppet-wide one deforms everything by a rule nobody can mean. A cage may,
+because an undeformed cage is the plain container art sits in under a shared transform, which is
+the job the kind it replaced was doing as the root already. **Because** adding artwork to
 a configured puppet must preserve its configuration
 ([requirements/puppet.md](requirements/puppet.md#one-file-decided)), and a puppet rooted at a part
 would have to be re-rooted the moment a second part arrived. Refusing the one-node case costs a
@@ -298,11 +322,57 @@ can sit beneath a physics node, no cascade that reaches one can reach a part thr
 
 ### A part's mesh **[proposed]**
 
+A part carries no deformer of its own. The field that used to hold one is gone at 2.0, and the
+art a chain used to bend sits beneath a chain deformer node instead — which is what lets a
+strand drawn as two parts share one chain.
+
 A part's mesh carries `vertices`, `uvs` and `triangles`. **`uvs` are in the texture's authored
 pixel space**, not the cropped bitmap's. That is the statement about texture coordinates that
 makes the paragraph on cropping in [Textures](#textures-proposed) do its work: the runtime
 reconstructs the authored space from the crop rectangle and the authored dimensions, and these
 coordinates are what it reconstructs it for.
+
+### A cage **[proposed]**
+
+A cage carries `rows`, `columns` and an `extent` — a width and a height in the cage's own node
+space. **Its rest points are not stored.** They are regular by construction: evenly spaced across
+the extent and **centred on the node's origin**, derived from those three numbers, and the node's own transform is what positions,
+rotates and scales them.
+
+**Points are indexed row-major**, and that index is what a deformation binding on a cage stores
+values against. The index is stable under every edit to anything beneath the cage, which is the
+property the stored form is chosen for — a point count derived from the tree would not have it
+([requirements/deformation.md](requirements/deformation.md#why-not-expose-the-vertices-of-every-mesh-beneath-instead-decided)).
+
+**Nothing stores how a point beneath the cage maps into it.** Each such point's cell and its
+bilinear coordinates within that cell are derived from rest geometry at install
+([Install derivation](evaluation.md#install-derivation-proposed)), so the file carries nothing that could
+disagree with the geometry it describes. A cage's stored size does not grow with what sits
+beneath it.
+
+`rows` and `columns` are each at least 2 — one cell — and `extent` is finite and strictly
+positive on both axes. Below either, the cell size a point is located against is zero and the
+derivation divides by it.
+
+### A chain deformer **[proposed]**
+
+A chain deformer carries `joints`, an ordered array. Each joint carries an `id` and a `position`,
+its rest position in the chain's own node space. Adjacent joints bound a **link**, and a joint's
+length is the rest length of the link that leaves it — so the last joint has none, and nothing
+stores a length.
+
+**`joints` is in authored order and is never sorted.** It is the exception to the
+identifier-ordering rule in
+[Canonical serialisation](#canonical-serialisation-and-where-zip-fights-it-proposed), and the
+reason is that the order *is* the polyline: sorting it by identifier would rewire the chain into
+a different shape while every value in the file stayed the same. A joint still carries an
+identifier, because that is what a binding names it by.
+
+**Nothing stores per-point influence**, for the reason a cage stores no mapping. A point's
+position along the chain in rest arc length is derived at install.
+
+A chain carries at least 2 joints, every `position` is finite, and no two adjacent joints are
+coincident — a zero-length link is a division by zero in the arc-length parameterisation.
 
 ## A physics node **[proposed]**
 
@@ -521,6 +591,45 @@ A format that stored it would be storing the rigger's webcam.
 Names resolve to handles when a source connects, so nothing resolves by name in the frame loop
 ([evaluation.md](evaluation.md)).
 
+## A binding **[proposed]**
+
+A binding carries the `parameter` it reads, a `kind`, a `target`, `values` — one entry per
+keypoint of that parameter — and a `stale` mark written only when set.
+
+**One binding targets one thing.** The kind says what the target is and what an entry of `values`
+holds:
+
+| Kind | Target | One entry of `values` |
+|---|---|---|
+| `transform` | A node | A translation, a rotation and a scale |
+| `deformation` | A node that owns points — a part, or a cage | One offset per point the target owns |
+| `joint` | A **joint** of a chain deformer | An angle, and a `length` scale when the author drives one |
+
+**A `joint` binding names one joint, not a chain.** A binding over a whole chain would carry a
+value per joint per keypoint and could match them to joints only by position in a list, which is
+a stored reference by position and is what [I3](invariants.md) forbids — insert a joint and every
+angle silently moves to its neighbour. Several driven joints on one chain are several bindings,
+and they compose under the rule that sums the bindings on a thing in ascending binding
+identifier.
+
+**There is no stored flag for whether a joint's length is drivable.** It is drivable when a
+binding drives it, which gives the state exactly one stored form; a flag and a binding together
+would admit two states that contradict each other.
+
+**A `length` is a scale on the rest length**, finite and strictly positive. It composes by
+multiplication and an angle composes by addition, so a contribution that changes nothing is `1`
+for a length and `0` for an angle — the carve-out
+[evaluation.md](evaluation.md#4-composition-is-additive-and-the-order-of-every-sum-is-fixed-proposed)
+already makes for scale, for the same reason. A negative scale reverses a link, which nothing
+wants and which the mirror rules would then have to answer for.
+
+**A `deformation` binding on a cage also carries the `grid` it was authored against** — the rows
+and columns, not their product. A re-grid that preserves the point count is the case this exists
+for: three by four to four by three keeps twelve points, so a count tells the validator nothing
+while every offset re-attaches to a different point. The file still loads, still renders and
+still saves, and the damage shows only when the parameter moves. A mesh needs no equivalent,
+because a vertex count has no factorisation that means anything.
+
 ## Stale bindings are a state, not a failure **[proposed]**
 
 A binding carries enough to tell whether it still matches the mesh it applies to. When it does
@@ -531,9 +640,21 @@ The validator treats staleness as legal and a value-count mismatch *without* the
 malformed. That distinction is the whole reason the mark exists: without it, retained work and
 a corrupt file look identical.
 
-**A binding carries `values`, one entry per keypoint of its parameter, and a `stale` mark written
-only when set.** **Because** the value-count rule needs a count to exist before it can be
-compared.
+**Because** the value-count rule needs a count to exist before it can be compared, which is why
+[a binding](#a-binding-proposed) carries one entry per keypoint whether or not it still matches.
+
+**A cage binding's staleness is judged against its stored `grid`, not against a count.** Both
+halves have to agree with the cage: a binding whose `grid` differs from the cage's rows and
+columns is stale even where the product matches, and one whose value count disagrees with its own
+`grid` is malformed rather than stale, because that is a file contradicting itself rather than a
+rig whose subject moved.
+
+**A joint binding does not go stale.** It names its joint by identifier, so a joint being
+inserted, removed or reordered leaves the reference valid and the stored angle still meaningful.
+What such an edit can change is the *link* a length scales, and that is reported to the rigger at
+the edit rather than marked in the file — there is no count mismatch to derive a mark from, and
+storing the rest length a binding was authored against would put derived data in the file to
+create one.
 
 ## Validation **[proposed]**
 
@@ -565,6 +686,21 @@ rules it cannot:
 - **an animation declares its `end_behaviour`**; no default is stated, so an absence is invalid;
 - **one animation names one scene event once**, as [a trigger](#a-trigger-proposed) says;
 - binding value counts matching their mesh, or marked stale;
+- **a binding's target resolving to something its kind admits** — a `deformation` binding to a
+  part or a cage, a `joint` binding to a joint. A kind mismatch is refused as a dangling
+  reference is, because a binding pointing at the wrong sort of thing has no reading;
+- **a cage binding's stored `grid` agreeing with its own value count**, and agreeing with the
+  cage's rows and columns or marked stale — see [a binding](#a-binding-proposed);
+- **a cage's `rows` and `columns` at least 2, and its `extent` finite and strictly positive on
+  both axes.** Below either, the cell size the derivation divides by is zero;
+- **a chain deformer carrying at least 2 joints, every joint position finite, and no two
+  adjacent joints coincident.** A zero-length link divides by zero in the arc-length
+  parameterisation;
+- **every `length` scale finite and strictly positive**, and every stored joint angle finite;
+- **no `joint` binding driving a length on a chain's last joint.** That joint has no link leaving
+  it, so the value scales nothing; a third-party writer will produce one, and accepting it
+  silently makes the file mean less than it appears to;
+- **a chain deformer not being the root**, which the root rule above states as a positive;
 - every number finite;
 - **the arity of a keypoint's coordinates and a keyframe's values against the parameter's axes —
   `[open]`, and no rule exists.** Nothing relates the counts, and the validator today zips the
@@ -667,6 +803,39 @@ keyframe arity question [Validation](#validation-proposed) marks `[open]`: it si
 of magnitude clear of anything that question could decide, so it refuses only a file no arity
 rule would admit. It is not slack to be tightened toward the stress workload — tightening it
 would quietly assume an answer to the arity question.
+
+**The deformation model adds limits in two shapes, and only one of them is about memory.**
+
+The ordinary shape first: a cage's `rows` and `columns` are each limited, **and so is their
+product**, with its own check. Two checked factors do not bound a multiplication, and the product
+is what gets allocated — an unchecked `rows * columns` in a sizing expression is the defect
+`scripts/allocation-bounded.sh` is being extended to catch. Joints per chain is limited the same
+way, as is the puppet-wide total of stored deformer binding values, which is on a `Memory` basis
+rather than a workload multiple because per-item limits multiply: joints times keypoints times
+bindings reaches past the parse tree long before any per-item figure looks unreasonable.
+
+**The second shape has no precedent here: a file can be inside every memory limit and still
+take minutes to install.** Deformers nest, and the work of deriving influence is the sum over
+deformers of the points beneath each — so a file nesting deformers to `TreeDepth` with every
+vertex beneath all of them is of the order of ten billion operations while allocating almost
+nothing. No limit above can see it. A load that never finishes is also neither a load that
+failed nor one that succeeded, so [I4](invariants.md) does not bite: nothing replaces what is
+displayed, and nothing reports a failure either.
+
+So **install work is itself a declared limit**, computed as a closed-form function of stored
+counts before any derivation runs, and a file over it is refused as a clean load rejection.
+[Install derivation](evaluation.md#install-derivation-proposed) states the function; the deformer nesting
+depth is limited alongside it, well below `TreeDepth`. **The basis is `[open]`** — the existing
+bases are workload multiples and memory, and this is neither. What would settle it is choosing
+whether to add a basis for bounded work or to state the figure in charged units the way the
+parse tree is; nothing may assume either.
+
+**Whether a puppet may exceed a deformation *budget*, as against this *limit*, is `[open]`** and
+belongs to [platform.md](requirements/platform.md)'s question about behaviour over budget. The
+distinction is the one [vocabulary.md](vocabulary.md) already draws: a limit refuses a file that
+could hurt the loader, and a budget is about a puppet that merely runs slowly. A downloaded
+puppet can be slow without being large, which is what makes the second question sharper here than
+elsewhere.
 
 **Whether a texture has a limit on its pixel *area* is `[open]`.** Each side is capped, and
 nothing caps the product, so a texture at the maximum on both sides is a gigabyte of pixels once

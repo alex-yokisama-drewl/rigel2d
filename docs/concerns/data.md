@@ -189,3 +189,17 @@ sweep.
 - **An assertion reads its figure from the artifact, never compares the declaration with itself** — `judgment`
   No general check exists; a reviewer has to see it. An assertion that walks the loaded puppet and an assertion that reads the same constant twice look identical at a glance, and the second passes whatever the generator actually emitted — so the test that was supposed to prove the artifact matches the table proves only that the table equals itself. *Caught:* three occurrences in S3, and the completeness walk's `every_kind_is_covered_or_owed` exists for the same reason — `FIGURES` walked against `LimitKind::ALL` compares the limit table with itself and cannot see a kind that has a figure and nothing exercising it.
   Harvested at the S3 review, 2026-11-29.
+### What a deformer stores, what is derived, and what an edit to one reports
+
+- **A staleness derivation compares the shape a stored value was authored against, not only the count** — `test`
+  Re-grid a cage to every factorisation of the same point count and assert the binding is marked stale each time.
+  Seeded at planning, deformation model, 2026-11-29.
+- **Derived deformation data is absent from the file, and editing the art beneath a deformer changes no byte of the deformer or its bindings** — `test`
+  Save, mutate a descendant part's mesh, save again, and diff the deformer subtree.
+  Seeded at planning, deformation model, 2026-11-29.
+- **An ordered collection whose order is its meaning is exempt from the identifier sort by declaration, and a writer preserves that order across an insertion** — `test`
+  Build a chain in memory, insert a joint, save, and assert joint order is preserved rather than sorted by identifier.
+  Seeded at planning, deformation model, 2026-11-29.
+- **A joint or point edit names, in its structured result, every stored value whose meaning depended on what was edited** — `test`
+  Deleting or inserting a joint reports each neighbour whose rest length changed, and so each length binding that now scales a different distance.
+  Seeded at planning, deformation model, 2026-11-29.

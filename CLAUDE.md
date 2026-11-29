@@ -76,15 +76,19 @@ incompatible.
 | Term | Means |
 |---|---|
 | **Puppet** | A complete rig: node tree, textures, parameters, bindings, animations |
-| **Node** | One entry in a puppet's tree. Part, mesh group, composite, physics are kinds. What each kind may contain is declared per kind. Never "object" or "layer" |
+| **Node** | One entry in a puppet's tree. Part, cage, chain deformer, composite, physics are kinds. What each kind may contain is declared per kind. Never "object" or "layer" |
+| **Cage** | A node kind that bends everything beneath it with a regular grid of points. Never "mesh group" — it holds no mesh and groups nothing. Undeformed, it is a plain container |
+| **Chain deformer** | A node kind that bends everything beneath it along a sequence of **joints**. The only bone-like primitive. Chains may nest and their displacements sum; what is forbidden is a point's influence being **blended** across the joints of more than one chain |
+| **Joint** | One link of a chain: an identifier and a rest position. Driven by angle, and optionally by a scale on its length. Never a bone, and never a node |
+| **Influence** | What a point takes from the deformer above it. **Derived from rest geometry at install**, never stored and never painted. Never "weight" |
 | **Part** | A node that draws a mesh with a texture. **References** a texture; never owns one |
 | **Texture** | An image, an entity in its own right. Many parts may reference one |
 | **Physics** | A node kind. Reads its own previous-frame transform, displaces that node's transform, may drive one parameter. Contains only physics |
 | **Parameter** | A puppet's own named axis with keypoints. **Not** an input channel |
-| **Binding** | Maps a parameter to a node transform or to per-vertex offsets. Edited in Studio |
+| **Binding** | Maps a parameter to one thing that changes — a node transform, a deformation, or one joint's angle and length. Edited in Studio |
 | **Channel mapping** | Maps a channel to a parameter. Puppet data, edited in Live |
 | **Track** | The part of an animation that drives one parameter. Never a "lane" |
-| **Deformation** | Per-vertex mesh offsets. Not a transform, which moves a whole node |
+| **Deformation** | Offsets on the points a node owns — a mesh's vertices, or a cage's grid points. Not a transform, which moves a whole node. Not what a deformer does to what is beneath it |
 | **Identifier** | The stable value every stored reference names an entity by. Never a name, an index or a file offset |
 | **Handle** | What an identifier resolves to at load, for the frame loop. Never written to a file |
 | **Extension data** | Marked, namespaced values the core format does not define. Preserved untouched, never executed |
@@ -97,7 +101,8 @@ incompatible.
 | **The editor** / **the player** | Descriptive terms for Studio and Live. Still sanctioned |
 
 Never say: *performance* (means two things here), *model*, *session*, *object*, *layer*,
-*sprite*, *project*, *lane*. `docs/vocabulary.md` says what to say instead, and why.
+*sprite*, *project*, *lane*, *mesh group*, *bone*, *weight*. `docs/vocabulary.md` says what to
+say instead, and why.
 
 ## Invariants
 

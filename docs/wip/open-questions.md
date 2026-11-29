@@ -23,6 +23,7 @@ needs and survives this file being deleted. This file adds only the grouping.
 | What form crash recovery takes — a prompt, an autosave journal, or both | `requirements/authoring.md`, inline |
 | Whether Live yields or holds under contention, and whether it degrades, warns or refuses over budget | `requirements/platform.md` — *Behaviour under contention and over budget*. Live's behaviour, and not needed until Live is built |
 | Whether Windows code signing is funded, and whether macOS notarisation follows | `requirements/platform.md` — *Windows code signing* |
+| Whether the local diagnostics report may carry a content-free deformation summary | `requirements/deformation.md` — *Open*. The report is content-free by rule, and this is the only route by which a bug report could inform the model's remaining open figures. A privacy call, not an engineering one |
 
 ## Waiting on design work, not on an answer
 

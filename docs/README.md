@@ -3,13 +3,21 @@
 Every document in the project is listed here. If it is not on this list, it does not exist —
 see [documentation.md](documentation.md).
 
-**Status: the workspace builds and the push gates run; `rigel-format` carries production code, and
-S2 is done.** Requirements cover every area listed below, with the gaps that gate the next
-subsystem recorded in [wip/plan.md](wip/plan.md), and technical design has settled the format, the evaluation pass,
-the scene, the runtime's boundaries and the stack. A phase plan
-exists in `docs/wip/`. The S0 spike's instrument has been discarded as the plan said it would
-be; [research/2026-11-27-transparency-spike.md](research/2026-11-27-transparency-spike.md) says
+**Status: the workspace builds and the push gates run; `rigel-format` carries production code,
+and the evaluation pass is in flight on its own branch.** Requirements cover every area listed
+below, with the gaps that gate the next subsystem recorded in [wip/plan.md](wip/plan.md), and
+technical design has settled the format, the evaluation pass, the deformation model, the scene,
+the runtime's boundaries and the stack. A phase plan exists in `docs/wip/`. The S0 spike's
+instrument has been discarded as the plan said it would be;
+[research/2026-11-27-transparency-spike.md](research/2026-11-27-transparency-spike.md) says
 where in git to recover it from.
+
+**The deformation model was agreed on 2026-11-29 and the format moved to 2.0 because of it.**
+It reaches [requirements/deformation.md](requirements/deformation.md),
+[format.md](format.md) and [evaluation.md](evaluation.md), and it retired *mesh group* in favour
+of **cage** — in the documents only. `crates/rigel-format` still carries the 1.x shape, and that
+gap is deliberate: the rename rides with the reshape as one change. [wip/plan.md](wip/plan.md)
+says which subsystem owns it.
 
 What is settled is in [decisions.md](decisions.md), which is the list to read rather than one
 restated here — it supersedes its own entries in place, so a summary elsewhere goes stale.
@@ -40,6 +48,8 @@ it: it was measured on 2026-11-27 and the output route is settled — see
 | [requirements/](requirements/) | What the system must do, per area. Declarative |
 | [requirements/puppet.md](requirements/puppet.md) | What is a puppet, and what must its file guarantee? |
 | [requirements/puppet-acceptance.md](requirements/puppet-acceptance.md) | How would we know the puppet requirements were met? Criteria, written before any implementation |
+| [requirements/deformation.md](requirements/deformation.md) | What bends a puppet's art, and how does an author make it bend? |
+| [requirements/deformation-acceptance.md](requirements/deformation-acceptance.md) | How would we know the deformation model was built as asked? Criteria, written before any implementation |
 | [requirements/authoring.md](requirements/authoring.md) | What must the editor do, and what must it feel like? |
 | [requirements/authoring-acceptance.md](requirements/authoring-acceptance.md) | How would we know the editor's copy, paste and mirror operations were right? Criteria for those operations only, written before any implementation |
 | [requirements/performing.md](requirements/performing.md) | What must the player do, from tracking input to streaming output? |

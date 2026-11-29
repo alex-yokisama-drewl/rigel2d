@@ -623,3 +623,77 @@ implies, and it is now on the critical path rather than beside it. Live needs a 
 affordance it would not otherwise have had. A user moving machines recalibrates, which is
 correct and will still surprise someone. And the evaluation pass gains an order that has to be
 stated rather than assumed: finite check, normalise, curve, clamp.
+
+## 2026-11-29 — A nested deformer composes a displacement taken from rest coordinates
+
+**Decided:** every deformer computes its contribution from a point's **rest** coordinates, and
+the contributions sum. A point beneath several deformers is not relocated through each in turn.
+[deformation.md](requirements/deformation.md) carries the rule.
+**Because:** relocating means re-deriving the point's cell or its position along a chain from
+its already-deformed position, every frame — a search in the frame loop whose cost grows with
+nesting, where this derivation is otherwise done once at install. It is also less predictable
+for the rigger: a deformer's effect would depend on what deformers inside it had done, which
+nothing on screen shows. That is the argument
+[evaluation.md](evaluation.md#4-composition-is-additive-and-the-order-of-every-sum-is-fixed-proposed)
+already makes for refusing matrix composition at stage 4, and it is the same argument here.
+**Rejected:** relocation, which is what anyone who has written a deformation stack will reach
+for, because it is what "nesting" means in most of them and it is *more correct* in the narrow
+sense. It loses on cost and on predictability together, not on correctness.
+**Consequences:** an outer deformer does not follow art an inner one has moved far across it.
+Where the outer deformation varies little over the distance the inner one moves things — a cage
+over a head, a chain swinging a strand within it — the two agree, and that is the case the model
+is for. What would reopen this is concrete: a rigger with a large inner deformation crossing a
+strongly varying outer one, finding the result visibly wrong in a way relocation would have got
+right. Nothing in the format depends on the answer.
+
+## 2026-11-29 — A deformer binding targets one joint, not a chain
+
+**Decided:** a binding that drives a chain deformer names **one joint**, by identifier, and
+carries that joint's angle and optional length scale per keypoint. A chain with several driven
+joints has several bindings.
+**Because:** one binding per chain would carry a value per joint per keypoint, and those values
+could only be matched to joints by their position in the list. That is a stored reference by
+position, which [I3](invariants.md) exists to forbid, and reordering or inserting a joint would
+silently re-permute every angle with nothing flagged. One binding per joint makes the target a
+reference like every other, and the bindings on a chain then compose under the existing rule
+that sums them in ascending binding identifier.
+**Rejected:** one binding per chain, which is the compact form and the one a reader reaches for
+— it looks like the obvious saving, and it reintroduces exactly the defect the same document
+rejects a vertex-union container for.
+**Consequences:** more binding entities per rig, and a chain's driven state is assembled from
+several of them rather than read from one. Whether a joint's length is drivable has no stored
+flag as a result: it is drivable if a length binding exists, which is the one stored form.
+
+## 2026-11-29 — A cage binding carries rows and columns, never a point count
+
+**Decided:** a binding storing offsets for a cage's grid points records the grid's **rows and
+columns**, and its staleness is judged against that shape.
+**Because:** a resolution change that preserves the product — three by four to four by three —
+leaves a count-derived staleness rule silent while every offset re-attaches to a different
+point. The rig still loads, still renders and still saves; the damage appears only when the
+parameter moves. A count cannot see this and a shape can.
+**Rejected:** a point count, which is what every other value-count rule in the format uses, is
+what the mesh case uses correctly, and therefore reads as the consistent choice. It is
+consistent and it is wrong here, because a mesh's vertex count has no factorisation that means
+anything and a grid's does.
+**Consequences:** one more stored pair per cage binding, and a staleness rule that does not look
+like its neighbours. A reviewer tidying the validator toward uniformity would remove it.
+
+## 2026-11-29 — A deformer's influence is derived at install and never stored
+
+**Decided:** a cage's bilinear coordinates and a chain's arc-length positions are derived from
+rest geometry when the puppet is installed. Neither is written to the file, and no per-vertex
+weight exists to paint.
+**Because:** stored influence is a second copy of something the geometry already determines, and
+the two can disagree — edit a mesh and every stored weight against it is wrong, which is a whole
+class of staleness that simply does not arise when the value is derived. It also keeps a
+deformer's stored size and its undo-step size independent of how many points sit beneath it, and
+it is what lets the tool work with no weight-painting mode at all, which is most of why a
+beginner can use it.
+**Rejected:** storing derived influence as a cache "so install is cheap". Install cost is
+bounded by a declared limit instead; a cache in the file would have to be invalidated by every
+rest-geometry edit, and a stale one is indistinguishable from a correct one by reading.
+**Consequences:** a deformation is no longer kept exactly as authored the way stored offsets
+are — editing a mesh beneath a deformer changes how it bends. That is reported rather than
+silent, but it is the opposite trade from a stale binding and someone will read it as a bug.
+Install does real work, so it needs a bound computed from stored counts before any of it runs.
