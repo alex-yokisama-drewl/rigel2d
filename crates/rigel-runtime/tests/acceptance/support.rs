@@ -307,6 +307,140 @@ pub fn all_vertices(runtime: &Runtime, pose: &Pose) -> Vec<(Id, Vec<[f32; 2]>)> 
         .collect()
 }
 
+// ------------------------------------------------------------ tracing a run
+
+/// What one run produced, frame by frame, **over the bits**.
+///
+/// The construction `TRACK-2` and `CLAMP-3` share, and the reason it is here
+/// rather than in either test: *record a run's stage 2 values, replay them
+/// into a control run that differs in exactly the thing under test, and
+/// compare bit patterns.* Both rows ask for a comparison that a `NaN` and a
+/// sign of zero fail, which is the same reason [`digest`] hashes `to_bits`
+/// and not the values.
+///
+/// A trace holds every parameter, not a chosen few: a criterion that says
+/// *and nothing else moved* has to look at everything, and the parameter a
+/// build moves by mistake is the one nobody listed.
+pub struct Trace {
+    parameters: Vec<Id>,
+    /// Frame, then parameter, then axis.
+    values: Vec<Vec<Vec<u32>>>,
+    /// One digest of the whole pose per frame — every node's transform,
+    /// vertices and deformation, over their bits.
+    geometry: Vec<u64>,
+    /// Whether every evaluated vertex of that frame was finite.
+    finite: Vec<bool>,
+}
+
+impl Trace {
+    pub fn frames(&self) -> usize {
+        self.values.len()
+    }
+
+    pub fn parameters(&self) -> &[Id] {
+        &self.parameters
+    }
+
+    fn index(&self, parameter: Id) -> usize {
+        self.parameters
+            .iter()
+            .position(|id| *id == parameter)
+            .unwrap_or_else(|| panic!("the traced run has no parameter {parameter:?}"))
+    }
+
+    /// One parameter's sampled sequence, over the bits.
+    pub fn bits(&self, parameter: Id) -> Vec<Vec<u32>> {
+        let index = self.index(parameter);
+        self.values
+            .iter()
+            .map(|frame| frame[index].clone())
+            .collect()
+    }
+
+    /// One parameter at one frame, over the bits.
+    pub fn bits_at(&self, parameter: Id, frame: usize) -> &[u32] {
+        &self.values[frame][self.index(parameter)]
+    }
+
+    /// One parameter at one frame, as a value per axis, for a control run to
+    /// be driven with.
+    ///
+    /// `f32` widens to `f64` exactly and narrows back exactly, so a replay
+    /// carries the first run's rounding rather than redoing it — which is
+    /// what makes the comparison a bit-identity rather than a tolerance
+    /// (`TRACK-2`, and `ADD-2` for the rounding a re-derivation would meet).
+    pub fn values_at(&self, parameter: Id, frame: usize) -> Vec<f64> {
+        self.bits_at(parameter, frame)
+            .iter()
+            .map(|bits| f64::from(f32::from_bits(*bits)))
+            .collect()
+    }
+
+    /// Whether a parameter held its first sample for the whole run.
+    pub fn holds_still(&self, parameter: Id) -> bool {
+        let index = self.index(parameter);
+        self.values
+            .iter()
+            .all(|frame| frame[index] == self.values[0][index])
+    }
+
+    /// The per-frame pose digests, for a criterion asserting that geometry
+    /// agreed too.
+    pub fn geometry(&self) -> &[u64] {
+        &self.geometry
+    }
+
+    /// The first frame at which any evaluated vertex was not finite.
+    pub fn first_non_finite(&self) -> Option<usize> {
+        self.finite.iter().position(|finite| !finite)
+    }
+}
+
+/// Advances a runtime for a number of frames at [`frame`], recording a
+/// [`Trace`].
+///
+/// `before_frame` runs **before** each `advance`, which is where a control
+/// run drives the parameters it is replaying: a value driven before a frame
+/// is the value that frame evaluates, so the two runs' frame indices line up.
+pub fn trace(
+    runtime: &mut Runtime,
+    frames: usize,
+    mut before_frame: impl FnMut(&mut Runtime, usize),
+) -> Trace {
+    let parameters: Vec<Id> = runtime.puppet().parameters.iter().map(|p| p.id).collect();
+    let mut values = Vec::with_capacity(frames);
+    let mut geometry = Vec::with_capacity(frames);
+    let mut finite = Vec::with_capacity(frames);
+    for index in 0..frames {
+        before_frame(runtime, index);
+        runtime.advance(frame());
+        let pose = runtime.pose();
+        values.push(
+            parameters
+                .iter()
+                .map(|id| {
+                    pose.parameter(parameter_handle(runtime, *id))
+                        .iter()
+                        .map(|value| value.to_bits())
+                        .collect::<Vec<u32>>()
+                })
+                .collect::<Vec<_>>(),
+        );
+        geometry.push(digest(runtime, pose));
+        finite.push(runtime.nodes().into_iter().all(|node| {
+            pose.vertices(node)
+                .iter()
+                .all(|vertex| vertex[0].is_finite() && vertex[1].is_finite())
+        }));
+    }
+    Trace {
+        parameters,
+        values,
+        geometry,
+        finite,
+    }
+}
+
 // ---------------------------------------------------------- child processes
 
 /// The variable that tells a test it is the child half of an across-processes

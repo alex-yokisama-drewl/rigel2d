@@ -83,6 +83,60 @@ fn case<'a>(expected: &'a serde_json::Value, name: &str) -> &'a serde_json::Valu
         .unwrap_or_else(|| panic!("the fixture carries no case named {name:?}"))
 }
 
+/// A parameter's neutral keypoint, over the bits, at the precision the pass
+/// evaluates in.
+fn neutral_bits(puppet: &Puppet, parameter: Id) -> Vec<u32> {
+    puppet
+        .parameters
+        .iter()
+        .find(|p| p.id == parameter)
+        .expect("the fixture carries the parameter")
+        .keypoints
+        .iter()
+        .find(|keypoint| keypoint.neutral)
+        .expect("exactly one keypoint is the neutral one")
+        .position
+        .iter()
+        .map(|coordinate| (*coordinate as f32).to_bits())
+        .collect()
+}
+
+/// Whether a binding on this parameter targets a node a physics node hangs
+/// under — the one route by which driving a parameter may legitimately reach
+/// a parameter no track names.
+///
+/// Read out of the tree rather than written down here, because the answer is
+/// a property of the fixture and a fixture is regenerated.
+fn moves_a_physics_anchor(puppet: &Puppet, parameter: Id) -> bool {
+    let physics = support::physics_nodes(puppet);
+    puppet
+        .bindings
+        .iter()
+        .filter(|binding| binding.parameter == parameter)
+        .any(|binding| {
+            physics
+                .iter()
+                .any(|node| is_at_or_above(puppet, binding.target, *node))
+        })
+}
+
+/// Whether `ancestor` is `node` itself or sits above it in the tree.
+fn is_at_or_above(puppet: &Puppet, ancestor: Id, node: Id) -> bool {
+    let mut walk = Some(node);
+    while let Some(id) = walk {
+        if id == ancestor {
+            return true;
+        }
+        walk = puppet
+            .nodes
+            .iter()
+            .find(|candidate| candidate.id == id)
+            .map(|candidate| candidate.parent)
+            .filter(|parent| *parent != Id::NONE);
+    }
+    false
+}
+
 // ------------------------------------------------------------------ tracks
 
 /// TRACK-1 — **a track drives exactly one parameter.**
@@ -150,56 +204,161 @@ fn track_1_a_track_drives_exactly_one_parameter() {
     }
 }
 
-/// TRACK-2 — **an animation drives exactly the parameters its tracks name.**
+/// TRACK-2 — **an animation contributes to exactly the parameters its tracks
+/// name, and reaches any other only through the puppet's own structure.**
 ///
-/// Over the animation's length, and not only at one instant: a build driving
-/// a parameter it has no track for might do it anywhere in the timeline.
+/// # Why this is not a constancy assertion
+///
+/// The row this implements was restated on 2026-11-30. It used to say that
+/// over the animation's length *every other parameter holds the value it
+/// had*, and no correct build can do that on `rigged`: the lean binding moves
+/// the node the physics node hangs under, that node drives `hair_sway`, and
+/// `hair_sway` is a parameter no track names. `PHYS-3` requires a step at the
+/// anchor to produce a response; the old wording required it not to. The
+/// pendulum also sags out of its rest pose under the puppet's gravity, so
+/// `hair_sway` moves even with nothing playing.
+///
+/// So the criterion compares against a **control** instead: the same puppet,
+/// same start, same timesteps, no animation playing, with the two parameters
+/// the tracks name driven directly at stage 2 — the rigger's-drag path of
+/// `docs/evaluation.md` — to the bit patterns the first run recorded for
+/// them. The control concedes the *route* a value may take to another
+/// parameter and never the *fact* that it moved: everything is still
+/// asserted, `hair_sway` included. An exclusion would have removed
+/// `hair_sway` from the comparison and left `mouth_open` as the only witness
+/// in the fixture.
+///
+/// Replaying the recorded values rather than re-deriving them from the
+/// keyframes is what keeps this a bit-identity: `neutral + (value - neutral)`
+/// need not round back to `value` (`ADD-2`), and the control never computes
+/// it. All it asks of the clamp is that an in-range finite value pass through
+/// unchanged, which `ADD-2`'s own bit-for-bit claim already requires.
 #[test]
-fn track_2_an_animation_drives_only_the_parameters_its_tracks_name() {
+fn track_2_an_animation_contributes_only_to_the_parameters_its_tracks_name() {
+    const FRAMES: usize = 90;
+
     let puppet = support::puppet("rigged");
     let idle = support::animation_named(&puppet, "idle");
-    let named: Vec<Id> = puppet
+    let tracks: Vec<(Id, Id)> = puppet
         .animations
         .iter()
         .find(|a| a.id == idle)
         .expect("the animation")
         .tracks
         .iter()
-        .map(|track| track.parameter)
+        .map(|track| (track.id, track.parameter))
         .collect();
-    let others: Vec<Id> = puppet
-        .parameters
-        .iter()
-        .map(|parameter| parameter.id)
-        .filter(|id| !named.contains(id))
-        .collect();
+    let named: Vec<Id> = tracks.iter().map(|(_, parameter)| *parameter).collect();
+    let mouth = support::parameter_named(&puppet, "mouth_open");
+    let sway = support::parameter_named(&puppet, "hair_sway");
+    assert!(
+        !named.contains(&mouth) && !named.contains(&sway),
+        "the fixture's animation must name neither the mapped parameter nor the physics one"
+    );
 
-    let mut idle_runtime = support::installed("rigged");
-    let handle = idle_runtime.animation(idle).expect("the animation");
-    let mut still = support::installed("rigged");
+    // The animated run.
+    let mut animated = support::installed("rigged");
+    let handle = animated.animation(idle).expect("the animation");
+    animated.play(handle);
+    let played = support::trace(&mut animated, FRAMES, |_, _| {});
 
-    let mut changed = vec![false; named.len()];
-    idle_runtime.play(handle);
-    for frame in 0..90 {
-        idle_runtime.advance(support::frame());
-        still.advance(support::frame());
-        for (index, parameter) in named.iter().enumerate() {
-            if value_of(&idle_runtime, *parameter) != value_of(&still, *parameter) {
-                changed[index] = true;
+    // The parameters the tracks name are driven. Which track drove which is
+    // the removal half below, and the values themselves are `ADD-1`'s.
+    for parameter in &named {
+        assert!(
+            !played.holds_still(*parameter),
+            "a parameter the animation carries a track for never moved"
+        );
+    }
+
+    // `mouth_open` has no track and a base driver with no source, so it rests
+    // at its neutral keypoint for the whole run — the untracked parameter
+    // nothing in the puppet's structure connects to the animation.
+    let neutral = neutral_bits(&puppet, mouth);
+    for frame in 0..played.frames() {
+        assert_eq!(
+            played.bits_at(mouth, frame),
+            neutral.as_slice(),
+            "frame {frame}: an untracked parameter nothing drives left its neutral keypoint"
+        );
+    }
+
+    // `hair_sway` does not hold its first sample: the lean moves the anchor
+    // of the physics node that drives it, and that node sags under the
+    // puppet's gravity. A build that satisfied the control comparison by
+    // suspending physics while an animation plays fails here.
+    assert!(
+        !played.holds_still(sway),
+        "the physics-driven parameter never moved, so this criterion would pass on a build \
+         that does not simulate at all"
+    );
+
+    // The control: no animation, the two named parameters replayed.
+    let mut control = support::installed("rigged");
+    let controlled = support::trace(&mut control, FRAMES, |runtime, frame| {
+        for parameter in &named {
+            let handle = support::parameter_handle(runtime, *parameter);
+            runtime
+                .drive_parameter(handle, &played.values_at(*parameter, frame))
+                .expect("a parameter a track names has no other base driver");
+        }
+    });
+    for parameter in played.parameters() {
+        assert_eq!(
+            controlled.bits(*parameter),
+            played.bits(*parameter),
+            "the animation reached {parameter:?} by a route the puppet's structure does not \
+             carry"
+        );
+    }
+
+    // Removing a track: its own parameter changes, the other track's does
+    // not, and the physics-driven parameter changes exactly when the removed
+    // track's bindings sit above a physics node's anchor.
+    for (dropped, parameter) in &tracks {
+        let mut thinned = support::puppet("rigged");
+        thinned
+            .animations
+            .iter_mut()
+            .find(|a| a.id == idle)
+            .expect("the animation")
+            .tracks
+            .retain(|track| track.id != *dropped);
+        let mut runtime = Runtime::install(thinned);
+        let handle = runtime.animation(idle).expect("the animation");
+        runtime.play(handle);
+        let without = support::trace(&mut runtime, FRAMES, |_, _| {});
+
+        assert_ne!(
+            without.bits(*parameter),
+            played.bits(*parameter),
+            "removing a track changed nothing about the parameter it names"
+        );
+        for (_, other) in &tracks {
+            if other != parameter {
+                assert_eq!(
+                    without.bits(*other),
+                    played.bits(*other),
+                    "removing one track changed a parameter it does not name"
+                );
             }
         }
-        for parameter in &others {
+        if moves_a_physics_anchor(&puppet, *parameter) {
+            assert_ne!(
+                without.bits(sway),
+                played.bits(sway),
+                "a track whose binding moves a physics node's anchor left the parameter that \
+                 node drives untouched"
+            );
+        } else {
             assert_eq!(
-                value_of(&idle_runtime, *parameter),
-                value_of(&still, *parameter),
-                "frame {frame}: a parameter the animation has no track for moved"
+                without.bits(sway),
+                played.bits(sway),
+                "a track whose bindings sit above no physics anchor still changed the \
+                 parameter a physics node drives"
             );
         }
     }
-    assert!(
-        changed.iter().all(|moved| *moved),
-        "a parameter the animation does carry a track for never moved"
-    );
 }
 
 // --------------------------------------------------------------- additions
@@ -585,58 +744,96 @@ fn clamp_2_the_clamp_comes_after_the_whole_sum() {
     );
 }
 
-/// CLAMP-3 — **a non-finite sum rests at neutral**, not at a range edge.
+/// CLAMP-3 — **a non-finite sum rests at neutral, and reaches nothing.**
 ///
 /// Both of the fixture's cases: the one that overflows to infinity, and the
-/// one a build that regroups the sum turns into `inf - inf`. No evaluated
-/// vertex may be non-finite — that is the cliff
-/// [I2](../../../../docs/invariants.md) guards — and the other parameters are
-/// unchanged.
+/// one a build that regroups the sum turns into `inf - inf`. The parameter
+/// rests at its neutral keypoint exactly and not at a range edge — an edge is
+/// a value somebody might have meant — no evaluated vertex is non-finite,
+/// which is the cliff [I2](../../../../docs/invariants.md) guards, and the
+/// non-finite value reaches nothing else.
+///
+/// # What the last clause used to say, and why it passed
+///
+/// It said *the other parameters are unchanged*, and the test advanced
+/// **one** frame in both its runs. On the first frame a physics node reads
+/// its rest transform, so nothing had sagged yet and `hair_sway` — which this
+/// `rigged:` variant carries, driven by a physics node — had not had a frame
+/// in which to move. The clause was passing for an accidental reason: over
+/// any longer run it is false on a correct build, for the reason `TRACK-2`
+/// was restated for. Restoring the old shape would not be stricter.
+///
+/// What replaces it is `TRACK-2`'s construction: a control run of the same
+/// fixture, from the same start on the same timesteps, in which those tracks
+/// do not play and the parameter under test is instead driven directly at
+/// stage 2 to its neutral keypoint. Every parameter and the whole pose must
+/// agree with it, bit for bit. The control **holds that parameter at
+/// neutral** rather than leaving it to rest there, so that anything a binding
+/// on it moves — a physics anchor included — agrees by construction and the
+/// comparison does not depend on where the fixture's bindings happen to sit.
 #[test]
 fn clamp_3_a_non_finite_sum_rests_the_parameter_at_neutral() {
+    const FRAMES: usize = 90;
+
     let puppet = support::puppet("rigged:float-range");
     let expected = support::expectations(&puppet);
     let parameter = support::id(&expected, "parameter");
-    let neutral = support::number(&expected, "neutral") as f32;
-    let untouched: Vec<Id> = puppet
+    let neutral = support::number(&expected, "neutral");
+    let edges = puppet
         .parameters
         .iter()
-        .map(|p| p.id)
-        .filter(|id| *id != parameter)
-        .collect();
-
-    let resting = {
-        let mut runtime = support::installed("rigged:float-range");
-        runtime.advance(support::frame());
-        untouched
-            .iter()
-            .map(|id| value_of(&runtime, *id))
-            .collect::<Vec<_>>()
-    };
+        .find(|p| p.id == parameter)
+        .expect("the wide parameter")
+        .axes[0]
+        .range;
 
     for key in ["overflow", "cancelling"] {
-        let mut runtime = playing("rigged:float-range", &support::ids(&expected, key));
-        runtime.advance(support::frame());
-        assert_eq!(
-            value_of(&runtime, parameter),
-            vec![neutral],
-            "the {key} case did not rest the parameter at its neutral keypoint"
-        );
-        for node in runtime.nodes() {
-            for vertex in runtime.pose().vertices(node) {
-                assert!(
-                    vertex[0].is_finite() && vertex[1].is_finite(),
-                    "the {key} case reached geometry with a non-finite vertex"
-                );
-            }
+        let mut runtime = support::installed("rigged:float-range");
+        for animation in support::ids(&expected, key) {
+            let handle = runtime
+                .animation(animation)
+                .unwrap_or_else(|| panic!("the fixture carries no animation {animation:?}"));
+            runtime.play(handle);
+        }
+        let played = support::trace(&mut runtime, FRAMES, |_, _| {});
+
+        for frame in 0..played.frames() {
+            let value = played.values_at(parameter, frame);
+            assert_eq!(
+                value,
+                vec![neutral],
+                "frame {frame}: the {key} case did not rest the parameter at its neutral \
+                 keypoint"
+            );
+            assert!(
+                value[0] != edges[0] && value[0] != edges[1],
+                "frame {frame}: the {key} case rested the parameter at a range edge"
+            );
         }
         assert_eq!(
-            untouched
-                .iter()
-                .map(|id| value_of(&runtime, *id))
-                .collect::<Vec<_>>(),
-            resting,
-            "the {key} case moved a parameter it does not drive"
+            played.first_non_finite(),
+            None,
+            "the {key} case reached geometry with a non-finite vertex"
+        );
+
+        let mut control = support::installed("rigged:float-range");
+        let controlled = support::trace(&mut control, FRAMES, |runtime, _| {
+            let handle = support::parameter_handle(runtime, parameter);
+            runtime
+                .drive_parameter(handle, &[neutral])
+                .expect("the wide parameter has no base driver");
+        });
+        for other in played.parameters() {
+            assert_eq!(
+                controlled.bits(*other),
+                played.bits(*other),
+                "the {key} case reached {other:?}, which the non-finite sum must not"
+            );
+        }
+        assert_eq!(
+            controlled.geometry(),
+            played.geometry(),
+            "the {key} case reached the evaluated geometry"
         );
     }
 }

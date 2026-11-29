@@ -20,8 +20,8 @@ contributes nothing; and the name-resolution counter is zero.
 
 ## Status
 
-**Current task:** 7b — `TRACK-2` against working physics, with a restatement commissioned.
-Tasks 1 to 7 are done. **Blocked on:** nothing; task 8 can proceed in parallel with 7b.
+**Current task:** 8 — animation over time, the last implementation task. Tasks 1 to 7b are done.
+**Blocked on:** nothing.
 **Task 6b is withdrawn** — see below.
 
 **Physics simulates** (task 7). The decision that will not be obvious from the code: the anchor
@@ -691,24 +691,74 @@ narrowed from it, because the other way round makes a 240 Hz frame take no step 
 velocity clamp's spurious fixed point, which is why the sweep measures against a closed form
 rather than asking whether the thing settled.
 
-### 7b. `TRACK-2` against working physics — `todo`
+### 7b. `TRACK-2` and `CLAMP-3` against working physics — `done`
 
-**A finding, not a failure.** `TRACK-2` asserts that over `rigged`'s animation *every other
-parameter holds the value it had*. On `rigged` the physics node hangs under `body`, a binding on
-`body_lean` moves `body`, and the animation carries a `body_lean` track — so playing it moves
-the anchor and the pendulum responds, and `hair_sway` differs from a run with no animation.
+**A finding about two criteria, not about the build.** Both asserted that some set of *other*
+parameters does not move, and on any `rigged`-derived fixture that is false once physics works:
+`hair_sway` moves because the lean binding moves the node its physics node hangs under, **and
+independently because that node sags under the puppet's gravity**. A build that could satisfy
+either row as written is one in which physics never moves, which fails `PHYS-2`, `PHYS-3` and
+`PHYS-6`. [evaluation.md](../evaluation.md)'s *Physics cannot run away* names this path as the
+intended one.
 
-**`PHYS-3` requires exactly that coupling** — a step input *at the anchor* must produce a
-response — and [evaluation.md](../evaluation.md)'s *Physics cannot run away* names this very
-path as the one riggers will reach for. The two criteria make opposite demands of one fixture.
+Restated by `acceptance-planner`, design-blind, and **routed into
+[puppet-acceptance.md](../requirements/puppet-acceptance.md)**. The implementer of the physics
+never touched them, which is what [testing.md](../testing.md) requires.
 
-The implementer refused to touch it, correctly: [testing.md](../testing.md) makes the
-implementer the one person who must not change an acceptance test. **A restatement has been
-commissioned from `acceptance-planner`, design-blind**, and the verdict may equally be that
-`TRACK-2` is right and something else must give.
+**The construction both rows now share**, instead of an exclusion: record a run's stage 2
+values frame by frame, replay those exact bit patterns into a control run that differs in
+*only* the thing under test, and compare bit patterns. It concedes the **route** a value
+travelled — through node transforms and the previous-frame read — and never the **fact** that it
+changed, so every parameter stays asserted. A plain *exclude the physics-driven ones* would have
+left `mouth_open` as the fixture's only witness and would have stopped testing anything the day
+a second physics output was added.
 
-**Done when** `TRACK-2`'s disposition is settled by that commission, the criterion and its test
-agree, and the suite's red set is back to task 8's five.
+**Why the comparison may be exact rather than within [ADD-2](../requirements/puppet-acceptance.md)'s
+one rounding.** The control **replays** the first run's output rather than re-deriving it from
+the keyframes, so `neutral + (value − neutral)` is never evaluated. All it asks of the clamp is
+that an in-range finite value pass through unchanged — which `ADD-2` already requires, since a
+track of all-neutral keyframes must leave the parameter bit-identical to the no-animation run,
+and that is `clamp(x + 0.0)` against `clamp(x)`. Checked against `ADD-2`'s text before routing.
+
+**`CLAMP-3` was green for an accidental reason**, and this is the part worth not losing: it
+advanced exactly **one frame** in both its baseline and its test run. On frame one a physics
+node reads its rest transform, so nothing had sagged and the *other parameters are unchanged*
+clause never had a chance to fail. It was not a stricter test than the replacement; it was a
+shorter one.
+
+**`MAP-5` is not a defect and was not restated** — a sentence was added saying its resting-axis
+half holds only with no animation playing, because the two-dimensional parameter it feeds is the
+one `rigged`'s animation carries a track for. Its test starts no animation, so this documents a
+trap rather than closing a hole.
+
+**Both tests are green and both bite.** `support::trace` is the shared construction — it records
+each frame's stage 2 values over the bits, the pose digest and per-frame finiteness, and runs a
+`before_frame` hook so a control run drives what it is replaying at the matching frame index.
+Non-vacuity was checked by mutation rather than asserted: perturbing the replayed value by
+`1e-6` fails both tests, and so does offsetting the replay by one frame.
+
+**The bit-identity is real on this build.** Ninety frames of a swinging, sagging pendulum, and
+every parameter — `hair_sway` included — comes back bit-for-bit equal between the animated run
+and the replayed control. The criterion needed no tolerance.
+
+**Two traps worth carrying:**
+
+- **`drive_parameter` is refused for a parameter that already has a base driver.** Both control
+  runs are only expressible because `head_turn`, `body_lean` and `rigged:float-range`'s `wide`
+  have none. **A fixture change giving any of the three a channel mapping breaks both tests with
+  a message that does not point at the cause.**
+- **Shortening either test restores a test that asserts nothing.** The old `CLAMP-3` ran one
+  frame, where a physics node still reads its rest transform. Both doc comments say so.
+
+**`TRACK-2`'s test is renamed** to `track_2_an_animation_contributes_only_to_the_parameters_its_tracks_name`,
+because the old name stated the claim the row no longer makes.
+
+**Found while writing them, and routed at task 9:** `evaluation.md`'s *The clamp is the last
+step* reads as though a conforming build could reach `inf - inf`, but summing strictly in the
+specified order from four finite contributions can only reach `+inf` — the cancelling case is
+reachable **only** by a build that regroups the sum. `CLAMP-3` keeps it as a regrouping catch
+rather than a case a correct build visits, and the document should say which it is.
+`crates/rigel-fixtures/src/fixtures.rs` already recorded this in `float_range`'s comment.
 
 ### 8. Animation over time — `todo`
 
