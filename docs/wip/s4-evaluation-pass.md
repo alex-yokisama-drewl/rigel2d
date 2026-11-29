@@ -373,6 +373,23 @@ down a chain. Every runaway bound from [evaluation.md](../evaluation.md) — fix
 catch-up, clamped bob distance and velocity, non-finite resets to rest, output clamped to the
 driven parameter's range — each a runtime constant a file cannot raise.
 
+**Bring a physics node's `output_source` and `output_scale` under `one-entry-per-axis`.** Task
+4b found them stated *per axis of that parameter* in `format.md`, in `limits.rs` (where
+`AxisCount` bounds them **because** the document says so) and on both fields in `puppet.rs` —
+and checked nowhere. The validator reads `output_scale` for finiteness and nothing else. It is
+the same defect task 4b existed to fix, on the base driver whose shape 4b copied: the in-crate
+subject in `runtime.rs` drives a one-axis parameter with **both lists empty** and nothing
+refuses it. The rule is named `one-entry-per-axis` rather than anything mapping-specific so
+these can join it without a rename. `clamp.rs`'s physics branch also still reads
+`parameter.axes[0].range` whatever the axis count; its doc comment says so rather than claiming
+otherwise.
+
+**The trap waiting there:** `AxisCount` is 2, so a per-axis list cannot be made *too long*
+against a two-dimensional parameter — the reader refuses the third entry and the fixture comes
+back `Rejection::LimitExceeded` with **no violations at all**, which reads as *the rule did not
+fire* rather than *a different gate caught it first*. Task 4b's too-many fixtures sit on a
+one-dimensional parameter for this reason.
+
 Carries the sweep over frequency, damping and length that
 [format.md](../format.md) says settles its `[open]` upper bounds. **The sweep is a measurement,
 and its figures are a technical decision.** Record what was measured, and where.
@@ -396,6 +413,14 @@ is what needs reconciling. **Fix them as findings**, and say so.
 **Done when** those criteria pass and `long-animation` plays from start to end.
 
 ### 9. Review, route the handoff, move the plan on — `todo`
+
+**Five acceptance criteria on this branch were written by the agent that implemented them**,
+which `docs/testing.md` says must not happen: `VAL-30` at task 1, and `VAL-31`, `VAL-32`,
+`MAP-5`, `MAP-6` at task 4b. Both agents flagged it rather than hiding it, and both mitigated
+it the same way — every expectation committed in the fixture and read back out of it. **The
+reviewer re-derives those five from the criteria text**, which is the only thing that restores
+what the rule was protecting. Everything else in sections O, P, Q and R came from
+`acceptance-planner` at task 2, which saw no implementation.
 
 `code-reviewer` on the diff against this assignment; `concern-analyst` in review mode for
 **performance** and **security** at least — performance because this is the first feature inside

@@ -327,8 +327,11 @@ Renaming exists for the narrow case it is needed for — two sources of the same
 an experiment rather than a setup. The ordinary multi-source case is a tracker and something
 else, an emote feed say, whose names do not collide in the first place.
 
-**A mapping names a channel, and may name a source.** The source half is optional and is the
-niche case; absent, the mapping takes the channel from whichever source supplies it.
+**A mapping names a channel per axis of its parameter, and may name a source.** The channels
+are per axis so that a two-dimensional parameter can be driven from two channels — eye
+direction from an x and a y — which is the case such a parameter exists for. The source half is
+one per mapping rather than per axis, is optional, and is the niche case; absent, the mapping
+takes each channel from whichever source supplies it.
 
 ### Normalisation is the recipient's, shaping is the rigger's **[proposed]**
 
@@ -352,7 +355,10 @@ should not have to recreate.
 
 **The curve is defined over the normalised channel, never over raw values.** This is what makes
 it portable: its input is a calibrated axis rather than whatever the rigger's webcam happened
-to produce. Without the normalisation layer beneath it a stored curve would be as unportable as
+to produce. **Its stored points need not span that channel**: a curve may be stored over part
+of it and holds its first and last value outside what it stores, so *defined over the
+normalised channel* describes the domain the curve answers for and not the extent of what is
+written down ([evaluation.md](../evaluation.md)). Without the normalisation layer beneath it a stored curve would be as unportable as
 a stored raw range, and would be better not stored at all.
 
 **Calibration is offered, never required.** An uncalibrated source uses the channel's specified
