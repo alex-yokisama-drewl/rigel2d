@@ -162,12 +162,24 @@ plays, and it misses the frame budget on the reference machine. **That is the au
 not a refusal** — the same bargain as opening more browser tabs, and consistent with *Budgets are
 per puppet* above.
 
-**The stress workload carries one animation at extreme density and the rest at corpus density.**
-Giving every animation one keyframe per frame would be several hundred megabytes of keyframe
-data, against a player budget that already spends a large share on textures. A budget measured
-against a workload nobody authors is not a budget, so the extreme is promised **per animation**
-and not simultaneously across all of them. Long animations are ordinary, and Studio must author
-them ([authoring.md](authoring.md#the-timeline-proposed)).
+**The extreme keyframe density is a workload of its own and is not part of `stress`.** Giving
+every animation in `stress` one keyframe per frame would be several hundred megabytes of
+keyframe data, against a player budget that already spends a large share on textures, and a
+budget measured against a workload nobody authors is not a budget. Nor can `stress` hold one
+dense animation among corpus-density ones: a minute at 60 fps on a *single* track is 3,601
+keyframes, well past both keyframe rows above, and those rows are declared for every animation
+in the puppet rather than for an average of them. The extreme therefore lives in
+`long-animation`, a separate file that [puppet-acceptance.md](puppet-acceptance.md) lists as a
+fixture and `crates/rigel-workload` generates. Long animations are ordinary, and Studio must
+author them ([authoring.md](authoring.md#the-timeline-proposed)).
+
+**The *Masks and composites* and *Offscreen passes per frame* rows carry one measurement in two
+units, and each is read in the unit it is stated in.** The figure was measured as mask
+references; the row beneath it is composites, and the two carry the same number only because
+nothing measured composites separately. A workload satisfies them by taking mask references from
+the first row and composites from the second, not by splitting one count between them — the sum
+is what the *Nodes* row has to hold. **Neither row is evidence about the other**, and the first
+thing a corpus that measured composites would do is pull them apart.
 
 **Tracks per animation is a property of the rig rather than of the animation**, in this corpus:
 a Cubism motion is exported against the model's whole parameter list, so most rigs ship clips
@@ -175,13 +187,13 @@ that all drive an identical curve set. That is why the row equals the Parameters
 sitting below it. Whether it carries over to a format where a rigger writes tracks deliberately
 is unknown, and if it does not, this row is measuring the wrong thing.
 
-**It was wrong once, and the way it was wrong is worth keeping.** The row was first set from the
-measured curve count, which counts every curve a Cubism motion drives whatever it targets. Two
-of those three targets have no referent here, so the figure described an animation driving more
-tracks than the puppet has parameters — impossible under a rule the format states plainly. It
-survived a requirements round and a planning round, and was caught only when a generator tried
-to build the puppet and could not. **A dimension table is a specification, and nothing had
-tried to satisfy it.**
+**It was wrong once, and the way it was wrong is worth keeping.** The correction the row records
+was not found by review. The figure described a puppet that a rule the format states plainly
+forbids, it survived a requirements round and a planning round saying so, and it fell over only
+when a generator first tried to build one and could not. The same pass found the extreme-density
+paragraph above describing a `stress` workload the rows here cannot hold. **A dimension table is
+a specification, and nothing had tried to satisfy it** — which is the ground for distrusting the
+rows nothing has yet generated against, the texture rows below above all.
 
 **The texture rows are the weakest in the table.** The Cubism samples cannot bound them — each
 ships one or two 2048² packed atlases, which is an export setting, and the layered source never
@@ -189,6 +201,19 @@ leaves the artist's file. The honest datapoint is inochi2d's unpacked per-part a
 20–23 Mpx and 78–87 MB resident, which makes the reference figures plausible and the stress
 figures **a deliberate headroom choice with no evidence behind them.** Treat them as the least
 trustworthy numbers here.
+
+**The byte rows are decimal.** 100 MB and 300 MB are 10⁸ and 3×10⁸ bytes, not mebibytes. That
+is the reading under which they come to exactly four times the megapixel rows beside them at
+RGBA8; read as mebibytes they do not, and the relation the paragraph below rests on disappears.
+
+**The two texture rows are one dimension unless something is cropped.** *GPU-resident texture
+bytes* is exactly four times *Source artwork* in both columns, which is RGBA8 over the whole
+authored rectangle — so the second row adds nothing to the first unless what reaches the GPU is
+smaller than what the artist drew. [format.md](../format.md) has a texture cropped to its
+content, and cropping is the one thing here that separates them. The generated workloads crop
+nothing, because a generated texture's content *is* its rectangle, which is what makes both rows
+satisfiable by one file; artwork from a real corpus would not be, and the day one is measured
+these become two rows again.
 
 **Nothing in the corpus is a rig someone paid for**, which is the population this project
 actually serves and the one systematically unobtainable for free. Live2D's samples are built to

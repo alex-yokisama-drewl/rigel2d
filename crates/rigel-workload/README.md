@@ -55,6 +55,27 @@ A declaration that cannot be built is refused as arithmetic over the declared ro
 is written, and every reason is reported at once. `Dimensions::problems` is that check and
 `Problem` is what it says.
 
+## What the declaration chooses that the table does not state
+
+`platform.md`'s table is not a complete rig. Keypoints per parameter, the split between
+bilateral and unipolar axes, the mix of interpolation modes within a track, the physics chain
+length, the response-curve point count, the tree's branching, the clip lengths, the number of
+textures per part and the channel names are all chosen here and measured by nothing. Each is
+visible in `Dimensions::reference` and `Dimensions::stress`, and **each would move a counter** —
+which is the thing to know, because the per-frame counters are measured against these files. A
+figure that turns out wrong is a change to a declaration rather than to the generator, and it
+moves the digests.
+
+Two of them have an argument behind them rather than a guess. **One texture per part** is what
+both corpus rigs with unpacked per-part artwork do, and those two are the only datapoint the
+artwork rows themselves rest on. **End behaviour is cycled over all three** rather than fixed,
+because a workload carrying one of them would leave the other two out of every figure measured
+against it — the same argument the artwork entropy choice rests on.
+
+Channel names are deliberately generic (`channel_0`). The names a source actually supplies are
+[`docs/requirements/performing.md`](../../docs/requirements/performing.md)'s, and a generated
+workload inventing one would put a name into the corpus that nothing sanctions.
+
 ## What generating the workloads costs
 
 Generating every declaration takes on the order of seconds, with the generator already built —

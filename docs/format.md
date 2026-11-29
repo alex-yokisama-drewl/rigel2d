@@ -655,10 +655,10 @@ happened, with every completeness check still green.
 **What it refuses is a workload nobody authors.** It admits a single track baked at one keyframe
 per frame for over an hour at 60 fps, or four tracks at the full `KeyframesPerTrack` figure,
 against a stress workload that carries some thirty thousand keyframes in all. What it turns away
-is one animation driving two hundred tracks at that density for the eighteen minutes
-`KeyframesPerTrack` permits, which [platform.md](requirements/platform.md) already names as the
-reason the stress workload carries one animation at extreme density and the rest at corpus
-density. The per-track and aggregate figures therefore disagree about what a single animation may
+is one animation driving every track a `stress` puppet has at that density for the eighteen
+minutes `KeyframesPerTrack` permits — which is part of why
+[platform.md](requirements/platform.md) makes the extreme density a workload of its own rather
+than a property of `stress`. The per-track and aggregate figures therefore disagree about what a single animation may
 hold, and **the aggregate wins**: it is the one bounding what is actually held.
 
 **`CoordinateCount` bounds a keypoint's `position`, a keyframe's `value` and a control point's

@@ -2,20 +2,21 @@
 
 The current phase: which subsystems get built, in what order where order matters.
 
-**Status:** agreed 2026-11-26. **S0, S1, S2 and S2b are done** — S0 and S1 on 2026-11-27, S2
-and S2b on 2026-11-28. `rigel-format` is the first subsystem with production code: a puppet
-file can be read, validated and written, the animation shape included, and the rest of the phase
-builds on it.
+**Status:** agreed 2026-11-26. **S0, S1, S2, S2b and S3 are done** — S0 and S1 on 2026-11-27,
+S2 and S2b on 2026-11-28, S3 on 2026-11-29. `rigel-format` is the first subsystem with
+production code: a puppet file can be read, validated and written, the animation shape included.
+`crates/rigel-workload` now generates the workloads every budget in
+[platform.md](../requirements/platform.md) is measured against, so the rest of the phase has
+both a reader and something to read.
 
-**S3 is in flight** on `feature/s3-workload-generator`; its tasks and what is done are in
-[s3-workload-generator.md](s3-workload-generator.md), which lives only on that branch. **S4 is
-clear to start** and is independent of it.
+**S4 is next and is clear to start.** It was never blocked on S3; what S3 gives it is a
+generated fixture instead of a hand-built one.
 
-**S3 corrected two rows of the dimension table on 2026-11-29**, under
-[platform.md](../requirements/platform.md)'s *The reference puppet and the stress puppet*. Both
-described puppets that cannot exist, and both had survived a requirements round and a planning
-round — a figure in that table is a specification, and nothing had tried to satisfy one until a
-generator did.
+**Reading the dimension table as a specification found defects two review rounds had not**,
+under [platform.md](../requirements/platform.md)'s *The reference puppet and the stress puppet*:
+rows describing a puppet that cannot exist, rows that are one measurement in two units, and a
+paragraph promising a keyframe density the rows beside it cannot hold. A figure in that table is
+a specification, and nothing had tried to satisfy one until a generator did.
 
 ## Where this phase ends, and why there
 
@@ -39,18 +40,18 @@ Ordered. `Blocks on` names what genuinely must come first; everything else may m
 |---|---|---|---|
 | S0 | **Transparency and alpha-output spike** | **Done 2026-11-27** — measured on Linux and Windows, recorded in [research/2026-11-27-transparency-spike.md](../research/2026-11-27-transparency-spike.md). The `[open]` in [performing.md](../requirements/performing.md#which-platforms-need-an-obs-plugin-decided) is resolved and the Game Capture capability tension answered. **macOS was not attempted** — no Mac was reachable — so Syphon alpha stays unobserved, which [platform.md](../requirements/platform.md) permits at its tier | Nothing |
 | S1 | **Workspace and the push gates** | **Done 2026-11-27** — the workspace builds from a clean clone with `--locked`, the gates that have a subject run and are required on `master`, `scripts/test-record.sh` records a result, and *Running locally* and *Running it* were corrected from a verbatim container walk. Gate 3 waits for a counter baseline; [stack.md](../stack.md#on-push-proposed) says which gates are live and why | S0 |
-| S2 | **`rigel-format`: read, validate, write** | **Done 2026-11-28** — a puppet archive round-trips byte-identically, the hand-authored malformed corpus is rejected with stale bindings accepted as a state, load limits bite before allocating, extension data survives untouched, and every write goes through the one atomic path. The third-party gate was run by the owner and found one defect, now fixed. A review sweep found the reader's work and memory unbounded in four shapes and a late task closed them; *What S3 and S4 inherit* carries what that leaves | S1 |
+| S2 | **`rigel-format`: read, validate, write** | **Done 2026-11-28** — a puppet archive round-trips byte-identically, the hand-authored malformed corpus is rejected with stale bindings accepted as a state, load limits bite before allocating, extension data survives untouched, and every write goes through the one atomic path. The third-party gate was run by the owner and found one defect, now fixed. A review sweep found the reader's work and memory unbounded in four shapes and a late task closed them; *What S4 onward inherit* carries what that leaves | S1 |
 | S2b | **The animation stored shape** | **Done 2026-11-28** — per-segment interpolation, an end behaviour, triggers and a parameter's order and `mappable` flag are read, validated and written, each with its own validation rule and defect fixture. Three load limits landed. A review found a non-finite control point reaching the writer, a collection the writer never canonicalised, and four allocations with no limit check; all are closed. Nothing is evaluated — that half of section R is S4's | S2 |
-| S3 | **The workload generator and the fixture corpus** | The reference and stress puppets are generated from the committed dimension table in [platform.md](../requirements/platform.md), both validate, and the generated puppet doubles as the conformance fixture [puppet.md](../requirements/puppet.md) requires | S2b |
+| S3 | **The workload generator and the fixture corpus** | **Done 2026-11-29** — `crates/rigel-workload` generates `reference`, `stress`, `long-animation` and `probe` from the committed dimension table with no project code; each validates, loads, and reproduces every dimension declared for it, asserted by `TOOL-1`. Their bytes are held by a committed digest manifest checked at gate 2 rather than by committing the files. The two checks [concerns/security.md](../concerns/security.md) had described without implementing both exist, and the allocation gate found an unbounded reservation on its first run. Reading the dimension table as a specification corrected rows that described a puppet that cannot exist, separated rows that carried one measurement in two units, and moved the extreme keyframe density out of `stress` into a workload of its own | S2b |
 | S4 | **The evaluation pass** | A generated puppet evaluates to a posed tree for given channel input, in the order [evaluation.md](../evaluation.md) sets; one parameter has one driver, enforced by the validator; stale bindings behave as specified; the name-resolution counter is zero | S2b |
 | S5 | **The render stage: command stream and backend** | Evaluation output produces an explicit command stream countable with no GPU present; the wgpu backend submits it; the warm-up pass begins every configuration the loaded puppet can reach, enumerated from puppet data; GPU resource creations after the first presented frame are zero on both workloads | S3, S4 |
 | S6 | **The counter gate, growth and soak** | Counters have a committed baseline, CI fails above it, growth is asserted per dimension on the stress workload, and the soak shows counters and resident bytes flat | S5 |
 
 ### What does not block what
 
-S3 and S4 both depend only on S2b and are independent of each other. S3 is placed first because
-it gives S4 its fixture, not because S4 needs it to exist. Ordering them the other way costs only
-a hand-built fixture.
+S3 and S4 both depended only on S2b and were independent of each other. S3 went first because it
+gives S4 its fixture, not because S4 needed it to exist. S4 is therefore unblocked on both
+counts, and its fixtures are generated rather than hand-built.
 
 S2b sits between them and S2 because both touch animation data, and
 [format.md](../format.md)'s animation shape is implemented nowhere. It is deliberately the
@@ -81,21 +82,30 @@ measurements are in
 | **Read the vendored wgpu source before porting** | Due in S5, where the render stage meets wgpu. The spike's port found the API differs across majors enough to make guesses worthless; [stack.md](../stack.md#moving-to-a-new-wgpu-major-decided) carries what it cost |
 | **The S0 instrument is in git, not the tree** | S1 discarded `spike/alpha-sender/` as planned. [research/2026-11-27-transparency-spike.md](../research/2026-11-27-transparency-spike.md) carries the commit and the commands to recover it, which matters because macOS and a second Windows machine are both still unmeasured |
 
-### What S3 and S4 inherit
+### What S4 onward inherit
 
 | | |
 |---|---|
-| **The reader's cost is bounded by figures that are mostly provisional** | S2 found and closed four shapes where the reader's work or memory was unbounded — a quadratic string scan, a quadratic duplicate-member scan, an uncounted parse tree and three unbounded collections. The figures that now bound them are in `crates/rigel-format/src/limits.rs`, and most are still `Provisional`. **S3 is where several stop being guesses**, because it commits the workload dimensions the limits table is supposed to be derived from. Note the basis column: `Memory` means the figure is **not** a workload multiple and must not be re-derived as one |
+| **The reader's cost is bounded by figures that are mostly provisional** | S2 found and closed four shapes where the reader's work or memory was unbounded — a quadratic string scan, a quadratic duplicate-member scan, an uncounted parse tree and three unbounded collections. The figures that now bound them are in `crates/rigel-format/src/limits.rs`, and most are still `Provisional`. **S3 committed the workload dimensions the limits table is derived from**, so the derivation now has a subject and `limits.rs`'s unit tests assert the 4× figures against it; what is still missing is `LIM-4`, the acceptance criterion over the same ground, which is a row below. Note the basis column: `Memory` means the figure is **not** a workload multiple and must not be re-derived as one |
 | **The animation shape is stored, and nothing evaluates it** | S2b landed per-segment interpolation, an end behaviour, triggers, and a parameter's order and `mappable` flag — read, validated, written, round-tripped. **The whole evaluation half of [puppet-acceptance.md](../requirements/puppet-acceptance.md) section R is S4's** and none of it is written: composition, the clamp, the Bézier solve, end behaviour over time, trigger dispatch, lost sources. The criteria were written design-blind against the new design and are the specification for it |
 | **Three limits are `Provisional` and paired with constants outside `limits.rs`** | `TriggersPerAnimation` (64) and `CoordinateCount` (1024) each have a matching constant in `crates/rigel-fixtures/src/puppet.rs`, pinned by a unit test, because that crate may not read `limits.rs`. Changing either figure means changing both. `CoordinateCount` is the one limit whose figure is chosen so as **not** to answer the keypoint/keyframe arity `[open]` — it is deliberately far above any arity rule, and is not slack to tighten |
 | **The aggregate keyframe limit cost two wrong figures before it bit** | 262,144, basis `Memory`. Each earlier figure was set against one ceiling without checking the next one down, and `format.md` under *Load limits* now carries all three ceilings in one table with their units. **A keyframe costs about 458 bytes charged and nearer 556 live**; the budget is enforced in charge units. Re-deriving this figure as a workload multiple is the error `KeyframesPerTrack` carries a note about |
 | **The limit fixtures are expensive, and S3's workloads are larger** | The aggregate just-over fixture carries 145 MB and about five seconds into every acceptance run, and the fixtures suite peaks near 900 MB. It is the first fixture whose cost is visible at all. `crates/rigel-fixtures/README.md` carries the lever if it starts to matter |
 | **`rigged:near-limit` tests nothing** | `PROVISIONAL_NODE_LIMIT` in `crates/rigel-fixtures` is 256 while `NodeCount` is 2,160, so the fixture is nowhere near the node limit its name claims. Regenerating it means two thousand nodes in the committed corpus, which is a decision rather than an edit. **Owed, and not assigned** |
-| **Two checklist entries are tagged `script` and no script exists** | The limits-completeness walk and the allocation-check grep, in [concerns/security.md](../concerns/security.md). The grep would have found four unbounded allocations in S2b unasked; a hand audit found them instead, one only because an agent looked past its brief. **Due before the next subsystem adds decode paths**, which S3 and S4 both do |
+| **Two checklist entries are tagged `script` and no script exists** | **Closed by S3.** The completeness walk is `crates/rigel-format/tests/limits_completeness.rs`, a test rather than a script because its subject is the limit table as data and a rejection read back from a load. The allocation check is `scripts/allocation-bounded.sh` at gate 5, and it found a stored collection with no limit on its first run — the claim the entry makes for it, met unasked. Both entries now name a check that exists |
 | **Every `ValidRange::max` is still `[open]`** | Pending the integrator-stability sweep due with the evaluation pass. The validator reads the table, so a figure landing there is the whole change — no code moves. **S4 owns this** |
 | **The fuzz target bounds one input, not the campaign** | `drive` runs on a worker thread with a per-input timeout, which is what catches a hang. A hung thread cannot be killed, so the run fails and the thread dies with the process. A subsystem adding a slower loader path should check the figure still has margin |
 | **The corpus is written by our own canonical writer** | So every fixture satisfies every writer rule, and no fixture can show that the *reader* accepts a container ordinary tooling wrote. This is what let a defect reach a human gate. The `data` entry that closes it is table-driven over the canonical-serialisation list and is not yet written |
 | **A texture's pixel area is unbounded** | Each side is capped; the product is not, so a legal texture is a gigabyte of pixels at upload. The format crate only reads the header. **Deferred by the owner rather than owed to a subsystem** — it is a hardening item, and nothing should block on it |
+| **The workloads are generated, not committed, and the manifest is what holds them** | `crates/rigel-workload` writes `reference`, `stress`, `long-animation` and `probe` into a directory given on the command line; `crates/rigel-workload/digests.txt` carries a digest and a byte count per file and `scripts/workloads-check.sh` regenerates and compares at gate 2. **A subsystem asserting against a workload regenerates it rather than expecting it in the tree**, and a change that moves the bytes fails the check by name rather than quietly changing what every acceptance test means |
+| **`LIM-4` is writable now and is not written** | Its blocker was the absence of a `stress` workload and that is gone. The 4× figures are already asserted as unit tests in `limits.rs` and *`stress` loads successfully* is asserted by `TOOL-1`; what remains is the criterion itself, which is the acceptance suite's job. `crates/rigel-format/tests/acceptance/limits.rs` says so in its header. **Owed to whichever subsystem next touches section J** |
+| **Most limits still have no just-over fixture, and the debt is declared rather than paid** | `LIM-1` asserts that every `LimitKind` sits in exactly one of the completeness walk's two tables — `JUST_OVER` or `OWED` — not that `OWED` is empty. A file one entity over four times a `stress` dimension is a generated artifact of thousands of entities, so each owed row needs a declaration in `crates/rigel-workload` or a hand-authored fixture where the figure is small enough. `ExtensionNamespaceCount` joined the list in S3. **The generator exists; it is not what is missing** |
+| **A rejection carries the declared figure, never the observed one** | `Rejection::LimitExceeded.declared` is the limit itself, so an assertion comparing it with `declared_limit(kind)` holds for *any* rejection of that kind — a fixture a thousand times over the limit satisfies it, and the just-under side is not asserted at all. `limits_completeness.rs` has exactly that assertion and says so. Closing it means adding an observed value to the format crate's rejection type. **S4 or S5, whichever next touches `Rejection`** |
+| **`mesh.rs`'s `sin` and `cos` go to the platform libm** | Rounding coordinates to three decimals absorbs almost all of the difference, but a value within about 1e-6 of a half-thousandth boundary flips a digit, and `stress` emits of order twenty thousand coordinates. Harmless while `workloads-check.sh` runs only in the Linux job. **Must be settled before the manifest check joins a Windows or macOS matrix** |
+| **The acceptance suite's scratch directories are never removed** | `tests/acceptance/support.rs::scratch` removes a directory of its own name on the way in and never on the way out, so every test calling it leaves a copy behind; tens of thousands accumulated on one machine, enough that a `/tmp` glob failed outright. The workload tests carry their own guard because they leave hundreds of megabytes; making the helper hand back a guard touches every caller. There is now a `performance` entry for it |
+| **Peak memory of generating a workload is unmeasured, and so is the suite's** | `build()` returns the whole archive as a `Vec<u8>` after holding every PNG payload, and the three workload tests run on parallel threads. `tests/shared/counting_allocator.rs` has `peak_bytes_during` and is thread-local, so measuring is cheap — what is missing is a ceiling nobody has chosen |
+| **`long-animation` loads but has never been played** | It validates, loads and reproduces its declared shape, asserted in `TOOL-1`'s file under a name that is not a `TOOL-1` name because the criterion's text names the workloads it covers. `LONG-1` and `LONG-2` — that both animations play from start to end and give the committed values at the committed times — are **S4's**, and nothing in S3 evaluates anything |
+| **An `OWED` row can be parked with any twenty-one characters** | `every_owed_row_states_what_is_missing` asserts `why.len() > 20` and nothing more, so the table can grow against a reason nobody reads. A weak assertion over a debt table is how the debt stops being countable |
 
 ### Raised by the S1 review and not settled
 

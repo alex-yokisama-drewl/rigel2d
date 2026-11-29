@@ -70,5 +70,5 @@ the runtime's colour convention, the stack's remaining exposures, several rows o
 [puppet-acceptance.md](../requirements/puppet-acceptance.md)'s *Criteria not written* — is real
 and is not here.
 
-**The ones that gate the next subsystem are in [plan.md](plan.md)**, under *What S3 and S4
+**The ones that gate the next subsystem are in [plan.md](plan.md)**, under *What S4 onward
 inherit*. Nothing on this list blocks the subsystem in flight.
