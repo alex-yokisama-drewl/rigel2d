@@ -23,30 +23,39 @@ contributes nothing; and the name-resolution counter is zero.
 **Current task:** 6c — the accumulated transform is an affine matrix. Tasks 1 to 6 are done.
 **Blocked on:** nothing. **Task 6b is withdrawn** — see below.
 
-**Do this first, before task 6c: merge `master`.** It has moved a long way under this branch and
-carries the deformation model this branch blocked on.
+**`master` is merged**, as the resume note required. What that merge settled, so a session
+arriving now does not re-derive it:
 
-- **`docs/evaluation.md` will conflict, and the resolution is already decided.** Take **this
-  branch's** text for stages 1–5 and *Nothing non-finite reaches geometry*; take **master's**
-  for stage 5–6 and the new *Install derivation* section. Master rewrote stage 6 against the
-  older text deliberately, on the project's preference for a conflict git shows you over a
-  follow-up nobody makes. `docs/wip/plan.md` says the same thing.
-- **The `CHAIN` criteria have been restated on master** and no longer belong to this branch.
-  `CHAIN-3` is now an *authoring* criterion about moving a joint's rest position, and the
-  parameter-driven reading it was conflating became a new `CHAIN-5`. Both belong to **S4b/S4c**,
-  not here. After the merge, confirm no `CHAIN` test is left red against this branch's scope —
-  they live in `crates/rigel-runtime/tests/acceptance/deformation.rs`, with the stored-form half
-  in `crates/rigel-format/tests/acceptance/stored_shape.rs`.
+- **`docs/evaluation.md` conflicted exactly where it was predicted to**, at *5–6. Tree transform
+  and deformer evaluation*, and was resolved the decided way. This branch's stage-5 paragraph —
+  transforms accumulate **by composing matrices**, and why a parent and child have an order
+  stage 4 denies two bindings — was kept whole, because it is what task 6c implements. The
+  deformer half took master's sentence, which names *deformer kinds* rather than the retired
+  *mesh group*. Master's *Install derivation*, *A cage* and *A chain deformer* sections and this
+  branch's *Nothing non-finite reaches geometry* all auto-merged and are present.
+- **The merge changed no code.** Master's commits were documentation, so the red set across the
+  merge is the red set before it.
+- **`CHAIN-3`'s test is deleted**, with the `chained_part` helper that served it alone. It
+  asserted that moving a joint changes evaluated geometry, which needs the stage 6 this
+  subsystem does not build, and master has since restated the criterion as *authoring* — moving
+  a joint's **rest position**, with influence re-deriving — while the parameter-driven reading
+  it conflated became `CHAIN-5`. Both are **S4b/S4c's**. [plan.md](plan.md) authorised this:
+  *its red `CHAIN` criteria go with it*.
+- **`CHAIN-1` and `CHAIN-2` stay and are green**, and the file now says what they do not assert.
+  Both hold over a chain whose contribution is zero, so they are claims about the *pass* — a
+  round trip changes no evaluation, and evaluating writes nothing back — and not about a chain
+  bending anything. **This is the `PHYS-10` vacuity in a second place, and S4c re-reads both.**
 
 **The merge brings documents the code does not implement, and that is deliberate.** `format.md`
 on master describes version 2.0 — a cage, a chain deformer node kind, a `joint` binding — while
 `crates/rigel-format` still carries `NodeKind::MeshGroup` and the old shape. **Do not close that
 gap by renaming**: the rename rides with the reshape, as one change, in S4b.
-[plan.md](plan.md) records this under *What S4 onward inherit*.
+[plan.md](plan.md) records this under *What S4 onward inherit*. `puppet-acceptance.md`'s
+`:physics-contains-mesh-group` fixture name is the same deferral and renames with it.
 
 **Gate 2 is red and must be**, until task 8 — see task 2. Every red test belongs to a named
 task: `PHYS-2`/`3`/`4`/`6` to 7, and `END-3`/`INTERP-1`/`INTERP-5`/`LONG-1`/`LONG-2` to 8.
-**`CHAIN-3` is no longer on that list** — it left with task 6b.
+**Nothing red is unassigned**, which is what the merge's `CHAIN-3` check was for.
 
 ---
 

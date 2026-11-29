@@ -10,15 +10,16 @@ response to named inputs so that a static drawing appears to move in three dimen
 
 Its pieces, named in [vocabulary.md](../vocabulary.md):
 
-- a **node tree** of parts, mesh groups, composites and physics, which fixes draw order and
-  nesting. A **part is a leaf**: parts draw, mesh groups and composites contain, and physics
-  anchors. Keeping each kind to one job is what makes the tree's shape say where deformation and
-  compositing can happen, and it is why a cascade reaches the parts under a deleted group and
-  stops there. Art that wants to sit under a shared transform goes in a mesh group, which is what
-  one is for. **What each kind may contain is declared per kind by the format** — a part contains
-  nothing, a mesh group or a composite contains any kind, a physics node contains only physics —
-  so that a kind added later arrives with a stated answer rather than a validator exception, and
-  so that a deletion cascade can never reach artwork through a physics node;
+- a **node tree** of parts, cages, chain deformers, composites and physics, which fixes draw
+  order and nesting. A **part is a leaf**: parts draw, cages, chain deformers and composites
+  contain, and physics anchors. Keeping each kind to one job is what makes the tree's shape say
+  where deformation and compositing can happen, and it is why a cascade reaches the parts under a
+  deleted container and stops there. Art that wants to sit under a shared transform goes in a
+  cage and is simply never deformed — its grid is the identity until something moves it. **What
+  each kind may contain is declared per kind by the format** — a part contains nothing, a cage, a
+  chain deformer or a composite contains any kind, a physics node contains only physics — so that
+  a kind added later arrives with a stated answer rather than a validator exception, and so that
+  a deletion cascade can never reach artwork through a physics node;
 - **textures**, referenced by parts. A part's reference carries a **texture flip** per axis, so two parts
   may share one drawing with one of them reversed — the ordinary case for a pair of eyes;
 - **parameters**, each a one- or two-dimensional axis with keypoints along it. A parameter
@@ -49,8 +50,10 @@ Its pieces, named in [vocabulary.md](../vocabulary.md):
 - **animations**, which drive parameters over time, each composed of **tracks**. One track
   drives exactly one parameter, and an animation carries at most one track per parameter. Each
   declares how it ends and what starts it — [below](#an-animation-adds-to-its-parameter-proposed);
-- **chain deformers**, each a chain of **joints** deforming the geometry along it — see
-  [below](#a-chain-deformer-is-a-permanent-structure-not-a-bulk-edit-tool-proposed);
+- **deformers** — a **cage**, which bends everything beneath it with a regular grid of points,
+  and a **chain deformer**, which bends everything beneath it along a sequence of **joints**.
+  Both are node kinds; what each one does, and what drives it, is
+  [deformation.md](deformation.md);
 - **a gravity**, one magnitude for the whole puppet which every physics node scales by its own
   multiplier. Physics is the only thing that reads it, and one puppet-wide field is what lets a
   rigger stop every pendulum at once. **A puppet that carries none uses the default rather than
@@ -71,11 +74,16 @@ project departs from it deliberately in several places recorded below — textur
 in their own right, deterministic composition, a chain deformer that persists — and those
 departures are the point rather than incidental.
 
-## No general skeleton **[proposed]**
+## No general skeleton **[decided]**
 
-No bones with weight-painted vertex skinning. The deformation model stays parameter-and-deform: node
-transforms, per-vertex offsets keyed to parameter keypoints, and nesting. One bone-like
-primitive is wanted and is described further down; it is not a general skeleton.
+No bones with weight-painted vertex skinning, no painted weights anywhere, and **no point's
+influence blended across the joints of more than one chain**. Chains may nest and their
+displacements sum; what is refused is the weight partition that makes a skeleton a skeleton, and
+[deformation.md](deformation.md#why-that-is-still-not-a-skeleton-decided) carries why the earlier
+wording — a count of chains — was always a proxy for this one. The deformation model is node transforms, offsets keyed to
+parameter keypoints, and two deformer node kinds that nest —
+[deformation.md](deformation.md) is the whole of it and governs. The chain deformer is the only
+bone-like primitive and does not generalise into a skeleton.
 
 **Because the incumbent that costs money does not have one either.** Live2D Cubism has no bone
 or skeleton primitive
@@ -255,24 +263,26 @@ mapping hides the parameter again rather than silently losing the rigger's inten
 **It hides and does not forbid**: presentation, not validation. A file whose flag disagrees with
 its mappings is not malformed — that disagreement has a defined reading.
 
-## A chain deformer is a permanent structure, not a bulk-edit tool **[proposed]**
+## A deformer is a permanent structure, not a bulk-edit tool **[decided]**
 
-A chain of linked joints deforming the geometry along it, for long thin parts — hair, tails,
-ropes. Wanted, and worth building.
+Both deformer kinds are lasting features of the rig: a parameter drives them, adjusting one
+later adjusts the rig, and neither bakes anything into per-vertex offsets at creation.
 
-**Built as a persistent part of the rig.** This is the whole point of the entry. Inochi2d's path
-deformer does the same job and works, but is unwieldy in use, and the reason is structural: it
-behaves as a **single-use tool for bulk-setting deformation** rather than as a lasting feature
-of the rig. What a rigger expects from something shaped like bones is that it stays, and that
-adjusting it later adjusts the rig. Making it permanent is most of what makes it usable.
+**This is the whole point of the entry.** Inochi2d's path deformer does the same job as a chain
+and works, but is unwieldy in use, and the reason is structural: it behaves as a **single-use
+tool for bulk-setting deformation** rather than as a lasting feature of the rig. What a rigger
+expects from something shaped like bones is that it stays. Making it permanent is most of what
+makes it usable — and the same argument is why a cage holds its own grid rather than exposing
+the vertices of every mesh beneath it, which would bake a brushed field the moment the stroke
+ended.
 
-Cubism arrived at a similar primitive for the same parts from the other direction — its hair
-feature is a chain of rotation deformers. Convergence from two directions is encouraging rather
-than conclusive; Cubism's is a documented stopgap, and how inochi2d's path deformer composes
-internally has not been confirmed.
+Cubism arrived at a similar pair of primitives from the other direction — a control-point grid,
+and a chain of rotation deformers for hair. Convergence from two directions is encouraging
+rather than conclusive; Cubism's chain is a documented stopgap, and how inochi2d's path deformer
+composes internally has not been confirmed.
 
-It is the only bone-like primitive in the deformation model, and it does not generalise into a
-skeleton.
+**[deformation.md](deformation.md) governs** what each kind does, what drives it, how influence
+is derived and what the authoring operations are. What stays here is why they persist.
 
 ## A texture is not a part **[decided]**
 
@@ -484,7 +494,7 @@ code, and the same validator gates loading and saving.
 | A Bézier segment's control times lie inside the segment, endpoints included, and every control value is finite | Outside, the curve stops being a function of time and the solve can leave the segment. Cubism guarantees it; a stranger's writer need not, so the reader checks. The range rule above does not reach control values |
 | Each of a parameter's axes declares an **axis polarity** | Bilateral, unipolar or unknown, per dimension. An unfamiliar value follows the enumerated-values row below. A **missing** polarity is invalid in a file whose declared version this build knows — *unknown* is how a file says nobody has decided, and it is a value that must be written rather than an absence that may be inferred. The distinction is what stops a guessed polarity from being indistinguishable from a declared one |
 | Every parameter has exactly one neutral keypoint | None and more than one are both invalid. *Easing to neutral* ([performing.md](performing.md)) has no meaning without it, and a rule stated and never checked is a hope |
-| Each node's children are of a kind its own kind may contain | Declared **per kind** ([What a puppet is](#what-a-puppet-is-proposed)): a part contains nothing, a mesh group or a composite contains any kind, a physics node contains only physics. A rule written as prose naming kinds is one a fifth kind escapes silently; a declaration is one it has to answer |
+| Each node's children are of a kind its own kind may contain | Declared **per kind** ([What a puppet is](#what-a-puppet-is-proposed)): a part contains nothing, a cage, a chain deformer or a composite contains any kind, a physics node contains only physics. A rule written as prose naming kinds is one a later kind escapes silently; a declaration is one it has to answer |
 | Every parameter has at most one **base driver** | A channel mapping, a physics output, or none ([decisions.md](../decisions.md)). Two is a malformed file rather than a precedence question, which is what [evaluation.md](../evaluation.md) relies on. **A track is not a base driver** — a track adds to whatever drives its parameter, which is why a parameter may carry any number alongside its driver |
 | A binding's stale mark agrees with its value counts: counts that match the mesh topology it applies to and no mark, or counts that mismatch and the mark | Staleness is the flagged outcome of [artwork changing under a rig](#adding-artwork-when-the-art-and-the-rig-disagree-proposed) — a state the rigger resolves, not a malformed file. **The derived state is authoritative and the mark must agree with it**, so a mismatch that is unmarked is invalid, and so is a match that is marked. A file from a stranger can lie; a derivation cannot. The mark stays useful as the cheap thing a loader reads first |
 | Every number is finite | NaN and infinity are rejected, not clamped silently. **Finiteness is judged at the precision the runtime evaluates in**, not only at the precision the file was parsed in: a literal that is finite as a 64-bit value and infinite once narrowed is rejected, or two tools reading one file disagree about whether it is valid. **This rule does not carry the version gate the row below does**, and the difference matters: it applies to every value this build interprets as a number, in a file of any declared version, so a later version's NaN in a node transform is still rejected rather than preserved into the frame loop. What it does not reach is material preserved opaquely — in data whose shape we do not know there is nowhere to look for a number, and almost any eight bytes read as one are a NaN |
@@ -605,22 +615,22 @@ be the end of it. The operation is undoable like any other ([authoring.md](autho
 is what makes a confirmed cascade acceptable rather than dangerous.
 
 **The cascade is transitive, and it walks dependents rather than referents.** One level does not
-satisfy the validator: deleting a mesh group removes the parts beneath it, and a **binding** that
+satisfy the validator: deleting a cage removes the parts beneath it, and a **binding** that
 deformed one of those parts cannot exist without it either — so stopping after the first level
 leaves exactly the dangling reference the cascade exists to avoid. The set is closed — but in
 one direction only.
 
 **The direction is what stops it taking the puppet.** The closure follows *what depends on the
 deleted entity*, never *what the deleted entity reaches*. Containment is a stored reference like
-any other, so a closure that walked every reference would go from a part to the mesh group
+any other, so a closure that walked every reference would go from a part to the cage
 holding it and from there to the root: deleting one part would delete everything. **A
-container is not a dependent of what it contains** — a mesh group with one fewer child is still
-a mesh group, and no closure walks upward into the root. The root can still be reached the other
+container is not a dependent of what it contains** — a cage with one fewer child is still
+a cage, and no closure walks upward into the root. The root can still be reached the other
 way, by a constitutive chain running down to it in a puppet small enough that the root is also a
 part; that case is refused rather than excepted, below.
 
 **Downward, containment is constitutive: removing a node removes the subtree under it.** A child
-cannot exist without a parent to hang from, so the closure continues down. A **mesh group** whose
+cannot exist without a parent to hang from, so the closure continues down. A **cage** whose
 every child was deleted individually goes with them only if it is itself a dependent — it is not,
 so it survives empty, by the rule above.
 Where the closure does run down is from a node deleted directly, or reached as a dependent: its
@@ -691,7 +701,7 @@ empty animation is visible, so the rigger can remove it themselves.
 
 **An animation is a container here, not a dependent.** The reference to the parameter belonged to
 the **track**, and the track was constitutive and went with it; the animation never held a
-reference to drop. That is the same asymmetry a mesh group has with its children, and it is why
+reference to drop. That is the same asymmetry a cage has with its children, and it is why
 the rule takes no exception for a container becoming empty — every such exception returns once
 per entity kind.
 

@@ -127,7 +127,7 @@ Universal entries reference them.
   → `test` with an injected clock and a step input: assert the first response is frame N+1, not N and not N+2. Include the first frame after a load, after a replacement, and after a missed deadline. Nothing may evaluate the pass twice in one frame to catch up.
   Seeded at planning, 2026-11-27, on the physics-and-track revision.
 - **A chain of physics nodes lags by one frame whatever its depth** — `judgment`
-  → `test`: assert a chain of many segments and a chain of one respond on the same frame. Each node reads a previous frame that already carried its parent's displacement, so the delay must not accumulate — the obvious implementation mistake makes it accumulate and looks correct on a single pendulum.
+  → `test`: assert a chain of many nodes and a chain of one respond on the same frame. Each node reads a previous frame that already carried its parent's displacement, so the delay must not accumulate — the obvious implementation mistake makes it accumulate and looks correct on a single pendulum.
   Seeded at planning, 2026-11-27, on the physics-and-track revision.
 - **The generated workloads' per-kind node counts match the table's definition, with physics counted separately from `Nodes`** — `judgment`
   → `test` using a counter that shares no code with the generator: assert `Nodes` equals every kind but physics, and that tree entries in total equal `Nodes` plus `Physics nodes`. Catches a generator that reads the `Nodes` row alone and emits too small a tree.
@@ -141,3 +141,17 @@ Universal entries reference them.
 - **Track evaluations per frame equal the playing tracks, independent of total tracks and of keyframes per track** — `judgment`
   → `test`: assert a puppet with many long non-playing animations yields the same counters as one with few short ones. The track-level form of the rule that animation lookup seeks rather than scans.
   Seeded at planning, 2026-11-27, on the physics-and-track revision.
+### Per-frame deformer cost, and keeping derivation out of the frame loop
+
+- **Deformer evaluation work per frame is `O(points beneath + own control points + joints)`, with each term counted separately** — `test`
+  Fixtures of a fine cage over few points, a coarse cage over many, and a short chain against a long one with equal points beneath; assert each counter moves only with its own term, that joint transforms are computed once per chain per frame, and that at most two joints contribute per point.
+  Seeded at planning, deformation model, 2026-11-29.
+- **Point-passes per frame — the sum over points of enclosing deformers — stay within the committed ceiling, and the stress workload declares its nesting depth** — `test`
+  A counter ceiling in the committed baseline, scaled from reference to stress by point-passes rather than by vertices alone.
+  Seeded at planning, deformation model, 2026-11-29.
+- **Influence derivation happens at install and on a rest-geometry edit, never in the frame loop and never on a pose or keypoint change** — `test`
+  An influence-derivation counter asserted zero per frame from the first presented frame and across posing and offset editing; after a single rest-vertex drag it equals one, and it must hold under nesting.
+  Seeded at planning, deformation model, 2026-11-29.
+- **The generated reference and stress workloads contain deformers at declared counts, nesting depth, cage resolution and joint counts** — `test`
+  Asserted by a counter sharing no code with the generator, as the existing per-kind node-count entry is.
+  Seeded at planning, deformation model, 2026-11-29.

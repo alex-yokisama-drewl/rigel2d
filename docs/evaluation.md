@@ -20,7 +20,7 @@ node reads the previous frame's transform, which stage 2 describes.
 | 3 | **Binding evaluation** | For each binding, its interpolated contribution |
 | 4 | **Composition** | One accumulated transform and one accumulated deformation per node |
 | 5 | **Tree transform** | Each node's final transform, accumulated from its ancestors. A physics node's own simulated displacement is part of it |
-| 6 | **Group deformation** | Mesh groups and chain deformers applied to the geometry beneath them |
+| 6 | **Deformer evaluation** | Cages and chain deformers applied to the geometry beneath them |
 | 7 | **Render** | The frame |
 
 The same pass runs in Studio and in Live. Studio differs only in what drives stage 2 — a rigger
@@ -376,7 +376,7 @@ A second composition mode would make the order matter further, and
 [requirements/puppet.md](requirements/puppet.md#composition-is-deterministic-now-and-configurable-later-proposed)
 defers that rather than ruling it out.
 
-## 5–6. Tree transform and group deformation **[proposed]**
+## 5–6. Tree transform and deformer evaluation **[proposed]**
 
 **Transforms accumulate from the root down by composing matrices**, each node's own matrix being
 the one stage 4 built for it. This is a different question from how several bindings on *one*
@@ -387,13 +387,98 @@ merely different, because a child's local translation has to be rotated and scal
 before it means anything, and adding the two would leave a rotated parent failing to carry its
 child around with it.
 
-A mesh group deforms everything beneath it with its own mesh; a chain deformer deforms the
-geometry along it. Both are producers of per-vertex
-offsets and both are applied after the composition stage, so a node beneath a mesh group has
-already finished composing its own deformations before the group's are applied to the result.
+Both deformer kinds then act on everything beneath them, after the composition stage — so a node
+beneath a deformer has finished composing its own deformations before the deformer is applied to
+the result.
 
-Nesting is therefore evaluated outermost-last, and the order among siblings is the tree's own —
-stable, stored, and part of what canonical serialisation pins.
+Nesting is evaluated outermost-last, and the order among siblings is the tree's own — stable,
+stored, and part of what canonical serialisation pins.
+
+### A deformer contributes a displacement taken from rest coordinates **[proposed]**
+
+**Every deformer computes its contribution from a point's rest coordinates, and the
+contributions sum, outermost-last.** A point beneath nested deformers is not carried through
+each in turn. The order is stated because summation is not associative: three enclosing
+deformers differ in their last bits by grouping, and every sum in this pass is fixed by data.
+
+This is what makes the mapping derivable once. A cage's cell and bilinear coordinates, and a
+chain's position along its polyline, are fixed properties of the *rest* geometry
+([Install derivation](#install-derivation-proposed)); re-deriving them from an already-deformed
+position would put a division — and for a chain, a search — in the frame loop, with a cost that
+grows with nesting. It is also the more predictable of the two for a rigger, because a
+deformer's effect cannot change according to what deformers inside it happened to do. That is
+the argument [stage 4](#4-composition-is-additive-and-the-order-of-every-sum-is-fixed-proposed)
+already makes for refusing matrix composition, and it lands the same way here.
+
+**What it costs:** an outer deformer does not follow art an inner one has moved far across it.
+Where the outer deformation varies little over the distance the inner one moves things, the two
+readings agree, and that is the case the model is for.
+[requirements/deformation.md](requirements/deformation.md#nesting-composes-displacements-taken-from-rest-coordinates-proposed)
+says what would reopen it.
+
+### A cage **[proposed]**
+
+A cage's own grid points are moved by the deformation bindings on it, exactly as a part's
+vertices are. Each point beneath the cage is then reconstructed from its stored cell's four
+deformed corners using the bilinear coordinates derived at install, and the difference from its
+rest position is that cage's contribution.
+
+**Outside the grid, the cell index is clamped and the coordinates are not** — a point beyond the
+cage uses the nearest edge cell with coordinates outside the unit range, which is linear
+extrapolation. It is continuous across the boundary, needs no special case, and does not tear.
+
+### A chain deformer **[proposed]**
+
+Each joint's posed frame is found by walking the chain from its first joint, applying each
+joint's composed angle and length scale. **An angle is a bend relative to the previous link**,
+not an absolute direction, so a straight chain is all zeros whichever way it points. **That walk happens once per chain per frame, never per
+point** — recomputing the prefix for each point is the obvious implementation and makes the cost
+the product of joints and points.
+
+A point's contribution comes from **the two joints bracketing its arc-length position and no
+others**, blended by the cubic smoothstep `3t² − 2t³` of the within-link parameter — named,
+because quintic members of the family also have vanishing end derivatives and differ everywhere
+between them. Two contributions per point,
+whatever the chain's length; smoothstep's derivative vanishes at each end of a link, so the blend
+is smooth across a joint. Past either end of the chain the blend is clamped to the nearer end
+joint.
+
+**A driven length re-maps arc-length positions proportionally within the link it scales**, so
+length-driving needs no second mechanism. And because adjacent joints differ by small angles even
+where a chain's total bend is large, the shortening that linear blending produces stays small —
+which is the whole reason a chain beats the same bend stored as interpolated vertex offsets.
+
+### What it costs per frame **[proposed]**
+
+Per frame the work is **points beneath, plus the deformer's own control points, plus its
+joints**, each counted separately. A cage evaluates its own grid points as well as what sits
+beneath it, so a fine cage over a small mesh is mostly grid cost and a counter that conflates the
+two hides it. Over nesting, the quantity that scales is **point-passes** — the sum over points of
+the deformers enclosing each — and a ceiling stated in vertices alone does not bound it.
+
+## Install derivation **[proposed]**
+
+What a deformer needs in order to evaluate is derived once, when the puppet is installed, and
+never stored ([format.md](format.md#a-cage-proposed)). For each point beneath a cage: its cell
+and its bilinear coordinates within that cell. For each point beneath a chain: its position
+along the rest polyline in arc length. **Both come from rest geometry**, which is why the frame
+loop never re-derives them.
+
+**Derivation runs again only on a rest-geometry edit** — a mesh vertex moving, a cage's extent or
+resolution changing, a joint's rest position moving, or a part being reparented into or out of a
+deformer. Posing, scrubbing a parameter and editing deformation offsets change nothing it depends
+on, and a single rest-vertex drag re-derives that point rather than its subtree.
+
+**The work is bounded before any of it runs.** It is the sum over deformers of the points beneath
+each, so nesting multiplies it, and it allocates almost nothing — meaning no memory limit sees a
+file that takes minutes to install. The bound is a closed-form function of stored counts,
+computed from those counts with no projection performed, and a file exceeding it is refused as a
+clean load rejection. [format.md](format.md#load-limits-proposed) carries the limit and the
+`[open]` on its basis.
+
+**Install never runs on the frame thread of a puppet already being displayed.** Loading a second
+puppet into a running scene is additive ([I4](invariants.md)), and a hostile one must not be able
+to stall the render loop while it is refused.
 
 **A transform's own components apply scale, then rotation, then translation**, and a deformation
 offset applies in its node's **own space**, so the node's scale and rotation reach it. Neither was

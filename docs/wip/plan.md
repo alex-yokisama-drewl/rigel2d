@@ -9,8 +9,17 @@ production code: a puppet file can be read, validated and written, the animation
 [platform.md](../requirements/platform.md) is measured against, so the rest of the phase has
 both a reader and something to read.
 
-**S4 is next and is clear to start.** It was never blocked on S3; what S3 gives it is a
-generated fixture instead of a hand-built one.
+**S4 is in flight on `feature/s4-evaluation-pass`**, with the affine accumulated transform,
+physics and animation over time left to do. **Its task 6b is withdrawn**: stage 6 had no
+deformation model to build against, that model has since been agreed, and the work it creates is
+**S4b and S4c** rather than a task — see below. S4 now closes at stage 5.
+
+**The deformation model was agreed on 2026-11-29** and reaches every layer:
+[deformation.md](../requirements/deformation.md) is a new requirements area,
+[format.md](../format.md) goes to **2.0** with a cage and a chain deformer as node kinds and a
+`joint` binding kind, and [evaluation.md](../evaluation.md) gains stage 6 and *Install
+derivation*. A mesh group is now a **cage**, in the documents; the code rename rides with S4b.
+This reopens `rigel-format`, which S2 and S2b closed.
 
 **Reading the dimension table as a specification found defects two review rounds had not**,
 under [platform.md](../requirements/platform.md)'s *The reference puppet and the stress puppet*:
@@ -43,9 +52,40 @@ Ordered. `Blocks on` names what genuinely must come first; everything else may m
 | S2 | **`rigel-format`: read, validate, write** | **Done 2026-11-28** — a puppet archive round-trips byte-identically, the hand-authored malformed corpus is rejected with stale bindings accepted as a state, load limits bite before allocating, extension data survives untouched, and every write goes through the one atomic path. The third-party gate was run by the owner and found one defect, now fixed. A review sweep found the reader's work and memory unbounded in four shapes and a late task closed them; *What S4 onward inherit* carries what that leaves | S1 |
 | S2b | **The animation stored shape** | **Done 2026-11-28** — per-segment interpolation, an end behaviour, triggers and a parameter's order and `mappable` flag are read, validated and written, each with its own validation rule and defect fixture. Three load limits landed. A review found a non-finite control point reaching the writer, a collection the writer never canonicalised, and four allocations with no limit check; all are closed. Nothing is evaluated — that half of section R is S4's | S2 |
 | S3 | **The workload generator and the fixture corpus** | **Done 2026-11-29** — `crates/rigel-workload` generates `reference`, `stress`, `long-animation` and `probe` from the committed dimension table with no project code; each validates, loads, and reproduces every dimension declared for it, asserted by `TOOL-1`. Their bytes are held by a committed digest manifest checked at gate 2 rather than by committing the files. The two checks [concerns/security.md](../concerns/security.md) had described without implementing both exist, and the allocation gate found an unbounded reservation on its first run. Reading the dimension table as a specification corrected rows that described a puppet that cannot exist, separated rows that carried one measurement in two units, and moved the extreme keyframe density out of `stress` into a workload of its own | S2b |
-| S4 | **The evaluation pass** | A generated puppet evaluates to a posed tree for given channel input, in the order [evaluation.md](../evaluation.md) sets; one parameter has one driver, enforced by the validator; stale bindings behave as specified; the name-resolution counter is zero | S2b |
-| S5 | **The render stage: command stream and backend** | Evaluation output produces an explicit command stream countable with no GPU present; the wgpu backend submits it; the warm-up pass begins every configuration the loaded puppet can reach, enumerated from puppet data; GPU resource creations after the first presented frame are zero on both workloads | S3, S4 |
+| S4 | **The evaluation pass, stages 1 to 5** | A generated puppet evaluates to a posed tree for given channel input, in the order [evaluation.md](../evaluation.md) sets, **through stage 5**; one parameter has one driver, enforced by the validator; stale bindings behave as specified; the name-resolution counter is zero. **Stage 6 is S4c's** — see below | S2b |
+| S4b | **The deformation model's stored form** | A puppet carrying a cage, a chain deformer and `joint` bindings reads, validates and writes byte-identically at format **2.0**; every validation rule and every new limit in [format.md](../format.md) has its own rejected fixture; `joints` survives a canonical save in authored order; a 1.x file is refused by name; the workloads and the hand-authored corpus are regenerated. **Nothing evaluates a deformer** | S4 |
+| S4c | **Deformer evaluation: install derivation and stage 6** | Influence is derived at install and never in the frame loop; a cage and a chain each deform what is beneath them as [evaluation.md](../evaluation.md) sets; nesting sums displacements taken from rest coordinates; install work is refused above its bound before any derivation runs; degenerate geometry never reaches a divisor and nothing non-finite reaches geometry | S4b |
+| S5 | **The render stage: command stream and backend** | Evaluation output produces an explicit command stream countable with no GPU present; the wgpu backend submits it; the warm-up pass begins every configuration the loaded puppet can reach, enumerated from puppet data; GPU resource creations after the first presented frame are zero on both workloads | S3, S4c |
 | S6 | **The counter gate, growth and soak** | Counters have a committed baseline, CI fails above it, growth is asserted per dimension on the stress workload, and the soak shows counters and resident bytes flat | S5 |
+
+### Why S4 gives up stage 6, and why the deformation work is two subsystems
+
+**S4 was scoped before the deformation model existed.** Its task 6b found that nothing anywhere
+said how either producer of group offsets actually deforms anything, and it blocked. That model
+is now settled — [deformation.md](../requirements/deformation.md),
+[format.md](../format.md), [evaluation.md](../evaluation.md) — and the work it creates is larger
+than a task.
+
+**S4 therefore closes at stage 5.** It keeps what it has built and what it has left (the affine
+accumulated transform, physics, animation over time), and task 6b is withdrawn rather than
+carried. Its red `CHAIN` criteria go with it: they predate the model, and the commission against
+[deformation.md](../requirements/deformation.md) restates them.
+
+**The stored form and the evaluation half are separate subsystems, for the reason S2 and S2b
+were.** S2b was deliberately the narrowest subsystem in this phase — the animation stored shape
+and nothing that evaluates it — *so that the evaluation half stays whole rather than arriving in
+two pieces*. The same argument holds here and the shape is identical. They are also different
+crates with different doc slices: an implementer of S4b needs [format.md](../format.md) and
+nothing about the frame loop, and an implementer of S4c needs
+[evaluation.md](../evaluation.md) and the types S4b has already landed.
+
+**S4b carries the `mesh group` → `cage` rename**, because that is the change the rename belongs
+to. Renaming `NodeKind::MeshGroup` without reshaping it would be churn, and
+[vocabulary.md](../vocabulary.md) asks for a rename to happen everywhere in one change.
+
+**They are serial, and not because of the plan.** S4b reshapes types in `rigel-format` that S4's
+branch is actively building against, so running them together means a rename landing underneath
+an implementer. Nothing else about them is ordered.
 
 ### What does not block what
 
@@ -56,7 +96,12 @@ counts, and its fixtures are generated rather than hand-built.
 S2b sits between them and S2 because both touch animation data, and
 [format.md](../format.md)'s animation shape is implemented nowhere. It is deliberately the
 narrowest subsystem in the phase: the stored form and nothing that evaluates it, so that the
-evaluation half stays whole in S4 rather than arriving in two pieces.
+evaluation half stays whole in S4 rather than arriving in two pieces. S4b and S4c repeat that
+shape deliberately, for the deformation model.
+
+**S5 now blocks on S4c rather than on S4.** The render stage consumes evaluation output, and
+until deformers evaluate, that output is a posed tree no deformer has touched — a command stream
+built against it would be built against half the geometry the runtime will produce.
 
 S0 blocked everything, and that was the point rather than an inconvenience — see below.
 
@@ -106,6 +151,10 @@ measurements are in
 | **Peak memory of generating a workload is unmeasured, and so is the suite's** | `build()` returns the whole archive as a `Vec<u8>` after holding every PNG payload, and the three workload tests run on parallel threads. `tests/shared/counting_allocator.rs` has `peak_bytes_during` and is thread-local, so measuring is cheap — what is missing is a ceiling nobody has chosen |
 | **`long-animation` loads but has never been played** | It validates, loads and reproduces its declared shape, asserted by `TOOL-1`, whose text now names all three generated workloads. `LONG-1` and `LONG-2` — that both animations play from start to end and give the committed values at the committed times — are **S4's**, and nothing in S3 evaluates anything |
 | **An `OWED` row can be parked with any twenty-one characters** | `every_owed_row_states_what_is_missing` asserts `why.len() > 20` and nothing more, so the table can grow against a reason nobody reads. A weak assertion over a debt table is how the debt stops being countable |
+| **The deformation model is designed and nothing is built** | The subsystems are S4b and S4c above; this row is what an implementer of either inherits. The format goes to **2.0**: a mesh group becomes a cage holding rows, columns and an extent, a chain deformer becomes a node kind, a part loses its chain deformer, and a `joint` binding kind arrives. `rigel-format` was closed by S2 and S2b and this reopens it, so **every limit, validation rule and canonical-order rule it landed is in scope again** — including the completeness walk, which will fail until each new limit sits in `JUST_OVER` or `OWED` |
+| **`evaluation.md` conflicts the moment S4 merges master, and the resolution is stated** | S4's branch rewrote stages 1–5 and added the non-finite rules; master rewrote stage 5–6 and added *Install derivation* against the older text. **Take S4's text for stages 1–5 and the non-finite section, and master's for stage 6 and install.** The conflict is deliberate: a conflict git shows you beats a follow-up nobody makes. **S4 merges master before its next task** — it also needs the `CHAIN` criteria gone, since task 6b is withdrawn and they are the red tests that belonged to it |
+| **The `mesh group` → `cage` rename is done in the documents and not in the code** | Deliberate: renaming `MeshGroup` without reshaping it is churn, so the rename rides with the format reshape as one change, which is what [vocabulary.md](../vocabulary.md)'s rename rule asks for. Until then `NodeKind::MeshGroup` and the documents disagree **by design**, and a reviewer should not close the gap by renaming alone |
+| **Acceptance criteria for [deformation.md](../requirements/deformation.md) are not commissioned** | A new requirements area with no criteria. `CHAIN-1` to `CHAIN-4` predate the model and at least `CHAIN-3` is ambiguous under it, `CHAIN-4` needs restating against derived influence, and `rigged`'s shape changed. Due from `acceptance-planner`, design-blind, **before the subsystem that implements this starts** |
 
 ### Raised by the S1 review and not settled
 
@@ -134,6 +183,7 @@ different points.
 | [platform.md](../requirements/platform.md) | With S6 | The counter half can be commissioned now. The soak length is settled at four hours and the deadline-miss figures stand as written, provisional until the calibration sitting |
 | [performing.md](../requirements/performing.md) | **Due now** | S0 is done and the `[open]` that decides the output path is resolved |
 | [authoring.md](../requirements/authoring.md) | **Partly done** — the operations settled on 2026-11-26 are in [authoring-acceptance.md](../requirements/authoring-acceptance.md); the rest is next cycle | Studio is not in this phase |
+| [deformation.md](../requirements/deformation.md) | **Commissioned 2026-11-29**, design-blind, before S4b starts | A new area with no criteria at all. The commission also restates `CHAIN-1` to `CHAIN-4`, which predate the model — `CHAIN-3` is ambiguous about whether a joint is moved by the author or driven by a parameter, and `CHAIN-4` reads as forbidding the derived influence the model depends on. Its authoring half specifies Studio operations this phase will not build, which is the usual shape: the criteria are durable and the tests wait for a subject |
 
 The planner's most useful output is the gaps it finds in the requirements. Those route back into
 `docs/requirements/` before the subsystem they affect starts.
@@ -214,3 +264,8 @@ design. They are recorded so the Studio cycle inherits them rather than re-deriv
 - The ops entries covering packaging, release and failure on a user's machine.
 - The documentation defects both sweeps found, which are being routed separately and are not
   waiting on this plan.
+- **The deformation authoring operations** — moving vertices, the brush and its falloff, relax,
+  symmetry, creating a deformer, and refusing an edit made between keypoints. Specified in
+  [deformation.md](../requirements/deformation.md) and owned by Studio, which this phase does not
+  reach. They are specified now because they constrain the model that S4b and S4c build, not
+  because they are near.

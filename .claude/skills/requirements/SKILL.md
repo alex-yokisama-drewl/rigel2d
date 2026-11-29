@@ -36,10 +36,14 @@ Then:
 - **Missing criteria** → fold into the requirements. This is the shift-left: the implementer
   will be told to emit the analytics event rather than caught later for omitting it.
 - **Questions** → ask the user. Do not answer them yourself.
-- **Proposed checklist entries** → show the user, get approval, add the approved ones to
-  `docs/concerns/<dimension>.md` under *This project* with their provenance. **Do not add
-  unapproved entries.** These become binding checks, and a list the user did not agree to is a
-  list nobody believes.
+- **Proposed checklist entries** → decide which to adopt, and route the adopted ones to
+  `doc-writer` for `docs/concerns/<dimension>.md` under *This project*, with their provenance.
+  **Adoption is yours, not the user's** — settled 2026-11-29; `docs/concerns/README.md` carries
+  why, and what now holds the list's growth in check instead. Each analyst has seen one
+  dimension; you hold the whole sweep, so deduplicating across dimensions and dropping what an
+  existing entry already covers is work only you can do. Drop anything you would not defend —
+  an entry tagged `script` or `test` whose check nobody will write reads as covered and is worse
+  than no entry.
 
 A general checklist cannot know that this project's join codes can be brute-forced or that its
 coordinates are hand-authored and unvalidated. That knowledge arrives here, once per project, and
