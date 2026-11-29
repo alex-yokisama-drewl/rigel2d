@@ -135,7 +135,7 @@ Universal entries reference them.
 - **Every load limit admits the stress workload's totals, physics nodes included** — `judgment`
   → `test`: load the generated stress puppet against the committed limits and assert none is within its stated margin of refusing it. Limits derived from the `Nodes` row alone would be too tight by the physics count.
   Seeded at planning, 2026-11-27, on the physics-and-track revision.
-- **Previous-frame transform storage is allocated at load, swapped rather than copied, and read in constant time per physics node** — `judgment`
+- **Previous-frame transform storage is allocated at install, swapped rather than copied, and read in constant time per physics node** — `judgment`
   → `test`: assert heap allocations and bytes copied per frame are zero from the first presented frame, and that per-node read cost is independent of tree depth, using a deep-chain fixture. A store created lazily on frame one is first-use work and fails [I5](../invariants.md).
   Seeded at planning, 2026-11-27, on the physics-and-track revision.
 - **Track evaluations per frame equal the playing tracks, independent of total tracks and of keyframes per track** — `judgment`

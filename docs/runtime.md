@@ -143,7 +143,7 @@ Counted quantities are listed in
 [platform.md](requirements/platform.md#how-this-is-verified-proposed) and not repeated here. Two carry
 rules rather than merely numbers:
 
-- **Name resolutions must be zero.** Identifiers resolve to handles once, at load and at source
+- **Name resolutions must be zero.** Identifiers resolve to handles once, at install and at source
   connection. A non-zero count is a defect, not a regression.
 - **GPU resource creations must be zero after the first presented frame.** This is
   [I5](invariants.md), and it is asserted as *no first-use work*: every render state any puppet
