@@ -9,6 +9,7 @@
 use rigel_format::{Id, Puppet};
 
 use crate::clamp::ClampReport;
+use crate::composing;
 use crate::counters::Counters;
 use crate::driving::{self, Playback};
 use crate::handle::{AnimationHandle, ChannelHandle, NodeHandle, ParameterHandle};
@@ -530,10 +531,18 @@ impl Runtime {
             &mut self.clamp_reports,
         );
 
-        // Stages 3 to 6 are tasks 5 to 7 of
-        // `docs/wip/s4-evaluation-pass.md`, in that order. Each writes into
-        // the pose this frame has just reset, and none of them resolves a
-        // name — which is what `Counters::name_resolutions` proves.
+        // Stages 3 and 4, binding evaluation and composition: each binding
+        // interpolated against its parameter's current value, and the
+        // bindings on one node summed into that node's own composed transform
+        // and its accumulated deformation, in ascending binding identifier.
+        composing::composing(&self.puppet, &self.resolved, &mut self.pose);
+
+        // Stages 5 and 6 are task 6 of `docs/wip/s4-evaluation-pass.md` and
+        // physics is task 7 — a physics node's displacement joins the sum
+        // above, after the bindings, having no identifier of its own to sort
+        // by. Each writes into the pose this frame has just reset, and none of
+        // them resolves a name — which is what `Counters::name_resolutions`
+        // proves.
 
         &self.pose
     }
@@ -805,28 +814,71 @@ mod tests {
         }
     }
 
+    /// A frame counts itself, and **resets completely**: with nothing playing
+    /// and no input arriving, three frames produce the same pose.
+    ///
+    /// The reset is what makes that true. Stage 4 composes in place, onto the
+    /// authored transform a frame's reset puts back, so a frame that reset
+    /// only part of the pose would accumulate its own contributions and drift
+    /// — which is invisible on the first frame and visible on the second.
     #[test]
-    fn a_frame_counts_itself_and_leaves_the_rest_state_where_no_stage_writes() {
+    fn a_frame_counts_itself_and_repeats_itself() {
         let scratch = Scratch::new("frames");
         let mut runtime = Runtime::install(generated(&scratch));
-        let rest: Vec<_> = runtime
+        let nodes_without_bindings: Vec<(NodeHandle, PosedTransform)> = {
+            let bound: Vec<Id> = runtime
+                .puppet()
+                .bindings
+                .iter()
+                .map(|binding| binding.target)
+                .collect();
+            runtime
+                .puppet()
+                .nodes
+                .iter()
+                .filter(|node| !bound.contains(&node.id))
+                .map(|node| {
+                    (
+                        runtime.node(node.id).expect("the node"),
+                        PosedTransform::of(&node.transform),
+                    )
+                })
+                .collect()
+        };
+        assert!(
+            !nodes_without_bindings.is_empty(),
+            "the generated puppet binds every node, so the clause below asserts nothing"
+        );
+
+        runtime.advance(frame());
+        assert_eq!(runtime.pose().frame(), 1);
+        let first: Vec<_> = runtime
             .nodes()
             .into_iter()
             .map(|node| runtime.pose().composed_transform(node))
             .collect();
-        for expected in 1..=3 {
+
+        for expected in 2..=3 {
             runtime.advance(frame());
             assert_eq!(runtime.pose().frame(), expected);
+            assert_eq!(
+                runtime
+                    .nodes()
+                    .into_iter()
+                    .map(|node| runtime.pose().composed_transform(node))
+                    .collect::<Vec<_>>(),
+                first,
+                "frame {expected} differs from frame 1 although nothing changed between them"
+            );
         }
-        assert_eq!(
-            runtime
-                .nodes()
-                .into_iter()
-                .map(|node| runtime.pose().composed_transform(node))
-                .collect::<Vec<_>>(),
-            rest,
-            "a frame moved a node although no stage that moves one exists yet"
-        );
+
+        for (node, authored) in nodes_without_bindings {
+            assert_eq!(
+                runtime.pose().composed_transform(node),
+                authored,
+                "a node no binding targets is somewhere other than where it was authored"
+            );
+        }
         assert!(
             runtime.clamp_reports().is_empty(),
             "a frame reported a clamp edge although nothing clamps yet"

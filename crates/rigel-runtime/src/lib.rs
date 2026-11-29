@@ -16,17 +16,20 @@
 //!
 //! **It is a contract**, and the tasks of `docs/wip/s4-evaluation-pass.md`
 //! implement it one at a time rather than inventing one. What is behind it
-//! today is the resolution, the posed tree's storage and **stages 1 and 2**:
+//! today is the resolution, the posed tree's storage and **stages 1 to 4**:
 //! every stored identifier resolved to a handle at install, the buffers one
-//! frame writes into, the frame loop's own bookkeeping, and one value per
-//! parameter — the base driver, every playing track added, then one clamp.
+//! frame writes into, the frame loop's own bookkeeping, one value per
+//! parameter — the base driver, every playing track added, then one clamp —
+//! and each node's own composed transform and accumulated deformation, summed
+//! from the bindings on it in ascending binding identifier.
 //!
-//! **Stages 3 to 6 are not built.** [`Pose::transform`] and [`Pose::vertices`]
-//! still panic naming the task that fills them, deliberately: returning a
-//! node's authored transform and its rest vertices would be a *wrong* answer
-//! rather than a missing one, and every criterion that digests geometry would
-//! go green over a puppet that never moves. Where a type is shaped the way it
-//! is because a criterion demands it, the doc comment says which criterion.
+//! **Stages 5 and 6 are not built**, and neither is physics.
+//! [`Pose::transform`] and [`Pose::vertices`] still panic naming the task that
+//! fills them, deliberately: returning a node's own transform and its rest
+//! vertices would be a *wrong* answer rather than a missing one, and every
+//! criterion that digests geometry would go green over a puppet whose nodes
+//! never leave their own origins. Where a type is shaped the way it is because
+//! a criterion demands it, the doc comment says which criterion.
 //!
 //! # The pass
 //!
@@ -62,6 +65,7 @@
 //! `docs/wip/s4-evaluation-pass.md`.
 
 pub mod clamp;
+mod composing;
 pub mod counters;
 mod driving;
 pub mod handle;

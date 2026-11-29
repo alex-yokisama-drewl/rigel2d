@@ -91,9 +91,62 @@ pub(crate) struct ResolvedParameter {
     /// where a caller installed a puppet carrying two, the last one stored
     /// wins and nothing panics, because install cannot fail.
     pub(crate) mapping: Option<usize>,
+    /// The keypoint grid stage 3 interpolates over, **derived here**.
+    ///
+    /// `docs/evaluation.md` section 3: the grid is derived rather than
+    /// declared, and deriving it is exactly the kind of work that may not
+    /// happen in the frame loop (`docs/concerns/performance.md`).
+    pub(crate) grid: Grid,
     /// Whether a physics node drives this parameter, which is the other kind
     /// of base driver the format defines (`docs/evaluation.md`).
     pub(crate) driven_by_physics: bool,
+}
+
+/// A parameter's keypoints, as the grid stage 3 interpolates over.
+///
+/// **Derived, never declared** (`docs/evaluation.md`, section 3): each axis's
+/// coordinate set is the distinct coordinates the stored keypoints carry on
+/// that axis, and the grid is their cross product. Nothing in the file states
+/// it and the validator refuses no parameter for the shape of it — *four
+/// bilinearly* is satisfiable only because of this, since nothing else made
+/// four keypoints exist around a value.
+///
+/// **A grid position with no stored keypoint is legal**, and
+/// [`Grid::keypoints`] holds `None` there. Bilinear always has four corners;
+/// the ones nothing is stored at contribute nothing.
+///
+/// # Why the coordinates stay at the stored precision
+///
+/// The pass evaluates in `f32` and the stored form is `f64`, and the narrowing
+/// happens **where a stored number becomes an evaluated one** — which for a
+/// binding is its interpolated contribution, not the grid it was interpolated
+/// over. Deriving the coordinate set after narrowing would also merge two
+/// stored coordinates that differ only below `f32`, which is a grid the file
+/// does not describe.
+pub(crate) struct Grid {
+    /// Per axis, in axis order: the distinct coordinates the stored keypoints
+    /// carry on that axis, **ascending**. Empty for a parameter with no
+    /// keypoints, which makes every binding on it contribute nothing.
+    pub(crate) coordinates: Vec<Vec<f64>>,
+    /// Which stored keypoint sits at each grid position, as a position in
+    /// `Parameter::keypoints` — which is the position a binding's values are
+    /// indexed by (`docs/format.md`: one entry per keypoint of the parameter).
+    ///
+    /// Ordered by grid position: axis zero major, so that ascending position
+    /// here is ascending keypoint position lexicographically, which is the
+    /// order the file already stores its keypoints in.
+    pub(crate) keypoints: Vec<Option<u32>>,
+}
+
+impl Grid {
+    /// How many coordinates the last axis carries, which is the stride
+    /// between two grid rows. One for a one-dimensional parameter.
+    pub(crate) fn stride(&self) -> usize {
+        match self.coordinates.len() {
+            0 | 1 => 1,
+            _ => self.coordinates[1].len(),
+        }
+    }
 }
 
 /// One binding, with its parameter and its target resolved.
@@ -318,6 +371,7 @@ impl Resolved {
                     })
                     .collect(),
                 mapping: None,
+                grid: grid(parameter),
                 driven_by_physics: false,
             })
             .collect();
@@ -541,6 +595,63 @@ fn rest_parameters(puppet: &Puppet) -> Vec<f32> {
         }
     }
     rest
+}
+
+/// A parameter's derived keypoint grid.
+///
+/// Tolerant throughout, because install cannot fail
+/// ([I4](../../../docs/invariants.md)): a keypoint whose position is short of
+/// a coordinate — which `one-coordinate-per-axis` refuses, so only a puppet
+/// nothing validated carries one — sits at no grid position and is simply not
+/// placed, and two keypoints at one position, which `keypoints-ordered`
+/// refuses, leave the later one in the cell.
+fn grid(parameter: &rigel_format::Parameter) -> Grid {
+    let coordinates: Vec<Vec<f64>> = (0..parameter.axes.len())
+        .map(|axis| {
+            let mut found: Vec<f64> = parameter
+                .keypoints
+                .iter()
+                .filter_map(|keypoint| keypoint.position.get(axis).copied())
+                .collect();
+            // `total_cmp` rather than `partial_cmp`: a non-finite coordinate
+            // is `numbers-finite`'s to refuse, and a sort that panicked on one
+            // would be an install that failed.
+            found.sort_by(f64::total_cmp);
+            found.dedup_by(|a, b| a.total_cmp(b).is_eq());
+            found
+        })
+        .collect();
+
+    let cells = if coordinates.is_empty() {
+        0
+    } else {
+        coordinates.iter().map(Vec::len).product()
+    };
+    let mut keypoints = vec![None; cells];
+    for (at, keypoint) in parameter.keypoints.iter().enumerate() {
+        let mut cell = 0usize;
+        let mut placed = true;
+        for (axis, along) in coordinates.iter().enumerate() {
+            match keypoint
+                .position
+                .get(axis)
+                .and_then(|position| along.binary_search_by(|c| c.total_cmp(position)).ok())
+            {
+                Some(found) => cell = cell * along.len() + found,
+                None => {
+                    placed = false;
+                    break;
+                }
+            }
+        }
+        if placed && cell < keypoints.len() {
+            keypoints[cell] = Some(at as u32);
+        }
+    }
+    Grid {
+        coordinates,
+        keypoints,
+    }
 }
 
 /// The tree's depth-first preorder, siblings in their stored order.

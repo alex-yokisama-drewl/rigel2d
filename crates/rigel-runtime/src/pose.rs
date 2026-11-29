@@ -204,6 +204,24 @@ impl Pose {
         self.composed[node.0]
     }
 
+    /// The same transform, for the stage that writes it.
+    ///
+    /// Stage 4 composes **in place**, onto the authored transform the frame's
+    /// reset put here: translation and rotation sum onto it and scale
+    /// multiplies into it (`docs/evaluation.md`, section 4). There is no
+    /// second buffer, for the reason [`Pose::parameter_mut`] gives.
+    pub(crate) fn composed_mut(&mut self, node: NodeHandle) -> &mut PosedTransform {
+        &mut self.composed[node.0]
+    }
+
+    /// The same run of offsets, for the stage that writes it.
+    ///
+    /// Zero after the frame's reset, which is the [rest
+    /// pose](../../../docs/vocabulary.md) offsets are offsets *from*.
+    pub(crate) fn deformation_mut(&mut self, node: NodeHandle) -> &mut [[f32; 2]] {
+        &mut self.deformation[self.node_spans[node.0]..self.node_spans[node.0 + 1]]
+    }
+
     /// A node's final transform, stage 5: its own composed transform
     /// accumulated with every ancestor's, root down.
     ///

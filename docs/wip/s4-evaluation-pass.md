@@ -20,7 +20,7 @@ contributes nothing; and the name-resolution counter is zero.
 
 ## Status
 
-**Current task:** 5 — stages 3 and 4, binding evaluation and composition. Tasks 1 to 4b are done.
+**Current task:** 6 — stages 5 and 6, tree transform and group deformation. Tasks 1 to 5 are done.
 **Blocked on:** nothing. **Gate 2 is red and must be**, until task 8 — see task 2.
 
 ---
@@ -224,6 +224,19 @@ there immediately.
   too, which reopens settled S2b design including the direction of the deletion cascade. The
   idiom chosen is the one the format already uses for exactly this problem.
 
+- **An absent grid corner contributes the identity, which for scale is `1` and not `0`.** Mine,
+  2026-11-29, made at task 5 and **touching a `[proposed]` section**.
+  [evaluation.md](../evaluation.md) section 3 said an unstored corner *contributes zero*; it was
+  written before the owner settled on the same day that scale multiplies, and was not revisited.
+  Taken literally against a transform binding, an absent corner of weight *w* multiplies the
+  node's scale by `1 - w` and collapses it — the exact failure the owner's argument against
+  summing scale names. Read instead as *contributes nothing*, which section 4 already defines as
+  `0` for translation and rotation and `1` for scale. **Rejected: dropping the absent corner and
+  averaging the rest**, which is the more plausible wrong answer — it agrees over every full
+  grid, which is the whole corpus, and differs only where a grid is sparse.
+  [evaluation.md](../evaluation.md) section 3 and [format.md](../format.md) both said *nothing is
+  zero* and both now state the identity.
+
 - **A parameter stays one- or two-dimensional.** Settled by the owner on 2026-11-29. Two axes is
   the convenience case — one grid instead of two parameters a rigger must keep in step. Three
   becomes unwieldy in a way that is not convenience, the keypoint count goes cubic, and no
@@ -337,25 +350,56 @@ the right moment for — the validator requires only finite pairs today:
 **Done when** a channel can drive each axis of a two-dimensional parameter, a fixture proves it,
 the three curve rules are enforced and stated, and the `MAP-*` criteria cover the two-axis case.
 
-### 5. Stages 3–4: binding evaluation and composition — `todo`
+### 5. Stages 3–4: binding evaluation and composition — `done`
 
 Keypoint interpolation — two on a one-dimensional axis, four bilinearly on a two-dimensional
-one, with unstored corners contributing zero — and summation in ascending binding identifier.
-Stale bindings skipped. `DET-1`–`DET-6`, and `ADD-5` and `CLAMP-1`, which task 4 left red on
-this stage.
+one, with unstored corners contributing **the identity** — and summation in ascending binding
+identifier. Stale bindings skipped.
 
-**Re-read `CHAIN-2` and `PHYS-10` when this lands.** Both went green in task 4 over a puppet
-that never moves — `PHYS-10` reads every displacement as `composed_transform` less the authored
-transform, which is zero for every node until this stage writes one. Task 3 predicted exactly
-this and task 4 confirmed it. A test that passes because nothing moved is worse than a red one.
+**Its criteria list was wrong and is corrected here.** The entry named `DET-1`–`DET-6`. `DET-1`,
+`DET-2` and `DET-3` digest `Pose::transform` or `Pose::vertices`, which this task was told to
+leave panicking, and `DET-5` is physics — so the reachable pair was `DET-4` and `DET-6`, and the
+rest moved to tasks 6 and 7, where their entries now name them. Green here: `DET-4`, `DET-6`,
+`ADD-5`, `CLAMP-1` and **`INTERP-4`**, which no task had claimed and which is stage 3's.
 
-**Done when** those criteria pass, `DET-4` against its hand-derived expectation.
+`CLAMP-1` needed a fixture fix the implementer correctly refused to make — see *Contradicts
+docs*. **The corpus in `crates/rigel-format/tests/fixtures` is committed and regenerated with
+`cargo run -p rigel-fixtures -- crates/rigel-format/tests/fixtures`**; editing a builder without
+regenerating leaves the old bytes on disk and the test reading the old expectation.
+
+`CHAIN-2` and `PHYS-10` were re-read as the entry required. `CHAIN-2` now makes its no-write-back
+claim over a pass that evaluates rather than one that does nothing, but is **still vacuous about
+the chain deformer** — nothing evaluates a chain until stage 6. `PHYS-10` is **still vacuous**:
+no binding in `rigged` targets either physics node. Both carried forward to tasks 6 and 7.
 
 ### 6. Stages 5–6: tree transform and group deformation — `todo`
 
 Transforms accumulating root-down **by composing matrices**, mesh groups and chain deformers as
 producers of offsets, applied after composition, nesting evaluated outermost-last.
 `CHAIN-1`–`CHAIN-4`.
+
+**`DET-1`, `DET-2` and `DET-3` are this task's**, moved from task 5. Each digests
+`Pose::transform` or `Pose::vertices` through `support::digest` or `support::all_vertices`, so
+none of them can pass until this task implements those two accessors. `DET-4` and `DET-6` are
+already green.
+
+**`CHAIN-2` is still vacuous about the chain deformer and this is the task that settles it.**
+Task 5 made its no-write-back claim mean something — the pass now reads binding values every
+frame and writes only into the pose — but nothing evaluates a chain until stage 6, so
+*evaluating a chain deformer bakes nothing into the file* has not yet been tested on a chain
+deformer being evaluated. Check at that moment that it asserts something.
+
+**Task 3's rest-pose trap fires here for three more criteria.**
+`concern_physics_cannot_produce_a_non_finite_or_out_of_range_value`, `PHYS-7` and `PHYS-8` all
+assert something true of a puppet that never moves and are red today only because
+`Pose::transform` and `Pose::vertices` panic. This task turns all three green in one commit;
+check each is asserting something rather than enjoying the rest pose.
+
+**Stage 4 lets a non-finite contribution through, deliberately, and geometry is where it is
+caught.** Task 5 did not guard the composition — `evaluation.md`'s non-finite rule is stage 2's
+clamp, and `CLAMP-3`, `UNF-1` and the security sweep all judge geometry, which is this task's.
+[I2](../invariants.md) is the cliff: a non-finite state must never reach the render surface. If
+the guard belongs at stage 4 after all, that is a finding.
 
 **Reconcile `PHYS-2`'s test with the stage-5 rule before implementing.** Task 2 wrote it
 assuming a descendant's accumulated translation is its ancestor's plus its own, which was the
@@ -368,7 +412,23 @@ unchanged; if it does not, **that is a finding and not a test to edit into agree
 
 ### 7. Physics, and the integrator-stability sweep — `todo`
 
-`PHYS-1`–`PHYS-10`. Reads its own previous-frame transform, once; the delay does not accumulate
+`PHYS-1`–`PHYS-10`, and **`DET-5`**, moved from task 5 because it is physics.
+
+**`PHYS-10` is still vacuous and this is the task that settles it.** It reads each physics
+node's displacement as `composed_transform` less the authored transform and asserts zero under
+zero gravity. No binding in `rigged` targets either physics node — the four target the face part
+twice, the body mesh group and the back hair — so after task 5 those composed transforms are
+still exactly their authored ones, and the zero it asserts is still the zero of a build with no
+physics stage.
+
+**The trap underneath it:** `tests/acceptance/physics.rs`'s `displacement` helper reads a
+displacement as `composed_transform` less the authored transform, which from task 5 onward also
+contains any **binding** contribution on that node. Nothing is wrong today because no fixture
+binds anything to a physics node. Bind one — or fix `PHYS-10`'s vacuity by binding one — and the
+helper reports a binding's delta as a simulated displacement, moving `PHYS-6`, `PHYS-10` and the
+gravity comparisons without anything about physics having changed.
+
+Reads its own previous-frame transform, once; the delay does not accumulate
 down a chain. Every runaway bound from [evaluation.md](../evaluation.md) — fixed timestep, capped
 catch-up, clamped bob distance and velocity, non-finite resets to rest, output clamped to the
 driven parameter's range — each a runtime constant a file cannot raise.
@@ -632,6 +692,36 @@ curve is a function over a domain.
   [evaluation.md](../evaluation.md) stage 1, `schema/puppet.schema.json` and
   `schema/README.md`.
 
+Task 5. Stages 3 and 4, and the grid stage 3 interpolates over.
+
+- **`crates/rigel-runtime/src/composing.rs`**, a private module beside `driving.rs`: stage 3 (a
+  binding interpolated against its parameter's current value) and stage 4 (the bindings on one
+  node summed into that node's own composed transform and its accumulated deformation) as one
+  loop over borrowed fields of `Runtime`. Two keypoints on a one-dimensional axis, four
+  bilinearly on a two-dimensional one; a stale binding skipped; translation and rotation summed,
+  scale multiplied. Nothing in it allocates, resolves a name or searches by identifier.
+- **The keypoint grid is derived at install**, in `resolve.rs`: `Grid` on `ResolvedParameter`
+  carries each axis's distinct stored coordinates, ascending, and a flat cell table saying which
+  stored keypoint sits at each grid position — `None` where nothing is stored. A binding's values
+  are indexed by the keypoint's stored position, which is what the cell table holds.
+- **`Pose::composed_mut` and `Pose::deformation_mut`**, `pub(crate)`. Stage 4 composes in place
+  onto what the frame's reset put there — the authored transform, and zero offsets.
+  `Pose::transform` and `Pose::vertices` still panic naming task 6.
+- **Outside a parameter's stored coordinates the first and last are held**, the rule a track's
+  keyframes and a response curve already follow. The bracketing pair is then one coordinate
+  twice, at a fraction of zero. Found by binary search, never by a scan.
+- **Unit tests in `composing.rs`** over a hand-built subject whose two-dimensional parameter has
+  a **deliberately sparse** grid — the only thing in reach that can tell an absent corner from a
+  dropped one.
+- **`rigged:saturating`'s `translation_at_edge` corrected to `[0.0, -50.0]`** and the corpus
+  regenerated. Not the implementer's — see *Contradicts docs*.
+- `runtime.rs`'s `a_frame_counts_itself_and_leaves_the_rest_state_where_no_stage_writes` is now
+  `a_frame_counts_itself_and_repeats_itself`: its premise was that no stage moves a node, which
+  this task falsifies. It asserts that three frames with nothing playing produce the same pose —
+  which catches a reset that leaves part of the pose for the next frame to accumulate onto — and
+  that a node no binding targets is exactly where it was authored. A unit test, not an
+  acceptance test.
+
 **Decisions made:**
 
 The four settled before the branch are in *Decisions* above, each saying on its own line whether
@@ -865,6 +955,32 @@ Task 4b.
 - **`MAP-2` and `MAP-3`'s tests gained a `send` helper** that connects and feeds every channel
   a mapping names. That is a type-driven widening — `mapping.channel` is a list now — and not
   a weakening: both still assert exactly what they asserted.
+
+Task 5. The first is in *Decisions* above, as it touches a `[proposed]` section.
+
+- **Stage 3 and stage 4 are one loop.** Holding each binding's contribution first would need a
+  per-binding buffer — for a deformation binding, one offset per vertex — allocated at install
+  and written once per frame for a reader that is the sum immediately after it. The numbers and
+  their order are identical.
+- **The sum over the four bilinear corners is taken in ascending grid position.**
+  `evaluation.md` fixes the order of the sum *across bindings* and says nothing about the order
+  within one interpolation. Ascending grid position is ascending keypoint position, which is an
+  order the file fixes rather than one an iteration decides.
+- **The grid's coordinates stay `f64`, and the narrowing is the binding's contribution.** The
+  boundary task 4 settled falls here at the interpolated contribution: the weights and the
+  interpolation are `f64`, the contribution narrows once, and the sum across bindings is `f32`,
+  which is what `DET-4`'s committed expectation depends on. Deriving the coordinate set *after*
+  narrowing would also merge two stored coordinates differing only below `f32`, giving a grid
+  the file does not describe.
+- **Nodes are walked in stored order.** Each node's sum is over its own bindings and no node
+  reads another's, so the walk decides nothing; preorder is stage 5's business.
+- **The stored `values` variant decides what a binding drives**, not `Binding::kind`. The decoder
+  reads the values under the kind, so the two agree for anything that came through a load, and
+  the variant is the one carrying the numbers.
+- **Stage 4 does not guard against a non-finite contribution.** The non-finite rule in
+  `evaluation.md` is stage 2's clamp, and `CLAMP-3`, `UNF-1` and the security sweep all judge
+  geometry, which is task 6's. Carried into task 6's entry as a thing to confirm rather than
+  inherit silently.
 
 
 **Contradicts docs:**
@@ -1114,6 +1230,45 @@ Task 4b. The first two are the ones worth routing.
   Not changed — out of scope, and changing a rule's behaviour for a case no fixture covers is
   how a corpus quietly stops meaning what it says.
 
+Task 5. The first two are the ones worth routing.
+
+- **`docs/evaluation.md` section 3 and section 4 disagreed about what an absent grid corner
+  contributes**, and the literal reading of section 3 collapses the node. Section 3's *contribute
+  zero* predates the owner's 2026-11-29 scale decision and was not revisited.
+  [format.md](../format.md) carried the same claim in the same words — *nothing is zero*.
+  **Both fixed**, section 3 stating the identity and carrying the reason, `format.md` stating it
+  and pointing at section 3. See *Decisions*.
+- **`rigged:saturating`'s committed `translation_at_edge` omitted the node's authored transform,
+  so `CLAMP-1` could not pass.** The fixture committed `[0.0, -10.0]`, the binding's stored delta
+  at the keypoint the clamp lands on; the test compares it against
+  `Pose::composed_transform(hair).translation`, and the hair part's authored translation is
+  `[0.0, -40.0]`. The fixture's own doc comment — *the transform a test reads there is this
+  binding's contribution and nothing else* — shows the authored transform was overlooked rather
+  than excluded. **The implementer correctly refused to touch it** ([testing.md](../testing.md):
+  a committed expectation is material the implementer must not adjust); fixed by the main session
+  to `[0.0, -50.0]`, with the fixture's doc comment corrected to say which reading it is. That
+  `composed_transform` includes the authored transform is not in doubt — `physics.rs`'s
+  `displacement` helper, `PHYS-2`'s criterion text, `evaluation.md` stage 5 and task 3's reset
+  all require it.
+- **Task 5's own criteria list named `DET-1`–`DET-6` and most of section O could not pass
+  before task 6.** `DET-1`, `DET-2`, `DET-3` and `DET-5` all digest `Pose::transform` or
+  `Pose::vertices`, which the task was told to leave panicking. Corrected in the task entries;
+  `DET-1`–`DET-3` are task 6's and `DET-5` is task 7's.
+- **Nothing states that a binding's n-th value belongs to its parameter's n-th stored keypoint.**
+  [format.md](../format.md) says *one entry per keypoint of its parameter* and *one is indexed by
+  a keypoint*; a keypoint carries an identifier and a binding's entries do not name one, so
+  positional correspondence is the only possible reading and is the one implemented. It is the
+  pairing the whole of stage 3 rests on and no sentence says it.
+- **[evaluation.md](../evaluation.md) section 3 leaves the behaviour outside a parameter's stored
+  coordinates unstated.** Implemented as holding the first and last — the rule a track's
+  keyframes and a response curve already follow, and which task 4b wrote into stage 1 for curves.
+  A unit test pins it; `INTERP-4` does not reach the case.
+- **`tests/acceptance/physics.rs`'s `displacement` helper now conflates a binding's contribution
+  with a simulated displacement.** It reads a displacement as `composed_transform` less the
+  authored transform, which from this task onward also contains any binding contribution on that
+  node. Harmless today — no fixture binds anything to a physics node — and a trap for task 7,
+  whose entry now carries it.
+
 
 **Traps:**
 
@@ -1206,6 +1361,30 @@ Task 4.
   A `&mut [f32]` held while `Resolved` is read is fine; one held across a push into the clamp
   reports is not. Re-slicing is an index pair and costs nothing, and the shape is deliberate.
 
+Task 5.
+
+- **An absent grid corner is not a corner to be dropped from the average.** A build that
+  interpolated over *however many corners happen to be stored* passes every full-grid fixture in
+  the corpus — which is all of them — and differs only on a sparse grid. `rigged`'s `body_lean`
+  is a complete 3×2, so nothing in the corpus can tell the two apart; the in-crate subject's
+  sparse grid is what does, and its committed value is chosen so the two builds differ.
+- **The scale identity is invisible wherever every corner is stored**, because a weighted sum of
+  corners that are all `1.0` is `1.0` either way. It shows only where a corner is absent — the
+  same sparse grid as above.
+- **A fixture's committed transform expectation must say whether it includes the authored
+  transform.** `CLAMP-1` is the live case. `DET-4` and `ADD-5` escape it only because a
+  deformation's rest value is zero, so authored-plus-contribution and contribution-alone agree.
+  Every later transform expectation will meet this.
+- **The fixture corpus is committed bytes and a builder edit does not regenerate it.**
+  `crates/rigel-format/tests/fixtures` is read by the suite;
+  `cargo run -p rigel-fixtures -- crates/rigel-format/tests/fixtures` rewrites it, and
+  `scripts/fixtures-check.sh` is what notices. Editing `fixtures.rs` alone leaves the old bytes
+  on disk and the test reading the old expectation — which looks exactly like the fix not
+  working. It cost a confused re-run on `CLAMP-1`.
+- **A grid derived after narrowing to `f32` is a different grid.** Two stored coordinates
+  differing below `f32` would merge into one cell and one of the two keypoints would become
+  unreachable — silently, and only on a rig authored finely enough.
+
 Task 4b.
 
 - **`AxisCount` is 2, so a per-axis list cannot be made *too long* against a two-dimensional
@@ -1292,6 +1471,24 @@ Task 4. Each is in *Contradicts docs* with the sentence the documents owe.
 - **`rigged:triggered` needs a second animation** carrying only the unraised event, which is
   what `LOST-3` is written against. Not made here, deliberately.
 
+Task 5.
+
+- **Stage 4 lets a non-finite contribution through.** A binding storing values that overflow
+  `f32`, or a parameter at an extreme multiplied into a scale, reaches `composed_transform` and
+  `deformation` non-finite. Unasserted either way: the two criteria that would catch it,
+  `CLAMP-3` and the animation-finiteness concern, both read `Pose::vertices`. Task 6's to confirm
+  or move.
+- **Scale interpolates linearly between keypoints, as every other component does.** It multiplies
+  at composition and interpolates by weighted sum within one binding; nothing states whether a
+  scale delta between two keypoints should interpolate geometrically instead. No fixture carries
+  a scale delta other than `1.0`, so nothing asserts it.
+- **The four bilinear corners are summed in ascending grid position.** Unasserted — no fixture's
+  committed expectation distinguishes an order within one interpolation, and at `f64` it would
+  take values far apart in magnitude to.
+- **A grid position carrying two keypoints leaves the later one in the cell.**
+  `keypoints-ordered` refuses it, so it is unreachable from a load and exists because install
+  cannot fail.
+
 Task 4b.
 
 - **A mapping's `source` qualifies every axis.** Nothing asks for two sources on one parameter
@@ -1362,6 +1559,17 @@ Task 4b.
 - **A per-axis `source`.** One key away if anything ever asks.
 - **`keyframes-ordered`'s non-finite guard.** The curve rule has one; the keyframe rule does
   not. No fixture reaches it.
+
+Task 5.
+
+- **`Pose::transform` and `Pose::vertices`** — stages 5 and 6, task 6. Still panicking, still
+  naming task 6.
+- **A physics node's displacement joining the sum after the bindings** — task 7. The place it
+  joins is named in `advance`'s remaining comment.
+- **`resolve.rs`'s module-wide `allow(dead_code)`** stays: the masks, the textures and the
+  physics outputs are still read by stages that do not exist.
+- **A guard on a non-finite contribution at stage 4** — see *Assumptions*. Geometry is where
+  [I2](../invariants.md) binds, and geometry is task 6's.
 
 ---
 

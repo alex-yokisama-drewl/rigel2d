@@ -1,0 +1,762 @@
+//! Stages 3 and 4: binding evaluation, and composition.
+//!
+//! `docs/evaluation.md` fixes both. **Stage 3** evaluates one binding against
+//! its parameter's current value: the keypoints bracketing that value,
+//! interpolated linearly — two on a one-dimensional axis, four bilinearly on a
+//! two-dimensional one, with a grid position carrying no stored keypoint
+//! contributing nothing. **Stage 4** sums the bindings on one node into that
+//! node's own composed transform and its accumulated deformation, in
+//! **ascending binding identifier**.
+//!
+//! # The two stages are one loop
+//!
+//! Stage 3 produces *for each binding, its interpolated contribution* and
+//! stage 4 sums them. Holding every binding's contribution first would need a
+//! buffer per binding — for a deformation binding, one offset per vertex —
+//! allocated at install and written once per frame for nothing, since the only
+//! reader is the sum immediately after it. Evaluating each binding where it is
+//! added produces the same numbers in the same order, and the order is still
+//! the data's: [`ResolvedNode::bindings`] is already in ascending binding
+//! identifier.
+//!
+//! # Transforms are not composed by multiplying matrices here
+//!
+//! Translation and rotation **sum** and scale **multiplies**, each component
+//! on its own, and the matrix is built once afterwards from the accumulated
+//! components (`docs/evaluation.md`, section 4; `docs/decisions.md` carries
+//! why). Matrix multiplication is order-dependent, so two bindings rotating
+//! one node would give a different result depending on which applied first.
+//! Stage 5 is where matrices compose, because a parent and a child have an
+//! order the tree states and two bindings on one node do not.
+//!
+//! # Nothing here allocates, resolves a name, or searches by identifier
+//!
+//! The grid every binding interpolates over is derived at install
+//! ([`crate::resolve::Grid`]), the bindings on each node are listed there in
+//! the order the sum is taken in, and the buffers written are the pose's. The
+//! four corners of a bilinear interpolation live in a fixed-size array on the
+//! stack.
+//!
+//! # Where the precision changes
+//!
+//! A binding's contribution is interpolated at the **stored** precision and
+//! narrowed to `f32` as it is added, which is the rule task 4 settled for a
+//! track's keyframes and a response curve: a stored number becomes an
+//! evaluated one at the boundary, and every sum after it is `f32`. The sum
+//! across bindings is therefore `f32`, which is what `DET-4`'s committed
+//! expectation depends on — `1e8 - 1e8 + 1.0` is `1.0` in that order and `0.0`
+//! regrouped, and at a wider precision the fixture asserts nothing.
+
+use rigel_format::{BindingValues, Puppet, Transform};
+
+use crate::handle::NodeHandle;
+use crate::pose::{Pose, PosedTransform};
+use crate::resolve::{Grid, Resolved, ResolvedNode};
+
+/// Stages 3 and 4, over every node.
+///
+/// The nodes are walked in their stored order, which decides nothing: each
+/// node's sum is over its own bindings and no node reads another's. What the
+/// *result* depends on is the order within a node, and that is
+/// [`ResolvedNode::bindings`]'s — ascending binding identifier.
+pub(crate) fn composing(puppet: &Puppet, resolved: &Resolved, pose: &mut Pose) {
+    for (at, node) in resolved.nodes.iter().enumerate() {
+        if node.bindings.is_empty() {
+            continue;
+        }
+        compose_node(puppet, resolved, pose, NodeHandle(at), node);
+    }
+}
+
+/// Every binding targeting one node, summed into that node.
+fn compose_node(
+    puppet: &Puppet,
+    resolved: &Resolved,
+    pose: &mut Pose,
+    handle: NodeHandle,
+    node: &ResolvedNode,
+) {
+    for binding_at in &node.bindings {
+        let binding = &resolved.bindings[*binding_at];
+        // **A stale binding contributes nothing** and remains in the file and
+        // in the interface — the puppet renders as though it were absent,
+        // rather than refusing to load or producing distorted geometry
+        // (`docs/evaluation.md`, *What a stale binding does*).
+        if binding.stale {
+            continue;
+        }
+        let Some(parameter) = binding.parameter else {
+            // A binding reading nothing. Unreachable for a file that came
+            // through a load — `reference-resolves` — and nothing rather than
+            // a panic because install cannot fail.
+            continue;
+        };
+        let grid = &resolved.parameters[parameter.0].grid;
+        let corners = corners(grid, pose.parameter(parameter));
+        if corners.used == 0 {
+            continue;
+        }
+
+        match &puppet.bindings[binding.stored].values {
+            // The stored values decide which of the two a binding drives.
+            // `Binding::kind` says the same thing and the decoder reads the
+            // values under it, so the two agree for anything that came
+            // through a load.
+            BindingValues::Transform(values) => {
+                let contribution = transform_at(values, grid, &corners);
+                let composed = pose.composed_mut(handle);
+                composed.translation[0] += contribution.translation[0];
+                composed.translation[1] += contribution.translation[1];
+                composed.rotation += contribution.rotation;
+                composed.scale[0] *= contribution.scale[0];
+                composed.scale[1] *= contribution.scale[1];
+            }
+            BindingValues::Deformation(values) => {
+                let offsets = pose.deformation_mut(handle);
+                for (vertex, offset) in offsets.iter_mut().enumerate() {
+                    let [x, y] = deformation_at(values, grid, &corners, vertex);
+                    offset[0] += x;
+                    offset[1] += y;
+                }
+            }
+        }
+    }
+}
+
+/// The grid positions an interpolation reads, and what each is worth.
+///
+/// Two on a one-dimensional parameter and four on a two-dimensional one —
+/// `docs/evaluation.md` section 3 — held in a fixed-size array because this
+/// runs inside the frame loop.
+struct Corners {
+    /// `(grid position, weight)`, in **ascending grid position**, which is
+    /// ascending keypoint position and so an order the file fixes rather than
+    /// one an iteration decides. The weights sum to one.
+    cells: [(usize, f64); 4],
+    used: usize,
+}
+
+/// Where a parameter's current value sits on the grid.
+///
+/// `used` is zero for a parameter with no keypoints on some axis, which has no
+/// grid to interpolate over and whose bindings therefore contribute nothing.
+fn corners(grid: &Grid, value: &[f32]) -> Corners {
+    let mut cells = [(0usize, 0.0f64); 4];
+    if grid.coordinates.is_empty() || grid.coordinates.iter().any(Vec::is_empty) {
+        return Corners { cells, used: 0 };
+    }
+
+    let at = |axis: usize| bracket(&grid.coordinates[axis], f64::from(coordinate(value, axis)));
+    let (low, high, fraction) = at(0);
+    if grid.coordinates.len() == 1 {
+        cells[0] = (low, 1.0 - fraction);
+        cells[1] = (high, fraction);
+        return Corners { cells, used: 2 };
+    }
+
+    let stride = grid.stride();
+    let (low_1, high_1, fraction_1) = at(1);
+    cells[0] = (low * stride + low_1, (1.0 - fraction) * (1.0 - fraction_1));
+    cells[1] = (low * stride + high_1, (1.0 - fraction) * fraction_1);
+    cells[2] = (high * stride + low_1, fraction * (1.0 - fraction_1));
+    cells[3] = (high * stride + high_1, fraction * fraction_1);
+    Corners { cells, used: 4 }
+}
+
+/// One coordinate of a parameter's current value, or zero where its run is
+/// short of one.
+///
+/// Short is unreachable for a parameter that resolved — the run is one
+/// coordinate per declared axis and the grid has one axis per declared axis —
+/// and zero rather than a panic because install cannot fail.
+fn coordinate(value: &[f32], axis: usize) -> f32 {
+    value.get(axis).copied().unwrap_or(0.0)
+}
+
+/// The two coordinates bracketing a value on one axis, and how far between
+/// them it lies.
+///
+/// **Outside the stored coordinates the first and last are held**, which is
+/// the rule a track's keyframes and a response curve already follow: the
+/// bracketing pair is then one coordinate twice, at a fraction of zero. Found
+/// by binary search, never by a scan.
+fn bracket(coordinates: &[f64], value: f64) -> (usize, usize, f64) {
+    let last = coordinates.len() - 1;
+    // A value that is not a number compares with nothing, so it is placed on
+    // the first coordinate here rather than left to fall out of the comparison
+    // chain below into a binary search that finds no bracket. Stage 2 rests a
+    // non-finite sum at its neutral coordinate (`CLAMP-3`), so this is
+    // unreachable from the pass; a panic inside the frame loop is the wrong
+    // thing to leave reachable from anywhere.
+    if value.is_nan() || value <= coordinates[0] {
+        return (0, 0, 0.0);
+    }
+    if value >= coordinates[last] {
+        return (last, last, 0.0);
+    }
+    let at = coordinates.partition_point(|coordinate| *coordinate <= value) - 1;
+    let span = coordinates[at + 1] - coordinates[at];
+    if span <= 0.0 {
+        // Two keypoints at one coordinate, which `keypoints-ordered` refuses
+        // and a derived grid cannot produce — the coordinate set is
+        // deduplicated. Holding the earlier value invents no slope.
+        return (at, at, 0.0);
+    }
+    (at, at + 1, (value - coordinates[at]) / span)
+}
+
+/// A transform binding's contribution at a point on the grid.
+///
+/// **A contribution that changes nothing is `0` for translation and rotation
+/// and `1` for scale**, which is what a grid position with no stored keypoint
+/// contributes (`docs/evaluation.md`, sections 3 and 4). Interpolation is the
+/// weighted sum of the corners in every component, scale included, so an
+/// absent corner adds its own weight to each scale component and nothing to
+/// the rest — which leaves a binding whose corners are all absent at exactly
+/// the identity rather than collapsing the node to zero scale.
+fn transform_at(values: &[Transform], grid: &Grid, corners: &Corners) -> PosedTransform {
+    let mut translation = [0.0f64; 2];
+    let mut rotation = 0.0f64;
+    let mut scale = [0.0f64; 2];
+    for (cell, weight) in &corners.cells[..corners.used] {
+        match stored(grid, *cell).and_then(|keypoint| values.get(keypoint)) {
+            Some(value) => {
+                translation[0] += weight * value.translation[0];
+                translation[1] += weight * value.translation[1];
+                rotation += weight * value.rotation;
+                scale[0] += weight * value.scale[0];
+                scale[1] += weight * value.scale[1];
+            }
+            None => {
+                scale[0] += weight;
+                scale[1] += weight;
+            }
+        }
+    }
+    PosedTransform {
+        translation: [translation[0] as f32, translation[1] as f32],
+        rotation: rotation as f32,
+        scale: [scale[0] as f32, scale[1] as f32],
+    }
+}
+
+/// A deformation binding's offset for one vertex, at a point on the grid.
+///
+/// A grid position with no stored keypoint contributes zero, which for an
+/// offset from the [rest pose](../../../docs/vocabulary.md) is the
+/// contribution that changes nothing.
+fn deformation_at(
+    values: &[Vec<[f64; 2]>],
+    grid: &Grid,
+    corners: &Corners,
+    vertex: usize,
+) -> [f32; 2] {
+    let mut offset = [0.0f64; 2];
+    for (cell, weight) in &corners.cells[..corners.used] {
+        let found = stored(grid, *cell)
+            .and_then(|keypoint| values.get(keypoint))
+            .and_then(|per_vertex| per_vertex.get(vertex));
+        if let Some(value) = found {
+            offset[0] += weight * value[0];
+            offset[1] += weight * value[1];
+        }
+    }
+    [offset[0] as f32, offset[1] as f32]
+}
+
+/// Which stored keypoint a grid position holds, as the position a binding's
+/// values are indexed by.
+fn stored(grid: &Grid, cell: usize) -> Option<usize> {
+    grid.keypoints
+        .get(cell)
+        .copied()
+        .flatten()
+        .map(|keypoint| keypoint as usize)
+}
+
+#[cfg(test)]
+mod tests {
+    use rigel_format::{
+        Axis, AxisPolarity, Binding, BindingKind, BindingValues, CompositionMode, Extensions, Id,
+        Keypoint, Mesh, Node, NodeBody, Parameter, Part, Preserved, TextureFlip, Transform,
+    };
+
+    use super::*;
+    use crate::handle::ParameterHandle;
+
+    const NODE: u64 = 10;
+    const ONE_AXIS: u64 = 20;
+    const TWO_AXIS: u64 = 21;
+
+    fn transform(tx: f64, rotation: f64, scale: f64) -> Transform {
+        Transform {
+            translation: [tx, 0.0],
+            rotation,
+            scale: [scale, scale],
+        }
+    }
+
+    fn keypoint(id: u64, position: Vec<f64>, neutral: bool) -> Keypoint {
+        Keypoint {
+            id: Id(id),
+            position,
+            neutral,
+        }
+    }
+
+    /// One part with two vertices, one one-dimensional parameter with three
+    /// keypoints, and one two-dimensional parameter whose grid is **sparse**:
+    /// five of its six positions carry a keypoint and the sixth carries none,
+    /// which `docs/evaluation.md` says is legal and contributes nothing.
+    fn subject() -> Puppet {
+        Puppet {
+            id: Id(1),
+            name: "subject".to_owned(),
+            high_water_mark: 1_000,
+            root: Id(NODE),
+            gravity: 1.0,
+            composition_mode: CompositionMode::Sum,
+            declared_version: None,
+            nodes: vec![Node {
+                id: Id(NODE),
+                parent: Id::NONE,
+                name: "part".to_owned(),
+                transform: transform(100.0, 0.0, 1.0),
+                body: NodeBody::Part(Part {
+                    mesh: Mesh {
+                        vertices: vec![[0.0, 0.0], [1.0, 0.0]],
+                        uvs: vec![[0.0, 0.0], [1.0, 0.0]],
+                        triangles: Vec::new(),
+                    },
+                    texture: Id::NONE,
+                    texture_flip: TextureFlip::default(),
+                    mask: Id::NONE,
+                    provenance: None,
+                    chain_deformer: None,
+                }),
+                extensions: Extensions::default(),
+            }],
+            parameters: vec![
+                Parameter {
+                    id: Id(ONE_AXIS),
+                    name: "one".to_owned(),
+                    axes: vec![Axis {
+                        range: [-1.0, 1.0],
+                        polarity: AxisPolarity::Bilateral,
+                    }],
+                    keypoints: vec![
+                        keypoint(200, vec![-1.0], false),
+                        keypoint(201, vec![0.0], true),
+                        keypoint(202, vec![1.0], false),
+                    ],
+                    order: None,
+                    mappable: false,
+                },
+                Parameter {
+                    id: Id(TWO_AXIS),
+                    name: "two".to_owned(),
+                    axes: vec![
+                        Axis {
+                            range: [-1.0, 1.0],
+                            polarity: AxisPolarity::Bilateral,
+                        },
+                        Axis {
+                            range: [0.0, 1.0],
+                            polarity: AxisPolarity::Unipolar,
+                        },
+                    ],
+                    keypoints: vec![
+                        keypoint(210, vec![-1.0, 0.0], false),
+                        keypoint(211, vec![-1.0, 1.0], false),
+                        keypoint(212, vec![0.0, 0.0], true),
+                        keypoint(213, vec![0.0, 1.0], false),
+                        keypoint(214, vec![1.0, 0.0], false),
+                        // `[1.0, 1.0]` is a grid position with no stored
+                        // keypoint, deliberately.
+                    ],
+                    order: None,
+                    mappable: false,
+                },
+            ],
+            bindings: Vec::new(),
+            animations: Vec::new(),
+            channel_mappings: Vec::new(),
+            textures: Vec::new(),
+            extensions: Extensions::default(),
+            preserved: Preserved::default(),
+        }
+    }
+
+    fn transform_binding(id: u64, parameter: u64, values: Vec<Transform>, stale: bool) -> Binding {
+        Binding {
+            id: Id(id),
+            kind: BindingKind::Transform,
+            parameter: Id(parameter),
+            target: Id(NODE),
+            values: BindingValues::Transform(values),
+            stale,
+        }
+    }
+
+    fn deformation_binding(id: u64, parameter: u64, values: Vec<Vec<[f64; 2]>>) -> Binding {
+        Binding {
+            id: Id(id),
+            kind: BindingKind::Deformation,
+            parameter: Id(parameter),
+            target: Id(NODE),
+            values: BindingValues::Deformation(values),
+            stale: false,
+        }
+    }
+
+    /// Runs stages 3 and 4 over a puppet with the parameters held at stated
+    /// values, and returns the pose.
+    fn evaluate(puppet: &Puppet, held: &[(u64, Vec<f32>)]) -> Pose {
+        let resolved = Resolved::of(puppet).0;
+        let mut pose = Pose::at_rest(&resolved);
+        for (parameter, value) in held {
+            let handle = resolved
+                .parameter(Id(*parameter))
+                .expect("the parameter resolves");
+            pose.parameter_mut(handle).copy_from_slice(value);
+        }
+        composing(puppet, &resolved, &mut pose);
+        pose
+    }
+
+    fn node_of(puppet: &Puppet) -> NodeHandle {
+        Resolved::of(puppet)
+            .0
+            .node(Id(NODE))
+            .expect("the node resolves")
+    }
+
+    #[test]
+    fn two_keypoints_interpolate_linearly_along_one_axis() {
+        let mut puppet = subject();
+        puppet.bindings.push(transform_binding(
+            300,
+            ONE_AXIS,
+            vec![
+                transform(-4.0, -1.0, 1.0),
+                transform(0.0, 0.0, 1.0),
+                transform(4.0, 1.0, 3.0),
+            ],
+            false,
+        ));
+        let node = node_of(&puppet);
+
+        let pose = evaluate(&puppet, &[(ONE_AXIS, vec![0.5])]);
+        let composed = pose.composed_transform(node);
+        assert_eq!(
+            composed.translation,
+            [102.0, 0.0],
+            "halfway between two keypoints is the mean of their two stored values, \
+             summed onto the authored transform"
+        );
+        assert_eq!(composed.rotation, 0.5);
+        assert_eq!(composed.scale, [2.0, 2.0], "scale multiplies into the node");
+
+        // Outside the stored coordinates the end value is held.
+        let pose = evaluate(&puppet, &[(ONE_AXIS, vec![9.0])]);
+        assert_eq!(pose.composed_transform(node).translation, [104.0, 0.0]);
+    }
+
+    #[test]
+    fn four_keypoints_interpolate_bilinearly_over_a_two_dimensional_parameter() {
+        let mut puppet = subject();
+        puppet.bindings.push(deformation_binding(
+            300,
+            TWO_AXIS,
+            vec![
+                vec![[0.0, 0.0], [0.0, 0.0]],  // (-1, 0)
+                vec![[0.0, 4.0], [0.0, 0.0]],  // (-1, 1)
+                vec![[0.0, 0.0], [0.0, 0.0]],  // (0, 0)
+                vec![[0.0, 8.0], [0.0, 0.0]],  // (0, 1)
+                vec![[16.0, 0.0], [0.0, 0.0]], // (1, 0)
+            ],
+        ));
+        let node = node_of(&puppet);
+
+        // Dead centre of the cell spanning x in [-1, 0] and y in [0, 1]: a
+        // quarter of each of the four corners, which is `(0 + 4 + 0 + 8) / 4`.
+        let pose = evaluate(&puppet, &[(TWO_AXIS, vec![-0.5, 0.5])]);
+        assert_eq!(pose.deformation(node)[0], [0.0, 3.0]);
+
+        // On a grid line, where the bilinear weights collapse to two corners.
+        let pose = evaluate(&puppet, &[(TWO_AXIS, vec![-1.0, 0.5])]);
+        assert_eq!(pose.deformation(node)[0], [0.0, 2.0]);
+    }
+
+    /// `docs/evaluation.md` section 3: a grid position with no stored keypoint
+    /// is legal and contributes nothing — the interpolation is over the four
+    /// corners rather than over however many happen to be there.
+    #[test]
+    fn an_unstored_grid_position_contributes_nothing() {
+        let mut puppet = subject();
+        puppet.bindings.push(deformation_binding(
+            300,
+            TWO_AXIS,
+            vec![
+                vec![[0.0, 0.0], [0.0, 0.0]],
+                vec![[0.0, 0.0], [0.0, 0.0]],
+                vec![[0.0, 0.0], [0.0, 0.0]],
+                vec![[0.0, 0.0], [0.0, 0.0]],
+                vec![[16.0, 0.0], [0.0, 0.0]],
+            ],
+        ));
+        let node = node_of(&puppet);
+
+        // The cell spanning x in [0, 1] and y in [0, 1] has three stored
+        // corners and one — `[1, 1]` — with nothing at it. At the centre the
+        // stored `[1, 0]` is worth a quarter of its 16 and the absent corner
+        // is worth nothing, so a build that fell back on *however many are
+        // there* and divided by three would give 5.333 instead.
+        let pose = evaluate(&puppet, &[(TWO_AXIS, vec![0.5, 0.5])]);
+        assert_eq!(pose.deformation(node)[0], [4.0, 0.0]);
+
+        // Standing exactly on the unstored position, nothing at all.
+        let pose = evaluate(&puppet, &[(TWO_AXIS, vec![1.0, 1.0])]);
+        assert_eq!(pose.deformation(node)[0], [0.0, 0.0]);
+    }
+
+    /// An absent corner of a **transform** binding is the identity
+    /// contribution, which `docs/evaluation.md` section 4 fixes as `0` for
+    /// translation and rotation and `1` for scale. Zero scale would collapse
+    /// the node.
+    #[test]
+    fn an_unstored_grid_position_leaves_scale_alone() {
+        let mut puppet = subject();
+        puppet.bindings.push(transform_binding(
+            300,
+            TWO_AXIS,
+            vec![
+                transform(0.0, 0.0, 1.0),
+                transform(0.0, 0.0, 1.0),
+                transform(0.0, 0.0, 1.0),
+                transform(0.0, 0.0, 1.0),
+                transform(0.0, 0.0, 1.0),
+            ],
+            false,
+        ));
+        let node = node_of(&puppet);
+        let pose = evaluate(&puppet, &[(TWO_AXIS, vec![1.0, 1.0])]);
+        assert_eq!(
+            pose.composed_transform(node).scale,
+            [1.0, 1.0],
+            "a binding evaluated entirely at unstored positions collapsed the node"
+        );
+    }
+
+    /// `docs/evaluation.md`, *What a stale binding does*: nothing. The puppet
+    /// renders as though the binding were absent.
+    #[test]
+    fn a_stale_binding_contributes_nothing() {
+        let mut puppet = subject();
+        puppet.bindings.push(transform_binding(
+            300,
+            ONE_AXIS,
+            vec![
+                transform(-4.0, 0.0, 1.0),
+                transform(0.0, 0.0, 1.0),
+                transform(4.0, 0.0, 2.0),
+            ],
+            true,
+        ));
+        let node = node_of(&puppet);
+        let pose = evaluate(&puppet, &[(ONE_AXIS, vec![1.0])]);
+        let composed = pose.composed_transform(node);
+        assert_eq!(composed.translation, [100.0, 0.0], "the authored transform");
+        assert_eq!(composed.scale, [1.0, 1.0]);
+    }
+
+    /// `docs/evaluation.md` section 4: the bindings on one node are summed in
+    /// **ascending binding identifier**, and summation is commutative but not
+    /// associative — so an order fixed by anything else gives a different
+    /// answer in the last bits.
+    ///
+    /// The three contributions are a large value, its negation and a small
+    /// one, and the bindings are **stored** in the order that regroups them:
+    /// a build taking the collection's order gets `0.0` where the specified
+    /// order gives `1.0`.
+    #[test]
+    fn the_bindings_on_one_node_sum_in_ascending_binding_identifier() {
+        const LARGE: f64 = 1.0e8;
+        let offsets = |x: f64| vec![vec![[0.0, 0.0], [0.0, 0.0]], vec![[x, 0.0], [0.0, 0.0]]];
+        let mut puppet = subject();
+        puppet.parameters[0].keypoints = vec![
+            keypoint(201, vec![0.0], true),
+            keypoint(202, vec![1.0], false),
+        ];
+        // Stored smallest-identifier-last, so the stored order and the
+        // specified order are different orders.
+        puppet
+            .bindings
+            .push(deformation_binding(302, ONE_AXIS, offsets(1.0)));
+        puppet
+            .bindings
+            .push(deformation_binding(301, ONE_AXIS, offsets(-LARGE)));
+        puppet
+            .bindings
+            .push(deformation_binding(300, ONE_AXIS, offsets(LARGE)));
+        let node = node_of(&puppet);
+
+        let pose = evaluate(&puppet, &[(ONE_AXIS, vec![1.0])]);
+        assert_eq!(
+            pose.deformation(node)[0],
+            [1.0, 0.0],
+            "the sum was taken in an order the specification does not fix"
+        );
+    }
+
+    /// The precision the sum is taken at is what makes the test above mean
+    /// something: `1e8 + 1.0` rounds back to `1e8` in `f32` and does not in
+    /// `f64`.
+    #[test]
+    fn the_sum_across_bindings_is_taken_in_the_evaluated_precision() {
+        const LARGE: f64 = 1.0e8;
+        let offsets = |x: f64| vec![vec![[0.0, 0.0], [0.0, 0.0]], vec![[x, 0.0], [0.0, 0.0]]];
+        let mut puppet = subject();
+        puppet.parameters[0].keypoints = vec![
+            keypoint(201, vec![0.0], true),
+            keypoint(202, vec![1.0], false),
+        ];
+        puppet
+            .bindings
+            .push(deformation_binding(300, ONE_AXIS, offsets(LARGE)));
+        puppet
+            .bindings
+            .push(deformation_binding(301, ONE_AXIS, offsets(1.0)));
+        let node = node_of(&puppet);
+
+        let pose = evaluate(&puppet, &[(ONE_AXIS, vec![1.0])]);
+        assert_eq!(
+            pose.deformation(node)[0],
+            [LARGE as f32, 0.0],
+            "the sum was taken at a wider precision than the pass evaluates in"
+        );
+    }
+
+    /// A binding whose parameter resolves to nothing, which
+    /// `reference-resolves` refuses and an install cannot.
+    #[test]
+    fn a_binding_reading_nothing_contributes_nothing() {
+        let mut puppet = subject();
+        puppet.bindings.push(transform_binding(
+            300,
+            999,
+            vec![transform(4.0, 0.0, 2.0)],
+            false,
+        ));
+        let node = node_of(&puppet);
+        let pose = evaluate(&puppet, &[]);
+        assert_eq!(pose.composed_transform(node).translation, [100.0, 0.0]);
+    }
+
+    /// A binding storing fewer values than its parameter has keypoints, which
+    /// `VAL-5` refuses unless the binding is marked stale. The positions with
+    /// no value behave as positions with no keypoint: they contribute nothing.
+    #[test]
+    fn a_value_short_of_a_keypoint_contributes_nothing_rather_than_panicking() {
+        let mut puppet = subject();
+        puppet.bindings.push(transform_binding(
+            300,
+            ONE_AXIS,
+            vec![transform(-4.0, 0.0, 1.0)],
+            false,
+        ));
+        let node = node_of(&puppet);
+        let pose = evaluate(&puppet, &[(ONE_AXIS, vec![1.0])]);
+        let composed = pose.composed_transform(node);
+        assert_eq!(composed.translation, [100.0, 0.0]);
+        assert_eq!(composed.scale, [1.0, 1.0]);
+    }
+
+    /// A parameter carrying no keypoints has no grid, so nothing bound to it
+    /// interpolates over anything.
+    #[test]
+    fn a_parameter_with_no_keypoints_drives_nothing() {
+        let mut puppet = subject();
+        puppet.parameters[0].keypoints.clear();
+        puppet.bindings.push(transform_binding(
+            300,
+            ONE_AXIS,
+            vec![transform(4.0, 0.0, 2.0)],
+            false,
+        ));
+        let node = node_of(&puppet);
+        let pose = evaluate(&puppet, &[(ONE_AXIS, vec![0.0])]);
+        assert_eq!(pose.composed_transform(node).translation, [100.0, 0.0]);
+        assert_eq!(pose.composed_transform(node).scale, [1.0, 1.0]);
+    }
+
+    /// The grid is the cross product of the distinct coordinates the stored
+    /// keypoints carry, and a keypoint lands in the cell its position names.
+    #[test]
+    fn the_grid_is_derived_from_the_stored_keypoints() {
+        let resolved = Resolved::of(&subject()).0;
+        let two = resolved
+            .parameter(Id(TWO_AXIS))
+            .expect("the parameter resolves");
+        let grid = &resolved.parameters[two.0].grid;
+        assert_eq!(grid.coordinates, vec![vec![-1.0, 0.0, 1.0], vec![0.0, 1.0]]);
+        assert_eq!(grid.stride(), 2);
+        assert_eq!(
+            grid.keypoints,
+            vec![Some(0), Some(1), Some(2), Some(3), Some(4), None],
+            "the derived grid is the cross product, with the unstored position empty"
+        );
+
+        let one = resolved
+            .parameter(Id(ONE_AXIS))
+            .expect("the parameter resolves");
+        let grid = &resolved.parameters[one.0].grid;
+        assert_eq!(grid.coordinates, vec![vec![-1.0, 0.0, 1.0]]);
+        assert_eq!(grid.stride(), 1);
+        assert_eq!(grid.keypoints, vec![Some(0), Some(1), Some(2)]);
+    }
+
+    /// A node with no mesh has no offsets to write, which is a slice of
+    /// nothing rather than a case to special-case.
+    #[test]
+    fn a_deformation_on_a_node_with_no_mesh_writes_nothing() {
+        let mut puppet = subject();
+        puppet.nodes[0].body = NodeBody::Composite;
+        puppet.bindings.push(deformation_binding(
+            300,
+            ONE_AXIS,
+            vec![vec![[1.0, 1.0]], vec![[1.0, 1.0]], vec![[1.0, 1.0]]],
+        ));
+        let node = node_of(&puppet);
+        let pose = evaluate(&puppet, &[(ONE_AXIS, vec![1.0])]);
+        assert!(pose.deformation(node).is_empty());
+    }
+
+    /// Stage 3 reads the parameter value stage 2 produced, so the two compose:
+    /// a parameter held at a coordinate between two keypoints interpolates
+    /// there, whatever put it there.
+    #[test]
+    fn the_stage_reads_the_value_stage_two_produced() {
+        let mut puppet = subject();
+        puppet.bindings.push(transform_binding(
+            300,
+            ONE_AXIS,
+            vec![
+                transform(-4.0, 0.0, 1.0),
+                transform(0.0, 0.0, 1.0),
+                transform(4.0, 0.0, 1.0),
+            ],
+            false,
+        ));
+        let resolved = Resolved::of(&puppet).0;
+        let handle: ParameterHandle = resolved
+            .parameter(Id(ONE_AXIS))
+            .expect("the parameter resolves");
+        let node = resolved.node(Id(NODE)).expect("the node resolves");
+        let mut pose = Pose::at_rest(&resolved);
+        assert_eq!(pose.parameter(handle), [0.0], "the neutral keypoint");
+        pose.parameter_mut(handle)[0] = -0.25;
+        composing(&puppet, &resolved, &mut pose);
+        assert_eq!(pose.composed_transform(node).translation, [99.0, 0.0]);
+    }
+}

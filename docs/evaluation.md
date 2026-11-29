@@ -277,14 +277,25 @@ lengths.
 means an absence is an absence rather than a violation, so **the format adds no completeness
 rule and the validator refuses no sparse parameter** — an author is not made to record
 intersections that do nothing. Bilinear always has four corners; the ones with no stored
-keypoint contribute zero, and the interpolation is over the four values rather than over
-however many happen to be there.
+keypoint contribute **the identity**, and the interpolation is over the four values rather than
+over however many happen to be there.
 
-**Zero is a contribution because a binding's values are contributions.** A deformation binding's
-value is a per-vertex offset from the [rest pose](vocabulary.md); a transform binding's is a
-delta on each component, which is what [stage 4](#4-composition-is-additive-and-the-order-of-every-sum-is-fixed-proposed)
-then sums. Absolute transforms could not be summed at all — two bindings each storing a 10°
-rotation would give 20° — so summation forces this, and it is what makes *an absent corner
+**The identity is `0` for translation and rotation and `1` for scale** — the contribution that
+changes nothing, as [stage 4](#4-composition-is-additive-and-the-order-of-every-sum-is-fixed-proposed)
+defines it, and for a deformation offset it is zero. *Zero* is what this section said until
+2026-11-29, written before scale was settled as multiplying; taken literally against a transform
+binding it is not a non-contribution at all, because an absent corner carrying a scale of zero
+multiplies the node's scale by `1 - w` and collapses it — the exact failure the argument against
+summing scale names. Dropping the absent corner and averaging the rest is the other wrong answer,
+and the more plausible one: it passes over every full grid, which is the whole corpus, and
+differs only where a grid is sparse.
+
+**The identity is a contribution because a binding's values are contributions.** A deformation
+binding's value is a per-vertex offset from the [rest pose](vocabulary.md); a transform
+binding's is a delta on each component, which is what
+[stage 4](#4-composition-is-additive-and-the-order-of-every-sum-is-fixed-proposed)
+then combines. Absolute transforms could not be summed at all — two bindings each storing a 10°
+rotation would give 20° — so composition forces this, and it is what makes *an absent corner
 contributes nothing* mean something rather than beg the question. A **keyframe** is the opposite
 and [driving](#a-track-adds-to-its-parameter-proposed) says why: it stores a pose, and its
 contribution is derived by subtracting the neutral keypoint.

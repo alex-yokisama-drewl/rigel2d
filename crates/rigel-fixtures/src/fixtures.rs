@@ -2882,8 +2882,10 @@ fn order_sensitive(doc: &mut Doc) {
 /// at the edge the clamp produced.
 ///
 /// The binding is on the hair part, which carries no other binding, so the
-/// transform a test reads there is this binding's contribution and nothing
-/// else.
+/// transform a test reads there is the hair's **authored** transform plus this
+/// binding's contribution, and nothing else. `Pose::composed_transform` is a
+/// node's own composed transform rather than a delta: the frame's reset puts
+/// the authored transform there and stage 4 composes onto it.
 fn saturating(doc: &mut Doc) {
     layered(doc);
     flat_animation(doc, AS_OVER, "over", TS_OVER, P_MOUTH_OPEN, 1.0);
@@ -2911,8 +2913,9 @@ fn saturating(doc: &mut Doc) {
             // 0.5 from the channel, +0.25 from `layer_up` and +0.75 from
             // `over` is 1.5, against a range ending at 1.0.
             "clamping": {"channel_value": 0.5, "play": [AL_UP, AS_OVER], "expected": 1.0},
-            // The binding's value at the keypoint the clamp lands on.
-            "translation_at_edge": [0.0, -10.0],
+            // The hair part's authored translation, `[0.0, -40.0]`, plus the
+            // binding's value at the keypoint the clamp lands on, `-10.0`.
+            "translation_at_edge": [0.0, -50.0],
             // Nothing playing and the channel low: the same parameter, not
             // clamping, for the other edge of `CLAMP-5`'s pair.
             "free": {"channel_value": 0.0, "play": [], "expected": 0.0},
