@@ -208,6 +208,11 @@ One commit each. Status: `todo` / `awaiting approval` / `done`.
 
 ### 1. Close the keypoint questions — `done`
 
+Extended after the first commit, on the owner's decision: the arity rule reaches a Bézier
+**control point's** `value` as well, under the same rule name. It was reported as a gap and
+deferred; closing it now rather than rediscovering it when the Bézier solve is written at
+task 8.
+
 Write the four decisions above into the documents that own them, and into the validator. The
 arity rule and the binding-value rule are new validation surface; the grid and the sparse-grid
 rule are not, because a derived grid refuses nothing.
@@ -311,24 +316,31 @@ than deleting it.
 Task 1. The four decisions are written into the documents that own them and into the validator.
 
 - **`Rule::OneCoordinatePerAxis`**, rejection string `one-coordinate-per-axis`, in
-  `crates/rigel-format/src/validate.rs`. It refuses a keypoint's `position` or a keyframe's
-  `value` whose length disagrees with its parameter's `axes`, in both directions. A keypoint
-  violation names the parameter and the keypoint; a keyframe violation names the animation and
-  the track, which is the shape `VAL-26`'s rules already take.
-- Four hand-authored defect fixtures in `crates/rigel-fixtures`, one per direction per site:
+  `crates/rigel-format/src/validate.rs`. It refuses a keypoint's `position`, a keyframe's
+  `value` or a Bézier control point's `value` whose length disagrees with its parameter's
+  `axes`, in both directions. One rule over the three sites. A keypoint violation names the
+  parameter and the keypoint; a keyframe or control-point violation names the animation and the
+  track, which is the shape `VAL-26`'s and `VAL-28`'s rules already take, and a control-point
+  violation's detail says which of the pair — the handle leaving the earlier keyframe, or the
+  one arriving at the later.
+- Six hand-authored defect fixtures in `crates/rigel-fixtures`, one per direction per site:
   `rigged:keypoint-coordinates-too-few`, `rigged:keypoint-coordinates-too-many`,
-  `rigged:keyframe-coordinates-too-few`, `rigged:keyframe-coordinates-too-many`. Each names
-  exactly one rule.
+  `rigged:keyframe-coordinates-too-few`, `rigged:keyframe-coordinates-too-many`,
+  `rigged:control-point-coordinates-too-few`, `rigged:control-point-coordinates-too-many`. Each
+  names exactly one rule.
 - Unit tests in `validate.rs` (both directions on both sites, the axis count read from the
   parameter, and the offender/field shape) and in `crates/rigel-fixtures/src/tests.rs` (each
   fixture departs from its parameter's axes by exactly one, in the direction its name says, and
   nothing else in the file departs at all).
 - **`VAL-30`** in [puppet-acceptance.md](../requirements/puppet-acceptance.md) section H, with
   its acceptance test in `crates/rigel-format/tests/acceptance/validation.rs`.
-- [format.md](../format.md): the arity bullet in *Validation* states the rule instead of marking
-  it `[open]`; the `CoordinateCount` note is corrected rather than left; the binding-values
-  paragraph under *Stale bindings are a state, not a failure* states that a binding's values are
-  contributions.
+- [format.md](../format.md): the arity bullet in *Validation* states the rule over all three
+  sites instead of marking it `[open]`; the `CoordinateCount` note is corrected rather than
+  left; the binding-values paragraph under *Stale bindings are a state, not a failure* states
+  that a binding's values are contributions.
+- `crates/rigel-format/src/puppet.rs` and `crates/rigel-format/schema/puppet.schema.json` said a
+  control point's arity *follows* the parameter's axes. Both now say it is enforced, and name
+  the rule.
 - [evaluation.md](../evaluation.md) section 3: the derived grid, the unstored position that
   contributes zero, and the contribution rule that makes zero mean something.
 
@@ -337,9 +349,23 @@ Task 1. The four decisions are written into the documents that own them and into
 The four settled before the branch are in *Decisions* above, each saying on its own line whether
 it touches an `[open]` or `[proposed]` section. Taken while building:
 
-- **One rule, not two.** [format.md](../format.md) carried the keypoint half and the keyframe
-  half as one `[open]` question, and a fixture per direction per site already distinguishes the
-  four cases without a second rule name to keep in step.
+- **One rule, not two, and then not three.** [format.md](../format.md) carried the keypoint half
+  and the keyframe half as one `[open]` question, and a fixture per direction per site already
+  distinguishes the cases without another rule name to keep in step. The control-point site
+  joined the same rule for the same reason.
+- **On a control point the rule is ungated — checked on every control point a keyframe carries,
+  whatever mode that keyframe declares.** This is **broader than the follow-up brief asked
+  for**, which named a Bézier control point. Two reasons. It is exactly the treatment
+  `BezierControlValueFinite` has, and the reason it has it: a reader reads `control_points`
+  whatever the mode says, `rigged:control-value-nonfinite-without-bezier` exists because the
+  mode-gated version let a bad control point through once already, and
+  [concerns/security.md](../concerns/security.md) carries the lesson as a checklist entry. And
+  gating it would mean a rigger changing a segment from linear to Bézier could turn a valid file
+  into one whose solve indexes past an array, without touching the control point — the defect
+  arriving a release later, by an edit that looks like a mode change. The cost is that a
+  stranger's file carrying a leftover control point at an arity its parameter no longer has is
+  now refused; it was already internally inconsistent. A unit test asserts the ungated half
+  specifically.
 - **`ascends`'s trailing differing-length branch stays.** A *valid* file can no longer reach it,
   but an invalid one does, because `validate` collects every violation rather than stopping at
   the first. Without the branch a keypoint short of a coordinate would read as out of order as
@@ -378,12 +404,12 @@ it touches an `[open]` or `[proposed]` section. Taken while building:
 - **[puppet-acceptance.md](../requirements/puppet-acceptance.md) *Concern entries carried* has
   no row for that security entry**, although every other security entry with a criterion has
   one. `VAL-30` is where it now lands.
-- **A Bézier control point's arity is asserted in two places and enforced nowhere.**
-  `crates/rigel-format/src/puppet.rs` says a control point is "shaped like keyframes, so a
+- **A Bézier control point's arity was asserted in two places and enforced nowhere.**
+  `crates/rigel-format/src/puppet.rs` said a control point is "shaped like keyframes, so a
   control point's arity follows the parameter's axes", and
-  `crates/rigel-format/schema/puppet.schema.json` repeats it in its description. Neither the
-  decision nor this rule covers control points, so the claim is a convention rather than a rule.
-  [format.md](../format.md)'s `CoordinateCount` note now says so explicitly.
+  `crates/rigel-format/schema/puppet.schema.json` repeated it in its description, while nothing
+  checked it. **Closed** on the owner's decision in the follow-up: the rule now covers control
+  points and both descriptions name it.
 
 **Traps:**
 
@@ -402,6 +428,11 @@ it touches an `[open]` or `[proposed]` section. Taken while building:
 - **A new `Rule` variant takes five edits**: the enum, `as_str`, `EVERY_RULE`, the exhaustive
   `match` beside it, and a row in `crates/rigel-format/schema/README.md`. The last is the one
   that is not obvious, and a unit test fails until it is there.
+- **The control-point fixtures have a second neighbour to clear.** A control point carries a
+  `time` that must lie inside its segment, and `rigged:bezier-control-time-outside-segment`
+  already exists for that; a wrong-arity fixture that also moved a time would be attributable to
+  either rule. Both fixtures keep their times inside and their values finite, and the arity-by-one
+  unit test now walks control points so a builder edit that drifted would fail there.
 
 **Assumptions:**
 
@@ -413,9 +444,6 @@ it touches an `[open]` or `[proposed]` section. Taken while building:
 
 **Deferred:**
 
-- **Control-point arity.** Out of the decision as stated and out of the brief's fixture list; it
-  would need two more fixtures and a position on whether a control point's arity is the same
-  rule or a second one.
 - **A completeness rule over the grid** — decision 3, deliberately refused, and
   [evaluation.md](../evaluation.md) now says why in the place someone would go looking.
 

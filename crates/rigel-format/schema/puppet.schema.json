@@ -836,7 +836,7 @@
       "additionalProperties": false
     },
     "control_point": {
-      "description": "One control point of a Bezier segment, shaped like a keyframe so that its arity follows the parameter's axes the way a keyframe's does. That its time lies in the closed interval of its own segment is a relation between array elements and stays in the validator.",
+      "description": "One control point of a Bezier segment, shaped like a keyframe. Its value carries one coordinate per axis of the parameter, which is enforced as one-coordinate-per-axis: the axes are declared elsewhere in the document, so like the time rule it is a relation this schema cannot express and stays in the validator. That its time lies in the closed interval of its own segment stays there for the same reason.",
       "type": "object",
       "required": [
         "time",

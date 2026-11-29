@@ -580,13 +580,19 @@ rules it cannot:
 - **one animation names one scene event once**, as [a trigger](#a-trigger-proposed) says;
 - binding value counts matching their mesh, or marked stale;
 - every number finite;
-- **a keypoint's `position` and a keyframe's `value` each carrying exactly one coordinate per
-  axis of their parameter**, and anything else refused. Settled 2026-11-29, closing the question
-  this list carried open from the first draft. Refused in **both** directions, because the two
-  failures are the same failure: every coordinate now has an axis to range-check against, where
-  a surplus one was checked against no range and an absent one against nothing at all. The rule
-  is the validator's rather than the reader's, since it needs the parameter resolved —
-  [`CoordinateCount`](#load-limits-proposed) is a separate figure doing a separate job;
+- **a keypoint's `position`, a keyframe's `value` and a control point's `value` each carrying
+  exactly one coordinate per axis of their parameter**, and anything else refused. Settled
+  2026-11-29, closing the question this list carried open from the first draft. Refused in
+  **both** directions, because the two failures are the same failure: every coordinate now has
+  an axis to range-check against, where a surplus one was checked against no range and an absent
+  one against nothing at all. **One rule over all three sites**, because a control point's value
+  is a value in the same parameter space as a keyframe's. On a control point it is **not gated
+  on the segment's mode**, for the reason the finiteness rule below is not — a reader reads
+  `control_points` whatever the mode says — and for one of its own: a rigger changing a segment
+  to Bézier would otherwise turn a valid file into one whose solve indexes past an array,
+  without touching the control point. The rule is the validator's rather than the reader's,
+  since it needs the parameter resolved — [`CoordinateCount`](#load-limits-proposed) is a
+  separate figure doing a separate job;
 - enumerated values known, or under `x`, or unfamiliar in a file declaring a later minor version
   — see [an unfamiliar value in a field this build knows](#an-unfamiliar-value-in-a-field-this-build-knows-proposed).
 
@@ -686,12 +692,10 @@ coordinate per axis — and the figure stands, for a reason the original wording
 job.** The limit is the reader's, checked before the list is allocated, where nothing has
 resolved the parameter and no axis count is in hand; the arity rule is the validator's and needs
 a whole puppet in memory. So the figure cannot be tightened onto the axis count, and it is not
-slack to be tightened toward the stress workload either. What it keeps is the attribution: every
-keypoint position and keyframe value it refuses is one the arity rule would refuse too, and the
-reader runs first, which is why `rigged:coordinates-over-limit` is refused by this limit rather
-than by that rule. A control point's `value` has only this limit in front of it — see
-[Validation](#validation-proposed), which states the arity rule over keypoints and keyframes and
-not over control points.
+slack to be tightened toward the stress workload either. What it keeps is the attribution:
+every list it refuses is one the arity rule would refuse too — the two cover the same three sites — and
+the reader runs first, which is why `rigged:coordinates-over-limit` is refused by this limit
+rather than by that rule.
 
 **Whether a texture has a limit on its pixel *area* is `[open]`.** Each side is capped, and
 nothing caps the product, so a texture at the maximum on both sides is a gigabyte of pixels once

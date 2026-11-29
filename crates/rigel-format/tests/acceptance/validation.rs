@@ -673,8 +673,9 @@ fn val_27_two_tracks_for_one_parameter_are_rejected() {
     );
 }
 
-/// VAL-30 — a keypoint's position and a keyframe's value each carry exactly one
-/// coordinate per axis of their parameter, refused in **both** directions.
+/// VAL-30 — a keypoint's position, a keyframe's value and a Bézier control
+/// point's value each carry exactly one coordinate per axis of their
+/// parameter, refused in **both** directions at each of the three sites.
 ///
 /// The wrong build zips the coordinates against the axes, which is what the
 /// validator did while the arity question was `[open]`: a surplus coordinate is
@@ -685,7 +686,8 @@ fn val_27_two_tracks_for_one_parameter_are_rejected() {
 /// Each fixture is also asserted to name **only** this rule, which is what
 /// distinguishes a build that refuses the arity from one that merely refuses
 /// the file — a short position reads as out of order as well to a build that
-/// compares positions without one.
+/// compares positions without one, and a control point has a `time` with a
+/// rule of its own that a careless fixture would break at the same moment.
 #[test]
 fn val_30_a_coordinate_list_carries_one_coordinate_per_axis() {
     let base = load(&fixture("rigged")).expect("it loads").puppet;
@@ -705,6 +707,16 @@ fn val_30_a_coordinate_list_carries_one_coordinate_per_axis() {
         ),
         ("rigged:keyframe-coordinates-too-few", "value", &animations),
         ("rigged:keyframe-coordinates-too-many", "value", &animations),
+        (
+            "rigged:control-point-coordinates-too-few",
+            "control_points",
+            &animations,
+        ),
+        (
+            "rigged:control-point-coordinates-too-many",
+            "control_points",
+            &animations,
+        ),
     ] {
         assert_rejected_naming(name, Rule::OneCoordinatePerAxis);
 

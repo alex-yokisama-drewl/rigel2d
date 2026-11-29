@@ -1009,7 +1009,10 @@ fn the_trigger_limit_fixture_is_one_over_the_declared_figure() {
 /// reading the fixture alone cannot show it, and a builder edit that moved the
 /// change to another keypoint would still produce a rejected file — for the
 /// ordering rule rather than for the arity one, with every acceptance
-/// assertion still green.
+/// assertion still green. The control-point pair has the same hazard with a
+/// different neighbour: a control time outside its segment already has a
+/// fixture of its own, and a wrong-arity fixture that also moved a time would
+/// be attributable to either.
 #[test]
 fn each_arity_fixture_disagrees_with_its_parameters_axes_by_one() {
     /// The axis count of every parameter, by identifier.
@@ -1041,6 +1044,14 @@ fn each_arity_fixture_disagrees_with_its_parameters_axes_by_one() {
                 let declared = axes[&track["parameter"].as_u64().unwrap()];
                 for keyframe in array(track, "keyframes") {
                     out.push((array(keyframe, "value").len(), declared));
+                    // A control point is in the same parameter space and
+                    // carries the same arity, whatever mode its keyframe
+                    // declares.
+                    if keyframe.get("control_points").is_some() {
+                        for control in array(keyframe, "control_points") {
+                            out.push((array(control, "value").len(), declared));
+                        }
+                    }
                 }
             }
         }
@@ -1059,6 +1070,8 @@ fn each_arity_fixture_disagrees_with_its_parameters_axes_by_one() {
         ("rigged:keypoint-coordinates-too-many", 1),
         ("rigged:keyframe-coordinates-too-few", -1),
         ("rigged:keyframe-coordinates-too-many", 1),
+        ("rigged:control-point-coordinates-too-few", -1),
+        ("rigged:control-point-coordinates-too-many", 1),
     ] {
         let departures: Vec<(usize, usize)> = arities(&parsed(name))
             .into_iter()

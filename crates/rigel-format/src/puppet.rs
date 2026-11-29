@@ -695,9 +695,11 @@ pub struct Keyframe {
     /// keyframe that opens it.
     ///
     /// Shaped like keyframes, so a control point's arity follows the
-    /// parameter's axes the way a keyframe's does. `None` on every other mode;
-    /// `None` **with** `Bezier` is a defect, because the cubic has no control
-    /// points to pass through.
+    /// parameter's axes the way a keyframe's does — enforced as
+    /// [`crate::Rule::OneCoordinatePerAxis`], on every control point a
+    /// keyframe carries and not only on a Bézier one. `None` on every other
+    /// mode; `None` **with** `Bezier` is a defect, because the cubic has no
+    /// control points to pass through.
     ///
     /// Each control time lies in the **closed** interval of its segment and
     /// each control value is finite, which the validator checks because Cubism
@@ -748,7 +750,8 @@ pub enum Interpolation {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ControlPoint {
     pub time: f64,
-    /// One coordinate per axis of the parameter, like a keyframe’s.
+    /// One coordinate per axis of the parameter, like a keyframe’s, and
+    /// refused otherwise ([`crate::Rule::OneCoordinatePerAxis`]).
     pub value: Vec<f64>,
 }
 

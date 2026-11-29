@@ -476,6 +476,18 @@
     },
     {
       "expect": "rejected",
+      "file": "rigged.control-point-coordinates-too-many.rigel2d",
+      "name": "rigged:control-point-coordinates-too-many",
+      "note": "a Bézier control point carrying two values where the parameter its track drives declares one axis"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.control-point-coordinates-too-few.rigel2d",
+      "name": "rigged:control-point-coordinates-too-few",
+      "note": "a Bézier control point carrying one value where the parameter its track drives declares two axes"
+    },
+    {
+      "expect": "rejected",
       "file": "rigged.control-value-nonfinite-without-bezier.rigel2d",
       "name": "rigged:control-value-nonfinite-without-bezier",
       "note": "a non-finite control value on a keyframe that declares no Bézier segment"

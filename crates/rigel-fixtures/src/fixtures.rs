@@ -1101,17 +1101,26 @@ fn mixed_interpolation(doc: &mut Doc) {
 /// segment from 0.5 to 1.0 is a cubic. The defect fixtures below each break one
 /// thing about it and nothing else.
 fn install_bezier(doc: &mut Doc, controls: Value) {
+    install_bezier_on(doc, TR_HEAD, 1, controls);
+}
+
+/// The same, on a stated track and a stated keyframe of it.
+///
+/// `rigged:control-point-coordinates-too-few` needs the **two-dimensional**
+/// parameter's track, which is the only place a control point can carry one
+/// coordinate too few.
+fn install_bezier_on(doc: &mut Doc, track: u64, at: usize, controls: Value) {
     let keyframes = doc
-        .track(A_IDLE, TR_HEAD)
+        .track(A_IDLE, track)
         .get_mut("keyframes")
         .and_then(Value::as_array_mut)
         .expect("the track has keyframes");
-    let middle = keyframes[1]
+    let opening = keyframes[at]
         .as_object_mut()
         .expect("a keyframe is an object");
-    middle.insert("interpolation".into(), json!(INTERP_BEZIER));
+    opening.insert("interpolation".into(), json!(INTERP_BEZIER));
     if !controls.is_null() {
-        middle.insert("control_points".into(), controls);
+        opening.insert("control_points".into(), controls);
     }
 }
 
@@ -1554,6 +1563,47 @@ fn animation_shape(c: &mut Catalogue) {
                 json!([
                     puppet::keyframe(0.625, 0.5),
                     {"time": 0.875, "value": [placeholder]},
+                ]),
+            );
+        },
+    );
+
+    // The arity rule reaches a control point's `value` as well, and the two
+    // fixtures below are the control-point half of `VAL-30`. Each installs a
+    // well-formed Bézier segment and departs from the arity on **one** of its
+    // two control points: the times stay inside the segment and the values
+    // stay finite, so neither fixture also breaks a neighbouring rule.
+    c.variant(
+        "rigged:control-point-coordinates-too-many",
+        Expect::Rejected,
+        "a Bézier control point carrying two values where the parameter its track drives \
+         declares one axis",
+        |doc| {
+            install_bezier(
+                doc,
+                json!([
+                    {"time": 0.625, "value": [0.5, 0.0]},
+                    puppet::keyframe(0.875, 0.5),
+                ]),
+            );
+        },
+    );
+
+    c.variant(
+        "rigged:control-point-coordinates-too-few",
+        Expect::Rejected,
+        "a Bézier control point carrying one value where the parameter its track drives \
+         declares two axes",
+        |doc| {
+            // The lean track's two keyframes span 0.0 to 1.0, so the first one
+            // opens the segment and both control times sit inside it.
+            install_bezier_on(
+                doc,
+                TR_LEAN,
+                0,
+                json!([
+                    {"time": 0.25, "value": [0.125, 0.0625]},
+                    {"time": 0.75, "value": [0.375]},
                 ]),
             );
         },

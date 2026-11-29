@@ -74,14 +74,25 @@ pub enum Rule {
     /// Every parameter has exactly one neutral keypoint — none and more than one
     /// are both invalid (`VAL-15`).
     ExactlyOneNeutralKeypoint,
-    /// A keypoint's `position` and a keyframe's `value` each carry **exactly
-    /// one coordinate per axis** of the parameter they belong to (`VAL-30`).
+    /// A keypoint's `position`, a keyframe's `value` and a control point's
+    /// `value` each carry **exactly one coordinate per axis** of the parameter
+    /// they belong to (`VAL-30`).
     ///
     /// Settled 2026-11-29, closing the arity question `docs/format.md`
-    /// *Validation* had marked `[open]` since the format was written. Refused
-    /// in **both** directions: with the rule in force every coordinate has an
-    /// axis to range-check against, where before a surplus one was checked
-    /// against nothing and an absent one against nothing at all.
+    /// *Validation* had marked `[open]` since the format was written, and
+    /// extended to control points in the same round. Refused in **both**
+    /// directions: with the rule in force every coordinate has an axis to
+    /// range-check against, where before a surplus one was checked against
+    /// nothing and an absent one against nothing at all.
+    ///
+    /// **One rule over three sites**, because a control point's `value` is a
+    /// value in the same parameter space as a keyframe's and the reason
+    /// reaches it unchanged. It is checked on every control point a keyframe
+    /// carries, whatever mode that keyframe declares — the same ungated
+    /// treatment [`Rule::BezierControlValueFinite`] has, and for the same
+    /// reason: a mode-gated check is what let a bad control point through
+    /// once already, and a rigger changing a segment to Bézier must not be
+    /// able to turn a valid file into one whose solve indexes past an array.
     OneCoordinatePerAxis,
     /// Each of a parameter's axes **declares** a polarity. An absence is not the
     /// value *unknown* (`VAL-17`, `VAL-21`).
@@ -1021,27 +1032,62 @@ impl<'a> Checks<'a> {
     /// keyframe carries none. Each Bézier segment's control times lie in the
     /// **closed** interval between its two keyframes — the endpoints count,
     /// because a control point coincident with a keyframe is the only way to
-    /// express a degenerate curve — and every control value is finite.
+    /// express a degenerate curve — and every control value is finite and
+    /// carries one coordinate per axis.
     ///
-    /// **The two control-point rules are gated differently, deliberately.** A
+    /// **The control-point rules are gated differently, deliberately.** A
     /// control *time* is meaningless without a segment to sit inside, so it is
     /// checked only where one exists: a Bézier mode on a keyframe that is not
-    /// the track's last. A control *value* has no such dependence, and
-    /// [`crate::decode`] reads `control_points` on **every** keyframe whatever
-    /// its mode, so every keyframe carrying them is checked. Gating the value
-    /// on the mode let a non-finite number through `validate` and into the
-    /// writer, which has nothing to spell it with (`docs/format.md`,
-    /// *Validation*, *every number finite*).
+    /// the track's last. The two rules about a control *value* — that it is
+    /// finite ([`Rule::BezierControlValueFinite`]) and that it carries one
+    /// coordinate per axis ([`Rule::OneCoordinatePerAxis`]) — have no such
+    /// dependence, and [`crate::decode`] reads `control_points` on **every**
+    /// keyframe whatever its mode, so every keyframe carrying them is checked.
+    /// Gating the value on the mode let a non-finite number through `validate`
+    /// and into the writer, which has nothing to spell it with
+    /// (`docs/format.md`, *Validation*, *every number finite*); the arity rule
+    /// is ungated for the same reason, plus one of its own — a rigger changing
+    /// a segment to Bézier would otherwise make a valid file invalid without
+    /// touching the control point.
     ///
     /// Control points stay out of [`Self::numbers`] rather than being folded
     /// into [`Rule::NumbersFinite`], so that one defect names one rule.
     fn segments(&mut self, animation: Id, track: &crate::puppet::Track) {
         use crate::puppet::Interpolation;
 
+        let axes = self
+            .parameters
+            .get(&track.parameter)
+            .map(|parameter| parameter.axes.len());
+
         let last = track.keyframes.len().saturating_sub(1);
         for (at, keyframe) in track.keyframes.iter().enumerate() {
             if let Some(controls) = keyframe.control_points.as_ref() {
-                for control in controls {
+                for (which, control) in controls.iter().enumerate() {
+                    // A reference that does not resolve is `references`'s to
+                    // report, and there is no axis count to compare against.
+                    if let Some(axes) = axes
+                        && control.value.len() != axes
+                    {
+                        let found = control.value.len();
+                        let detail = arity_detail(found, axes);
+                        // The pair is the handle **leaving** the earlier
+                        // keyframe and the handle **arriving at** the later
+                        // one, which is what each one means and what locates
+                        // it: the two are not sorted and cannot be exchanged.
+                        let at_time = keyframe.time;
+                        let position = if which == 0 {
+                            format!("leaving the keyframe at {at_time}")
+                        } else {
+                            format!("arriving at the keyframe after the one at {at_time}")
+                        };
+                        self.violate(
+                            Rule::OneCoordinatePerAxis,
+                            vec![animation, track.id],
+                            Some("control_points"),
+                            format!("{detail}, on the control point {position}"),
+                        );
+                    }
                     for coordinate in &control.value {
                         if !finite(*coordinate) {
                             let found = *coordinate;
@@ -1890,6 +1936,63 @@ mod tests {
             "the animation and the track, as VAL-26's rules are named"
         );
         assert_eq!(found[0].field.as_deref(), Some("value"));
+    }
+
+    /// `VAL-30` reaches a **control point's** `value` too, on the same rule —
+    /// and ungated, the way [`Rule::BezierControlValueFinite`] is.
+    ///
+    /// The ungated half is the one worth asserting: a keyframe that declares
+    /// no Bézier segment still carries control points the reader reads and the
+    /// writer writes back, and a rigger changing that segment to Bézier must
+    /// not be able to make a valid file invalid without touching the control
+    /// point.
+    #[test]
+    fn a_control_points_value_carries_one_coordinate_per_axis() {
+        use crate::puppet::{ControlPoint, Interpolation};
+
+        let with_controls = |mode: Interpolation, value: Vec<f64>| {
+            let mut puppet = subject();
+            let keyframe = &mut puppet.animations[0].tracks[0].keyframes[0];
+            keyframe.interpolation = mode;
+            keyframe.control_points = Some([
+                ControlPoint {
+                    time: 0.25,
+                    value: vec![0.25],
+                },
+                ControlPoint { time: 0.75, value },
+            ]);
+            puppet
+        };
+
+        // The well-formed Bézier segment the two below depart from.
+        assert_eq!(
+            rules(&with_controls(Interpolation::Bezier, vec![0.75])),
+            Vec::new()
+        );
+
+        let long = with_controls(Interpolation::Bezier, vec![0.75, 0.0]);
+        assert_eq!(rules(&long), vec![Rule::OneCoordinatePerAxis]);
+
+        let short = with_controls(Interpolation::Bezier, Vec::new());
+        assert_eq!(rules(&short), vec![Rule::OneCoordinatePerAxis]);
+
+        // Ungated: the same control point on a segment that declares no mode
+        // at all, which is the linear — absent — form.
+        let unstated = with_controls(Interpolation::Linear, vec![0.75, 0.0]);
+        assert_eq!(rules(&unstated), vec![Rule::OneCoordinatePerAxis]);
+
+        let found = validate(&long).expect_err("one coordinate too many is refused");
+        assert_eq!(found[0].field.as_deref(), Some("control_points"));
+        assert_eq!(
+            found[0].offenders,
+            vec![Id(40), Id(41)],
+            "the animation and the track, as every other control-point rule names them"
+        );
+        assert!(
+            found[0].detail.contains("arriving at"),
+            "and the detail locates which of the pair: {}",
+            found[0].detail
+        );
     }
 
     #[test]
