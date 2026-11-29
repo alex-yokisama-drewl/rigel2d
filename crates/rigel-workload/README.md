@@ -55,6 +55,16 @@ A declaration that cannot be built is refused as arithmetic over the declared ro
 is written, and every reason is reported at once. `Dimensions::problems` is that check and
 `Problem` is what it says.
 
+## What generating the workloads costs
+
+Generating every declaration takes on the order of seconds, with the generator already built —
+roughly seven at the time of writing — and `reference` and `stress` are the large ones, which is
+where nearly all of that time and all of the disk goes. Bytes per file are in
+[`digests.txt`](digests.txt) beside this file, which is the figure to read rather than one copied
+here. The cost is paid on every `scripts/workloads-check.sh`, which regenerates before it
+compares, and a machine short on disk will meet it in `target/` first. The cost of *loading*
+them in the acceptance suite is a different figure and is not recorded here.
+
 ## `long-animation` is a fixture rather than a budget
 
 `Dimensions::long_animation` is the one declaration here that reproduces no row of

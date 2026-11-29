@@ -7,11 +7,10 @@
 //!
 //! `LIM-2`, `LIM-6` and `LIM-7` all want a fixture **just over** a declared
 //! limit, and `LIM-1`'s second half wants one per limit. `LIM-4` fixes every
-//! figure at four times the corresponding `stress` dimension, and the `stress`
-//! workload is S3's — so no limit figure exists to build a fixture against, and
-//! one built against a guessed figure would be rebuilt anyway. `LIM-4` itself is
-//! out of scope for the same reason. Recorded under *Deferred* in
-//! `docs/wip/s2-format.md`.
+//! figure at four times the corresponding `stress` dimension. The `stress`
+//! workload now exists and is asserted by `TOOL-1`, so that reason has expired;
+//! what remains is that writing `LIM-4` is this suite's own job and has not been
+//! done, so it is still out of scope here.
 //!
 //! `LIM-5` is `judgment` — *no load limit appears as a choice presented to the
 //! person rigging* is read at review and at Studio's interface gate. `LIM-8` is

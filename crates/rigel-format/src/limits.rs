@@ -149,8 +149,10 @@ pub enum LimitKind {
 
 impl LimitKind {
     /// Every limit the loader enforces. `LIM-1`'s *declared in one place* is this
-    /// slice; its *and every declared limit has a fixture just over it* half is
-    /// blocked on S3.
+    /// slice. Its *and every declared limit has a fixture just over it* half is
+    /// checked by `tests/limits_completeness.rs`, which walks every kind and holds
+    /// the ones still without a fixture in its `OWED` table; the fixtures
+    /// themselves are not all written.
     pub const ALL: &'static [LimitKind] = &[
         LimitKind::DecompressedPayloadBytes,
         LimitKind::TotalLoadMemory,
@@ -409,9 +411,9 @@ pub const FIGURES: &[Figure] = &[
         note: "an animation carries at most one track per parameter (VAL-27), so the \
                parameter limit bounds this one and the derivation is exact. The \
                dimension was measured on 2026-11-28 \
-               (docs/research/2026-11-28-animation-dimensions.md) at 200 for stress, \
-               and four times that is 800 — but a figure derived from a real bound \
-               beats a multiple of a workload, so the smaller one stands",
+               (docs/research/2026-11-28-animation-dimensions.md) at 150 for stress, \
+               and four times that is 600 — the same figure, so the derived bound \
+               and the multiple of a workload agree",
     },
     Figure {
         kind: LimitKind::KeyframesPerTrack,

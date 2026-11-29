@@ -80,7 +80,7 @@ Described by what they contain, never by how they are encoded — the encoding i
 | `rigged:off-centre-curve` | `rigged` with a channel mapping whose response curve maps a channel value of zero to something other than the parameter's neutral keypoint |
 | `rigged:future-minor-…-unfamiliar` | `rigged:future-minor` variants carrying an unfamiliar interpolation mode on one segment in the middle of a track, and an unfamiliar end behaviour on an animation. Named per criterion |
 | `rigged:ordered-parameters` | `rigged` whose parameters carry an order the rigger set that differs from identifier order, one of them declaring `mappable: false` while a channel mapping feeds it |
-| `long-animation` | A generated puppet carrying an animation of a minute or more at two keyframes and one at a keyframe per frame, produced by the committed generator with no project code |
+| `long-animation` | A generated puppet carrying an animation of a minute or more at two keyframes on each track and one at a keyframe per frame, produced by the committed generator with no project code |
 | `rigged:<defect>` | `rigged` with exactly one change, named per criterion. One defect per fixture, so a rejection cannot be attributed to the wrong rule |
 
 **Every fixture declares the current format version — the one this build knows — unless its name
@@ -95,8 +95,12 @@ criterion passes while asserting nothing about the limit it names. The check is 
 the fixture and run `rigel-validate` on it, whose rejection line names the rule that fired. If
 that is not the limit the fixture is for, the fixture is wrong.
 
-Defect fixtures are listed where they are used. Every fixture in this document is committed, and
-[LIM-1](#j-load-limits-proposed) makes a declared load limit with no fixture a failure.
+Defect fixtures are listed where they are used. Every fixture in this document is committed **except the generated
+workloads** — `reference`, `stress` and `long-animation` — whose size is why a generator is
+committed instead. They regenerate deterministically, and a committed digest manifest,
+[`crates/rigel-workload/digests.txt`](../../crates/rigel-workload/digests.txt), checked by
+`scripts/workloads-check.sh`, stands in for committing them: a generator that drifts fails the
+check rather than silently changing what the criteria assert against. [LIM-1](#j-load-limits-proposed) makes a declared load limit with no fixture a failure.
 
 ## A. Every entity has a stable identity **[proposed]**
 
@@ -189,7 +193,7 @@ Traces to [The file is readable and writable by tools that are not ours](puppet.
 
 | ID | Operation and assertion | How |
 |---|---|---|
-| **TOOL-1** | `reference` and `stress`, written by the committed generator with no project code, validate and load, and the loaded puppet reproduces every dimension declared for that workload | `test` |
+| **TOOL-1** | Every generated workload — `reference`, `stress` and `long-animation` — written by the committed generator with no project code, validates and loads, and the loaded puppet reproduces every dimension declared for that workload | `test` |
 | **TOOL-2** | A person, given only the format specification and ordinary command-line tooling, inspects `rigged`, changes one parameter's name and one keypoint value, and writes it back. Assert the build loads the result, the two changes are present, and the rest is identical to a build-made save of the same two changes. **Wrong looks like:** needing a Rigel2D tool at any step, having to read the whole file to reach one texture's payload, or the build rejecting the hand-made file | `gate` |
 | **TOOL-3** | Within TOOL-2, one texture's payload is extracted and decoded on its own, without the structure of the rest of the file being parsed. **Wrong looks like:** the payload only being reachable by walking the file from the start | `gate` |
 | **TOOL-4** | `rigged:future-minor` loads — its unmarked core field, unknown node kind and unfamiliar enumerated value notwithstanding — and every entity the build does know is present and correct. The preservation half is [VER-1](#e-a-build-works-with-what-it-understands-and-preserves-the-rest-decided) | `test` |

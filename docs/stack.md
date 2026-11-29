@@ -98,7 +98,16 @@ What follows is the reason for the split:
 | `rigel-studio` | The editor |
 | `rigel-live` | The player |
 
-The crates live under `crates/`, on edition 2024 with resolver 3. `Cargo.lock` is committed
+The crates that make the product are above. These make its **test material**, and nothing above
+depends on them:
+
+| Crate | Owns |
+|---|---|
+| `rigel-fixtures` | The hand-authored puppet fixture corpus and its builder |
+| `rigel-workload` | The generator for the workloads too large to commit, and its digest manifest |
+
+Both depend on no other crate in the workspace, so that what they write is evidence about the
+format rather than about our own reader and writer. The crates live under `crates/`, on edition 2024 with resolver 3. `Cargo.lock` is committed
 because [ops.md](concerns/ops.md) requires release builds to pass `--locked`, and a lockfile that
 is not in the repository cannot be locked against.
 
@@ -175,7 +184,7 @@ for the Windows and macOS builds.
 | | Gate |
 |---|---|
 | 1 | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings` |
-| 2 | `cargo test --workspace --locked` — unit and acceptance tests, and the structural UI assertions — run through `scripts/test-record.sh`, then `scripts/tests-ran.sh` and `scripts/fixtures-check.sh` |
+| 2 | `cargo test --workspace --locked` — unit and acceptance tests, and the structural UI assertions — run through `scripts/test-record.sh`, then `scripts/tests-ran.sh`, `scripts/fixtures-check.sh` and `scripts/workloads-check.sh` |
 | 3 | The per-frame counters against their committed baseline, on the reference and stress puppets |
 | 4 | `scripts/docs-check.sh` |
 | 5 | `scripts/no-outbound.sh` over our own code, `scripts/locked-graph.sh` over the dependency graph, `scripts/actions-pinned.sh` over the workflow files |
@@ -188,11 +197,12 @@ run on Linux; the build is additionally exercised on Windows and on a hosted mac
 can say that it builds and that structural assertions pass and nothing more
 ([platform.md](requirements/platform.md) is explicit that no stronger macOS claim is founded).
 
-**Gate 2 is three steps, because a passing suite is not by itself evidence.** `cargo test` over a
-workspace with no test exits zero, so the second step reads the `tests_run` the record carries and
+**Gate 2 is separate steps, because a passing suite is not by itself evidence.** `cargo test` over
+a workspace with no test exits zero, so one step reads the `tests_run` the record carries and
 fails on zero — the entry in [ops.md](concerns/ops.md), bound from the first subsystem with tests
-to lose. The third checks the committed fixture corpus still reproduces from its builder, because
-the acceptance tests assert against those files and a drifted corpus quietly changes what they
+to lose. Two more check that the test material still reproduces from its generator: the committed
+fixture corpus against its builder, and the generated workloads against a committed digest
+manifest. The acceptance tests assert against both, and drifted material quietly changes what they
 mean. The suite runs through `scripts/test-record.sh` so that the step after it reads a record
 rather than re-running the suite to find out what happened
 ([testing.md](../.claude/rules/testing.md) makes results state on disk).
