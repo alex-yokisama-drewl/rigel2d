@@ -19,7 +19,7 @@ Three things move geometry, and they are deliberately different:
 | | Moves | Stored as |
 |---|---|---|
 | A **node transform** | A whole node and everything beneath it | Translation, rotation, scale |
-| A **deformation binding** | One mesh's own vertices | An offset per vertex, per keypoint |
+| A **deformation binding** | The points one node owns — a mesh's vertices, or a cage's grid points | An offset per point, per keypoint |
 | A **deformer node** | Everything beneath it | Per kind, below |
 
 Only the second is a *deformation* in the sense [vocabulary.md](../vocabulary.md) defines.
@@ -62,8 +62,9 @@ stay behind while the art around it moved, which reads as a rigging mistake rath
 ## A cage is a regular grid at rest **[proposed]**
 
 A cage declares a resolution — rows and columns — and an extent in its own node space. Its rest
-points are **regular by construction**, evenly spaced across that extent; the node's own
-transform positions, rotates and scales it.
+points are **regular by construction**, evenly spaced across that extent and **centred on the
+node's origin**, so that mirroring a cage across either axis maps its points onto each other;
+the node's own transform positions, rotates and scales it.
 
 Each point beneath takes **bilinear coordinates** in the cell of the *rest* grid it falls in,
 and is reconstructed from the same cell of the *deformed* grid. Finding the cell is a division
@@ -82,11 +83,19 @@ preserves the product — three by four to four by three — leaves a count-deri
 silent while every offset re-attaches to a different point. Shape, not count, is what a cage
 binding's validity is judged against.
 
-**Changing a cage's resolution resamples the authored offsets onto the new grid**, and the
-result names the cage and says it resampled. The offsets are a field over a regular grid with a
-defined interpolation, so the new points sample it; this is the *remap where a remap is defined*
-half of [puppet.md](puppet.md#adding-artwork-when-the-art-and-the-rig-disagree-proposed)'s rule
-rather than an exception to it. Resampling is lossy and is not silent.
+**Changing a cage's resolution in Studio resamples the authored offsets onto the new grid**, and
+the result names the cage and says it resampled. The offsets are a field over a regular grid
+sampled **bilinearly**, the same interpolation the cage itself uses, so the new points sample it;
+this is the *remap where a remap is defined* half of
+[puppet.md](puppet.md#adding-artwork-when-the-art-and-the-rig-disagree-proposed)'s rule rather
+than an exception to it. Resampling is lossy and is not silent.
+
+**Resampling and staleness answer different events, and only one of them is an edit.** Studio
+changing a resolution resamples and produces no stale binding, because the operation has both
+the old grid and the new one in hand. A binding whose stored grid disagrees with its cage
+*in a file* — written by a tool that is not ours, or by a build that reshaped one without the
+other — has no such pair to interpolate between and is **stale**, as any binding whose subject
+moved under it. The first is a remap; the second is a disagreement nobody witnessed.
 
 ### Why not expose the vertices of every mesh beneath instead **[decided]**
 
@@ -113,7 +122,10 @@ collection takes, and the format states it as one.
 
 Each point beneath the chain is projected onto that polyline at install, giving its position
 along the chain in rest arc length. **The two joints bracketing that position contribute, and
-no others**, blended by a smoothstep of the within-link parameter — bounded at two
+no others**, blended by the **cubic** smoothstep `3t² − 2t³` of the within-link parameter — the
+family has quintic members too and they differ everywhere between the ends, so naming one is the
+difference between a criterion with a hand-derived expectation and a criterion that only says
+the implementation was implemented. Bounded at two
 contributions per point whatever the chain's length, and smooth across a joint because
 smoothstep's derivative vanishes at both ends of a link. Past either end the blend is
 clamped: fully the first joint before the start, fully the last after the end, so a strand's
@@ -143,8 +155,14 @@ the bindings on a chain compose under the existing ascending-binding-identifier 
 The span between adjacent joints is a **link**. A joint's **length** is the rest length of the
 link that leaves it, so the last joint has none.
 
+- **An angle is relative to the previous link**, not absolute in the puppet. A chain is posed by
+  walking it from its first joint, so each angle is a bend at that joint and a straight chain is
+  all zeros whatever direction it points.
 - **Length is drivable, and not driven is the default state.** There is no stored flag:
-  *drivable* means a length binding exists, so the state has exactly one stored form.
+  *drivable* means a length binding exists, so the state has exactly one stored form. **The last
+  joint has no link leaving it**, so a length binding on it scales nothing and is invalid rather
+  than inert — a third-party writer will produce one, and accepting it silently would make a
+  file mean less than it appears to.
 - **Angles sum and length scales multiply**, matching
   [evaluation.md](../evaluation.md#4-composition-is-additive-and-the-order-of-every-sum-is-fixed-proposed).
   A contribution that changes nothing is `0` for an angle and `1` for a length, for the reason
@@ -153,7 +171,10 @@ link that leaves it, so the last joint has none.
   every other scale. It is finite and strictly positive — a negative scale reverses a link,
   which nothing wants and which the symmetry rules would have to answer for.
 - **The composed scale is clamped after composition.** Scales multiply, so many bindings on one
-  joint can reach zero or overflow; the stage-2 clamp guards a parameter and not this.
+  joint can reach zero or overflow; the stage-2 clamp guards a parameter and not this. **The
+  bounds are `[open]`** and must leave headroom above zero — the stored rule, *finite and
+  strictly positive*, cannot serve as the clamp, because a product approaching zero collapses a
+  link without ever being invalid. What settles it is a figure chosen against a real rig.
 - **Driving a joint by coordinates is out of scope.** It is a presentation of angle and length as
   axis offsets, wanted later as a convenience, and it changes nothing stored.
 
@@ -199,7 +220,10 @@ If one arrives it is additive: an absent override means the derived value.
 
 ## Nesting composes displacements taken from rest coordinates **[proposed]**
 
-Deformers nest, and a point beneath more than one is moved by each, in the order the tree states.
+Deformers nest, and a point beneath more than one is moved by each. **The contributions are
+summed outermost-last**, matching the order [evaluation.md](../evaluation.md) accumulates in —
+stated because summation is not associative, so three enclosing deformers differ in their last
+bits by grouping, and this project fixes every sum's order by data rather than by iteration.
 **Each deformer contributes a displacement computed from the point's rest coordinates, and the
 displacements sum.**
 
@@ -218,16 +242,38 @@ cage over a head, a chain swinging a strand within it — the two agree.
 deformation crossing a strongly varying outer one, finding the result visibly wrong in a way
 relocation would have got right. Nothing in the format depends on the answer.
 
-**This is also what keeps the model from being a skeleton.** What makes a skeleton a skeleton is
-one vertex weighted across many bones at once. That never happens here: a point is parameterised
-by exactly one chain, and a second deformer acts on the result rather than competing for the
-same point. Ordered composition a rigger can see is a different thing from a weight blend they
-cannot.
+**Chains may nest, and a point beneath more than one takes a contribution from each** — which
+is not the thing [puppet.md](puppet.md#no-general-skeleton-decided) forbade, for the reason the
+next section gives. Every contribution is rest-derived and summed, as for any enclosing
+deformer. A chain for a head
+of hair with a chain per strand inside it is the case this is for.
 
-Superseding [puppet.md](puppet.md#no-general-skeleton-decided)'s negative, which is now stated
-as: **no vertex is ever influenced by more than one chain at a time**, and there is no bone tree,
-no multi-deformer weighting and no weight painting. The chain deformer remains the only bone-like
-primitive.
+### Why that is still not a skeleton **[decided]**
+
+The negative this model inherits was *no vertex is ever influenced by more than one chain at a
+time*, and it does not survive summed displacements — a point beneath nested chains is
+influenced by both, at once, by construction. **Stated as a count of chains, the claim was
+always a proxy for the thing actually being refused.** Restated as what it means:
+
+> **No point's influence is blended across the joints of more than one chain.** Each chain
+> blends exactly two of its own joints. Where chains nest, their displacements **sum**, which is
+> deformer stacking and not skinning.
+
+What makes a skeleton a skeleton is a **weight partition** — one vertex's motion divided among
+many bones by per-vertex weights that someone painted and nobody can see. That is what costs the
+authoring work this project declined, and none of it is here: influence is derived, it is never
+painted, and no point is ever weighted between two chains. Two nested deformers summing is the
+same arithmetic as two bindings on one node, which this project has always done.
+
+**What it costs:** the negative is no longer mechanically checkable the way a containment rule
+would be. Nesting chains *can* build something shaped like a bone tree, and `CHAIN-4` is read at
+review by a person who has to judge it. The alternative — refusing a chain anywhere above
+another — would have made it a script, at the price of a bespoke ancestor rule the per-kind
+containment table cannot express, and of the nested-strand case above. Settled 2026-11-29.
+
+This supersedes [puppet.md](puppet.md#no-general-skeleton-decided)'s negative. There is still no
+bone tree in the sense that matters, no painted weights, and no weight partition. The chain
+deformer remains the only bone-like primitive.
 
 ## Work is bounded before any of it runs **[proposed]**
 
@@ -270,7 +316,7 @@ Derivation divides by a cell size and by a link length, so rest geometry that ma
 zero is a load-time hazard rather than a rendering one. Each of the following is refused at
 validation by a named rule, with its own rejected fixture: a cage with fewer than two rows or
 columns, or a non-finite or non-positive extent on either axis; a chain with fewer than two
-joints, with coincident joints at rest, or with a non-finite joint position; a stored length
+joints, with two adjacent joints coincident at rest, or with a non-finite joint position; a stored length
 scale that is not finite and positive; a non-finite stored angle.
 
 A cage or chain node whose own transform is not invertible is **inert** — influence is derived in
@@ -298,7 +344,9 @@ that is refused at the edit rather than discovered at save.
 ## Replacement art and a cage above it **[decided]**
 
 A part's mesh scales into the new coordinate space as the existing rule defines. **The cage does
-not move**, and the result names every deformer whose region no longer covers its content. A cage
+not move**, and the result names every deformer with a point beneath it that now falls outside
+its extent — which is what *no longer covers its content* means, since a cage extrapolates rather
+than clipping and so has no visible boundary to judge by eye. A cage
 usually covers more than the part that was replaced, so scaling it with one child would move
 every other child's deformation.
 
@@ -310,8 +358,9 @@ and the unrecognised data round-trips untouched. On a stream, hair that is prese
 beats hair that is missing.
 
 The same shape applies to a binding kind: an unrecognised one **contributes nothing**, with no
-default and no guess. What an unrecognised node kind may contain is stated rather than inherited
-from a default nobody chose.
+default and no guess. **An unrecognised node kind may contain any kind** — the stated answer
+rather than one inherited from a default nobody chose. Refusing its children would make the
+subtree unloadable and contradict *draws at rest* above, which is the whole point of the rule.
 
 ## The format breaks cleanly **[decided]**
 
@@ -373,7 +422,9 @@ time**. A stored correspondence is ruled out by the existing mirror rules, and r
 nothing stored. The result names the axis used and lists everything that had no partner —
 on-axis vertices, unmatched vertices, unresolved parts. Nothing is silently skipped. A mirrored
 chain negates a joint's angle on a bilateral axis and leaves its length scale alone; a mirrored
-cage reverses its column order.
+cage mirrored across the left–right axis reverses its column order, and one mirrored across the
+top–bottom axis reverses its row order; because a cage's rest points are centred on its origin,
+either reversal maps points onto points.
 
 ### What is being edited is never ambiguous
 

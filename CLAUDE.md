@@ -78,7 +78,7 @@ incompatible.
 | **Puppet** | A complete rig: node tree, textures, parameters, bindings, animations |
 | **Node** | One entry in a puppet's tree. Part, cage, chain deformer, composite, physics are kinds. What each kind may contain is declared per kind. Never "object" or "layer" |
 | **Cage** | A node kind that bends everything beneath it with a regular grid of points. Never "mesh group" — it holds no mesh and groups nothing. Undeformed, it is a plain container |
-| **Chain deformer** | A node kind that bends everything beneath it along a sequence of **joints**. The only bone-like primitive; no vertex is ever influenced by more than one chain at a time |
+| **Chain deformer** | A node kind that bends everything beneath it along a sequence of **joints**. The only bone-like primitive. Chains may nest and their displacements sum; what is forbidden is a point's influence being **blended** across the joints of more than one chain |
 | **Joint** | One link of a chain: an identifier and a rest position. Driven by angle, and optionally by a scale on its length. Never a bone, and never a node |
 | **Influence** | What a point takes from the deformer above it. **Derived from rest geometry at install**, never stored and never painted. Never "weight" |
 | **Part** | A node that draws a mesh with a texture. **References** a texture; never owns one |

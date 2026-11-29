@@ -275,7 +275,9 @@ stored, and part of what canonical serialisation pins.
 ### A deformer contributes a displacement taken from rest coordinates **[proposed]**
 
 **Every deformer computes its contribution from a point's rest coordinates, and the
-contributions sum.** A point beneath nested deformers is not carried through each in turn.
+contributions sum, outermost-last.** A point beneath nested deformers is not carried through
+each in turn. The order is stated because summation is not associative: three enclosing
+deformers differ in their last bits by grouping, and every sum in this pass is fixed by data.
 
 This is what makes the mapping derivable once. A cage's cell and bilinear coordinates, and a
 chain's position along its polyline, are fixed properties of the *rest* geometry
@@ -306,12 +308,15 @@ extrapolation. It is continuous across the boundary, needs no special case, and 
 ### A chain deformer **[proposed]**
 
 Each joint's posed frame is found by walking the chain from its first joint, applying each
-joint's composed angle and length scale. **That walk happens once per chain per frame, never per
+joint's composed angle and length scale. **An angle is a bend relative to the previous link**,
+not an absolute direction, so a straight chain is all zeros whichever way it points. **That walk happens once per chain per frame, never per
 point** — recomputing the prefix for each point is the obvious implementation and makes the cost
 the product of joints and points.
 
 A point's contribution comes from **the two joints bracketing its arc-length position and no
-others**, blended by a smoothstep of the within-link parameter. Two contributions per point,
+others**, blended by the cubic smoothstep `3t² − 2t³` of the within-link parameter — named,
+because quintic members of the family also have vanishing end derivatives and differ everywhere
+between them. Two contributions per point,
 whatever the chain's length; smoothstep's derivative vanishes at each end of a link, so the blend
 is smooth across a joint. Past either end of the chain the blend is clamped to the nearer end
 joint.
