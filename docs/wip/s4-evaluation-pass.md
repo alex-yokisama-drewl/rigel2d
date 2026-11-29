@@ -227,11 +227,20 @@ directions, hand-authored in `crates/rigel-fixtures`.
 whose coordinate count disagrees with its parameter's axes, the fixtures exist, and
 `scripts/docs-check.sh` no longer lists the question.
 
-### 2. The acceptance tests — `todo`
+### 2. The acceptance tests, and the surface they bind — `todo`
 
 `acceptance-planner`, which **must not see any implementation** and must run before task 3. The
 criteria are already written design-blind; this implements them. It may read
-[format.md](../format.md), because a test that loads a file has to know the encoding.
+[format.md](../format.md) and [evaluation.md](../evaluation.md), because a test that loads a
+file has to know the encoding and one that poses a puppet has to know the order.
+
+**This task declares `rigel-runtime`'s public surface as well as the tests**, which is the shape
+S2 and S2b both took — their commits are named *the acceptance tests, and the surface they
+bind*. `crates/rigel-runtime/src/lib.rs` is a doc comment today, and tests calling an API that
+does not exist do not fail, they fail to compile. So the task declares types, errors and
+signatures, each doc-commented with the criterion that drives it, **every body
+`unimplemented!()`**. The independence the tests exist for is preserved because there is no
+behaviour to encode, not because there is no surface.
 
 Will need fixtures that do not exist — `rigged:three-deform` and `rigged:off-centre-curve` are
 named by `DET-4` and `LOST-1` and are not in `crates/rigel-fixtures`. **Hand-authored, using no
@@ -239,8 +248,13 @@ project code**, for the reason `puppet-acceptance.md` already states about the g
 workloads: a fixture produced by our writer and read by our reader asserts only that we agree
 with ourselves.
 
-**Done when** every criterion named under *Acceptance criteria* has a test, each failing for the
-right reason against the empty runtime.
+**Gate 2 is red from this commit until task 8**, because a written criterion that has no
+implementation is a failing test and `#[ignore]` would hide exactly what this task exists to
+show. That is expected, it is the same state S2 ran in for four tasks, and **the branch must not
+be pushed to a pull request until it is green again.** Local commits are fine.
+
+**Done when** every criterion named under *Acceptance criteria* has a test, each failing at an
+`unimplemented!()` in `rigel-runtime` rather than failing to compile, and none is `#[ignore]`d.
 
 ### 3. Handles, and the posed tree — `todo`
 
