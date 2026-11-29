@@ -20,8 +20,12 @@ contributes nothing; and the name-resolution counter is zero.
 
 ## Status
 
-**Current task:** 8 — animation over time, the last implementation task. Tasks 1 to 7b are done.
-**Blocked on:** nothing.
+**Current task:** 8b — the release blend-out, which is all that is left of task 8. Tasks 1 to 8a
+are done. **Blocked on:** nothing.
+
+**Animation over time was already implemented** by tasks 4 and 5, and task 8's premise that it
+was not is corrected at 8a. `END-3` is the one criterion in the subsystem still red, and the one
+piece of behaviour still missing.
 **Task 6b is withdrawn** — see below.
 
 **Physics simulates** (task 7). The decision that will not be obvious from the code: the anchor
@@ -760,20 +764,56 @@ reachable **only** by a build that regroups the sum. `CLAMP-3` keeps it as a reg
 rather than a case a correct build visits, and the document should say which it is.
 `crates/rigel-fixtures/src/fixtures.rs` already recorded this in `float_range`'s comment.
 
-### 8. Animation over time — `todo`
+### 8a. The four animation test defects — `done`
 
-`INTERP-*`, `END-*`, `LONG-1`–`LONG-3`, `TRACK-*`. Seeking that is logarithmic and never scans,
-a wrapped rather than accumulated playhead, and playback commands that allocate nothing.
+All four were test defects, and **three of them went green on a build nobody changed.**
+`crates/rigel-runtime/src/` was not touched; only the tests were.
 
-Two tests task 4 left red belong here and are **test defects, not implementation failures** —
-it flagged both rather than editing them. `LONG-1` and `LONG-2` compare a two-dimensional
-parameter's value against a single coordinate, so the assertion can never hold. `INTERP-1` and
-`INTERP-5` sweep a segment's closing endpoint over an animation that loops, where the playhead
-has already wrapped to the start, so they read the opening keyframe's value — `format.md` says a
-looping animation restarts at the last keyframe, so the wrap is correct and the sweep's endpoint
-is what needs reconciling. **Fix them as findings**, and say so.
+**Task 8's premise was wrong, and that is the finding.** It said animation over time was
+unimplemented. It is not: `driving.rs` already carries `advance_playheads`, all four
+interpolation modes, the Bézier solve and a `partition_point` seek that never scans — tasks 4
+and 5 built them as *input and driving*. What is actually missing is the **release blend-out**,
+which is `END-3` and nothing else. Verified by reading `driving.rs` and by the suite.
 
-**Done when** those criteria pass and `long-animation` plays from start to end.
+**Nothing was weakened; each now asserts strictly more.**
+
+| | Was | Now |
+|---|---|---|
+| `LONG-1` | one coordinate of a two-axis parameter | every axis, per-axis clamp, plus a floor on how many samples had a reference |
+| `LONG-2` | one coordinate, against a reference summing an animation that was not playing | every axis, reference restricted to the playing set |
+| `INTERP-1` | five of six committed samples assertable | all six, the closing endpoint included |
+| `INTERP-5` | 256 of 257 sweep samples assertable | all 257, both endpoints, as the row demands |
+
+**`LONG-1`/`LONG-2`:** `expected_parameter` returned one `f32` and was compared against a whole
+two-axis parameter, so the assertion read `[-0.367, 1.0] == [-0.367]`. **It carried a second
+defect the record did not name:** it summed *every* animation with a track on the parameter
+rather than the playing ones, and `rigel-workload` gives each of `long-animation`'s two
+animations a track on every parameter — harmless in `LONG-1`, which plays both, wrong in
+`LONG-2`, which plays one.
+
+**`INTERP-1`/`INTERP-5`:** the degenerate Bézier's closing endpoint *is* the last keyframe, and
+`rigged:mixed-interpolation` inherits `rigged`'s **looping** animation, which
+[format.md](../format.md) says restarts at that keyframe. **The endpoint is genuinely
+unobservable while the animation loops.** Both now install the fixture with that animation's
+`end_behaviour` set to `Hold`, via one helper carrying the reason. An end behaviour decides only
+what happens at and after the last keyframe, so nothing before it moves — **checked by
+reverting the helper, where samples 0–4 still pass and only the endpoint fails**, reading the
+opening keyframe because the loop restarted. Loop coverage is not lost: `END-1` asserts the
+restart on `rigged:endings`.
+
+**Deferred:** making `rigged:mixed-interpolation` hold in the committed corpus, which would let
+both tests drop the helper. It means regenerating the corpus and amending a `rigel-fixtures`
+comment that asserts those endpoints are sampleable — a decision rather than an edit.
+
+### 8b. `END-3`: the release blend-out — `todo`
+
+**All that is left of task 8.** `END-3` is **not** a test defect — it was checked for one and
+for the unobservability class, and its first assertion is satisfiable: at the last keyframe the
+releasing animation should still contribute its `-1.0` against a neutral of `0.0`. The build
+gives the resting value at and after the last keyframe, which is exactly the row's **wrong
+build** — *cuts off at the last keyframe, which is a visible pop*.
+
+**Done when** a released animation blends out over each track's own duration and `END-3` passes.
 
 ### 9. Review, route the handoff, move the plan on — `todo`
 

@@ -985,6 +985,35 @@ fn clamp_6_the_static_prediction_reads_the_file_and_nothing_else() {
 
 // ----------------------------------------------------------- interpolation
 
+/// A fixture with one animation **holding** at its last keyframe instead of
+/// restarting there.
+///
+/// `rigged:mixed-interpolation` inherits `rigged`'s looping animation, and its
+/// head-turn track's last segment — the degenerate Bézier — closes on the last
+/// keyframe of the whole animation. `docs/format.md` *How an animation ends*
+/// says a looping animation restarts **at its last keyframe**, so the closing
+/// endpoint of that segment is the one time a looping playhead can never show:
+/// seeking there reads the opening keyframe instead. The wrap is correct and
+/// `END-1` asserts it; what cannot be read through it is the endpoint
+/// `INTERP-1` and `INTERP-5` both ask for.
+///
+/// Holding makes the endpoint observable and changes nothing else: an end
+/// behaviour decides what happens at and after the last keyframe, and every
+/// other sample either of those two takes is inside the track. The generated
+/// `long-animation` settles the same question the same way, and
+/// `rigel-workload`'s declaration says why in as many words — *a loop would
+/// restart before the last of them*.
+fn holding(fixture: &str, animation: Id) -> Puppet {
+    let mut puppet = support::puppet(fixture);
+    puppet
+        .animations
+        .iter_mut()
+        .find(|a| a.id == animation)
+        .expect("the animation")
+        .end_behaviour = rigel_format::EndBehaviour::Hold;
+    puppet
+}
+
 /// The track a fixture's committed samples belong to, and its parameter.
 fn sampled_track(puppet: &Puppet, animation: Id, track: Id) -> Id {
     puppet
@@ -1005,6 +1034,17 @@ fn sampled_track(puppet: &Puppet, animation: Id, track: Id) -> Id {
 /// The parameter the sampled track drives has no base driver, so it rests at
 /// its neutral keypoint of zero and a contribution of `value - 0` is the
 /// value: the committed sample is the parameter.
+///
+/// # What was wrong before
+///
+/// The samples were taken over the fixture as it ships, which loops. The last
+/// of them is the degenerate Bézier's **closing** endpoint at the last
+/// keyframe of the animation, which is exactly where a looping animation
+/// restarts — so the assertion compared the opening keyframe's value against
+/// the committed closing one and no build could satisfy it. The committed
+/// expectation is right and the fixture is right; reading it through a loop
+/// was not. The animation is held instead, by [`holding`], which leaves every
+/// other sample untouched.
 #[test]
 fn interp_1_every_mode_behaves_as_stated_between_keyframes() {
     let puppet = support::puppet("rigged:mixed-interpolation");
@@ -1013,7 +1053,7 @@ fn interp_1_every_mode_behaves_as_stated_between_keyframes() {
     let track = support::id(&expected, "track");
     let parameter = sampled_track(&puppet, animation, track);
 
-    let mut runtime = Runtime::install(support::puppet("rigged:mixed-interpolation"));
+    let mut runtime = Runtime::install(holding("rigged:mixed-interpolation", animation));
     let handle = runtime.animation(animation).expect("the animation");
     runtime.play(handle);
 
@@ -1160,6 +1200,15 @@ fn interp_4_keypoint_interpolation_is_linear_and_no_track_mode_reaches_it() {
 /// included. A build dividing by a zero derivative returns `NaN` here, and one
 /// whose iteration leaves the segment returns a value outside the two
 /// keyframes it runs between.
+///
+/// # What was wrong before
+///
+/// The sweep ran over the fixture as it ships, which loops, and the segment's
+/// closing endpoint is the animation's last keyframe — the restart point. The
+/// final sample therefore read the opening keyframe, which lies outside this
+/// segment, and the *left its segment* assertion fired on a correct build.
+/// *Including both endpoints* is what the criterion asks for, so the endpoint
+/// is kept and the animation is held instead ([`holding`]).
 #[test]
 fn interp_5_a_degenerate_bezier_is_finite_inside_its_segment() {
     let puppet = support::puppet("rigged:mixed-interpolation");
@@ -1195,7 +1244,7 @@ fn interp_5_a_degenerate_bezier_is_finite_inside_its_segment() {
     let high = (from.value[0].max(to.value[0])) as f32;
 
     let sweep = |()| {
-        let mut runtime = Runtime::install(support::puppet("rigged:mixed-interpolation"));
+        let mut runtime = Runtime::install(holding("rigged:mixed-interpolation", animation));
         let handle = runtime.animation(animation).expect("the animation");
         runtime.play(handle);
         let mut values = Vec::new();
@@ -1517,26 +1566,49 @@ fn with_long_animation(f: impl FnOnce(Runtime, Puppet)) {
     f(Runtime::install(puppet.clone()), puppet);
 }
 
-/// The value a set of playing tracks puts on one parameter, summed in the
-/// specified order: base driver first — which is the neutral keypoint here,
-/// since no channel is connected — then tracks by animation identifier and
-/// then by track identifier.
-fn expected_parameter(puppet: &Puppet, parameter: Id, time: f64) -> Option<f32> {
+/// The value a set of playing tracks puts on one parameter, **per axis**,
+/// summed in the specified order: base driver first — which is the neutral
+/// keypoint here, since no channel is connected — then tracks by animation
+/// identifier and then by track identifier, and clamped last.
+///
+/// # What was wrong before
+///
+/// It returned one coordinate and the tests compared it against the whole
+/// parameter, which `long-animation`'s first parameter declares two axes of:
+/// the assertion was `[-0.367, 1.0] == [-0.367]` and no build could satisfy
+/// it. It also summed **every** animation carrying a track on the parameter
+/// rather than the ones playing — harmless in `LONG-1`, which plays both, and
+/// wrong in `LONG-2`, which plays one, because the generator gives each of
+/// `long-animation`'s two animations a track on every parameter. So `playing`
+/// is now passed rather than assumed.
+fn expected_parameter(
+    puppet: &Puppet,
+    playing: &[Id],
+    parameter: Id,
+    time: f64,
+) -> Option<Vec<f32>> {
     let declared = puppet
         .parameters
         .iter()
         .find(|p| p.id == parameter)
         .expect("the parameter");
-    let neutral = declared
+    let neutral: Vec<f32> = declared
         .keypoints
         .iter()
         .find(|keypoint| keypoint.neutral)
         .expect("a neutral keypoint")
-        .position[0] as f32;
+        .position
+        .iter()
+        .map(|coordinate| *coordinate as f32)
+        .collect();
 
-    let mut animations: Vec<&rigel_format::Animation> = puppet.animations.iter().collect();
+    let mut animations: Vec<&rigel_format::Animation> = puppet
+        .animations
+        .iter()
+        .filter(|animation| playing.contains(&animation.id))
+        .collect();
     animations.sort_by_key(|animation| animation.id.0);
-    let mut sum = neutral;
+    let mut sum = neutral.clone();
     for animation in animations {
         let mut tracks: Vec<&rigel_format::Track> = animation
             .tracks
@@ -1545,12 +1617,17 @@ fn expected_parameter(puppet: &Puppet, parameter: Id, time: f64) -> Option<f32> 
             .collect();
         tracks.sort_by_key(|track| track.id.0);
         for track in tracks {
-            let value = scanned(track, time)?[0] as f32;
-            sum += value - neutral;
+            let value = scanned(track, time)?;
+            for (axis, coordinate) in sum.iter_mut().enumerate() {
+                *coordinate += value[axis] as f32 - neutral[axis];
+            }
         }
     }
-    let [low, high] = declared.axes[0].range;
-    Some(sum.clamp(low as f32, high as f32))
+    for (axis, coordinate) in sum.iter_mut().enumerate() {
+        let [low, high] = declared.axes[axis].range;
+        *coordinate = coordinate.clamp(low as f32, high as f32);
+    }
+    Some(sum)
 }
 
 /// LONG-1 — **long animations load and play**, both the one holding two
@@ -1581,9 +1658,11 @@ fn long_1_a_minute_long_animation_loads_and_plays() {
         // One parameter, driven by a track in each animation, sampled from end
         // to end. Both animations are sought together, because both contribute.
         let parameter = puppet.animations[0].tracks[0].parameter;
+        let playing: Vec<Id> = handles.iter().map(|(id, _)| *id).collect();
+        let mut sampled = 0;
         for fraction in [0.0, 0.25, 0.5, 0.75, 1.0] {
             let time = length * fraction;
-            let Some(want) = expected_parameter(&puppet, parameter, time) else {
+            let Some(want) = expected_parameter(&puppet, &playing, parameter, time) else {
                 continue;
             };
             for (_, handle) in &handles {
@@ -1592,24 +1671,36 @@ fn long_1_a_minute_long_animation_loads_and_plays() {
             runtime.advance(support::step(0.0));
             assert_eq!(
                 value_of(&runtime, parameter),
-                vec![want],
+                want,
                 "at {time}s the parameter is not what the file's own keyframes give"
             );
+            sampled += 1;
         }
+        // A reference scan has no closed form inside a stepped, inverse-
+        // stepped or Bézier segment, so a sample landing in one is skipped —
+        // the same rule `long_animation_samples` states for `LONG-2`. All
+        // five have a reference value as the workload is generated today; the
+        // floor is what stops a criterion that skipped every sample from
+        // passing while asserting nothing, without pinning the generator.
+        assert!(
+            sampled >= 3,
+            "only {sampled} of the five sampled times had a reference value"
+        );
     });
 }
 
 /// LONG-2 — **lookup seeks, and agrees with a scan**, including before the
 /// first keyframe, on each keyframe and after the last.
 ///
-/// # What *before the first keyframe* means is stated nowhere
+/// # *Before the first keyframe* is settled, and this comment used to say it
+/// was not
 ///
-/// `docs/evaluation.md` says what happens at the **end** of an animation —
-/// loop, hold, release — and nothing about a playhead before a track's first
-/// keyframe, which a seek can reach and which `LONG-2` asks for by name. This
-/// test asserts the first keyframe's value, which is what every incumbent
-/// does and the only reading that is continuous. **It is an assumption**, and
-/// it is reported as a gap rather than taken as settled.
+/// It was an open assumption when this test was written. `docs/evaluation.md`
+/// *A track's value at a time* settled it on 2026-11-29, naming `LONG-2` as
+/// the reason: **before its first keyframe a track contributes that
+/// keyframe's value**, because contributing nothing would put a step at the
+/// first keyframe. That is what the reference scan does, so the assertion now
+/// rests on the document rather than on an incumbent's habit.
 #[test]
 fn long_2_a_seek_agrees_with_a_reference_scan() {
     with_long_animation(|mut runtime, puppet| {
@@ -1631,14 +1722,14 @@ fn long_2_a_seek_agrees_with_a_reference_scan() {
         let track = &dense.tracks[0];
         let mut sampled = 0;
         for time in long_animation_samples(track) {
-            let Some(want) = expected_parameter(&puppet, track.parameter, time) else {
+            let Some(want) = expected_parameter(&puppet, &[dense.id], track.parameter, time) else {
                 continue;
             };
             runtime.seek(handle, time);
             runtime.advance(support::step(0.0));
             assert_eq!(
                 value_of(&runtime, track.parameter),
-                vec![want],
+                want,
                 "the seek to {time}s disagrees with a scan of the same track"
             );
             sampled += 1;
