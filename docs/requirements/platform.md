@@ -308,9 +308,10 @@ reference machine is available — see below. What a calibration sitting on real
 not the baselines themselves but the relationship between a counter and milliseconds, which is
 what stops the ceilings being arbitrary.
 
-Nothing resolves anything by name inside the frame loop. Channel names and parameter names
-resolve to direct references when a source connects and when a puppet loads; animation lookup
-seeks rather than scanning. The name-resolution counter being zero is how this is enforced
+Nothing resolves anything by name inside the frame loop. A channel name resolves to a direct
+reference when a puppet is installed and when a source connects — and a channel name is the
+only name there is to resolve, because everything a puppet stores about itself it stores by
+identifier ([I3](../invariants.md)). Animation lookup seeks rather than scanning. The name-resolution counter being zero is how this is enforced
 rather than remembered.
 
 **No reference machine is available for routine testing.** A weaker laptop can be borrowed on
