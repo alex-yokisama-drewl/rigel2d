@@ -1,22 +1,27 @@
 //! Evaluation and render, on [`rigel_format`]. See `docs/runtime.md` for what
 //! this crate owns and where its boundaries are.
 //!
-//! # This is a declared surface, not an implementation
+//! # This is a declared surface, being filled in
 //!
-//! Every body in this crate is `unimplemented!()`. The types, errors and
-//! signatures were derived from `docs/requirements/puppet-acceptance.md` and
-//! `docs/evaluation.md` by `acceptance-planner`, which **has not seen an
-//! implementation** — there is none. The acceptance suite in
-//! `tests/acceptance/` is written against this surface and fails at an
-//! `unimplemented!()`, which is what confirms each criterion
-//! (`.claude/rules/testing.md`).
+//! The types, errors and signatures were derived from
+//! `docs/requirements/puppet-acceptance.md` and `docs/evaluation.md` by
+//! `acceptance-planner`, which **has not seen an implementation** — there was
+//! none. The acceptance suite in `tests/acceptance/` is written against this
+//! surface, and a criterion with no implementation behind it fails at an
+//! `unimplemented!()`, which is what confirms it (`.claude/rules/testing.md`).
 //!
 //! The surface exists because a test calling an API that does not exist does
 //! not fail; it fails to compile, and a compile error asserts nothing. S2 and
 //! S2b took the same shape — see `git show 26d05dc`.
 //!
-//! **It is a contract.** The tasks after this one implement it rather than
-//! inventing one. Where a type is shaped the way it is because a criterion
+//! **It is a contract**, and the tasks of `docs/wip/s4-evaluation-pass.md`
+//! implement it one at a time rather than inventing one. What is behind it
+//! today is the **resolution and the posed tree's storage**: every stored
+//! identifier resolved to a handle at install, the buffers one frame writes
+//! into, and the frame loop's own bookkeeping. **Every stage of the pass is
+//! still `unimplemented!()`**, and each says in its own body which task fills
+//! it — so the suite stays red where nothing is built rather than green over
+//! a rest pose. Where a type is shaped the way it is because a criterion
 //! demands it, the doc comment says which criterion.
 //!
 //! # The pass
@@ -57,6 +62,7 @@ pub mod counters;
 pub mod handle;
 pub mod input;
 pub mod pose;
+mod resolve;
 pub mod runtime;
 
 pub use clamp::{ClampPrediction, ClampReport, ClampState, predicted_clamps};

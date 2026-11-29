@@ -12,7 +12,8 @@ use crate::clamp::ClampReport;
 use crate::counters::Counters;
 use crate::handle::{AnimationHandle, ChannelHandle, NodeHandle, ParameterHandle};
 use crate::input::{InputRefused, SceneEvent, Timestep};
-use crate::pose::Pose;
+use crate::pose::{Pose, PosedTransform};
+use crate::resolve::Resolved;
 
 /// Which application a runtime is embedded in.
 ///
@@ -56,15 +57,40 @@ pub enum Embedding {
 /// allocated here, and every playback state a puppet can reach exists here —
 /// so that issuing a playback command allocates nothing
 /// (`docs/concerns/performance.md`, *The frame loop* and *Physics timing*).
+///
+/// The playback half of that is **not built yet**: what a playing animation
+/// has to remember is settled by the task that implements playing, which is
+/// task 8 of `docs/wip/s4-evaluation-pass.md`, and allocating a shape nobody
+/// has decided would be guessing at it. The resolution and the previous-frame
+/// store are here.
 pub struct Runtime {
-    /// Private, so that the only route to a `Runtime` is an install, which is
-    /// the moment every identifier resolves to a handle.
+    /// Private throughout, so that the only route to a `Runtime` is an
+    /// install, which is the moment every identifier resolves to a handle.
+    embedding: Embedding,
+    /// The puppet as it was installed. **Evaluation never writes back**, so
+    /// this is what a save of a running puppet saves.
+    puppet: Puppet,
+    /// Every stored identifier, resolved. Built once, here, and read by every
+    /// stage — never rebuilt, and never searched by identifier in a frame.
+    resolved: Resolved,
+    /// The posed tree, allocated at install and reset per frame.
+    pose: Pose,
+    /// The previous frame's accumulated transforms, which physics reads and
+    /// nothing else does (`docs/evaluation.md`, *Physics reads backwards,
+    /// once*).
     ///
-    /// `allow(dead_code)` because every body in this crate is
-    /// `unimplemented!()` and so nothing reads it yet. The attribute goes with
-    /// the first body that does.
-    #[allow(dead_code)]
-    pub(crate) embedding: Embedding,
+    /// Allocated here rather than on the first frame that wants it: a store
+    /// created lazily is first-use work inside the frame loop
+    /// (`docs/concerns/performance.md`, *Physics timing*). It is **swapped**
+    /// with the pose's own buffer at the start of each frame, so neither is
+    /// ever copied.
+    previous: Vec<PosedTransform>,
+    /// The clamp edges this frame crossed, cleared at the start of each one.
+    ///
+    /// At most one edge per axis per frame, so the capacity reserved at
+    /// install is the bound and a frame never grows it (`CLAMP-5`).
+    clamp_reports: Vec<ClampReport>,
+    counters: Counters,
 }
 
 impl Runtime {
@@ -73,18 +99,31 @@ impl Runtime {
     /// Equivalent to [`Runtime::install_for`] with [`Embedding::Live`]; the
     /// spelling most tests and both applications want, since the embedding
     /// selects nothing.
-    pub fn install(_puppet: Puppet) -> Runtime {
-        unimplemented!()
+    pub fn install(puppet: Puppet) -> Runtime {
+        Runtime::install_for(Embedding::Live, puppet)
     }
 
     /// Installs a puppet, for a stated embedding (`DET-3`).
-    pub fn install_for(_embedding: Embedding, _puppet: Puppet) -> Runtime {
-        unimplemented!()
+    pub fn install_for(embedding: Embedding, puppet: Puppet) -> Runtime {
+        let (resolved, name_resolutions) = Resolved::of(&puppet);
+        let pose = Pose::at_rest(&resolved);
+        Runtime {
+            embedding,
+            // The rest transforms, because on the first frame after a load
+            // there is no previous frame and every physics node reads its rest
+            // transform (`docs/evaluation.md`).
+            previous: resolved.rest_transforms.clone(),
+            clamp_reports: Vec::with_capacity(resolved.rest_parameters.len()),
+            counters: Counters { name_resolutions },
+            pose,
+            resolved,
+            puppet,
+        }
     }
 
     /// Which application this runtime was installed for.
     pub fn embedding(&self) -> Embedding {
-        unimplemented!()
+        self.embedding
     }
 
     /// The installed puppet, unchanged by anything the pass did.
@@ -95,12 +134,12 @@ impl Runtime {
     /// displacement, and `CHAIN-2` asserts a chain deformer never bakes itself
     /// into offsets.
     pub fn puppet(&self) -> &Puppet {
-        unimplemented!()
+        &self.puppet
     }
 
     /// What this runtime has counted since it was installed.
     pub fn counters(&self) -> Counters {
-        unimplemented!()
+        self.counters
     }
 
     // ---------------------------------------------------------- resolution
@@ -108,7 +147,7 @@ impl Runtime {
     /// Every node, in the tree's own preorder — which is draw order, the one
     /// thing order is allowed to decide (`docs/format.md`).
     pub fn nodes(&self) -> Vec<NodeHandle> {
-        unimplemented!()
+        self.resolved.preorder.clone()
     }
 
     /// Every parameter, in **identifier** order.
@@ -118,12 +157,12 @@ impl Runtime {
     /// collection is in, and the order a test walks when it has to say
     /// *everything else was unchanged* (`TRACK-2`).
     pub fn parameters(&self) -> Vec<ParameterHandle> {
-        unimplemented!()
+        self.resolved.parameters_by_identifier()
     }
 
     /// Every animation, in identifier order.
     pub fn animations(&self) -> Vec<AnimationHandle> {
-        unimplemented!()
+        self.resolved.animations_by_identifier()
     }
 
     /// The handle for a stored node identifier, or `None` if the puppet has no
@@ -131,36 +170,36 @@ impl Runtime {
     ///
     /// Resolution, which happens at install and whenever a caller comes in
     /// from the outside with an identifier — never inside the pass.
-    pub fn node(&self, _id: Id) -> Option<NodeHandle> {
-        unimplemented!()
+    pub fn node(&self, id: Id) -> Option<NodeHandle> {
+        self.resolved.node(id)
     }
 
     /// The handle for a stored parameter identifier.
-    pub fn parameter(&self, _id: Id) -> Option<ParameterHandle> {
-        unimplemented!()
+    pub fn parameter(&self, id: Id) -> Option<ParameterHandle> {
+        self.resolved.parameter(id)
     }
 
     /// The handle for a stored animation identifier.
-    pub fn animation(&self, _id: Id) -> Option<AnimationHandle> {
-        unimplemented!()
+    pub fn animation(&self, id: Id) -> Option<AnimationHandle> {
+        self.resolved.animation(id)
     }
 
     /// The identifier a node handle resolved from.
     ///
     /// For a report or a message, which names an entity by identifier and
     /// never by name. Not frame-loop work.
-    pub fn node_id(&self, _node: NodeHandle) -> Id {
-        unimplemented!()
+    pub fn node_id(&self, node: NodeHandle) -> Id {
+        self.resolved.nodes[node.0].id
     }
 
     /// The identifier a parameter handle resolved from.
-    pub fn parameter_id(&self, _parameter: ParameterHandle) -> Id {
-        unimplemented!()
+    pub fn parameter_id(&self, parameter: ParameterHandle) -> Id {
+        self.resolved.parameters[parameter.0].id
     }
 
     /// The identifier an animation handle resolved from.
-    pub fn animation_id(&self, _animation: AnimationHandle) -> Id {
-        unimplemented!()
+    pub fn animation_id(&self, animation: AnimationHandle) -> Id {
+        self.resolved.animations[animation.0].id
     }
 
     // --------------------------------------------------------------- input
@@ -174,8 +213,12 @@ impl Runtime {
     /// Takes `&mut self` because resolving is the thing being counted
     /// ([`Counters::name_resolutions`]) and because this is the moment the
     /// name stops being used: everything after it carries the handle.
-    pub fn connect_channel(&mut self, _name: &str) -> Option<ChannelHandle> {
-        unimplemented!()
+    pub fn connect_channel(&mut self, name: &str) -> Option<ChannelHandle> {
+        // Counted whether or not the puppet knows the name: what the
+        // counter measures is the work of resolving one, and a source sending
+        // a channel this puppet does not use did that work too.
+        self.counters.name_resolutions += 1;
+        self.resolved.channel(name)
     }
 
     /// Sets a channel's current value. Latest wins; nothing is buffered.
@@ -256,7 +299,7 @@ impl Runtime {
     ///   unmappable while something is in fact mapped to it (`MAP-2`). The
     ///   derived value is never written back (`MAP-3`).
     pub fn mapping_targets(&self) -> Vec<ParameterHandle> {
-        unimplemented!()
+        self.resolved.mapping_targets.clone()
     }
 
     // ------------------------------------------------------------ playback
@@ -342,13 +385,27 @@ impl Runtime {
     /// Allocates nothing (`docs/concerns/performance.md`; a budget, not an
     /// invariant — see [I5](../../../docs/invariants.md)).
     pub fn advance(&mut self, _timestep: Timestep) -> &Pose {
-        unimplemented!()
+        // The frame's own bookkeeping, which is all of the loop that does not
+        // belong to a stage: what a caller reads about this frame is cleared,
+        // the previous frame's accumulated transforms are swapped out rather
+        // than copied, and every buffer goes back to the rest state for the
+        // stages to write over.
+        self.clamp_reports.clear();
+        self.pose.swap_accumulated(&mut self.previous);
+        self.pose.begin_frame(&self.resolved);
+
+        // Stages 1 to 6 are tasks 4 to 8 of
+        // `docs/wip/s4-evaluation-pass.md`, in that order. Each writes into
+        // the pose this frame has just reset, and none of them resolves a
+        // name — which is what `Counters::name_resolutions` proves.
+
+        &self.pose
     }
 
     /// The last pose produced, or the installed rest state before the first
     /// [`Runtime::advance`].
     pub fn pose(&self) -> &Pose {
-        unimplemented!()
+        &self.pose
     }
 
     /// The clamp edges this frame crossed.
@@ -360,6 +417,309 @@ impl Runtime {
     /// per axis per frame, which is what makes the storage bounded by the
     /// puppet rather than by how long it has been running.
     pub fn clamp_reports(&self) -> &[ClampReport] {
-        unimplemented!()
+        &self.clamp_reports
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    use rigel_format::NodeBody;
+
+    use super::*;
+
+    /// A directory outside the repository, removed however the test leaves.
+    ///
+    /// `docs/concerns/performance.md` carries what a suite that removed its
+    /// directories only on the success path cost once, which is why the guard
+    /// is a `Drop` and not a line at the end of the test.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(label: &str) -> Scratch {
+            static COUNTER: AtomicU32 = AtomicU32::new(0);
+            let dir = std::env::temp_dir().join(format!(
+                "rigel2d-runtime-unit-{}-{}-{label}",
+                std::process::id(),
+                COUNTER.fetch_add(1, Ordering::Relaxed),
+            ));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).expect("a scratch directory");
+            Scratch(dir)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A generated puppet, through the archive and the decoder.
+    ///
+    /// Generated rather than hand-built, because what this task owes is that
+    /// *a generated puppet loads to a handle graph with no name lookup*, and
+    /// the generator shares no code with this crate — so the subject is one
+    /// from outside rather than one shaped by what the resolution expects.
+    fn generated(scratch: &Scratch) -> Puppet {
+        let declared = rigel_workload::Dimensions::probe();
+        let built = rigel_workload::build(&declared).expect("the declaration builds");
+        let path = built
+            .write_into(scratch.path())
+            .expect("the workload is written");
+        rigel_format::load(&path)
+            .expect("a generated workload loads")
+            .puppet
+    }
+
+    /// One frame at the rate the budgets are stated at.
+    ///
+    /// Built through the private constructor because
+    /// [`Timestep::seconds`] is stage 1's finite check and stage 1 is task 4
+    /// of `docs/wip/s4-evaluation-pass.md`.
+    fn frame() -> Timestep {
+        Timestep(1.0 / 60.0)
+    }
+
+    #[test]
+    fn every_stored_reference_in_a_generated_puppet_resolves_to_a_handle() {
+        let scratch = Scratch::new("resolution");
+        let puppet = generated(&scratch);
+        let runtime = Runtime::install(puppet.clone());
+
+        for node in &puppet.nodes {
+            let handle = runtime.node(node.id).expect("every node resolves");
+            assert_eq!(runtime.node_id(handle), node.id, "a handle lost its node");
+            match &node.body {
+                NodeBody::Part(part) => {
+                    assert!(
+                        runtime
+                            .puppet()
+                            .textures
+                            .iter()
+                            .any(|t| t.id == part.texture),
+                        "a part references a texture the puppet does not carry"
+                    );
+                    if part.mask != rigel_format::Id::NONE {
+                        assert!(runtime.node(part.mask).is_some(), "a mask resolves");
+                    }
+                }
+                NodeBody::Physics(physics) if physics.output != rigel_format::Id::NONE => {
+                    assert!(
+                        runtime.parameter(physics.output).is_some(),
+                        "the parameter a physics node drives resolves"
+                    );
+                }
+                _ => {}
+            }
+            if node.parent != rigel_format::Id::NONE {
+                assert!(runtime.node(node.parent).is_some(), "a parent resolves");
+            }
+        }
+        for binding in &puppet.bindings {
+            assert!(runtime.parameter(binding.parameter).is_some());
+            assert!(runtime.node(binding.target).is_some());
+        }
+        for animation in &puppet.animations {
+            let handle = runtime
+                .animation(animation.id)
+                .expect("every animation resolves");
+            assert_eq!(runtime.animation_id(handle), animation.id);
+            for track in &animation.tracks {
+                assert!(runtime.parameter(track.parameter).is_some());
+            }
+        }
+        for mapping in &puppet.channel_mappings {
+            assert!(runtime.parameter(mapping.parameter).is_some());
+        }
+
+        assert_eq!(
+            runtime.nodes().len(),
+            puppet.nodes.len(),
+            "the pass would walk a different set of nodes from the one the file carries"
+        );
+        assert_eq!(
+            runtime
+                .parameters()
+                .iter()
+                .map(|parameter| runtime.parameter_id(*parameter))
+                .collect::<Vec<_>>(),
+            {
+                let mut ids: Vec<_> = puppet.parameters.iter().map(|p| p.id).collect();
+                ids.sort_unstable();
+                ids
+            },
+        );
+    }
+
+    /// `docs/concerns/performance.md`, *The frame loop* — **nothing in the
+    /// frame loop resolves by name.**
+    ///
+    /// The enforcement of [I3](../../../docs/invariants.md) rather than a
+    /// performance measurement: a non-zero difference is a defect and not a
+    /// regression. The acceptance suite asserts this over a committed fixture
+    /// with animations playing and a channel sending; what is here is the
+    /// same claim over a generated puppet, which is the subject the task's
+    /// own criterion names.
+    #[test]
+    fn the_name_resolution_counter_does_not_move_across_a_frame() {
+        let scratch = Scratch::new("counter");
+        let puppet = generated(&scratch);
+        let names: Vec<String> = puppet
+            .channel_mappings
+            .iter()
+            .map(|mapping| mapping.channel.clone())
+            .collect();
+        assert!(
+            !names.is_empty(),
+            "the subject must carry a channel to connect"
+        );
+
+        let mut runtime = Runtime::install(puppet);
+        let at_install = runtime.counters().name_resolutions;
+        assert!(
+            at_install > 0,
+            "installing resolved no name, so the counter cannot show that a frame resolves none"
+        );
+        for name in &names {
+            assert!(
+                runtime.connect_channel(name).is_some(),
+                "a channel the puppet maps does not resolve"
+            );
+        }
+        assert_eq!(
+            runtime.counters().name_resolutions,
+            at_install + names.len() as u64,
+            "connecting a source is where a name is resolved"
+        );
+
+        // Everything that resolves a name has now happened.
+        let before = runtime.counters().name_resolutions;
+        for _ in 0..120 {
+            runtime.advance(frame());
+        }
+        assert_eq!(
+            runtime.counters().name_resolutions,
+            before,
+            "something in the frame loop resolved a name"
+        );
+    }
+
+    #[test]
+    fn resolving_a_name_nothing_maps_is_counted_and_refused() {
+        let scratch = Scratch::new("unknown-channel");
+        let mut runtime = Runtime::install(generated(&scratch));
+        let before = runtime.counters().name_resolutions;
+        assert_eq!(runtime.connect_channel("nothing_sends_this"), None);
+        assert_eq!(runtime.counters().name_resolutions, before + 1);
+    }
+
+    #[test]
+    fn the_pose_an_install_produces_is_the_rest_state() {
+        let scratch = Scratch::new("rest");
+        let puppet = generated(&scratch);
+        let runtime = Runtime::install(puppet.clone());
+
+        assert_eq!(runtime.pose().frame(), 0, "frame 0 is the installed rest");
+        for parameter in &puppet.parameters {
+            let handle = runtime.parameter(parameter.id).expect("the parameter");
+            let neutral = parameter
+                .keypoints
+                .iter()
+                .find(|keypoint| keypoint.neutral)
+                .expect("a validated puppet has exactly one neutral keypoint");
+            assert_eq!(
+                runtime.pose().parameter(handle),
+                neutral
+                    .position
+                    .iter()
+                    .map(|coordinate| *coordinate as f32)
+                    .collect::<Vec<_>>(),
+                "a parameter with no driver rests somewhere other than its neutral keypoint"
+            );
+        }
+        for node in &puppet.nodes {
+            let handle = runtime.node(node.id).expect("the node");
+            assert_eq!(
+                runtime.pose().composed_transform(handle),
+                PosedTransform::of(&node.transform),
+                "a node with no contribution is somewhere other than where it was authored"
+            );
+            let vertices = match &node.body {
+                NodeBody::Part(part) => part.mesh.vertices.len(),
+                NodeBody::MeshGroup(group) => group.mesh.vertices.len(),
+                _ => 0,
+            };
+            assert_eq!(
+                runtime.pose().deformation(handle),
+                vec![[0.0, 0.0]; vertices],
+                "a node with no deformation binding carries an offset anyway"
+            );
+        }
+    }
+
+    #[test]
+    fn a_frame_counts_itself_and_leaves_the_rest_state_where_no_stage_writes() {
+        let scratch = Scratch::new("frames");
+        let mut runtime = Runtime::install(generated(&scratch));
+        let rest: Vec<_> = runtime
+            .nodes()
+            .into_iter()
+            .map(|node| runtime.pose().composed_transform(node))
+            .collect();
+        for expected in 1..=3 {
+            runtime.advance(frame());
+            assert_eq!(runtime.pose().frame(), expected);
+        }
+        assert_eq!(
+            runtime
+                .nodes()
+                .into_iter()
+                .map(|node| runtime.pose().composed_transform(node))
+                .collect::<Vec<_>>(),
+            rest,
+            "a frame moved a node although no stage that moves one exists yet"
+        );
+        assert!(
+            runtime.clamp_reports().is_empty(),
+            "a frame reported a clamp edge although nothing clamps yet"
+        );
+    }
+
+    #[test]
+    fn installing_leaves_the_puppet_exactly_as_it_arrived() {
+        let scratch = Scratch::new("no-write-back");
+        let puppet = generated(&scratch);
+        let mut runtime = Runtime::install(puppet.clone());
+        for _ in 0..10 {
+            runtime.advance(frame());
+        }
+        assert_eq!(
+            *runtime.puppet(),
+            puppet,
+            "evaluation wrote back into the puppet"
+        );
+    }
+
+    #[test]
+    fn the_embedding_selects_nothing_and_is_reported_back() {
+        let scratch = Scratch::new("embedding");
+        let puppet = generated(&scratch);
+        let studio = Runtime::install_for(Embedding::Studio, puppet.clone());
+        let live = Runtime::install_for(Embedding::Live, puppet);
+        assert_eq!(studio.embedding(), Embedding::Studio);
+        assert_eq!(live.embedding(), Embedding::Live);
+        assert_eq!(
+            studio.nodes(),
+            live.nodes(),
+            "the embedding changed what the pass walks"
+        );
     }
 }

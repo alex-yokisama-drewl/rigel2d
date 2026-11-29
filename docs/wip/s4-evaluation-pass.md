@@ -20,7 +20,7 @@ contributes nothing; and the name-resolution counter is zero.
 
 ## Status
 
-**Current task:** 3 — handles and the posed tree. Tasks 1 and 2 are done.
+**Current task:** 4 — stages 1 and 2, input and driving. Tasks 1 to 3 are done.
 **Blocked on:** nothing. **Gate 2 is red and must be**, until task 8 — see task 2.
 
 ---
@@ -270,7 +270,7 @@ the one to change it.
 failing test, `#[ignore]` would hide exactly what the suite exists to show, and **the branch
 must not be pushed to a pull request until it is green again.** Local commits are fine.
 
-### 3. Handles, and the posed tree — `todo`
+### 3. Handles, and the posed tree — `done`
 
 Load-time resolution of every stored identifier to a handle, and the structure the pass fills.
 `ORD-1`. The name-resolution counter and its zero assertion, which is [I3](../invariants.md)'s
@@ -278,6 +278,9 @@ enforcement rather than a performance measurement.
 
 **Done when** a generated puppet loads to a handle graph with no name lookup, and the counter is
 asserted zero over a frame.
+
+Both done, the second in `crates/rigel-runtime/src/runtime.rs`'s own tests rather than in the
+acceptance suite — see *Assumptions* for why the acceptance form of it cannot run until task 4.
 
 ### 4. Stages 1–2: input and driving — `todo`
 
@@ -404,6 +407,49 @@ Task 2. The surface the pass will fill, the tests that bind it, and the fixtures
 - `serde_json` and `rigel-workload` as dev-dependencies of `rigel-runtime`, at the versions the
   workspace already locks, so the graph gained no package.
 
+Task 3. The resolution every later stage reads **through**, and the storage every frame writes
+**into**. No stage of the pass is implemented; each `unimplemented!()` body now names the task
+that fills it.
+
+- **`crates/rigel-runtime/src/resolve.rs`**, a private module. `Resolved::of` runs once, in
+  `Runtime::install`, and resolves every identifier a puppet stores: a node's parent, a part's
+  mask and the texture it references, a physics node's driven parameter, a binding's parameter
+  and its target node, a track's parameter, a channel mapping's parameter and its channel name.
+  Identifier lookups are a sorted table and a binary search.
+- **The tree's preorder is computed rather than assumed.** `Resolved::preorder` walks from the
+  roots with siblings in their stored order — which is draw order — and is what
+  `Runtime::nodes` returns. Stored order and preorder coincide only in a canonical file.
+- **Bindings are held in ascending binding identifier**, and each node carries the positions of
+  the bindings targeting it in that order. That is the order [evaluation.md](../evaluation.md)
+  section 4 fixes stage 4's sum in, so the order is the data's before a stage exists to take it.
+- **`Runtime` holds an installed puppet**: the puppet unchanged, the resolution, the pose, the
+  previous-frame transform store, the clamp-report buffer and the counters. Everything on its
+  surface except the stages has a body — install, resolution, the handle-to-identifier reports,
+  `connect_channel`, `mapping_targets`, `pose`, `clamp_reports` and `advance`.
+- **`Pose` is the posed tree's storage, sized once at install**: flat buffers with a span per
+  entity rather than a vector per node, because a vector per node is an allocation per node and
+  the thing most easily grown inside a frame by accident. `frame`, `parameter`,
+  `composed_transform` and `deformation` read it. `transform` and `vertices` still panic —
+  their content is stages 5 and 6, and the panic names task 6.
+- **`advance` is the frame loop's own bookkeeping and nothing else**: the clamp reports cleared,
+  the accumulated-transform buffer **swapped** with the previous-frame store rather than copied,
+  every buffer reset to the rest state, the frame counted. Stages 1 to 6 are where tasks 4 to 8
+  write. Nothing in it allocates, resolves a name, or reads the puppet.
+- **The rest state is what an install produces and what every frame resets to**: each parameter
+  at its neutral keypoint, each node at its authored transform, every deformation offset zero.
+  It is a copy out of install-time values, so the reset reads no puppet data and allocates
+  nothing.
+- **`Counters::name_resolutions`** rises once per channel mapping at install and once per
+  `Runtime::connect_channel`. Nothing else in the crate resolves a name.
+- **`Runtime::mapping_targets`** derives Live's list: a parameter is offered when it is
+  `mappable` **or** something is mapped to it, ordered by stored presentation order with ties by
+  identifier and a parameter carrying none last. Derived at install and never written back.
+- **Unit tests** in `resolve.rs`, over a hand-built puppet whose nodes are stored out of preorder
+  and whose bindings are stored out of identifier order, and in `runtime.rs`, over the generated
+  `probe` workload taken through the archive and the decoder.
+- **`ORD-1` and `MAP-1` pass**; nothing that passed before fails. `.test-results/` carries the
+  run.
+
 **Decisions made:**
 
 The four settled before the branch are in *Decisions* above, each saying on its own line whether
@@ -501,6 +547,38 @@ Task 2, on the tests and the fixtures.
   so ascending binding identifier and collection order are the same order in any canonical file
   and a fixture cannot tell them apart. What it can tell apart is binding order from *parameter*
   order, which is the order a build that walked parameters would use.
+
+Task 3.
+
+- **A handle is a position in the stored collection it names**, and every order anything
+  presents is a separate list beside it. The alternative — a handle that *is* a position in
+  draw order, or in identifier order — makes every other order an indirection and makes two
+  handles for one node possible. Opacity is unchanged: the position is private.
+- **The counter counts *names*, never identifiers.** Counting identifier resolutions would make
+  it a measure of puppet size that could never be asserted against anything, and the claim it
+  carries is that nothing resolves a **name** after install. The only names a puppet carries
+  that anything resolves are its channel mappings'.
+- **`connect_channel` counts a resolution even when the puppet knows no such channel.** The work
+  of resolving a name was done; a source sending a channel this puppet does not use did it too.
+- **`Pose::transform` and `Pose::vertices` stay `unimplemented!()` although their buffers are
+  allocated.** Returning a node's own transform and its rest vertices would be a *wrong* answer
+  rather than a missing one — and `DET-1`, `PHYS-7`, `PHYS-8` and the security sweep over
+  physics all digest geometry, so every one of them would have gone green over a puppet that
+  never moves. See *Traps*.
+- **`Timestep::seconds` was left unimplemented**, which is why no acceptance test that runs a
+  frame can pass yet. It is stage 1's finite check applied to the clock, and stage 1 is task 4.
+  The in-crate tests build a `Timestep` through the crate-private constructor.
+- **Install resolves defensively rather than refusing.** `install` cannot fail
+  ([I4](../invariants.md)) and takes a `Puppet` a caller may have built or edited — several
+  acceptance tests mutate a fixture and install it. So a reference to nothing resolves to
+  `None`, and the preorder walk carries a seen-set and appends whatever it did not reach, the
+  way `rigel-format`'s canonical writer already has to.
+- **A parameter with no neutral keypoint rests at zero brought inside its declared range.**
+  Unreachable for a file that came through a load, because `exactly-one-neutral-keypoint` is a
+  validation rule; it exists because install cannot fail.
+- **Channels are the distinct names the mappings carry, sorted by name.** Several mappings may
+  read one channel, and a handle whose value depended on the order a collection iterated would
+  be one more thing standing between two runs and bit-exactness.
 
 **Contradicts docs:**
 
@@ -600,6 +678,35 @@ otherwise settle alone.
   not create them: the counter set is S6's. Mentioned because the table reads as though they
   are there.
 
+Task 3. The first two are the ones worth routing.
+
+- **Nothing resolves "at load", and five documents say it does.**
+  [vocabulary.md](../vocabulary.md)'s **Handle** entry — *what an identifier resolves to once, at
+  load* — [invariants.md](../invariants.md) I3 — *resolving identifiers down to handles or
+  indices once at load is required* — [runtime.md](../runtime.md) *Counters are the requirement*
+  — *identifiers resolve to handles once, at load and at source connection* —
+  [evaluation.md](../evaluation.md) *What the frame loop may not do* — *when a source connects
+  and when a puppet loads* — and [concerns/performance.md](../concerns/performance.md)
+  *Physics timing* — *previous-frame transform storage is allocated at load*. A load returns a
+  `Puppet` whose references are all still identifiers; the moment both of those things happen is
+  **install**, which `runtime.md` itself insists two sections earlier is a separate step with a
+  complete puppet between it and the load. The same document says both. It is worth fixing
+  rather than reading past, because a reader looking for the resolution looks in `rigel-format`,
+  where there is none and must be none.
+- **[evaluation.md](../evaluation.md) says parameter *names* resolve to handles.** Same row:
+  *channel **and parameter** names resolve to handles*. Nothing stored names a parameter — a
+  channel mapping names its parameter by identifier, which is [I3](../invariants.md) — so there
+  is no parameter-name resolution anywhere and the counter can never count one. The clause
+  describes a thing the format rules out.
+- **`crates/rigel-runtime/src/pose.rs` said all three transform components sum.**
+  `PosedTransform`'s doc comment was written at task 2, before the owner settled that scale
+  multiplies, and `evaluation.md` section 4 now says otherwise. Corrected in place: it is this
+  crate's own comment, not a document.
+- **`crates/rigel-runtime/src/lib.rs` said every body in the crate is `unimplemented!()`.** True
+  when task 2 wrote it. Corrected, and it now says what is behind the surface and what is not.
+- **`Runtime`'s own doc said install creates every playback state a puppet can reach.** It does
+  not — see *Deferred* — and the doc now names the task that will.
+
 **Traps:**
 
 - **Where a defect fixture puts its wrong arity decides whether it carries one defect or two.**
@@ -647,6 +754,25 @@ Task 2.
   prints no digest, and a parent that spawned it first would fail with a message about the
   child rather than about the criterion.
 
+Task 3.
+
+- **A rest pose makes a vacuous green easy, and three criteria are sitting on one.**
+  `concern_physics_cannot_produce_a_non_finite_or_out_of_range_value`, `PHYS-7` and `PHYS-8` all
+  assert something that is true of a puppet which never moves: finite transforms, geometry that
+  does not depend on gravity, a save that matches a save at rest. They are red today only
+  because `Pose::transform` and `Pose::vertices` panic. **Whoever implements stage 5 turns all
+  three green in the same commit**, and should check at that moment that each is asserting
+  something rather than enjoying the rest pose.
+- **Stored order is not preorder, and no fixture can tell.** Every canonical file has the two
+  equal, so a build returning `puppet.nodes` straight out of `Runtime::nodes` passes over the
+  whole corpus. The same holds for ascending binding identifier against collection order, which
+  task 2 recorded for `rigged:three-deform`. Both are pinned by a unit test whose subject stores
+  them the other way round on purpose.
+- **A `Puppet` reaching `install` has not necessarily been validated.** `install` returns a
+  `Runtime` and not a `Result`, and the acceptance suite installs fixtures it has edited. An
+  implementation that indexed a children map directly would hang on a cycle rather than refuse
+  it, and `rigged:cycle` never reaches `install` to say so.
+
 **Assumptions:**
 
 - ~~The rule covers a keypoint's `position` and a keyframe's `value` and **not** a Bézier
@@ -673,6 +799,22 @@ is in *Contradicts docs* above with the sentence that is missing.
   that test needs its constants lowered, and it asserts `validate` accepts them so it will say
   so rather than silently testing an unreachable file.
 
+Task 3.
+
+- **The counter's install contribution is one per channel mapping.** `counters.rs` says it rises
+  at install without saying on what. Nothing asserts the figure beyond its being greater than
+  zero, so a later task may count differently without breaking anything.
+- **The acceptance form of the zero-counter assertion cannot run yet**, because
+  `concern_the_name_resolution_counter_is_zero_across_a_frame` plays an animation and sets a
+  channel before it advances. The same claim is asserted in-crate over a generated puppet
+  instead, and the acceptance one stays red until task 4 and task 8 between them give it the
+  calls it makes.
+- **Nothing asserts that a frame allocates nothing.** The counting allocator is a property of a
+  test binary and this crate must not register one, so the claim belongs to
+  `concern_the_frame_loop_allocates_nothing` in the acceptance suite — which cannot advance a
+  frame until `Timestep::seconds` exists. The frame loop is written to allocate nothing and is
+  unmeasured until then.
+
 **Deferred:**
 
 - **A completeness rule over the grid** — decision 3, deliberately refused, and
@@ -690,6 +832,18 @@ Task 2.
 - **`INTERP-3`, `CLAMP-7`** — see *Contradicts docs*. Neither has anything to run against yet.
 - **`tests/counters/` and `tests/soak/` in `rigel-runtime`**, which
   [testing.md](../testing.md)'s harness table names. S6's.
+
+Task 3.
+
+- **Per-animation playback state**, which `Runtime`'s own doc says install allocates so that a
+  playback command allocates nothing. What a playing animation has to remember is settled by the
+  task that implements playing — task 8 — and allocating a shape nobody has decided would be
+  guessing at it. The concern entry stays unasserted until then.
+- **`Pose::transform` and `Pose::vertices`** — stages 5 and 6, task 6. The buffers are allocated
+  and swapped; the accessors panic.
+- **`resolve.rs` carries a module-wide `allow(dead_code)`.** Most of what it resolves is read by
+  stages that do not exist, and a reference the resolution did not carry would be one the stage
+  that needed it resolved inside the frame loop instead. The attribute goes with the last stage.
 
 ---
 
