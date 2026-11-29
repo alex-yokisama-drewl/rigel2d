@@ -1741,11 +1741,11 @@ fn lim_8_an_animations_triggers_are_a_collection_with_a_declared_limit() {
 /// It is asserted in this module because the fixture puts its extra coordinate
 /// on a **keyframe**: the collection this subsystem added a reader for.
 ///
-/// The figure is deliberately far above anything the keypoint/keyframe arity
-/// question `docs/format.md` marks `[open]` could settle on, so that it bounds
-/// an allocation without asserting the arity rule by implication. That is why
-/// the accepted corpus is required to sit orders of magnitude inside it rather
-/// than near it.
+/// The figure is deliberately far above what the keypoint/keyframe arity rule
+/// admits, so that it bounds an allocation without standing in for that rule:
+/// the limit is the reader's, reached before any parameter is resolved, and
+/// the arity rule is the validator's. That is why the accepted corpus is
+/// required to sit orders of magnitude inside this figure rather than near it.
 #[test]
 fn lim_1_a_stored_coordinate_list_has_a_declared_limit_and_a_fixture_just_over_it() {
     const COORDINATES: u64 = 1024;
@@ -1794,7 +1794,7 @@ fn lim_1_a_stored_coordinate_list_has_a_declared_limit_and_a_fixture_just_over_i
         .expect("the fixture carries keyframes");
     assert!(
         (longest as u64) * 100 < COORDINATES,
-        "the declared limit bounds an allocation rather than asserting the [open] \
+        "the declared limit bounds an allocation rather than standing in for the \
          arity rule; the longest authored list is {longest}"
     );
 }

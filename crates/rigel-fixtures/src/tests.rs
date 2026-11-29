@@ -1002,6 +1002,78 @@ fn the_trigger_limit_fixture_is_one_over_the_declared_figure() {
     );
 }
 
+/// Each arity fixture disagrees with its parameter's axes by exactly one, in
+/// the direction its name says, and nothing else in the file disagrees at all.
+///
+/// Written here because the defect is a **relation between two collections**:
+/// reading the fixture alone cannot show it, and a builder edit that moved the
+/// change to another keypoint would still produce a rejected file — for the
+/// ordering rule rather than for the arity one, with every acceptance
+/// assertion still green.
+#[test]
+fn each_arity_fixture_disagrees_with_its_parameters_axes_by_one() {
+    /// The axis count of every parameter, by identifier.
+    fn axes_by_parameter(puppet: &Value) -> std::collections::BTreeMap<u64, usize> {
+        array(puppet, "parameters")
+            .iter()
+            .map(|p| {
+                (
+                    p["id"].as_u64().expect("a parameter carries an identifier"),
+                    array(p, "axes").len(),
+                )
+            })
+            .collect()
+    }
+
+    /// Every stored coordinate list in the file, against the axis count of the
+    /// parameter it belongs to.
+    fn arities(puppet: &Value) -> Vec<(usize, usize)> {
+        let axes = axes_by_parameter(puppet);
+        let mut out = Vec::new();
+        for parameter in array(puppet, "parameters") {
+            let declared = axes[&parameter["id"].as_u64().unwrap()];
+            for keypoint in array(parameter, "keypoints") {
+                out.push((array(keypoint, "position").len(), declared));
+            }
+        }
+        for animation in array(puppet, "animations") {
+            for track in array(animation, "tracks") {
+                let declared = axes[&track["parameter"].as_u64().unwrap()];
+                for keyframe in array(track, "keyframes") {
+                    out.push((array(keyframe, "value").len(), declared));
+                }
+            }
+        }
+        out
+    }
+
+    assert!(
+        arities(&parsed("rigged"))
+            .iter()
+            .all(|(held, declared)| held == declared),
+        "the control fixture must carry the arity every variant below departs from"
+    );
+
+    for (name, offset) in [
+        ("rigged:keypoint-coordinates-too-few", -1i64),
+        ("rigged:keypoint-coordinates-too-many", 1),
+        ("rigged:keyframe-coordinates-too-few", -1),
+        ("rigged:keyframe-coordinates-too-many", 1),
+    ] {
+        let departures: Vec<(usize, usize)> = arities(&parsed(name))
+            .into_iter()
+            .filter(|(held, declared)| held != declared)
+            .collect();
+        assert_eq!(departures.len(), 1, "{name} carries more than one defect");
+        let (held, declared) = departures[0];
+        assert_eq!(
+            held as i64 - declared as i64,
+            offset,
+            "{name} departs by {held} against {declared}, which its name does not say"
+        );
+    }
+}
+
 /// The coordinate-list fixture is one over its figure, and clear of every
 /// neighbouring limit — the per-track and aggregate keyframe counts above all,
 /// since it is a keyframe it lengthens.

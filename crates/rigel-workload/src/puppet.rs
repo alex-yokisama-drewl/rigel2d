@@ -730,11 +730,11 @@ impl<'a> Builder<'a> {
     /// One track's keyframes: ordered in time, values inside the parameter's
     /// range, one coordinate per axis.
     ///
-    /// **One coordinate per axis because that is what a sensible writer does**,
-    /// not because a rule says so: `docs/format.md` *Validation* marks the
-    /// arity of a keyframe's values against its parameter's axes `[open]` and
-    /// says nothing may assume an answer. Nothing here does — this writer picks
-    /// the obvious arity and the file would be no less valid at another.
+    /// **One coordinate per axis because `docs/format.md` *Validation* now
+    /// requires it**, settled 2026-11-29. It was already what this writer
+    /// emitted while the question was `[open]`, so the rule cost the generated
+    /// workloads no change — but it is a rule now rather than a convention,
+    /// and a file at another arity is refused at load.
     fn keyframes(&mut self, count: usize, seconds: f64, ranges: &[(f64, f64)]) -> Value {
         let last = count.saturating_sub(1).max(1);
         let step = seconds / last as f64;

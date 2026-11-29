@@ -74,6 +74,15 @@ pub enum Rule {
     /// Every parameter has exactly one neutral keypoint — none and more than one
     /// are both invalid (`VAL-15`).
     ExactlyOneNeutralKeypoint,
+    /// A keypoint's `position` and a keyframe's `value` each carry **exactly
+    /// one coordinate per axis** of the parameter they belong to (`VAL-30`).
+    ///
+    /// Settled 2026-11-29, closing the arity question `docs/format.md`
+    /// *Validation* had marked `[open]` since the format was written. Refused
+    /// in **both** directions: with the rule in force every coordinate has an
+    /// axis to range-check against, where before a surplus one was checked
+    /// against nothing and an absent one against nothing at all.
+    OneCoordinatePerAxis,
     /// Each of a parameter's axes **declares** a polarity. An absence is not the
     /// value *unknown* (`VAL-17`, `VAL-21`).
     AxisPolarityDeclared,
@@ -167,6 +176,7 @@ impl Rule {
             Rule::KeypointsOrdered => "keypoints-ordered",
             Rule::KeypointWithinDeclaredRange => "keypoint-within-declared-range",
             Rule::ExactlyOneNeutralKeypoint => "exactly-one-neutral-keypoint",
+            Rule::OneCoordinatePerAxis => "one-coordinate-per-axis",
             Rule::AxisPolarityDeclared => "axis-polarity-declared",
             Rule::EnumeratedValueKnown => "enumerated-value-known",
             Rule::UnmarkedData => "unmarked-data",
@@ -781,12 +791,24 @@ impl<'a> Checks<'a> {
 
     // --------------------------------------------------- parameters
 
-    /// Keypoints ordered and within the range their parameter declares, and
-    /// exactly one of them neutral (`VAL-4`, `VAL-15`).
+    /// Keypoints ordered, one coordinate per axis, within the range their
+    /// parameter declares, and exactly one of them neutral (`VAL-4`, `VAL-15`,
+    /// `VAL-30`).
     fn parameters(&mut self) {
         for parameter in &self.puppet.parameters {
+            let axes = parameter.axes.len();
             let mut previous: Option<&[f64]> = None;
             for keypoint in &parameter.keypoints {
+                if keypoint.position.len() != axes {
+                    let found = keypoint.position.len();
+                    self.violate(
+                        Rule::OneCoordinatePerAxis,
+                        vec![parameter.id, keypoint.id],
+                        Some("position"),
+                        arity_detail(found, axes),
+                    );
+                }
+
                 if let Some(before) = previous
                     && !ascends(before, &keypoint.position)
                 {
@@ -930,6 +952,16 @@ impl<'a> Checks<'a> {
                     let Some(parameter) = self.parameters.get(&track.parameter).copied() else {
                         continue;
                     };
+                    let axes = parameter.axes.len();
+                    if keyframe.value.len() != axes {
+                        let found = keyframe.value.len();
+                        self.violate(
+                            Rule::OneCoordinatePerAxis,
+                            vec![animation.id, track.id],
+                            Some("value"),
+                            arity_detail(found, axes),
+                        );
+                    }
                     for (axis, coordinate) in parameter.axes.iter().zip(&keyframe.value) {
                         let (low, high) = span(axis.range);
                         if *coordinate < low || *coordinate > high {
@@ -1295,6 +1327,14 @@ impl<'a> Checks<'a> {
     }
 }
 
+/// The detail [`Rule::OneCoordinatePerAxis`] carries.
+///
+/// Worded around the counts rather than with them, so that it reads at a count
+/// of one as well as at any other.
+fn arity_detail(found: usize, axes: usize) -> String {
+    format!("a coordinate count of {found} against an axis count of {axes}")
+}
+
 /// Whether one keypoint position comes strictly after another.
 ///
 /// Compared coordinate by coordinate, which is the order
@@ -1302,6 +1342,14 @@ impl<'a> Checks<'a> {
 /// axis* — and which gives a two-dimensional parameter a total order without a
 /// second rule. Strict, so two keypoints at one position are out of order as
 /// well: interpolating between them has no defined result.
+///
+/// **The differing-length branch is unreachable from a valid file and stays
+/// anyway.** [`Rule::OneCoordinatePerAxis`] gives every keypoint of one
+/// parameter the same length, so no valid file reaches it. An *invalid* one
+/// does, because [`validate`] collects every violation rather than stopping at
+/// the first, and a keypoint short of a coordinate would otherwise read as out
+/// of order as well — two violations from one defect, which is the opposite of
+/// what the one-defect corpus is for.
 fn ascends(before: &[f64], after: &[f64]) -> bool {
     for (held, next) in before.iter().zip(after) {
         if next > held {
@@ -1776,6 +1824,72 @@ mod tests {
         assert!(ascends(&[0.0, 0.0], &[0.0, 1.0]));
         assert!(!ascends(&[0.0, 1.0], &[0.0, 0.0]));
         assert!(!ascends(&[0.0, 0.0], &[0.0, 0.0]), "equal is not after");
+    }
+
+    /// `VAL-30` — a keypoint's `position` carries exactly one coordinate per
+    /// axis, refused in **both** directions.
+    ///
+    /// Each case asserts the verdict names *only* this rule: a keypoint short
+    /// of a coordinate would read as out of order too if [`ascends`] had no
+    /// differing-length branch, and a surplus one is the case that used to be
+    /// range-checked against nothing.
+    #[test]
+    fn a_keypoint_carries_one_coordinate_per_axis() {
+        let mut short = subject();
+        short.parameters[0].keypoints[0].position = Vec::new();
+        assert_eq!(rules(&short), vec![Rule::OneCoordinatePerAxis]);
+
+        let mut long = subject();
+        long.parameters[0].keypoints[2].position = vec![1.0, 0.0];
+        assert_eq!(rules(&long), vec![Rule::OneCoordinatePerAxis]);
+    }
+
+    /// `VAL-30` counts the parameter's **axes**, not a fixed number: the same
+    /// position that is right on a one-dimensional parameter is short on a
+    /// two-dimensional one.
+    #[test]
+    fn the_coordinate_count_is_read_from_the_parameters_axes() {
+        let two_dimensional = || {
+            let mut puppet = subject();
+            puppet.parameters[0].axes.push(Axis {
+                range: [0.0, 1.0],
+                polarity: AxisPolarity::Unipolar,
+            });
+            for keypoint in &mut puppet.parameters[0].keypoints {
+                keypoint.position.push(0.0);
+            }
+            for keyframe in &mut puppet.animations[0].tracks[0].keyframes {
+                keyframe.value.push(0.0);
+            }
+            puppet
+        };
+        assert_eq!(rules(&two_dimensional()), Vec::new());
+
+        let mut short = two_dimensional();
+        short.parameters[0].keypoints[1].position.pop();
+        assert_eq!(rules(&short), vec![Rule::OneCoordinatePerAxis]);
+    }
+
+    /// `VAL-30` — a keyframe's `value` carries one coordinate per axis of the
+    /// parameter its track drives, named against the animation and the track
+    /// the way every other keyframe rule is.
+    #[test]
+    fn a_keyframes_value_carries_one_coordinate_per_axis() {
+        let mut short = subject();
+        short.animations[0].tracks[0].keyframes[0].value = Vec::new();
+        assert_eq!(rules(&short), vec![Rule::OneCoordinatePerAxis]);
+
+        let mut long = subject();
+        long.animations[0].tracks[0].keyframes[1].value = vec![1.0, 0.0];
+        let found = validate(&long).expect_err("one coordinate too many is refused");
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].rule, Rule::OneCoordinatePerAxis);
+        assert_eq!(
+            found[0].offenders,
+            vec![Id(40), Id(41)],
+            "the animation and the track, as VAL-26's rules are named"
+        );
+        assert_eq!(found[0].field.as_deref(), Some("value"));
     }
 
     #[test]
@@ -2503,6 +2617,7 @@ mod tests {
         Rule::KeypointsOrdered,
         Rule::KeypointWithinDeclaredRange,
         Rule::ExactlyOneNeutralKeypoint,
+        Rule::OneCoordinatePerAxis,
         Rule::AxisPolarityDeclared,
         Rule::EnumeratedValueKnown,
         Rule::UnmarkedData,
@@ -2542,6 +2657,7 @@ mod tests {
                 Rule::KeypointsOrdered => "",
                 Rule::KeypointWithinDeclaredRange => "",
                 Rule::ExactlyOneNeutralKeypoint => "",
+                Rule::OneCoordinatePerAxis => "",
                 Rule::AxisPolarityDeclared => "",
                 Rule::EnumeratedValueKnown => "",
                 Rule::UnmarkedData => "",

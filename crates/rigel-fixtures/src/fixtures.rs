@@ -806,6 +806,71 @@ fn parameters_and_tracks(c: &mut Catalogue) {
         },
     );
 
+    // `VAL-30`: one coordinate per axis, refused in both directions, on a
+    // keypoint and on a keyframe. Each of the four carries **one** defect, and
+    // which entity each defect sits on is chosen so that it stays one:
+    //
+    // - a short position goes on the **first** keypoint of the two-dimensional
+    //   parameter, and a long one on the **last** keypoint of a
+    //   one-dimensional parameter. Anywhere else the neighbouring comparison
+    //   reads as out of order as well, and the fixture would carry two;
+    // - a long value's surplus coordinate is range-checked against nothing,
+    //   which is the whole reason the rule exists, so no range rule fires with
+    //   it.
+    c.variant(
+        "rigged:keypoint-coordinates-too-few",
+        Expect::Rejected,
+        "a keypoint carrying one coordinate where its parameter declares two axes",
+        |doc| {
+            doc.keypoint(P_BODY_LEAN, K_LEAN_FIRST)
+                .insert("position".into(), json!([-1.0]));
+        },
+    );
+
+    c.variant(
+        "rigged:keypoint-coordinates-too-many",
+        Expect::Rejected,
+        "a keypoint carrying two coordinates where its parameter declares one axis",
+        |doc| {
+            doc.keypoint(P_HEAD_TURN, K_HEAD_RIGHT)
+                .insert("position".into(), json!([1.0, 0.0]));
+        },
+    );
+
+    c.variant(
+        "rigged:keyframe-coordinates-too-few",
+        Expect::Rejected,
+        "a keyframe carrying one value where the parameter its track drives declares two axes",
+        |doc| {
+            let keyframes = doc
+                .track(A_IDLE, TR_LEAN)
+                .get_mut("keyframes")
+                .and_then(Value::as_array_mut)
+                .expect("the track has keyframes");
+            keyframes[0]
+                .as_object_mut()
+                .unwrap()
+                .insert("value".into(), json!([0.0]));
+        },
+    );
+
+    c.variant(
+        "rigged:keyframe-coordinates-too-many",
+        Expect::Rejected,
+        "a keyframe carrying two values where the parameter its track drives declares one axis",
+        |doc| {
+            let keyframes = doc
+                .track(A_IDLE, TR_HEAD)
+                .get_mut("keyframes")
+                .and_then(Value::as_array_mut)
+                .expect("the track has keyframes");
+            keyframes[0]
+                .as_object_mut()
+                .unwrap()
+                .insert("value".into(), json!([0.0, 0.0]));
+        },
+    );
+
     c.variant(
         "rigged:no-neutral-keypoint",
         Expect::Rejected,
@@ -1529,11 +1594,13 @@ fn animation_shape(c: &mut Catalogue) {
         "a keyframe carrying one coordinate more than the declared limit on a stored \
          coordinate list",
         |doc| {
-            // The limit bounds the allocation sized from this array's length.
-            // It says nothing about how many coordinates a keyframe may
-            // legally carry against its parameter's axes — that question is
-            // `[open]` in `format.md` *Validation* — which is why the figure
-            // is three orders of magnitude above every answer it could have.
+            // The limit bounds the allocation sized from this array's length,
+            // and is reached by the reader before any parameter is resolved.
+            // How many coordinates a keyframe may legally carry against its
+            // parameter's axes is the arity rule, which the validator reaches
+            // later — which is why the figure is three orders of magnitude
+            // above what that rule admits. This fixture breaks both, and the
+            // limit is what refuses it, because the reader runs first.
             let coordinates: Vec<Value> = (0..=PROVISIONAL_COORDINATE_COUNT)
                 .map(|_| json!(0.0))
                 .collect();

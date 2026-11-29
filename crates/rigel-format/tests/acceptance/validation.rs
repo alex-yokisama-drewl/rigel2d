@@ -673,6 +673,62 @@ fn val_27_two_tracks_for_one_parameter_are_rejected() {
     );
 }
 
+/// VAL-30 — a keypoint's position and a keyframe's value each carry exactly one
+/// coordinate per axis of their parameter, refused in **both** directions.
+///
+/// The wrong build zips the coordinates against the axes, which is what the
+/// validator did while the arity question was `[open]`: a surplus coordinate is
+/// then range-checked against nothing and an absent one against nothing at all,
+/// and evaluation indexes one stored array by a count taken from another with
+/// no rule making the two agree.
+///
+/// Each fixture is also asserted to name **only** this rule, which is what
+/// distinguishes a build that refuses the arity from one that merely refuses
+/// the file — a short position reads as out of order as well to a build that
+/// compares positions without one.
+#[test]
+fn val_30_a_coordinate_list_carries_one_coordinate_per_axis() {
+    let base = load(&fixture("rigged")).expect("it loads").puppet;
+    let parameters: BTreeSet<Id> = base.parameters.iter().map(|p| p.id).collect();
+    let animations: BTreeSet<Id> = base.animations.iter().map(|a| a.id).collect();
+
+    for (name, field, owners) in [
+        (
+            "rigged:keypoint-coordinates-too-few",
+            "position",
+            &parameters,
+        ),
+        (
+            "rigged:keypoint-coordinates-too-many",
+            "position",
+            &parameters,
+        ),
+        ("rigged:keyframe-coordinates-too-few", "value", &animations),
+        ("rigged:keyframe-coordinates-too-many", "value", &animations),
+    ] {
+        assert_rejected_naming(name, Rule::OneCoordinatePerAxis);
+
+        let rejection = load(&fixture(name)).expect_err("the arity is wrong");
+        let violations = rejection.violations();
+        assert_eq!(
+            violations.len(),
+            1,
+            "{name} carries one defect and must name one rule: {violations:?}"
+        );
+        let named = &violations[0];
+        assert_eq!(named.field.as_deref(), Some(field));
+        let offenders: BTreeSet<Id> = named.offenders.iter().copied().collect();
+        assert!(
+            offenders.intersection(owners).next().is_some(),
+            "{name}'s rejection names the entity the defect is reached through"
+        );
+        assert!(
+            offenders.len() >= 2,
+            "{name}'s rejection also names the keypoint or the track, so it can be acted on"
+        );
+    }
+}
+
 /// ART-5 — a stale deformation is not a malformed file: the validator accepts
 /// the puppet and a save succeeds.
 ///

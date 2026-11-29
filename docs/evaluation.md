@@ -224,6 +224,31 @@ keypoints; another is a format addition and does not change anything in this doc
 is a different question from how a track interpolates between keyframes, which is per segment
 and answered under [driving](#a-tracks-value-at-a-time-proposed).
 
+**A two-dimensional parameter's keypoints lie on a grid, and the grid is derived rather than
+declared.** Each axis's coordinate set is the distinct coordinates the stored keypoints carry on
+that axis, and the grid is their cross product. Nothing in the file declares it, nothing
+validates it, and *four bilinearly* is satisfiable only because of it — nothing else made four
+keypoints exist around a value. Settled 2026-11-29. Both incumbents work this way:
+[the deformation-model research](research/2026-11-26-deformation-models.md) has it from Live2D's
+own documentation, and the corpus records inochi2d's keypoint count as the product of its axis
+lengths.
+
+**A grid position with no stored keypoint is legal and contributes nothing.** A derived grid
+means an absence is an absence rather than a violation, so **the format adds no completeness
+rule and the validator refuses no sparse parameter** — an author is not made to record
+intersections that do nothing. Bilinear always has four corners; the ones with no stored
+keypoint contribute zero, and the interpolation is over the four values rather than over
+however many happen to be there.
+
+**Zero is a contribution because a binding's values are contributions.** A deformation binding's
+value is a per-vertex offset from the [rest pose](vocabulary.md); a transform binding's is a
+delta on each component, which is what [stage 4](#4-composition-is-additive-and-the-order-of-every-sum-is-fixed-proposed)
+then sums. Absolute transforms could not be summed at all — two bindings each storing a 10°
+rotation would give 20° — so summation forces this, and it is what makes *an absent corner
+contributes nothing* mean something rather than beg the question. A **keyframe** is the opposite
+and [driving](#a-track-adds-to-its-parameter-proposed) says why: it stores a pose, and its
+contribution is derived by subtracting the neutral keypoint.
+
 ## 4. Composition is additive, and the order of every sum is fixed **[proposed]**
 
 Several bindings routinely touch one node — head roll, pitch and yaw at once is ordinary rigging

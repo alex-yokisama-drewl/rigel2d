@@ -236,6 +236,30 @@
     },
     {
       "expect": "rejected",
+      "file": "rigged.keypoint-coordinates-too-few.rigel2d",
+      "name": "rigged:keypoint-coordinates-too-few",
+      "note": "a keypoint carrying one coordinate where its parameter declares two axes"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.keypoint-coordinates-too-many.rigel2d",
+      "name": "rigged:keypoint-coordinates-too-many",
+      "note": "a keypoint carrying two coordinates where its parameter declares one axis"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.keyframe-coordinates-too-few.rigel2d",
+      "name": "rigged:keyframe-coordinates-too-few",
+      "note": "a keyframe carrying one value where the parameter its track drives declares two axes"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.keyframe-coordinates-too-many.rigel2d",
+      "name": "rigged:keyframe-coordinates-too-many",
+      "note": "a keyframe carrying two values where the parameter its track drives declares one axis"
+    },
+    {
+      "expect": "rejected",
       "file": "rigged.no-neutral-keypoint.rigel2d",
       "name": "rigged:no-neutral-keypoint",
       "note": "a parameter with no neutral keypoint"

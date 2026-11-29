@@ -246,10 +246,11 @@ impl Decoder {
     ///
     /// [`LimitKind::CoordinateCount`] is deliberately **not**
     /// [`LimitKind::AxisCount`]. How a coordinate count relates to the
-    /// parameter's axes is `[open]` in `docs/format.md` *Validation*, and
-    /// bounding these by the axis limit would assert an answer to it. This
-    /// bounds the allocation and decides nothing else; the validator still
-    /// zips coordinates against axes exactly as before.
+    /// parameter's axes is the arity rule, which is the validator's
+    /// ([`crate::Rule::OneCoordinatePerAxis`]) and is reachable only once a
+    /// whole puppet is in memory: here there is no parameter to resolve and no
+    /// axis count to compare against. This bounds the allocation and decides
+    /// nothing else.
     fn coordinate_list(
         &self,
         value: &Json,

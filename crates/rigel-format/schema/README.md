@@ -44,6 +44,7 @@ Each rule the validator names, and which side of the line it falls on. The rule 
 | `keypoints-ordered`, `keyframes-ordered` | no | an order over array elements, not a constraint on one |
 | `keypoint-within-declared-range`, `keyframe-within-declared-range` | no | the range is declared by the parameter, elsewhere in the document |
 | `exactly-one-neutral-keypoint` | no | a count over a sibling array |
+| `one-coordinate-per-axis` | no | compares the length of one array against the length of another — a keypoint's `position` or a keyframe's `value` against the `axes` of a parameter, which a track reaches through a reference |
 | `at-most-one-base-driver` | no | counts channel mappings and physics outputs that name one parameter |
 | `binding-value-count-agrees-with-stale-mark` | no | compares a count against a mesh reached through a reference, in both directions |
 | `at-most-one-track-per-parameter` | no | a uniqueness rule over a referenced value |

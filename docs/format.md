@@ -535,6 +535,20 @@ a corrupt file look identical.
 only when set.** **Because** the value-count rule needs a count to exist before it can be
 compared.
 
+**Those values are contributions, not absolutes.** A deformation binding's entry is a per-vertex
+offset from the [rest pose](vocabulary.md); a transform binding's is a delta on each component of
+the transform. **Because** [evaluation.md](evaluation.md#4-composition-is-additive-and-the-order-of-every-sum-is-fixed-proposed)
+combines the bindings on one node by summation, and absolute transforms cannot be summed — two
+bindings each storing a 10° rotation would give 20° rather than 10°. It is also what makes *a
+keypoint that is not stored contributes nothing* well defined: nothing is zero. The deformation
+half was already settled in [vocabulary.md](vocabulary.md); the transform half was stated nowhere
+until here, and was found when something first tried to evaluate one.
+
+**A keyframe is the opposite, and says so above**: it stores an absolute value, because a track's
+contribution is derived by subtracting the parameter's neutral keypoint rather than stored. The
+two are not inconsistent — one is indexed by a keypoint and sums with its siblings, the other is
+indexed by time and is converted to a contribution before it sums with anything.
+
 ## Validation **[proposed]**
 
 The same validator gates loading and saving, and it must be runnable against the specification
@@ -566,10 +580,13 @@ rules it cannot:
 - **one animation names one scene event once**, as [a trigger](#a-trigger-proposed) says;
 - binding value counts matching their mesh, or marked stale;
 - every number finite;
-- **the arity of a keypoint's coordinates and a keyframe's values against the parameter's axes —
-  `[open]`, and no rule exists.** Nothing relates the counts, and the validator today zips the
-  two: coordinates beyond the axes are validated against no range, and a keypoint with none is
-  validated against nothing. Nothing may assume an answer;
+- **a keypoint's `position` and a keyframe's `value` each carrying exactly one coordinate per
+  axis of their parameter**, and anything else refused. Settled 2026-11-29, closing the question
+  this list carried open from the first draft. Refused in **both** directions, because the two
+  failures are the same failure: every coordinate now has an axis to range-check against, where
+  a surplus one was checked against no range and an absent one against nothing at all. The rule
+  is the validator's rather than the reader's, since it needs the parameter resolved —
+  [`CoordinateCount`](#load-limits-proposed) is a separate figure doing a separate job;
 - enumerated values known, or under `x`, or unfamiliar in a file declaring a later minor version
   — see [an unfamiliar value in a field this build knows](#an-unfamiliar-value-in-a-field-this-build-knows-proposed).
 
@@ -662,11 +679,19 @@ than a property of `stress`. The per-track and aggregate figures therefore disag
 hold, and **the aggregate wins**: it is the one bounding what is actually held.
 
 **`CoordinateCount` bounds a keypoint's `position`, a keyframe's `value` and a control point's
-`value`, at 1024, `Provisional`.** Its figure is chosen so as **not** to answer the keypoint and
-keyframe arity question [Validation](#validation-proposed) marks `[open]`: it sits three orders
-of magnitude clear of anything that question could decide, so it refuses only a file no arity
-rule would admit. It is not slack to be tightened toward the stress workload — tightening it
-would quietly assume an answer to the arity question.
+`value`, at 1024, `Provisional`.** The figure was chosen so as not to answer the arity question
+[Validation](#validation-proposed) then carried open. That question is now answered — one
+coordinate per axis — and the figure stands, for a reason the original wording did not give:
+**the limit and the arity rule are enforced at different moments and neither can do the other's
+job.** The limit is the reader's, checked before the list is allocated, where nothing has
+resolved the parameter and no axis count is in hand; the arity rule is the validator's and needs
+a whole puppet in memory. So the figure cannot be tightened onto the axis count, and it is not
+slack to be tightened toward the stress workload either. What it keeps is the attribution: every
+keypoint position and keyframe value it refuses is one the arity rule would refuse too, and the
+reader runs first, which is why `rigged:coordinates-over-limit` is refused by this limit rather
+than by that rule. A control point's `value` has only this limit in front of it — see
+[Validation](#validation-proposed), which states the arity rule over keypoints and keyframes and
+not over control points.
 
 **Whether a texture has a limit on its pixel *area* is `[open]`.** Each side is capped, and
 nothing caps the product, so a texture at the maximum on both sides is a gigabyte of pixels once

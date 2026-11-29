@@ -45,6 +45,14 @@ pub const K_HEAD_NEUTRAL: u64 = 301;
 pub const K_HEAD_RIGHT: u64 = 302;
 pub const K_MOUTH_SHUT: u64 = 310;
 pub const K_MOUTH_OPEN: u64 = 311;
+/// The **first** keypoint of the two-dimensional parameter, at the low end of
+/// both its axes.
+///
+/// Named because `rigged:keypoint-coordinates-too-few` needs the first one
+/// specifically: a position short of a coordinate anywhere else reads as out of
+/// order against the keypoint before it, and the fixture would carry two
+/// defects instead of one.
+pub const K_LEAN_FIRST: u64 = 320;
 pub const K_LEAN_NEUTRAL: u64 = 322;
 
 pub const B_FACE_TRANSFORM: u64 = 50;
@@ -102,10 +110,11 @@ pub const PROVISIONAL_TRIGGERS_PER_ANIMATION: usize = 64;
 /// size an allocation, so `docs/concerns/security.md` requires a limit in front
 /// of it and `LIM-1` requires a fixture just over that limit.
 ///
-/// **It is not an answer to the arity question.** `docs/format.md`
-/// *Validation* marks how a coordinate count relates to the parameter's axes
-/// `[open]` and says nothing may assume an answer. A parameter is one- or
-/// two-dimensional, so every candidate answer is a very small number and this
+/// **It is not the arity rule.** That rule — one coordinate per axis — is in
+/// `docs/format.md` *Validation* and is checked once a whole puppet is in
+/// memory; this figure is checked by the reader before the list is allocated,
+/// where no parameter has been resolved. A parameter is one- or
+/// two-dimensional, so the arity rule admits a very small number and this
 /// figure is deliberately three orders of magnitude clear of it: it bounds the
 /// allocation and decides nothing else. **The figure in
 /// `crates/rigel-format/src/limits.rs` must match this one**, or
@@ -516,7 +525,7 @@ fn parameters() -> Vec<Value> {
             ],
             "id": P_BODY_LEAN,
             "keypoints": [
-                {"id": 320, "position": [-1.0, 0.0]},
+                {"id": K_LEAN_FIRST, "position": [-1.0, 0.0]},
                 {"id": 321, "position": [-1.0, 1.0]},
                 {"id": K_LEAN_NEUTRAL, "neutral": true, "position": [0.0, 0.0]},
                 {"id": 323, "position": [0.0, 1.0]},
