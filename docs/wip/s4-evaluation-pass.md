@@ -20,8 +20,8 @@ contributes nothing; and the name-resolution counter is zero.
 
 ## Status
 
-**Current task:** 2 — the acceptance tests. Task 1 is done.
-**Blocked on:** nothing.
+**Current task:** 3 — handles and the posed tree. Tasks 1 and 2 are done.
+**Blocked on:** nothing. **Gate 2 is red and must be**, until task 8 — see task 2.
 
 ---
 
@@ -227,34 +227,18 @@ directions, hand-authored in `crates/rigel-fixtures`.
 whose coordinate count disagrees with its parameter's axes, the fixtures exist, and
 `scripts/docs-check.sh` no longer lists the question.
 
-### 2. The acceptance tests, and the surface they bind — `todo`
+### 2. The acceptance tests, and the surface they bind — `done`
 
-`acceptance-planner`, which **must not see any implementation** and must run before task 3. The
-criteria are already written design-blind; this implements them. It may read
-[format.md](../format.md) and [evaluation.md](../evaluation.md), because a test that loads a
-file has to know the encoding and one that poses a puppet has to know the order.
+`crates/rigel-runtime` is a **declared surface**: types, errors and signatures doc-commented
+with the criterion that drives each, every body `unimplemented!()`. The acceptance suite in
+`crates/rigel-runtime/tests/acceptance/` is written against it. Tasks 3 to 8 implement that
+surface rather than inventing one, and **an acceptance test that seems wrong is a finding, not
+an obstacle** ([testing.md](../testing.md)) — the implementer is the one person who must not be
+the one to change it.
 
-**This task declares `rigel-runtime`'s public surface as well as the tests**, which is the shape
-S2 and S2b both took — their commits are named *the acceptance tests, and the surface they
-bind*. `crates/rigel-runtime/src/lib.rs` is a doc comment today, and tests calling an API that
-does not exist do not fail, they fail to compile. So the task declares types, errors and
-signatures, each doc-commented with the criterion that drives it, **every body
-`unimplemented!()`**. The independence the tests exist for is preserved because there is no
-behaviour to encode, not because there is no surface.
-
-Will need fixtures that do not exist — `rigged:three-deform` and `rigged:off-centre-curve` are
-named by `DET-4` and `LOST-1` and are not in `crates/rigel-fixtures`. **Hand-authored, using no
-project code**, for the reason `puppet-acceptance.md` already states about the generated
-workloads: a fixture produced by our writer and read by our reader asserts only that we agree
-with ourselves.
-
-**Gate 2 is red from this commit until task 8**, because a written criterion that has no
-implementation is a failing test and `#[ignore]` would hide exactly what this task exists to
-show. That is expected, it is the same state S2 ran in for four tasks, and **the branch must not
-be pushed to a pull request until it is green again.** Local commits are fine.
-
-**Done when** every criterion named under *Acceptance criteria* has a test, each failing at an
-`unimplemented!()` in `rigel-runtime` rather than failing to compile, and none is `#[ignore]`d.
+**Gate 2 is red from this commit until task 8.** Every criterion with no implementation is a
+failing test, `#[ignore]` would hide exactly what the suite exists to show, and **the branch
+must not be pushed to a pull request until it is green again.** Local commits are fine.
 
 ### 3. Handles, and the posed tree — `todo`
 
@@ -358,6 +342,30 @@ Task 1. The four decisions are written into the documents that own them and into
 - [evaluation.md](../evaluation.md) section 3: the derived grid, the unstored position that
   contributes zero, and the contribution rule that makes zero mean something.
 
+Task 2. The surface the pass will fill, the tests that bind it, and the fixtures they read.
+
+- **`crates/rigel-runtime`'s public surface**, every body `unimplemented!()`. `runtime.rs`
+  carries `Runtime` — install, resolution, the input boundary, playback and `advance` — and
+  `Embedding`; `pose.rs` the posed tree, with a node's **own** composed transform separate from
+  its accumulated one; `handle.rs` the four opaque handle types; `input.rs` `Timestep`,
+  `SceneEvent` and `InputRefused`; `clamp.rs` the edge-triggered report and the static
+  prediction; `counters.rs` the one counter this feature owes. Each item's doc comment names
+  the criterion that shaped it.
+- **The acceptance suite**, `crates/rigel-runtime/tests/acceptance/`, one module per group of
+  criteria: `determinism.rs`, `deformation.rs`, `physics.rs`, `animation.rs`, `mapping.rs`,
+  `concerns.rs`, over `support.rs` and a `main.rs` that exists so cargo runs the directory.
+  **Fifty-five tests, fifty-five failures, every one at an `unimplemented!()` in
+  `rigel-runtime`** and none `#[ignore]`d. The five that pass are the counting allocator's own
+  self-tests, which run in every binary that registers it.
+- **Six hand-authored fixtures** in `crates/rigel-fixtures`: `rigged:three-deform`,
+  `rigged:off-centre-curve`, `rigged:layered`, `rigged:order-sensitive`, `rigged:saturating`,
+  `rigged:float-range`. Each carries its hand-derived expectation as marked extension data
+  under `com.rigel2d.fixture-expectations`, the shape `rigged:mixed-interpolation` established.
+- A row for **`rigged:three-deform`** in [puppet-acceptance.md](../requirements/puppet-acceptance.md)'s
+  fixture table, which named the fixture in `DET-4` and described it nowhere.
+- `serde_json` and `rigel-workload` as dev-dependencies of `rigel-runtime`, at the versions the
+  workspace already locks, so the graph gained no package.
+
 **Decisions made:**
 
 The four settled before the branch are in *Decisions* above, each saying on its own line whether
@@ -396,6 +404,66 @@ it touches an `[open]` or `[proposed]` section. Taken while building:
   five places. Comments only, no behaviour.
 - **`VAL-30`** as the criterion identifier, the next free one.
 
+Task 2, on the surface. Every one of these is a contract tasks 3 to 8 implement.
+
+- **The pass is evaluated in `f32` and the stored form stays `f64`.** Not a new decision —
+  `validate.rs` already refuses a value that is finite as a literal and infinite once narrowed
+  (`VAL-18`) — but it is the first time anything says which precision that is. Two fixtures
+  depend on it: `rigged:float-range` overflows only in `f32`, and `rigged:order-sensitive`'s
+  grouping shows only there.
+- **A node's own composed transform is exposed beside its accumulated one.** `PHYS-2` asks what
+  the physics node's *own* transform became, which the accumulated form cannot answer without
+  the caller undoing its ancestors.
+- **`Pose::deformation` exposes stage 4's accumulated offsets.** `DET-4`'s expectation is about
+  composition order; a vertex position would carry the node's transform as well, which is not
+  what was derived by hand.
+- **`Embedding::{Studio, Live}` selects nothing in the pass**, and exists because `DET-3` needs
+  two things to compare. The test is what keeps it empty.
+- **Studio's drive takes the base-driver slot, and is refused when that slot has data** —
+  `InputRefused::AlreadyDriven`. *Every parameter has at most one base driver* is a validation
+  rule about the file; a driver arriving from an application is the same rule's other side, and
+  nothing stated it. `DET-1` and `DET-2` need some way to set parameter values, so the question
+  could not be left open.
+- **Losing the source and raising the event are two calls.** The scene decides what counts as a
+  lost source and whether loss is per source or per puppet is `[open]`; the puppet-side
+  behaviour is not, so `lose_sources` is the data stopping and `raise` is the scene saying so.
+- **Clamp reports are per frame, cleared by `advance`.** At most one edge per axis per frame, so
+  the storage is bounded by the puppet rather than by how long it has run — which is what lets
+  `CLAMP-5` assert zero allocation across clamped frames.
+- **`predicted_clamps` is a free function of a `Puppet`**, not a method on `Runtime`: `CLAMP-6`
+  asks it of a file with nothing installed and nothing playing, and *pure* is half the criterion.
+- **Handles are opaque.** A handle exposing its index or its identifier is one somebody can
+  store in a file, which is the state [I3](../invariants.md) exists to make unreachable.
+  `Runtime::node_id` and `parameter_id` go the other way, for a report.
+- **`Counters` carries `name_resolutions` and nothing else.** The counter set is S6's; this one
+  is here because a non-zero count is a defect rather than a regression.
+
+Task 2, on the tests and the fixtures.
+
+- **No new criteria document.** `acceptance-planner` normally writes
+  `docs/requirements/<area>-acceptance.md`; here the criteria were already written design-blind
+  and this task implements them. A second document would be a second list to keep in step, and
+  [documentation.md](../documentation.md) would want it indexed. Traceability is in the test
+  names and in each test's own comment instead.
+- **A criterion with a stored half already asserted in `crates/rigel-format/tests/acceptance/`
+  gets only its evaluated half here**, and the comment says where the other half lives. The
+  alternative is two tests asserting one thing, which drift.
+- **Every committed expectation is read out of the fixture**, including the identifiers of the
+  animations to play and the channel value to feed. A test holding its own copy of the plan is a
+  test that stops matching the fixture it reads.
+- **Every channel value a case feeds lands on a point of its response curve.** Nothing states
+  how a curve behaves between its stored points, so a case landing between two of them would
+  assert an answer nobody has settled. `rigged:layered`'s curve carries a point at each value
+  its cases use.
+- **The counting allocator is included from `rigel-format`'s test tree rather than copied.** A
+  `#[global_allocator]` is a property of a binary and that file is written to be registered by
+  each binary that wants one; a copy would be a second thing to keep in step.
+- **`rigged:three-deform`'s three deformations sit on three different parameters whose
+  identifiers run the other way from the bindings'.** Bindings are stored in identifier order,
+  so ascending binding identifier and collection order are the same order in any canonical file
+  and a fixture cannot tell them apart. What it can tell apart is binding order from *parameter*
+  order, which is the order a build that walked parameters would use.
+
 **Contradicts docs:**
 
 - **[puppet-acceptance.md](../requirements/puppet-acceptance.md) *Criteria not written* has no
@@ -425,6 +493,75 @@ it touches an `[open]` or `[proposed]` section. Taken while building:
   checked it. **Closed** on the owner's decision in the follow-up: the rule now covers control
   points and both descriptions name it.
 
+Task 2. **Read this list before task 3** — four of these decide something an implementer would
+otherwise settle alone.
+
+- **A transform binding's scale delta has no identity, and the corpus assumes one answer while
+  the specification implies the other.** [evaluation.md](../evaluation.md) says transforms *sum
+  componentwise — translation, rotation angle and scale each accumulated on their own*, and
+  task 1 settled that a binding's values are **deltas**. A delta that changes nothing is `0`
+  for translation and rotation; for scale it is `1`, and `rigged`'s own transform bindings write
+  `scale: [1.0, 1.0]` in the slot that means *no change*. Summed, three such bindings treble the
+  node. Either scale composes multiplicatively — and *componentwise sum* is wrong for one of the
+  three components — or the neutral scale delta is `0` and every transform binding in the corpus
+  is wrong. **Nothing states which.** No test in this suite depends on the answer, and
+  `physics.rs` says so where it reads translation and rotation only.
+- **`inf - inf` is unreachable under the specified order.** `CLAMP-3` asks for *the case where
+  the sum overflows to infinity and the case where it is `inf - inf`*. Summed strictly in the
+  specified order, finite contributions can reach `±inf` and never `NaN`: a `NaN` needs an
+  infinity of each sign and no single contribution is infinite. `rigged:float-range`'s quartet
+  is `+inf` left to right and `inf - inf` only to a build that sums positives and negatives
+  separately or pairwise — so the fixture catches the regrouping build, which is worth having,
+  but [evaluation.md](../evaluation.md) reads as though the conforming path produces the `NaN`
+  and it cannot.
+- **How a parent's transform and a child's combine is stated nowhere.**
+  [evaluation.md](../evaluation.md) stage 5 says transforms *accumulate from the root down* and
+  stops. Stage 4's rule is componentwise summation, so `PHYS-2` asserts that a descendant's
+  accumulated translation is its ancestor's plus its own — the only reading consistent with the
+  stage above it. If stage 5 is meant to be matrix composition, that test is wrong and the
+  document owes a sentence.
+- **What a track contributes before its first keyframe is stated nowhere.**
+  [evaluation.md](../evaluation.md) says what happens at the **end** — loop, hold, release — and
+  nothing about a playhead before a track's first keyframe, which a seek reaches and which
+  `LONG-2` asks for by name. `long_2_a_seek_agrees_with_a_reference_scan` assumes the first
+  keyframe's value, which is what both incumbents do and the only continuous reading, and says
+  so in its own comment.
+- **Nothing states how a response curve behaves between its stored points.**
+  [format.md](../format.md) gives a mapping *a response curve*,
+  [performing.md](../requirements/performing.md) says whose intent it is and what its input
+  domain is, and neither says what happens between two points or outside the first and last.
+  Worked around rather than assumed: every committed case feeds a value that is a point of its
+  own curve.
+- **`DET-1` and `ADD-5` both name `rigged` for a clause `rigged` does not satisfy.** Each asks
+  for *three bindings touching one node* or *a node receiving several bindings*; `rigged`
+  carries a transform binding and a deformation binding on the face part, which do not sum with
+  each other, and its catalogue row says exactly that. `rigged:three-deform` is the fixture that
+  satisfies the clause and both tests say so where they use it. `DET-1` evaluates `rigged` as
+  well, because the criterion names it.
+- **`LONG-2` asks for a *reference linear scan* over a fixture that is not linear.**
+  `crates/rigel-workload` puts a stepped, an inverse-stepped and a Bézier segment into every
+  eleven keyframes, so a linear scan has nothing to agree with across those segments. The test
+  samples every keyframe time — where the value is that keyframe's whatever mode opens or closes
+  there — and the interiors of linear segments only. The other three modes are `INTERP-1`'s and
+  `INTERP-5`'s, over the fixture built for them.
+- **`ORD-1`, `MAP-1` and `MAP-2` are written in terms of *the targets Live offers*, and Live is
+  a shell that prints and exits.** The list is derived data — stored presentation order, with
+  `mappable` **or** the presence of a mapping — so it is the runtime's and is asserted over
+  `Runtime::mapping_targets`. If it is ever decided that Live derives this itself, those three
+  tests move.
+- **`INTERP-3` is an editing criterion in an evaluation subsystem.** *For every operation that
+  inserts or deletes a keyframe … and undo restores the bytes exactly* needs operations no crate
+  has. Its stored half is already in `crates/rigel-format/tests/acceptance/`; the rest is owed
+  by whatever builds Studio's timeline. The assignment's table lists `INTERP-*` as this
+  feature's.
+- **`CLAMP-7` is a gate on an interface that does not exist.** A person authoring a layer that
+  exceeds a parameter's range in Studio cannot be gated until Studio can author one.
+- **`rigged:three-deform` was named by `DET-4` and described in no fixture row.** Added.
+- **[testing.md](../testing.md)'s harness table says counters live in `tests/counters/` and the
+  soak in `tests/soak/` in `rigel-runtime`.** Neither exists yet, and this task deliberately did
+  not create them: the counter set is S6's. Mentioned because the table reads as though they
+  are there.
+
 **Traps:**
 
 - **Where a defect fixture puts its wrong arity decides whether it carries one defect or two.**
@@ -448,18 +585,73 @@ it touches an `[open]` or `[proposed]` section. Taken while building:
   either rule. Both fixtures keep their times inside and their values finite, and the arity-by-one
   unit test now walks control points so a builder edit that drifted would fail there.
 
+Task 2.
+
+- **A fixture whose committed expectation is order-sensitive has to be order-sensitive in
+  `f32`.** `1e8 + 1.0` rounds back to `1e8` there and does not in `f64`, so the same fixture
+  read at double precision asserts nothing at all. Both `rigged:three-deform` and
+  `rigged:order-sensitive` depend on it, and `crates/rigel-fixtures/src/fixtures.rs` says so
+  where the figures are.
+- **Where the small value sits in the triple decides whether the grouping shows.** With a large
+  value, its negation and a small one, the sum is the small value only when the two large ones
+  are *not* adjacent in the order taken. `+1e8, +1.0, -1e8` gives `1.0` in the specified order
+  and `0.0` regrouped; `+1e8, -1e8, +1.0` gives `1.0` either way and would assert nothing.
+- **An expectation on the puppet itself comes back in `Puppet::extensions`; one on an entity
+  comes back in `Puppet::preserved`.** The loader has a typed slot for extension data on the
+  puppet and on a node, and nothing else — an animation's `x` block arrives as a preserved
+  member keyed by owner. `support::expectations` and `support::expectations_of` are the two
+  routes, and picking the wrong one finds nothing.
+- **Every test reads its pose *after* the frame.** `advance` borrows the runtime mutably and
+  returns a `&Pose` tied to that borrow, so `let pose = runtime.advance(..)` then
+  `support::digest(&runtime, pose)` does not compile. The suite's shape is
+  `runtime.advance(frame());` and then `runtime.pose()`.
+- **The across-processes half of `DET-1` computes its own digest first.** A child that panicked
+  prints no digest, and a parent that spawned it first would fail with a message about the
+  child rather than about the criterion.
+
 **Assumptions:**
 
-- The rule covers a keypoint's `position` and a keyframe's `value`, as the decision states, and
-  **not** a Bézier control point's `value` — see *Contradicts docs*. A control point is still
-  bounded only by `CoordinateCount`.
+- ~~The rule covers a keypoint's `position` and a keyframe's `value` and **not** a Bézier
+  control point's `value`.~~ **Superseded by the follow-up on the owner's decision**, which
+  brought control points under the same rule, ungated on the segment's mode — see *Built*.
 - Decision 2's grid is stated in [evaluation.md](../evaluation.md) only, as the brief routed it.
   Nothing in [format.md](../format.md) describes the stored shape as a grid.
+
+Task 2. Each of these is a place a test asserts something the documents do not state, and each
+is in *Contradicts docs* above with the sentence that is missing.
+
+- **A track contributes its first keyframe's value before that keyframe**, asserted by
+  `LONG-2`.
+- **Stage 5 accumulates a parent's and a child's transform componentwise**, asserted by
+  `PHYS-2` on translation.
+- **A response curve is not asked about between its stored points.** Worked around rather than
+  assumed, but the fixtures are built around the hole and would need revisiting if the answer
+  turns out to be something other than *linear between points*.
+- **`Runtime::mapping_targets` is where the list Live presents is derived**, asserted by
+  `ORD-1`, `MAP-1`, `MAP-2` and `MAP-3`.
+- **The physics constants swept in `concerns.rs` stay inside what a file may declare.** The
+  sweep sets frequency and gain to a million, which `validate` accepts today because
+  `ValidRange::max` is still `[open]`. Task 7 sets those figures; if any lands below a million
+  that test needs its constants lowered, and it asserts `validate` accepts them so it will say
+  so rather than silently testing an unreachable file.
 
 **Deferred:**
 
 - **A completeness rule over the grid** — decision 3, deliberately refused, and
   [evaluation.md](../evaluation.md) now says why in the place someone would go looking.
+
+Task 2.
+
+- **The frame-loop concern entries that need counters S6 owns** — work per frame counted by
+  playing state, track evaluations per frame equal to the playing tracks, a held animation's
+  stated ceiling, and seeking's logarithmic worst case. `concerns.rs` names them and does not
+  fake any of them with a timing. The one counter this feature owes, name resolutions, is
+  asserted.
+- **The soak half of *a looping playhead is wrapped, not accumulated*.** The wrapping itself is
+  asserted at `END-1`, ten thousand loops past the end; the four-hour run is S6's.
+- **`INTERP-3`, `CLAMP-7`** — see *Contradicts docs*. Neither has anything to run against yet.
+- **`tests/counters/` and `tests/soak/` in `rigel-runtime`**, which
+  [testing.md](../testing.md)'s harness table names. S6's.
 
 ---
 

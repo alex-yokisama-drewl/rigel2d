@@ -511,6 +511,42 @@
       "note": "one keyframe more than the whole-puppet aggregate limit, with every per-track and per-animation count inside its own"
     },
     {
+      "expect": "accepted",
+      "file": "rigged.three-deform.rigel2d",
+      "name": "rigged:three-deform",
+      "note": "three deformation bindings on one node, on three parameters whose identifiers run the other way, with the composed offsets committed"
+    },
+    {
+      "expect": "accepted",
+      "file": "rigged.off-centre-curve.rigel2d",
+      "name": "rigged:off-centre-curve",
+      "note": "a response curve taking a channel value of zero to something other than the parameter's neutral keypoint"
+    },
+    {
+      "expect": "accepted",
+      "file": "rigged.layered.rigel2d",
+      "name": "rigged:layered",
+      "note": "a parameter with a neutral keypoint off zero, a base driver and four layered tracks, with the sums committed"
+    },
+    {
+      "expect": "accepted",
+      "file": "rigged.order-sensitive.rigel2d",
+      "name": "rigged:order-sensitive",
+      "note": "a large base, a small contribution and the base's negation on one parameter, summing differently by grouping"
+    },
+    {
+      "expect": "accepted",
+      "file": "rigged.saturating.rigel2d",
+      "name": "rigged:saturating",
+      "note": "layered contributions that together exceed the parameter's range, with a binding on it to evaluate at the edge"
+    },
+    {
+      "expect": "accepted",
+      "file": "rigged.float-range.rigel2d",
+      "name": "rigged:float-range",
+      "note": "a parameter whose range reaches the float limit, with contributions that overflow and contributions that cancel"
+    },
+    {
       "expect": "rejected",
       "file": "rigged.nan.rigel2d",
       "name": "rigged:nan",
