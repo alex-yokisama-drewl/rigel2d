@@ -491,6 +491,14 @@ Task 4. Stages 1 and 2, and the playhead stage 2 samples at.
   failing. `.test-results/` carries the run. Which criteria those are, and which of them are
   green over a puppet that still never moves, is in *Traps*.
 
+Task 2, after the fact: `rigged:triggered` gains **a second animation**, `ribbon`, waiting on
+the unraised event name alone, with one track and a `hold` ending. `A_IDLE` keeps all three
+triggers, so everything the fixture already carried is unchanged and two animations naming one
+event is ordinary — one animation naming one event **twice** is what is invalid.
+`crates/rigel-fixtures/src/tests.rs` now reads the triggers per animation, and
+`crates/rigel-format/tests/acceptance/animation_shape.rs` does the same where it asserts the
+writer's order.
+
 **Decisions made:**
 
 The four settled before the branch are in *Decisions* above, each saying on its own line whether
@@ -833,6 +841,26 @@ Task 4. The first is the one that needs somebody else's hand.
   a looping animation *restarts at the last keyframe*, so the wrap is the specified behaviour
   and the sweep's endpoint is the thing to reconcile. Task 8's, and the reason those two fail
   at their last sample rather than anywhere in the interior.
+
+Task 2, found when `LOST-3` and `LOST-4` were run against the first implementation of dispatch.
+
+- **`rigged:triggered` could not satisfy `LOST-3` and `LOST-4` at once, and the fixture row is
+  why.** [puppet-acceptance.md](../requirements/puppet-acceptance.md) described *an animation*
+  carrying all three triggers, while `LOST-3` asserts that *the animation behind the unraised
+  name never starts* and that *the other triggers are unaffected*. With all three on one
+  animation those are the same animation: the load event starts it, correctly, and there is
+  nothing left for the unraised name to fail to start. The clause presumes an animation behind
+  the unraised name **alone** and the fixture had none. Fixed in the fixture, as
+  [testing.md](../testing.md) requires — the implementer must not be the one adjusting the
+  material their code is judged against — and the fixture row now describes the second
+  animation and says what it is for.
+- **`the_writer_canonicalises_what_the_reader_accepts` asserted trigger order across the whole
+  document.** [format.md](../format.md) orders **an animation's** triggers by event name, and
+  that test collected every trigger in `puppet.json` and sorted the lot. It passed only while
+  exactly one animation in the corpus carried any, and went red the moment a second did —
+  against a writer that is behaving correctly. Now asserted per animation. Worth noting because
+  the same assumption is easy to make again: no collection in this format is ordered across the
+  entities that own it.
 
 **Traps:**
 

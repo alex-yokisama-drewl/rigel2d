@@ -352,7 +352,7 @@
       "expect": "accepted",
       "file": "rigged.triggered.rigel2d",
       "name": "rigged:triggered",
-      "note": "an animation waiting on the load event, the source-lost event and one nothing raises"
+      "note": "an animation waiting on the load event, the source-lost event and one nothing raises, and a second waiting on that unraised name alone"
     },
     {
       "expect": "accepted",

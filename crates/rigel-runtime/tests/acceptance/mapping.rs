@@ -390,24 +390,36 @@ fn triggered_by(puppet: &Puppet, event: &str) -> Vec<Id> {
 ///
 /// The validates-and-saves half is
 /// `crates/rigel-format/tests/acceptance/`'s.
+///
+/// # Which animation is *the animation behind the unraised name*
+///
+/// The one whose triggers name **only** events nothing raises. An animation
+/// that also waits on the load event is started by that, so it says nothing
+/// about the unraised one — and `rigged:triggered`'s first animation is
+/// exactly that, which is why the fixture now carries a second waiting on the
+/// unraised name alone. Both halves of this criterion are asserted here: the
+/// one nothing raised did not start, and *the other triggers are unaffected*
+/// — the animations behind the raised events did.
 #[test]
 fn lost_3_an_event_nothing_raises_never_fires() {
     let puppet = support::puppet("rigged:triggered");
-    let unraised: Vec<&str> = puppet
+    let raised = [SceneEvent::ON_LOAD, SceneEvent::SOURCE_LOST];
+    let waiting: Vec<Id> = puppet
         .animations
         .iter()
-        .flat_map(|animation| animation.triggers.iter())
-        .map(|trigger| trigger.event.as_str())
-        .filter(|event| ![SceneEvent::ON_LOAD, SceneEvent::SOURCE_LOST].contains(event))
+        .filter(|animation| {
+            !animation.triggers.is_empty()
+                && animation
+                    .triggers
+                    .iter()
+                    .all(|trigger| !raised.contains(&trigger.event.as_str()))
+        })
+        .map(|animation| animation.id)
         .collect();
     assert!(
-        !unraised.is_empty(),
-        "the fixture must carry a trigger for an event nothing raises"
+        !waiting.is_empty(),
+        "the fixture must carry an animation waiting on an unraised name and nothing else,          or there is nothing here that a raised event does not already start"
     );
-    let waiting: Vec<Id> = unraised
-        .iter()
-        .flat_map(|event| triggered_by(&puppet, event))
-        .collect();
 
     let mut runtime = Runtime::install(support::puppet("rigged:triggered"));
     for event in [SceneEvent::on_load(), SceneEvent::source_lost()] {
@@ -422,6 +434,16 @@ fn lost_3_an_event_nothing_raises_never_fires() {
             !runtime.is_playing(handle),
             "{animation:?} waits on an event nothing raised and started anyway"
         );
+    }
+    // The other triggers are unaffected.
+    for event in raised {
+        for animation in triggered_by(&puppet, event) {
+            let handle = runtime.animation(animation).expect("the animation");
+            assert!(
+                runtime.is_playing(handle),
+                "{animation:?} waits on {event}, which was raised, and did not start"
+            );
+        }
     }
 }
 

@@ -884,20 +884,49 @@ fn a_trigger_carries_an_event_name_and_nothing_else() {
 #[test]
 fn the_triggered_fixture_carries_a_raised_a_lost_and_an_unraised_event() {
     let puppet = &parsed("rigged:triggered");
-    let events: Vec<&str> = array(puppet, "animations")
+    // Per animation, because triggers are ordered by event name **within the
+    // animation that owns them** and this fixture now carries two animations
+    // that have any.
+    let by_animation: Vec<Vec<&str>> = array(puppet, "animations")
         .iter()
         .filter_map(|a| a.get("triggers"))
-        .flat_map(|t| t.as_array().unwrap())
-        .map(|t| t["event"].as_str().unwrap())
+        .map(|t| {
+            t.as_array()
+                .unwrap()
+                .iter()
+                .map(|t| t["event"].as_str().unwrap())
+                .collect()
+        })
         .collect();
     assert_eq!(
-        events,
-        vec![EVENT_ON_LOAD, "plugin_ribbon_snapped", EVENT_SOURCE_LOST]
+        by_animation,
+        vec![
+            vec![EVENT_ON_LOAD, "plugin_ribbon_snapped", EVENT_SOURCE_LOST],
+            vec!["plugin_ribbon_snapped"],
+        ]
+    );
+    // The second animation waits on the unraised name and on nothing else,
+    // which is what makes *the animation behind the unraised name never
+    // starts* observable while the raised events start the first one. Without
+    // it `LOST-3` and `LOST-4` cannot both hold of this fixture.
+    let waiting_alone = by_animation
+        .iter()
+        .filter(|events| {
+            events
+                .iter()
+                .all(|event| ![EVENT_ON_LOAD, EVENT_SOURCE_LOST].contains(event))
+        })
+        .count();
+    assert_eq!(
+        waiting_alone, 1,
+        "exactly one animation waits on unraised names alone"
     );
     // Canonically, triggers are ordered by event name.
-    let mut sorted = events.clone();
-    sorted.sort_unstable();
-    assert_eq!(sorted, events, "the triggers are not in canonical order");
+    for events in &by_animation {
+        let mut sorted = events.clone();
+        sorted.sort_unstable();
+        assert_eq!(&sorted, events, "the triggers are not in canonical order");
+    }
     // And `rigged:triggers-unsorted` is the fixture that is deliberately not.
     let unsorted = &parsed("rigged:triggers-unsorted");
     let events: Vec<&str> = array(unsorted, "animations")

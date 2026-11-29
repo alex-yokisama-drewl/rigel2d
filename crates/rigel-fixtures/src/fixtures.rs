@@ -1150,8 +1150,32 @@ fn set_triggers(doc: &mut Doc, animation: u64, triggers: Value) {
 /// still opens.
 const EVENT_UNRAISED: &str = "plugin_ribbon_snapped";
 
+/// The animation that waits on the unraised event **and nothing else**.
+const A_RIBBON: u64 = 940;
+const TR_RIBBON: u64 = 941;
+
 /// An animation waiting on the load event, the source-lost event and one
-/// nothing raises. Canonically ordered by event name, which here is also
+/// nothing raises — and a second animation waiting on that unraised name
+/// alone.
+///
+/// # Why the second animation is there
+///
+/// `LOST-3` asserts that *the animation behind the unraised name never
+/// starts* while *the other triggers are unaffected*, and `LOST-4` asserts
+/// that raising the load event starts its own animation. With every trigger
+/// on one animation those two criteria cannot both hold of this fixture: the
+/// animation behind the unraised name is also the animation the load event
+/// starts, so it is playing, and `LOST-3` has nothing left to observe. The
+/// clause presumes an animation behind the unraised name **alone**, and this
+/// is it.
+///
+/// `A_IDLE` keeps all three triggers, so what the fixture already carried is
+/// unchanged: an animation naming one event twice is what is invalid, and two
+/// animations naming one event is ordinary. The second one is what makes the
+/// unraised name observable — a build firing every trigger whatever its name
+/// starts this animation, and nothing else in the corpus would catch it.
+///
+/// Triggers are canonically ordered by event name, which on `A_IDLE` is also
 /// alphabetical.
 fn triggered(doc: &mut Doc) {
     set_triggers(
@@ -1163,6 +1187,22 @@ fn triggered(doc: &mut Doc) {
             puppet::trigger(EVENT_SOURCE_LOST),
         ]),
     );
+    push_animation(
+        doc,
+        A_RIBBON,
+        "ribbon",
+        END_HOLD,
+        json!([{
+            "blend_duration": 0.25,
+            "id": TR_RIBBON,
+            "keyframes": [
+                puppet::keyframe(0.0, 0.0),
+                puppet::keyframe(1.0, 1.0),
+            ],
+            "parameter": P_MOUTH_OPEN,
+        }]),
+    );
+    set_triggers(doc, A_RIBBON, json!([puppet::trigger(EVENT_UNRAISED)]));
 }
 
 /// The rigger's order, differing from identifier order; `mappable: false` on
@@ -1300,7 +1340,8 @@ fn animation_shape(c: &mut Catalogue) {
     c.variant(
         "rigged:triggered",
         Expect::Accepted,
-        "an animation waiting on the load event, the source-lost event and one nothing raises",
+        "an animation waiting on the load event, the source-lost event and one nothing \
+         raises, and a second waiting on that unraised name alone",
         triggered,
     );
 

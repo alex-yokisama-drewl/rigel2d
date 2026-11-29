@@ -1527,18 +1527,38 @@ fn the_writer_canonicalises_what_the_reader_accepts() {
          difference to the file"
     );
 
-    let events: Vec<String> = json_triggers(&puppet_json(&from_appended))
+    // **Per animation**, which is the unit the rule binds: `docs/format.md`
+    // orders *an animation's triggers* by event name, so a document carrying
+    // two animations with triggers is not sorted end to end and never was.
+    // Read across the whole document this passed only while exactly one
+    // animation in the fixture had any.
+    let written = puppet_json(&from_appended);
+    let per_animation: Vec<Vec<String>> = written["animations"]
+        .as_array()
+        .expect("an animations array")
         .iter()
-        .map(|t| t["event"].as_str().expect("an event name").to_owned())
+        .filter_map(|a| a.get("triggers"))
+        .map(|t| {
+            t.as_array()
+                .expect("triggers is an array")
+                .iter()
+                .map(|t| t["event"].as_str().expect("an event name").to_owned())
+                .collect()
+        })
         .collect();
-    let mut sorted = events.clone();
-    sorted.sort();
+    for events in &per_animation {
+        let mut sorted = events.clone();
+        sorted.sort();
+        assert_eq!(
+            events, &sorted,
+            "and an animation's triggers are written ordered by event name"
+        );
+    }
     assert_eq!(
-        events, sorted,
-        "and an animation's triggers are written ordered by event name"
-    );
-    assert_eq!(
-        events.first().map(String::as_str),
+        per_animation
+            .first()
+            .and_then(|events| events.first())
+            .map(String::as_str),
         Some(early.event.as_str()),
         "with the one appended last written first, where its name puts it"
     );
