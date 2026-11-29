@@ -212,6 +212,18 @@ there immediately.
   load-bearing:** two of task 2's fixtures assert nothing under a wider precision, and a build
   evaluating in `f64` would satisfy `DET-4` and `ADD-4` vacuously while failing `CLAMP-3`.
 
+- **A channel mapping carries a channel and a response curve per axis**, as a physics node
+  already carries an output source and a scale per axis. Settled by the owner on 2026-11-29,
+  after task 4 found that a mapping produces one number, a 2D parameter needs two, and *at most
+  one base driver per parameter* forbids a second mapping — so **a two-dimensional parameter
+  could not be driven from a tracker at all**, which is the case 2D parameters exist for. The
+  implementer had put the value on axis 0 because there was nothing else to do.
+  **Rejected: moving the driver into the parameter's axis** so that two drivers on one axis
+  become unrepresentable. It is the better shape in the abstract and it does not pay here —
+  physics already drives per axis from the node, so the rule survives unless physics inverts
+  too, which reopens settled S2b design including the direction of the deletion cascade. The
+  idiom chosen is the one the format already uses for exactly this problem.
+
 - **A parameter stays one- or two-dimensional.** Settled by the owner on 2026-11-29. Two axes is
   the convenience case — one grid instead of two parameters a rigger must keep in step. Three
   becomes unwieldy in a way that is not convenience, the keypoint count goes cubic, and no
@@ -292,11 +304,43 @@ Of those criteria, the ones still red are red on a **later task**, not on this o
 `CLAMP-1` on stage 4, `CLAMP-3` and `UNF-1` on stage 6's geometry — except `LOST-3`, which is red
 on a fixture defect this task found and must not fix. See *Contradicts docs*.
 
+### 4b. A channel mapping reaches every axis — `todo`
+
+**Before task 5**, because every later task would otherwise encode a model known to be wrong.
+
+`ChannelMapping` gains a channel and a response curve **per axis of the parameter it names**,
+mirroring `PhysicsNode`'s `output_source` and `output_scale`. *At most one base driver per
+parameter* is unchanged — one mapping still covers the whole parameter. The arity rule task 1
+settled extends to it unchanged: one entry per axis, both directions refused.
+
+Touches `format.md` *A channel mapping*, the JSON Schema, `ChannelMapping`, the validator,
+`crates/rigel-fixtures`, `crates/rigel-workload`, `evaluation.md` stage 1, the `MAP-*` criteria,
+and `driving.rs`'s stage 1, which currently feeds axis 0. **No fixture maps a channel to a
+two-dimensional parameter**, which is why nothing caught this; one is owed.
+
+Settle three things about a response curve that task 4 found unstated, and that this task is
+the right moment for — the validator requires only finite pairs today:
+
+- **Points ascend strictly by input**, as a parameter's keypoints do along an axis. Two points
+  at one input have no defined value between them.
+- **A curve carries at least two points.** Fewer is not a function over a domain.
+- **Outside its stored domain a curve holds its first and last value**, which is the rule a
+  track already takes before its first keyframe.
+
+**Done when** a channel can drive each axis of a two-dimensional parameter, a fixture proves it,
+the three curve rules are enforced and stated, and the `MAP-*` criteria cover the two-axis case.
+
 ### 5. Stages 3–4: binding evaluation and composition — `todo`
 
 Keypoint interpolation — two on a one-dimensional axis, four bilinearly on a two-dimensional
 one, with unstored corners contributing zero — and summation in ascending binding identifier.
-Stale bindings skipped. `DET-1`–`DET-6`.
+Stale bindings skipped. `DET-1`–`DET-6`, and `ADD-5` and `CLAMP-1`, which task 4 left red on
+this stage.
+
+**Re-read `CHAIN-2` and `PHYS-10` when this lands.** Both went green in task 4 over a puppet
+that never moves — `PHYS-10` reads every displacement as `composed_transform` less the authored
+transform, which is zero for every node until this stage writes one. Task 3 predicted exactly
+this and task 4 confirmed it. A test that passes because nothing moved is worse than a red one.
 
 **Done when** those criteria pass, `DET-4` against its hand-derived expectation.
 
@@ -333,6 +377,14 @@ beside them.
 
 `INTERP-*`, `END-*`, `LONG-1`–`LONG-3`, `TRACK-*`. Seeking that is logarithmic and never scans,
 a wrapped rather than accumulated playhead, and playback commands that allocate nothing.
+
+Two tests task 4 left red belong here and are **test defects, not implementation failures** —
+it flagged both rather than editing them. `LONG-1` and `LONG-2` compare a two-dimensional
+parameter's value against a single coordinate, so the assertion can never hold. `INTERP-1` and
+`INTERP-5` sweep a segment's closing endpoint over an animation that loops, where the playhead
+has already wrapped to the start, so they read the opening keyframe's value — `format.md` says a
+looping animation restarts at the last keyframe, so the wrap is correct and the sweep's endpoint
+is what needs reconciling. **Fix them as findings**, and say so.
 
 **Done when** those criteria pass and `long-animation` plays from start to end.
 
