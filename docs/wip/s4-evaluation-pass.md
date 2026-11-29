@@ -182,6 +182,36 @@ there immediately.
   zero. **Nothing stated this**, for transform bindings; it was forced by the composition rule
   and found only when something first tried to evaluate one. Task 1 writes it down.
 
+- **Scale multiplies; translation and rotation sum.** Settled by the owner on 2026-11-29, after
+  task 2 found that `evaluation.md` said *sum componentwise* in its heading and *accumulated on
+  their own* in its body, while `rigged`'s own binding helper — named `delta` — writes `1.0` in
+  the no-change scale slot, which three summed contributions would treble. A contribution that
+  changes nothing is `0` for translation and rotation and `1` for scale. **The order argument
+  does not distinguish the two**: per-component scalar multiplication is commutative and
+  associative exactly as summation is, so the reason this project refuses matrix composition
+  does not reach here. Written into [evaluation.md](../evaluation.md) section 4.
+
+- **Stage 5 composes matrices; stage 4 does not.** Mine, 2026-11-29. `evaluation.md` refuses
+  matrix composition *"at this stage"* — stage 4, where several bindings touch one node and
+  there is no order a rigger can see. A parent and a child do have one, the tree states it, and
+  composing components down the tree would be wrong rather than merely different: a child's
+  local translation must be rotated and scaled by its parent before it means anything.
+  **Touches a `[proposed]` section.**
+
+- **A track contributes its first keyframe's value before that keyframe**, and its last after
+  the last, subject to end behaviour. Mine, 2026-11-29, because `LONG-2` asks for the
+  before-the-start case by name and nothing stated it. Contributing nothing would step at the
+  first keyframe.
+
+- **A response curve is linear between its stored points.** Mine, 2026-11-29. Nothing stated it,
+  and the format defines no other mode between stored points anywhere else.
+
+- **The pass evaluates in 32-bit floating point.** Mine, 2026-11-29 — stated rather than
+  decided, since `validate.rs` already enforces it and `VAL-18` judges finiteness *at the
+  precision the runtime evaluates in* without any document saying what that is. **It is
+  load-bearing:** two of task 2's fixtures assert nothing under a wider precision, and a build
+  evaluating in `f64` would satisfy `DET-4` and `ADD-4` vacuously while failing `CLAMP-3`.
+
 - **A parameter stays one- or two-dimensional.** Settled by the owner on 2026-11-29. Two axes is
   the convenience case — one grid instead of two parameters a rigger must keep in step. Three
   becomes unwieldy in a way that is not convenience, the keypoint count goes cubic, and no
@@ -267,8 +297,16 @@ Stale bindings skipped. `DET-1`–`DET-6`.
 
 ### 6. Stages 5–6: tree transform and group deformation — `todo`
 
-Transforms accumulating root-down; mesh groups and chain deformers as producers of offsets,
-applied after composition, nesting evaluated outermost-last. `CHAIN-1`–`CHAIN-4`.
+Transforms accumulating root-down **by composing matrices**, mesh groups and chain deformers as
+producers of offsets, applied after composition, nesting evaluated outermost-last.
+`CHAIN-1`–`CHAIN-4`.
+
+**Reconcile `PHYS-2`'s test with the stage-5 rule before implementing.** Task 2 wrote it
+assuming a descendant's accumulated translation is its ancestor's plus its own, which was the
+only reading consistent with stage 4 at the time and is not what stage 5 now says. The
+*criterion* is unaffected — it says only that descendants move with the node. Under matrix
+composition the two agree wherever the ancestor has no rotation or scale, so the test may pass
+unchanged; if it does not, **that is a finding and not a test to edit into agreement**.
 
 **Done when** those criteria pass.
 

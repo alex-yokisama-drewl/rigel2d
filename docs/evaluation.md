@@ -27,6 +27,15 @@ The same pass runs in Studio and in Live. Studio differs only in what drives sta
 dragging a parameter rather than a tracker — and in drawing gizmos **outside** the render
 surface, never into it ([I2](invariants.md)).
 
+**Every stage evaluates in 32-bit floating point**, which is the precision
+[format.md](format.md#validation-proposed)'s finiteness rule is already judged at and the one
+the renderer consumes. Stated here because it was load-bearing before it was written down:
+`VAL-18` judges finiteness *at the precision the runtime evaluates in* and no document said what
+that was, and two acceptance fixtures assert nothing at all under a wider one — `1e8 + 1.0`
+rounds back to `1e8` in `f32` and does not in `f64`, and `3e38 + 3e38` overflows in `f32` and
+does not. **A build evaluating in `f64` would satisfy `DET-4` and `ADD-4` vacuously** and fail
+`CLAMP-3` outright. Settled 2026-11-29.
+
 ## 1. Input **[proposed]**
 
 A channel value passes through four steps, in this order, and the order is the whole content of
@@ -45,6 +54,11 @@ The clamp is last because normalisation and the curve are both transformations t
 the range — so clamping earlier would protect raw input and nothing else. Between them, a
 source cannot deform a puppet past its authored extremes however it is calibrated or shaped,
 and a NaN never reaches the renderer.
+
+**A response curve is linear between its stored points**, as a parameter's keypoints are.
+Settled 2026-11-29: nothing stated it, and the format defines no other mode between stored
+points anywhere else either. Another mode here would be a format addition, exactly as it is for
+keypoints.
 
 Every step happens **before stage 2 and therefore before any binding sees anything**, once, rather
 than defensively at each later stage. Steps 2 and 3 are defined in
@@ -148,6 +162,13 @@ carries the parameter's identifier and never its name, because a name is puppet 
 Per-frame cost is one curve evaluation **per playing track**, not per keyframe. Keyframes are
 storage plus the cost of finding the active one, by a cursor or a binary search and never a
 scan.
+
+**Before its first keyframe a track contributes that keyframe's value, and after its last it
+contributes that one** — subject to the track's end behaviour, which decides what happens after
+the end rather than before the beginning. Settled 2026-11-29 because `LONG-2` asks for the
+before-the-start case by name and nothing stated it. Contributing nothing instead would put a
+step at the first keyframe, which is a visible pop at the one moment a rigger is least
+expecting one.
 
 **A Bézier segment is cubic in time as well as in value**, so evaluating at a time means solving
 for the curve parameter. The iteration count is **fixed**, never convergence-based, because the
@@ -255,8 +276,16 @@ Several bindings routinely touch one node — head roll, pitch and yaw at once i
 rather than an edge case. They combine by **summation**:
 
 - **Deformations** are per-vertex offsets from the [rest pose](vocabulary.md). Offsets add.
-- **Transforms sum componentwise** — translation, rotation angle and scale each accumulated on
-  their own — and the matrix is built once, afterwards, from the accumulated components.
+- **Transforms accumulate componentwise** — each of translation, rotation angle and scale on its
+  own — and the matrix is built once, afterwards, from the accumulated components.
+- **Translation and rotation sum; scale multiplies.** A contribution that changes nothing is
+  therefore `0` for translation and rotation and `1` for scale. Settled 2026-11-29, against the
+  alternative of summing all three: a scale that accumulates by addition has `0` for *no change*,
+  so a rigger's accumulated `-1` collapses the node and `-2` mirrors it, and nobody authoring a
+  rig thinks of scale that way. **The order argument does not distinguish them** — this section's
+  reason for refusing matrix composition is order-dependence, and multiplying scalars per
+  component is commutative and associative exactly as summing them is. What it costs is this
+  carve-out and nothing else.
 
 **Transforms are never composed by multiplying matrices at this stage.** Matrix multiplication
 is order-dependent, so two bindings rotating one node would give a different result depending on
@@ -290,8 +319,17 @@ defers that rather than ruling it out.
 
 ## 5–6. Tree transform and group deformation **[proposed]**
 
-Transforms accumulate from the root down. A mesh group deforms everything beneath it with its
-own mesh; a chain deformer deforms the geometry along it. Both are producers of per-vertex
+**Transforms accumulate from the root down by composing matrices**, each node's own matrix being
+the one stage 4 built for it. This is a different question from how several bindings on *one*
+node combine, and takes the opposite answer: stage 4 refuses matrix composition because two
+bindings rotating one node have no order a rigger can see, while a parent and a child *do* have
+one — the tree states it. Composing components down the tree instead would be wrong rather than
+merely different, because a child's local translation has to be rotated and scaled by its parent
+before it means anything, and adding the two would leave a rotated parent failing to carry its
+child around with it.
+
+A mesh group deforms everything beneath it with its own mesh; a chain deformer deforms the
+geometry along it. Both are producers of per-vertex
 offsets and both are applied after the composition stage, so a node beneath a mesh group has
 already finished composing its own deformations before the group's are applied to the result.
 
