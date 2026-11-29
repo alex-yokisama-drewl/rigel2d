@@ -255,3 +255,11 @@ unaffected by whether the element can be focused.
 - **After a compound operation, focus is on a named element that exists, and undo returns it there** — `judgment`
   → `test`: run paste, mirror and delete and their undos; assert focus is on a present node with a non-empty accessible name. Focus dropped to the window root, or onto a node the operation removed, is the usual failure.
   Seeded at planning, 2026-11-26, on the texture-lifetime and symmetry revision.
+### Classifying what a canvas can be hit on, and the brush controls
+
+- **Every hit-test kind a canvas can return is classified as registered, keyboard-walked or exempt, in one list** — `test`
+  An exhaustive match over the hit-target kind enum compared against the list, so a deformer point or a new gizmo kind cannot ship unclassified and silently inherit the vertex exemption.
+  Seeded at planning, deformation model, 2026-11-29.
+- **Every brush parameter is a named control exposing its value as text and settable without dragging** — `test`
+  Set radius, falloff and strength by keyboard in the harness and assert the resulting brush state; a canvas gesture is an accelerator only.
+  Seeded at planning, deformation model, 2026-11-29.

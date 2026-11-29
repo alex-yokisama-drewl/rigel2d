@@ -174,3 +174,20 @@ every cycle. Each entry carries its provenance. See README.md.
 - **"Track" is defined in `vocabulary.md` and explained where it first appears in the interface** — `judgment`
   → `script` once the term is added to the first-appearance lint over the string catalogue. A new term the rigger has not met is exactly what that lint exists for.
   Seeded at planning, 2026-11-27, on the physics-and-track revision.
+### Editing a deformer, and what each operation must name
+
+- **An edit that changes how a deformer bends something the rigger did not point at names the deformer and the part** — `test`
+  Fixtures: edit a mesh vertex beneath a chain, reparent a part into a cage, move a joint's rest position; assert each result lists the affected deformers and parts, and that a no-effect edit reports nothing.
+  Seeded at planning, deformation model, 2026-11-29.
+- **A brush stroke is atomic and has one declared target** — `test`
+  Assert one undo step including a mirrored stroke, that release outside the window commits, that Escape and focus loss cancel with unchanged serialisation, and that the result names node, parameter, keypoint or rest pose, and mirror axis.
+  Seeded at planning, deformation model, 2026-11-29.
+- **Every operation unavailable on a deformer kind or in a mode carries a reason** — `script`
+  Enumerate operation × node kind × mode; each cell is available or carries a non-empty catalogue reason, so a new operation or kind with a blank cell fails.
+  Seeded at planning, deformation model, 2026-11-29.
+- **A symmetric stroke or a mirrored deformer names what had no partner** — `test`
+  Fixtures: on-axis vertices, an unpaired vertex, a partner edited since mirroring, a mirrored chain on a bilateral axis; assert the axis used is named, every unmatched point is listed, and a joint's angle negates while its length scale does not.
+  Seeded at planning, deformation model, 2026-11-29.
+- **Resizing, deleting or reordering a deformer's own structure reports what it takes and is one undo step** — `test`
+  Fixtures with bindings, tracks and descendants present, over a cage resolution change, joint deletion, joint reorder and deformer deletion; assert the report names what went and that undo restores the serialisation exactly.
+  Seeded at planning, deformation model, 2026-11-29.
