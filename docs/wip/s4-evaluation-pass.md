@@ -20,9 +20,11 @@ contributes nothing; and the name-resolution counter is zero.
 
 ## Status
 
-**Current task:** 5b — an unstored grid position is the separable extension, correcting a rule
-task 5 shipped wrong. Tasks 1 to 5 are done. **Blocked on:** nothing.
-**Gate 2 is red and must be**, until task 8 — see task 2.
+**Current task:** 6c — the accumulated transform is an affine matrix. Tasks 1 to 6 are done.
+**Blocked on:** nothing for 6c. **Task 6b is blocked on the owner** — stage 6's deformation model
+is specified nowhere and needs `tech-design`. **Gate 2 is red and must be**, until task 8 — see
+task 2. Every red test now belongs to a named task: `CHAIN-3` to 6b, `PHYS-2`/`3`/`4`/`6` to 7,
+and `END-3`/`INTERP-1`/`INTERP-5`/`LONG-1`/`LONG-2` to 8.
 
 ---
 
@@ -447,11 +449,23 @@ task 5 wrote the identity wording into.
 **Done when** both cases above are asserted, the fixture exists, the superseded unit test asserts
 the new rule, and the two documents say the separable extension.
 
-### 6. Stages 5–6: tree transform and group deformation — `todo`
+### 6. Stage 5: tree transform, and geometry — `done`
 
-Transforms accumulating root-down **by composing matrices**, mesh groups and chain deformers as
-producers of offsets, applied after composition, nesting evaluated outermost-last.
-`CHAIN-1`–`CHAIN-4`.
+**Split from the original task 6 on 2026-11-29, which paired stage 5 with stage 6.** Stage 6 is
+not buildable: see task 6b. Stage 5 is fully specified and carries almost everything the original
+task was for, so it goes first and alone.
+
+Transforms accumulating root-down **by composing matrices**, each node's own matrix being the one
+stage 4 built for it. `Pose::transform` and `Pose::vertices` get bodies — geometry being rest
+vertices with stage 4's deformation and stage 5's transform applied.
+
+`DET-1`, `DET-2`, `DET-3`, `CHAIN-1`, and the rest-pose trio below.
+
+**`CHAIN-3` stays red, and must.** It moves a joint and asserts the evaluated geometry along the
+chain changes; nothing evaluates a chain until task 6b. **Stage 6 must not be stubbed as a
+silent no-op** — a chain deformer at rest contributes zero offset, so a no-op stage 6 would make
+every fixture's geometry correct at rest and leave `CHAIN-3` as the only thing betraying that the
+model does not exist. That is the vacuous green this branch has now hit three times.
 
 **`DET-1`, `DET-2` and `DET-3` are this task's**, moved from task 5. Each digests
 `Pose::transform` or `Pose::vertices` through `support::digest` or `support::all_vertices`, so
@@ -483,9 +497,76 @@ only reading consistent with stage 4 at the time and is not what stage 5 now say
 composition the two agree wherever the ancestor has no rotation or scale, so the test may pass
 unchanged; if it does not, **that is a finding and not a test to edit into agreement**.
 
-**Done when** those criteria pass.
+**Done when** those criteria pass, with `CHAIN-3` named as red for task 6b's reason.
+
+### 6b. Stage 6: the deformation model — `blocked`
+
+**Blocked on a design decision, and the decision is the owner's.** Found on 2026-11-29 while
+briefing task 6: **nothing anywhere says how either producer of group offsets actually deforms
+anything.** This is the gap, stated precisely so nobody re-derives it:
+
+- **A mesh group.** `MeshGroup` carries a `mesh` and
+  [evaluation.md](../evaluation.md) says it *deforms everything beneath it with its own mesh*.
+  Nothing says how that mesh maps onto the vertices beneath it — which cell a child vertex falls
+  in, what weights it takes from that cell's corners, or what happens to a vertex outside the
+  mesh entirely. That mapping *is* the deformation model.
+- **A chain deformer.** `ChainDeformer` carries `id` and `joints`, each a position, and nothing
+  else — **no per-vertex weights and no influence rule** — while `evaluation.md` says it
+  *deforms the geometry along it*. [format.md](../format.md) does not describe a chain deformer
+  **at all**; it is a type in `puppet.rs` with no entry in the document that governs the format.
+  [2026-11-26-deformation-models.md](../research/2026-11-26-deformation-models.md) recommended
+  reserving *a sequence of pivots deforming a mesh, with per-vertex weights*; the pivots were
+  built and the weights were not.
+
+**Why this is the owner's and not a technical call.** How a mesh group and a chain deformer
+deform is the deformation model, which is what the editor is for — it decides what rigging feels
+like, what a rigger can express, and what the format must carry. It also needs format surface
+that does not exist, so it is `tech-design` before it is a task.
+
+**What it is not.** Not `CHAIN-4`, which is a `judgment` criterion asserting the *absence* of
+weight-painted skinning and a general bone primitive. Whatever is settled here must keep that
+true.
+
+**Done when** the model is settled, the format carries what it needs, and `CHAIN-3` passes over
+a joint that moves.
+
+### 6c. The accumulated transform is an affine matrix — `todo`
+
+**Before task 7**, for task 4b's and task 5b's reason, and because physics reads the accumulated
+transform to find its anchor.
+
+[evaluation.md](../evaluation.md) says stage 5 accumulates **by composing matrices**, and the form
+it accumulates into cannot hold the result. `PosedTransform` is a translation, one angle and a
+per-axis scale; the product of an unevenly scaled ancestor with a rotated descendant is a shear,
+which that triple cannot represent. Task 6 implemented the triple, exactly matching the product
+wherever an ancestor's scale is uniform or its descendants are unrotated and approximating
+otherwise — **which is precisely the case matrix composition was chosen for**. The implementer
+flagged it rather than choosing quietly, and made the translation exactly the product's.
+
+**The change is contained.** Only the **accumulated** form needs to be a matrix. A node's **own**
+composed transform stays a triple and must — stage 4 refuses matrix composition deliberately, and
+`PHYS-2` reads `composed_transform` for exactly that reason. What reads the accumulated form wants
+to *apply* it to a point rather than decompose it: `geometry`, and physics finding its anchor.
+`support::digest` reads its components to hash them and hashes a matrix as readily.
+
+**Done when** `Pose::transform` carries an affine matrix, stage 5 is a true product, and a test
+covers an unevenly scaled ancestor with a rotated descendant — the one case the two readings
+differ on, which no fixture has.
 
 ### 7. Physics, and the integrator-stability sweep — `todo`
+
+**`PHYS-2` will stop passing when physics arrives, and the test is not what is wrong.** Task 6
+reconciled it against stage 5 and it holds today only because `rigged`'s anchor has accumulated
+rotation `0` and scale `[1,1]`, where plain addition and composition agree.
+[format.md](../format.md) says a physics node's transform is *rotated about its anchor by the
+bob's angle* — which is what makes that rotation non-zero — and the tip's arm is `[0,40]`, so a
+tenth of a radian puts the two readings about four units apart. Its second assertion is the one
+that must **compose** rather than add.
+
+**`DET-5` and `PHYS-9` went green at task 6 and are vacuous about physics**, joining `PHYS-10` on
+this task's re-read list. Nothing simulates yet, so *bit-identical under a fixed sequence of
+timesteps* and *a physics node driving its own ancestor's binding evaluates* are both claims about
+a puppet that does not move.
 
 `PHYS-1`–`PHYS-10`, and **`DET-5`**, moved from task 5 because it is physics.
 
@@ -796,6 +877,30 @@ Task 5. Stages 3 and 4, and the grid stage 3 interpolates over.
   which catches a reset that leaves part of the pose for the next frame to accumulate onto — and
   that a node no binding targets is exactly where it was authored. A unit test, not an
   acceptance test.
+
+Task 6. Stage 5, and the geometry the pass leaves for stage 7.
+
+- **`crates/rigel-runtime/src/tree.rs`**: `tree_transform` walks `Resolved::preorder` and composes
+  each node's own stage-4 transform with its parent's accumulated one — the child's local
+  translation rotated by the parent's accumulated rotation and scaled by its accumulated scale,
+  angles summed, scales multiplied per axis. `geometry` writes rest vertices plus stage 4's
+  offsets, placed by that transform.
+- **`Pose::transform` and `Pose::vertices` have bodies.** `Resolved` gained `rest_vertices` and
+  the span table moved there out of `Pose`, so both per-vertex buffers share one layout.
+- **Install runs stage 5 once**, so the installed rest state is a real posed tree and
+  `Runtime::previous` is seeded with rest **accumulated** transforms rather than local ones.
+  Physics reads the accumulated one; this was invisible while the accessors panicked.
+- **The non-finite guard is at stage 5 and geometry, not stage 4** — the question task 6's entry
+  asked, answered with a reason: `composed_transform` is read elsewhere as *this node's own
+  contribution*, and stage 5 can overflow on its own anyway. The fallbacks are in
+  [evaluation.md](../evaluation.md), *Nothing non-finite reaches geometry*.
+- Eleven unit tests over a three-deep chain stored out of preorder.
+- **Two defects in the acceptance suite's own helper**, both fixed by the main session because the
+  implementer must not: `digest_from_child` was called with a bare function name where libtest's
+  `--exact` needs the module path, so the child filtered every test out; and the parser anchored
+  `DIGEST` at the start of a line, where `--nocapture` puts it on the end of libtest's progress
+  line. Together they made `DET-1` read as *the criterion fails* while the child was printing the
+  right digest. `DET-1` passes.
 
 Task 5b. The separable extension, replacing the identity rule task 5 shipped.
 
@@ -1324,6 +1429,22 @@ Task 4b. The first two are the ones worth routing.
   nothing asserts the pair, so it is a latent two-rules-from-one-defect rather than a live one.
   Not changed — out of scope, and changing a rule's behaviour for a case no fixture covers is
   how a corpus quietly stops meaning what it says.
+
+Task 6. The first is the one worth routing.
+
+- **`evaluation.md` says *by composing matrices* and the form stage 5 accumulates into cannot hold
+  the result.** Task 6c exists for this; its entry carries the detail. Flagged rather than chosen
+  quietly, with the translation made exactly the product's.
+- **Nothing stated the order a transform's own components compose in, nor the space a deformation
+  offset applies in.** Implemented as scale, then rotation, then translation, with offsets in the
+  node's own space. Both change the result rather than the wording, and **`DET-4` cannot catch
+  either**, because it reads `Pose::deformation` rather than geometry. Now in
+  [evaluation.md](../evaluation.md) section 5–6.
+- **`evaluation.md` had no non-finite rule for stages 3 to 6**, although `CLAMP-3`, `UNF-1` and
+  the security sweep all judge geometry. The fallbacks the implementation needed are now stated
+  there under *Nothing non-finite reaches geometry*.
+- **`support::digest_from_child` had two defects**, described under *Built*. Neither was an
+  implementation failure and both read as one.
 
 Task 5b. The first is the one worth routing, and it corrects this file.
 

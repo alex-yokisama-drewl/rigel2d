@@ -16,20 +16,25 @@
 //!
 //! **It is a contract**, and the tasks of `docs/wip/s4-evaluation-pass.md`
 //! implement it one at a time rather than inventing one. What is behind it
-//! today is the resolution, the posed tree's storage and **stages 1 to 4**:
+//! today is the resolution, the posed tree's storage and **stages 1 to 5**:
 //! every stored identifier resolved to a handle at install, the buffers one
 //! frame writes into, the frame loop's own bookkeeping, one value per
 //! parameter — the base driver, every playing track added, then one clamp —
-//! and each node's own composed transform and accumulated deformation, summed
-//! from the bindings on it in ascending binding identifier.
+//! each node's own composed transform and accumulated deformation, summed from
+//! the bindings on it in ascending binding identifier, and that transform
+//! accumulated down the tree into the geometry [`Pose::vertices`] returns.
 //!
-//! **Stages 5 and 6 are not built**, and neither is physics.
-//! [`Pose::transform`] and [`Pose::vertices`] still panic naming the task that
-//! fills them, deliberately: returning a node's own transform and its rest
-//! vertices would be a *wrong* answer rather than a missing one, and every
-//! criterion that digests geometry would go green over a puppet whose nodes
-//! never leave their own origins. Where a type is shaped the way it is because
-//! a criterion demands it, the doc comment says which criterion.
+//! **Stage 6 is not built**, and neither is physics. A mesh group and a chain
+//! deformer are both producers of per-vertex offsets and **nothing states how
+//! either produces them** — a chain deformer carries joints with no per-vertex
+//! weights and no influence rule — so the deformation model is a design
+//! decision rather than an implementation one, and it is task 6b of
+//! `docs/wip/s4-evaluation-pass.md`. It is deliberately **not stubbed as a
+//! no-op**: a chain deformer at rest contributes zero offset, so a no-op would
+//! make every fixture's geometry correct at rest and leave `CHAIN-3` as the
+//! only thing betraying that the model does not exist. Where a type is shaped
+//! the way it is because a criterion demands it, the doc comment says which
+//! criterion.
 //!
 //! # The pass
 //!
@@ -48,7 +53,8 @@
 //! | 6 | Group deformation | Mesh groups and chain deformers applied beneath them |
 //! | 7 | Render | The frame — **S5's, and nothing here produces it** |
 //!
-//! [`Runtime::advance`] runs stages 1 to 6 and yields a [`Pose`].
+//! [`Runtime::advance`] runs stages 1 to 5 and yields a [`Pose`]. It will run
+//! stage 6 when there is a deformation model for it to run.
 //!
 //! # The precision the pass evaluates in
 //!
@@ -73,6 +79,7 @@ pub mod input;
 pub mod pose;
 mod resolve;
 pub mod runtime;
+mod tree;
 
 pub use clamp::{ClampPrediction, ClampReport, ClampState, predicted_clamps};
 pub use counters::Counters;

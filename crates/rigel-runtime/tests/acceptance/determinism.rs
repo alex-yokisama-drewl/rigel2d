@@ -126,8 +126,12 @@ fn det_1_evaluation_is_bit_exact_across_runs_processes_and_a_reload() {
     let here = digests.iter().map(|(_, d)| *d).fold(0, u64::wrapping_add);
     assert_eq!(
         here,
+        // libtest's `--exact` matches the **full** test path, module included.
+        // The bare function name filters every test out, so the child runs
+        // nothing and prints no digest — which reads as the criterion failing
+        // rather than as the filter missing.
         support::digest_from_child(
-            "det_1_evaluation_is_bit_exact_across_runs_processes_and_a_reload"
+            "determinism::det_1_evaluation_is_bit_exact_across_runs_processes_and_a_reload"
         ),
         "the same puppet evaluated differently in another process"
     );

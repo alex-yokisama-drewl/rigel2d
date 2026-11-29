@@ -332,13 +332,23 @@ pub fn digest_from_child(test_name: &str) -> u64 {
         .output()
         .expect("the child process runs");
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let line = stdout
+    // The marker is found **anywhere in a line**, not at its start. Under
+    // `--nocapture` libtest writes `test <name> ... ` without a newline and the
+    // test's own output lands on that same line, so the digest arrives as
+    // `test determinism::det_1_... ... DIGEST 1745…`. Anchoring at the start
+    // reads as *the child printed no digest* while the child printed one.
+    let digest = stdout
         .lines()
-        .find_map(|line| line.strip_prefix("DIGEST "))
+        .find_map(|line| line.split("DIGEST ").nth(1))
         .unwrap_or_else(|| {
             panic!("the child running {test_name} printed no digest:\n{stdout}");
         });
-    line.trim().parse().expect("the digest is a number")
+    digest
+        .split_whitespace()
+        .next()
+        .expect("the marker is followed by the digest")
+        .parse()
+        .expect("the digest is a number")
 }
 
 /// Prints a digest for the parent half of [`digest_from_child`] to read.

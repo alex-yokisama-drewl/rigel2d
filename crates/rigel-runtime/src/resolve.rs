@@ -380,6 +380,21 @@ pub(crate) struct Resolved {
     /// Each node's authored local transform, narrowed to the precision the
     /// pass evaluates in. What stage 4 sums its contributions onto.
     pub(crate) rest_transforms: Vec<PosedTransform>,
+    /// Each node's mesh as authored — the [rest
+    /// pose](../../../docs/vocabulary.md) — narrowed to the precision the
+    /// pass evaluates in. Flat, one run per node, laid out by
+    /// [`Resolved::node_spans`], and empty for a kind that carries no mesh.
+    ///
+    /// Held here rather than read out of the puppet per frame for the reason
+    /// [`Resolved::rest_transforms`] is: the narrowing is install-time work,
+    /// and geometry is what offsets are offsets *from*, so it is read once
+    /// per vertex per frame.
+    pub(crate) rest_vertices: Vec<[f32; 2]>,
+    /// Where each node's run of vertices starts, with the total at the end.
+    /// [`crate::Pose`]'s deformation and geometry buffers are both laid out
+    /// by it, so there is one definition of the layout rather than three that
+    /// must agree.
+    pub(crate) node_spans: Vec<usize>,
     nodes_by_id: Vec<(Id, usize)>,
     parameters_by_id: Vec<(Id, usize)>,
     animations_by_id: Vec<(Id, usize)>,
@@ -558,6 +573,8 @@ impl Resolved {
                 .iter()
                 .map(|node| PosedTransform::of(&node.transform))
                 .collect(),
+            rest_vertices: rest_vertices(puppet),
+            node_spans: spans(nodes.iter().map(|node| node.vertices)),
             nodes,
             parameters,
             bindings,
@@ -720,6 +737,28 @@ fn rest_parameters(puppet: &Puppet) -> Vec<f32> {
                 None => 0.0f64.clamp(low.min(high), high.max(low)),
             };
             rest.push(value as f32);
+        }
+    }
+    rest
+}
+
+/// Every node's mesh as authored, flat, one run per node.
+///
+/// A part and a mesh group carry one; a composite and a physics node carry
+/// none, which is what makes their geometry an empty slice rather than a
+/// special case. The narrowing to `f32` happens here, which is the rule the
+/// rest of the pass follows: a stored number becomes an evaluated one at the
+/// boundary, once, rather than per frame.
+fn rest_vertices(puppet: &Puppet) -> Vec<[f32; 2]> {
+    let mut rest = Vec::new();
+    for node in &puppet.nodes {
+        let mesh = match &node.body {
+            NodeBody::Part(part) => Some(&part.mesh),
+            NodeBody::MeshGroup(group) => Some(&group.mesh),
+            NodeBody::Composite | NodeBody::Physics(_) => None,
+        };
+        if let Some(mesh) = mesh {
+            rest.extend(mesh.vertices.iter().map(|[x, y]| [*x as f32, *y as f32]));
         }
     }
     rest

@@ -85,20 +85,19 @@ pub struct Pose {
     ///
     /// Allocated here and swapped out whole at the start of a frame, which is
     /// what gives physics its previous-frame read **without copying** anything
-    /// (`docs/concerns/performance.md`, *Physics timing*). **Stage 5 is task 6
-    /// of `docs/wip/s4-evaluation-pass.md`** and nothing writes it yet, which
-    /// is why [`Pose::transform`] is still unimplemented: the buffer is the
-    /// structure, and the stage is what fills it.
+    /// (`docs/concerns/performance.md`, *Physics timing*).
     accumulated: Vec<PosedTransform>,
     /// Stage 4's other output: per-vertex offsets from the rest pose, one run
     /// per node.
     deformation: Vec<[f32; 2]>,
-    /// Stage 6's output: each node's evaluated geometry, one run per node, the
-    /// same spans as the deformation. **Stage 6 is task 6** and nothing writes
-    /// it yet — see [`Pose::transform`]. Allocated now regardless, because a
-    /// geometry buffer created by the stage that first needs it is created
-    /// inside the frame loop.
-    #[allow(dead_code)]
+    /// Each node's evaluated geometry, one run per node, the same spans as the
+    /// deformation.
+    ///
+    /// Written whole every frame, from the rest vertices, stage 4's
+    /// deformation and stage 5's transform. **Stage 6 — the offsets a mesh
+    /// group and a chain deformer produce — is not in it**, because the
+    /// deformation model is specified nowhere and is task 6b of
+    /// `docs/wip/s4-evaluation-pass.md`. See [`Pose::vertices`].
     vertices: Vec<[f32; 2]>,
     /// Where each node's run of vertices starts, with the total at the end.
     node_spans: Vec<usize>,
@@ -110,9 +109,15 @@ impl Pose {
     ///
     /// Frame 0, which is what every physics node reads when there is no
     /// previous frame (`docs/evaluation.md`, *Physics reads backwards, once*).
+    ///
+    /// The accumulated transforms and the geometry are the one part of it an
+    /// install **evaluates** rather than copies: [`crate::Runtime::install_for`]
+    /// runs stage 5 over this once, so a caller that renders before the first
+    /// [`crate::Runtime::advance`] draws the puppet at rest rather than every
+    /// vertex at the origin.
     pub(crate) fn at_rest(resolved: &Resolved) -> Pose {
         let parameter_spans = resolved.parameter_spans.clone();
-        let node_spans = crate::resolve::spans(resolved.nodes.iter().map(|node| node.vertices));
+        let node_spans = resolved.node_spans.clone();
         let vertices = *node_spans.last().expect("spans end with the total");
         let mut pose = Pose {
             frame: 0,
@@ -153,9 +158,17 @@ impl Pose {
     fn reset(&mut self, resolved: &Resolved) {
         self.parameters.copy_from_slice(&resolved.rest_parameters);
         self.composed.copy_from_slice(&resolved.rest_transforms);
-        // Until stage 5 exists, a node's accumulated transform is its own.
+        // Stage 5 writes every node's accumulated transform from its own
+        // composed one, so this copy is read only where that stage reaches a
+        // node before its parent — which needs a cycle, and a cycle is a file
+        // `reference-resolves` refuses and install cannot. The copy is what
+        // makes that case the authored transform rather than whatever two
+        // frames ago left behind.
         self.accumulated.copy_from_slice(&resolved.rest_transforms);
         self.deformation.fill([0.0, 0.0]);
+        // The geometry buffer is not reset: stage 5's geometry writes every
+        // node's whole run every frame, so a reset would be a copy nothing
+        // reads.
     }
 
     /// How many frames have been advanced since the puppet was installed.
@@ -225,15 +238,29 @@ impl Pose {
     /// A node's final transform, stage 5: its own composed transform
     /// accumulated with every ancestor's, root down.
     ///
-    /// **Unimplemented: stage 5 is task 6** of
-    /// `docs/wip/s4-evaluation-pass.md`. The buffer behind this is allocated
-    /// and swapped, because that is the posed tree's structure and the
-    /// previous-frame store physics reads; what is missing is the stage that
-    /// accumulates down the tree. Returning the node's own transform here
-    /// instead would be a wrong answer rather than a missing one, and every
-    /// criterion that reads a transform would go green over it.
-    pub fn transform(&self, _node: NodeHandle) -> PosedTransform {
-        unimplemented!("stage 5 is task 6 of docs/wip/s4-evaluation-pass.md")
+    /// **Accumulated by composing matrices** (`docs/evaluation.md`, section
+    /// 5–6), which is the opposite answer to stage 4's and for a stated
+    /// reason: a parent and a child have an order the tree states, so a
+    /// child's local translation is rotated and scaled by its parent before
+    /// it means anything. This crate's `tree` module carries what that costs
+    /// in this componentwise form.
+    ///
+    /// Always finite, on every path — a non-finite state never reaches
+    /// geometry ([I2](../../../docs/invariants.md)), and this is what the
+    /// geometry is built from.
+    pub fn transform(&self, node: NodeHandle) -> PosedTransform {
+        self.accumulated[node.0]
+    }
+
+    /// The accumulated transforms, for the stage that writes them and for the
+    /// install that seeds the previous-frame store from the rest pose.
+    pub(crate) fn accumulated(&self) -> &[PosedTransform] {
+        &self.accumulated
+    }
+
+    /// One node's accumulated transform, for stage 5 to write.
+    pub(crate) fn set_transform(&mut self, node: NodeHandle, transform: PosedTransform) {
+        self.accumulated[node.0] = transform;
     }
 
     /// A node's accumulated per-vertex deformation, stage 4: every deformation
@@ -253,17 +280,38 @@ impl Pose {
     }
 
     /// A node's evaluated geometry: its rest vertices with stage 4's
-    /// deformation, stage 5's transform and stage 6's group deformation
-    /// applied, in puppet space.
+    /// deformation and stage 5's transform applied, in puppet space.
     ///
     /// What `DET-1` digests, and what
     /// [I2](../../../docs/invariants.md) means by a non-finite state never
-    /// reaching geometry (`CLAMP-3`, `UNF-1`, the physics bounds).
+    /// reaching geometry (`CLAMP-3`, `UNF-1`, the physics bounds). Every
+    /// coordinate here is finite for every file, on every path.
     ///
-    /// **Unimplemented: stage 6 is task 6** — see [`Pose::transform`], for the
-    /// same reason.
-    pub fn vertices(&self, _node: NodeHandle) -> &[[f32; 2]] {
-        unimplemented!("stage 6 is task 6 of docs/wip/s4-evaluation-pass.md")
+    /// **Stage 6 is not in it, and is owed.** A mesh group deforms everything
+    /// beneath it with its own mesh and a chain deformer deforms the geometry
+    /// along it, and **nothing anywhere says how either does it** — a chain
+    /// deformer carries joints with no per-vertex weights and no influence
+    /// rule, and no document describes the mapping from a group's mesh onto
+    /// the vertices beneath it. That is the deformation model, it is a design
+    /// decision rather than an implementation one, and it is task 6b of
+    /// `docs/wip/s4-evaluation-pass.md`. Until it lands, a chain deformer is
+    /// inert and `CHAIN-3` is red, which is the one thing saying so.
+    ///
+    /// Empty for a node with no mesh.
+    pub fn vertices(&self, node: NodeHandle) -> &[[f32; 2]] {
+        &self.vertices[self.node_spans[node.0]..self.node_spans[node.0 + 1]]
+    }
+
+    /// One node's deformation and its geometry at once, for the stage that
+    /// reads the first to write the second.
+    ///
+    /// Returned as a pair because they are two buffers and a borrow of each
+    /// is what the geometry loop needs; reaching them through
+    /// [`Pose::deformation`] and a mutable slice separately is what the
+    /// borrow checker refuses.
+    pub(crate) fn geometry_mut(&mut self, node: NodeHandle) -> (&[[f32; 2]], &mut [[f32; 2]]) {
+        let span = self.node_spans[node.0]..self.node_spans[node.0 + 1];
+        (&self.deformation[span.clone()], &mut self.vertices[span])
     }
 }
 

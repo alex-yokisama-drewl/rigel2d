@@ -395,6 +395,39 @@ already finished composing its own deformations before the group's are applied t
 Nesting is therefore evaluated outermost-last, and the order among siblings is the tree's own —
 stable, stored, and part of what canonical serialisation pins.
 
+**A transform's own components apply scale, then rotation, then translation**, and a deformation
+offset applies in its node's **own space**, so the node's scale and rotation reach it. Neither was
+stated until something had to evaluate one, and both change the result rather than merely the
+wording: offsets applied after the transform would ignore it, and a different component order
+places a rotated, scaled node somewhere else.
+
+**The accumulated form must hold a matrix product, and a translation-rotation-scale triple does
+not.** An ancestor with **non-uniform** scale composed with a **rotated** descendant produces a
+shear, which no combination of a translation, one angle and a per-axis scale can represent. The
+two readings agree wherever an ancestor's scale is uniform or its descendants are unrotated, and
+diverge otherwise — so a posed form carrying a triple silently approximates exactly the case
+*composing matrices* was chosen for. The translation is the product's either way.
+
+## Nothing non-finite reaches geometry **[proposed]**
+
+[I2](invariants.md) is a cliff, and stages 3 to 6 had no rule until something evaluated them. The
+clamp at [stage 2](#2-driving-one-base-driver-tracks-added-one-clamp-proposed) guards a
+*parameter*; it does not guard what bindings, composition and the tree do afterwards, and a
+binding may store values that overflow on their own.
+
+Each fallback is finite by construction, and each prefers a pose a person can recognise as wrong
+over one that cannot be drawn:
+
+| Where | What happens |
+|---|---|
+| A node's composed transform is non-finite | That node rests at its authored transform |
+| Composing down the tree overflows anyway | That node collapses onto its parent |
+| A vertex overflows | It falls back to the node's origin |
+| A deformation offset is non-finite | It contributes nothing |
+
+**Resting rather than refusing**, because a load that has already succeeded cannot be undone
+mid-frame, and [I4](invariants.md) binds the load rather than the pose.
+
 ## 7. Render **[proposed]**
 
 Draw order is the tree's order. A composite renders its children to an offscreen buffer so that

@@ -16,6 +16,7 @@ use crate::handle::{AnimationHandle, ChannelHandle, NodeHandle, ParameterHandle}
 use crate::input::{InputRefused, SceneEvent, Timestep};
 use crate::pose::{Pose, PosedTransform};
 use crate::resolve::Resolved;
+use crate::tree;
 
 /// Which application a runtime is embedded in.
 ///
@@ -131,13 +132,22 @@ impl Runtime {
     /// Installs a puppet, for a stated embedding (`DET-3`).
     pub fn install_for(embedding: Embedding, puppet: Puppet) -> Runtime {
         let (resolved, name_resolutions) = Resolved::of(&puppet);
-        let pose = Pose::at_rest(&resolved);
+        let mut pose = Pose::at_rest(&resolved);
+        // The installed rest state is a **posed** tree, not a half-filled
+        // buffer: stage 5 and the geometry it feeds run once here, so that
+        // `Runtime::pose` before the first `advance` is the puppet at rest
+        // rather than every vertex at the origin.
+        tree::tree_transform(&resolved, &mut pose);
+        tree::geometry(&resolved, &mut pose);
         Runtime {
             embedding,
-            // The rest transforms, because on the first frame after a load
-            // there is no previous frame and every physics node reads its rest
-            // transform (`docs/evaluation.md`).
-            previous: resolved.rest_transforms.clone(),
+            // The rest pose's **accumulated** transforms, because on the first
+            // frame after a load there is no previous frame and every physics
+            // node reads its own accumulated transform from the one before
+            // (`docs/evaluation.md`, *Physics reads backwards, once*). The
+            // authored transform is the local one and is not what that read
+            // returns for any node but a root.
+            previous: pose.accumulated().to_vec(),
             clamp_reports: Vec::with_capacity(resolved.rest_parameters.len()),
             clamping: vec![false; resolved.rest_parameters.len()],
             channels: vec![None; resolved.channels.len()],
@@ -537,12 +547,22 @@ impl Runtime {
         // and its accumulated deformation, in ascending binding identifier.
         composing::composing(&self.puppet, &self.resolved, &mut self.pose);
 
-        // Stages 5 and 6 are task 6 of `docs/wip/s4-evaluation-pass.md` and
-        // physics is task 7 — a physics node's displacement joins the sum
-        // above, after the bindings, having no identifier of its own to sort
-        // by. Each writes into the pose this frame has just reset, and none of
-        // them resolves a name — which is what `Counters::name_resolutions`
-        // proves.
+        // Stage 5, the tree transform: each node's own composed transform
+        // accumulated with every ancestor's, root down, by composing
+        // matrices.
+        tree::tree_transform(&self.resolved, &mut self.pose);
+
+        // The geometry stage 7 draws: rest vertices, stage 4's deformation and
+        // stage 5's transform. **Stage 6 — the offsets a mesh group and a
+        // chain deformer produce — is missing**, because nothing specifies the
+        // deformation model; it is task 6b of
+        // `docs/wip/s4-evaluation-pass.md` and `CHAIN-3` is what says so.
+        tree::geometry(&self.resolved, &mut self.pose);
+
+        // Physics is task 7 — a physics node's displacement joins the sum at
+        // stage 4, after the bindings, having no identifier of its own to sort
+        // by. It writes into the pose this frame has just reset, and resolves
+        // no name — which is what `Counters::name_resolutions` proves.
 
         &self.pose
     }
