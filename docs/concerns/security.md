@@ -94,8 +94,8 @@ Record the threat model, the roles, and anything exempt here on the first planni
   Harvested at the S2b review, 2026-11-28. Retagged at the S3 review, 2026-11-29, when the entry
   was found claiming a test that does not exist.
 - **Evaluation never indexes one stored array by a count taken from another without a rule making them agree** — `test`
-  *Catches:* a keyframe's `value` or a keypoint's `position` disagreeing with the parameter's axes. Validation zips them today, so a surplus coordinate is range-checked against nothing and an empty one against nothing at all. Ties to the arity `[open]` in `docs/format.md`, which nothing may assume an answer to.
-  Harvested at the S2b review, 2026-11-28.
+  → **`one-coordinate-per-axis` in `crates/rigel-format/src/validate.rs`**, asserted by `VAL-30`. A keypoint's `position`, a keyframe's `value` and a Bézier control point's `value` each carry exactly one coordinate per axis of their parameter, and both directions are refused at load. The control-point check is **ungated** — it runs whatever mode the keyframe declares — for the reason the entry below this one gives, and because gating it would let a rigger turn a valid file into one whose Bézier solve indexes past an array by changing a segment's mode and nothing else. *Caught, before the rule existed:* the validator zipped the two, so a surplus coordinate was range-checked against nothing and an empty one against nothing at all.
+  Harvested at the S2b review, 2026-11-28. The arity question it waited on was settled by the owner and the rule written in S4 task 1, 2026-11-29.
 - **Every stored number the format defines is covered by the finiteness walk, wherever it sits** — `test`
   *Catches:* a numeric field reachable only through a conditional branch that the walk never visits. A Bézier control point's value was exactly this: checked only inside a mode-gated branch, so a keyframe with no mode, or the last in its track, carried a non-finite value through validation to the writer, which in a release build substituted `0.0` — altering a stranger's file on save.
   Harvested at the S2b review, 2026-11-28.

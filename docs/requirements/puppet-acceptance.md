@@ -567,6 +567,7 @@ listed here belong to other areas or to subsystems that do not exist yet.
 | data — the derived mirror axes are computed from drawn geometry alone | MAXIS-1 |
 | security — physics simulation constants are range-validated before anything is allocated | VAL-25 |
 | security — a track's keyframe times, values and blend durations | VAL-26 |
+| security — never index one stored array by a count taken from another | VAL-30 |
 | security — every stored collection and string has a declared limit | LIM-1, LIM-2, LIM-8 |
 | performance — a chain of physics nodes lags by one frame whatever its depth | PHYS-3 |
 | performance — every load limit admits the stress workload's totals, physics included | LIM-4 |
