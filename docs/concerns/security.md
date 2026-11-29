@@ -205,3 +205,23 @@ Record the threat model, the roles, and anything exempt here on the first planni
 - **A saved file contains no path, username or machine name from the writing machine** — `judgment`
   → `script`: save a fixture with the harness's home directory and user name set to unique strings, then scan every entry's decompressed bytes and fail on any occurrence. The rule is already stated for import provenance and for zip metadata; nothing checks it.
   Seeded at planning, 2026-11-27, on the physics-and-track revision.
+### Bounded install work, degenerate rest geometry, and the limits deformers need
+
+- **Derived-at-install work is bounded by a function of stored counts, checked before any derivation runs** — `test`
+  Worst-case legal fixture: deformers nested to the declared cap with every vertex beneath all of them; assert the operation counter stays within the declared bound, and that a fixture one past is refused by the install-work limit rather than by a neighbouring limit.
+  Seeded at planning, deformation model, 2026-11-29.
+- **A deformer with degenerate rest geometry is refused at load, or is inert, and never reaches a divisor** — `test`
+  One rejected fixture each for a zero or non-finite cage extent, a cage below two rows or columns, coincident joints, a chain below two joints, and a deformer node whose own transform is not invertible.
+  Seeded at planning, deformation model, 2026-11-29.
+- **Deformer evaluation is finite for every finite file** — `test`
+  Property test over extreme finite angles, composed length-scale products, extrapolation distance beyond a cell, and nested deformers; assert every point, origin and composed scale is finite and that each stated fallback fires.
+  Seeded at planning, deformation model, 2026-11-29.
+- **A product of two file-derived counts in a sizing expression has its own limit check** — `script`
+  Extend `scripts/allocation-bounded.sh` to flag a multiplication of two file-derived names in a sizing expression unless the product itself appears in a limit check, with a self-test planting the shape.
+  Seeded at planning, deformation model, 2026-11-29.
+- **A deformer binding's stored value count equals what its target implies, in both directions, and a stale binding is skipped before any index is taken** — `test`
+  Fixtures with too many values, too few, and a stale binding whose count disagrees with a resized cage or a shortened chain.
+  Seeded at planning, deformation model, 2026-11-29.
+- **Every operation an author performs yields a state the save-time validator accepts** — `test`
+  Property test over extremes of brush, relax, mirror and resolution change, then run the validator; a rigger must not be able to build an unsaveable puppet out of legal steps.
+  Seeded at planning, deformation model, 2026-11-29.

@@ -451,8 +451,8 @@ Traces to [Composition is deterministic now and configurable later](puppet.md#co
 
 ## P. The deformation model **[proposed]**
 
-Traces to [No general skeleton](puppet.md#no-general-skeleton-proposed) and
-[A chain deformer is a permanent structure](puppet.md#a-chain-deformer-is-a-permanent-structure-not-a-bulk-edit-tool-proposed).
+Traces to [No general skeleton](puppet.md#no-general-skeleton-decided) and
+[A deformer is a permanent structure](puppet.md#a-deformer-is-a-permanent-structure-not-a-bulk-edit-tool-decided).
 
 | ID | Operation and assertion | How |
 |---|---|---|

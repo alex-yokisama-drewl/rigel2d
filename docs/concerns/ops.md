@@ -330,6 +330,17 @@ application open a connection, so it does not touch the rule in
 - **A fuzz failure's input is recoverable from the CI run** — `judgment`
   → `script` asserting the workflow uploads the failing input on failure. **A mitigated gap, not a violation:** the failing input is written to disk and nothing uploads it, but the run is deterministic and prints its seed, so the failure can be reproduced from the log. Recovering the input directly is a convenience until the seed stops being enough.
   Harvested at the S2 review, 2026-11-28.
+### An unrecognised deformer kind, and the clean format break
+
+- **Every node kind and binding kind the format defines has an unfamiliar inhabitant with a stated inert meaning, and a later-version file carrying one loads, round-trips byte-identically and warns naming it** — `test`
+  Fixtures at a later declared version carrying an unknown deformer node kind and an unknown binding kind; assert the warning text, a byte-identical re-save, and that the unknown binding contributes nothing.
+  Seeded at planning, deformation model, 2026-11-29.
+- **Each superseded stored shape has a committed fixture, and the loader's refusal of it is asserted by name** — `test`
+  The refusal names the version that wrote the file and the version this build understands, and nothing opens partially.
+  Seeded at planning, deformation model, 2026-11-29.
+- **The load log line records deformer shape — kind counts, cage resolution, joint counts, nesting depth — by identifier and never by name** — `test`
+  Extends the existing animation-shape log entry.
+  Seeded at planning, deformation model, 2026-11-29.
 
 ### Universal entries that do not apply here **[decided]**
 

@@ -40,6 +40,7 @@ it: it was measured on 2026-11-27 and the output route is settled — see
 | [requirements/](requirements/) | What the system must do, per area. Declarative |
 | [requirements/puppet.md](requirements/puppet.md) | What is a puppet, and what must its file guarantee? |
 | [requirements/puppet-acceptance.md](requirements/puppet-acceptance.md) | How would we know the puppet requirements were met? Criteria, written before any implementation |
+| [requirements/deformation.md](requirements/deformation.md) | What bends a puppet's art, and how does an author make it bend? |
 | [requirements/authoring.md](requirements/authoring.md) | What must the editor do, and what must it feel like? |
 | [requirements/authoring-acceptance.md](requirements/authoring-acceptance.md) | How would we know the editor's copy, paste and mirror operations were right? Criteria for those operations only, written before any implementation |
 | [requirements/performing.md](requirements/performing.md) | What must the player do, from tracking input to streaming output? |

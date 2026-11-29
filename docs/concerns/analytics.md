@@ -56,3 +56,9 @@ later, when answering it matters.
   The question "could we answer this later?" still applies, and its only available answer is a
   local log the user can read and choose to send with a bug report.
   Seeded at planning, 2026-11-26.
+- **Every deformer install or deformation-operation failure writes a local log entry carrying a cause code from a closed set** — `test`
+  Provoke each cause — cage resolution out of range, a chain below the minimum joint count, a degenerate segment, a nesting cycle, an offset count not matching its target — and assert the entry and its code.
+  Seeded at planning, deformation model, 2026-11-29.
+- **Silent re-derivation and out-of-extent points are observable through a runtime counter** — `test`
+  Install a fixture with points outside a cage's extent and assert the counter is non-zero, and one with none and assert it is zero; the model deliberately flags neither to the author, so a counter is the only way a bug report can show it happened.
+  Seeded at planning, deformation model, 2026-11-29.

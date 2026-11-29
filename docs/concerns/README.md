@@ -31,7 +31,7 @@ Two sections:
 - **Universal** — true of most projects. Shipped with the workflow. Changes rarely, and a change
   belongs upstream in the suite rather than here.
 - **This project** — specific to this codebase. Generated at planning time by `concern-analyst`,
-  **approved by the user**, and grown by harvest at the end of every cycle.
+  **adopted by the dispatching session**, and grown by harvest at the end of every cycle.
 
 ## The three rules
 
@@ -63,9 +63,18 @@ and have no incident behind them.
 
 ## Adding entries
 
-**Agents propose; the user approves.** `concern-analyst` returns proposed entries and does not
-write them. These become binding checks, and a list generated and self-approved by an agent is a
-list nobody believes.
+**`concern-analyst` proposes; the dispatching session adopts.** The analyst returns proposed
+entries and never writes them — it has seen one dimension and cannot tell a duplicate from a
+gap. The session holding the whole sweep decides which to keep, and `doc-writer` applies them.
+
+**Adoption is a technical decision, not the owner's** — settled 2026-11-29, reversing the rule
+that stood here before. A checklist entry is test strategy, which `CLAUDE.md` already puts on
+the agent's side, and an approval round the owner could only answer by re-reading the analyst's
+own reasoning is the shape of gate that *Who decides what* calls a defect. **The brake is rule 3,
+not an approval step**: nothing now stops the list growing except its budget, so `finish-cycle`'s
+pruning pass is load-bearing rather than tidying. An entry that has never fired and has no
+incident behind it is a candidate for deletion, and the provenance line is what makes that
+decidable.
 
 The one path that does not wait for a planning sweep: **anything a human catches at a gate
 becomes an entry before the phase closes**, harvested by `finish-cycle`. That is the mechanism by
