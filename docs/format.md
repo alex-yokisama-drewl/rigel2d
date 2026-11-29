@@ -336,7 +336,7 @@ coordinates are what it reconstructs it for.
 
 A cage carries `rows`, `columns` and an `extent` — a width and a height in the cage's own node
 space. **Its rest points are not stored.** They are regular by construction: evenly spaced across
-the extent, derived from those three numbers, and the node's own transform is what positions,
+the extent and **centred on the node's origin**, derived from those three numbers, and the node's own transform is what positions,
 rotates and scales them.
 
 **Points are indexed row-major**, and that index is what a deformation binding on a cage stores
@@ -697,6 +697,9 @@ rules it cannot:
   adjacent joints coincident.** A zero-length link divides by zero in the arc-length
   parameterisation;
 - **every `length` scale finite and strictly positive**, and every stored joint angle finite;
+- **no `joint` binding driving a length on a chain's last joint.** That joint has no link leaving
+  it, so the value scales nothing; a third-party writer will produce one, and accepting it
+  silently makes the file mean less than it appears to;
 - **a chain deformer not being the root**, which the root rule above states as a positive;
 - every number finite;
 - **the arity of a keypoint's coordinates and a keyframe's values against the parameter's axes —

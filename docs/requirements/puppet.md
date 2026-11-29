@@ -76,8 +76,11 @@ departures are the point rather than incidental.
 
 ## No general skeleton **[decided]**
 
-No bones with weight-painted vertex skinning, no bone tree, and **no vertex ever influenced by
-more than one chain at a time**. The deformation model is node transforms, offsets keyed to
+No bones with weight-painted vertex skinning, no painted weights anywhere, and **no point's
+influence blended across the joints of more than one chain**. Chains may nest and their
+displacements sum; what is refused is the weight partition that makes a skeleton a skeleton, and
+[deformation.md](deformation.md#why-that-is-still-not-a-skeleton-decided) carries why the earlier
+wording — a count of chains — was always a proxy for this one. The deformation model is node transforms, offsets keyed to
 parameter keypoints, and two deformer node kinds that nest —
 [deformation.md](deformation.md) is the whole of it and governs. The chain deformer is the only
 bone-like primitive and does not generalise into a skeleton.
