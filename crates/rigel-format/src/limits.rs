@@ -12,8 +12,8 @@
 //! `LIM-4` fixes every limit at **four times the corresponding `stress`
 //! dimension**, and those dimensions are committed in
 //! `docs/requirements/platform.md`, *The reference puppet and the stress
-//! puppet*. S3 generates the *puppet*; the table is already there, so most of
-//! these figures are derived rather than chosen. [`Figure::basis`] says which of
+//! puppet*. The table is what these are derived from, so most of these figures
+//! are derived rather than chosen. [`Figure::basis`] says which of
 //! the three each one is and [`Figure::note`] says how it was reached, so that
 //! nothing here is a number without a reason behind it.
 //!
@@ -136,14 +136,23 @@ pub enum LimitKind {
     ChainJointCount,
     /// Bytes in any stored string.
     StringBytes,
-    /// Bytes of extension data carried on one object.
+    /// Namespaces carried under **one object's** `x` marker — how many distinct
+    /// extensions have written data on it.
+    ///
+    /// Counts the namespaces; [`LimitKind::ExtensionDataBytes`] bounds what one
+    /// of them carries. The two multiply and neither subsumes the other, which
+    /// is why this is a kind of its own rather than a reading of that one.
+    ExtensionNamespaceCount,
+    /// Bytes of extension data carried on one object, under **one** namespace.
     ExtensionDataBytes,
 }
 
 impl LimitKind {
     /// Every limit the loader enforces. `LIM-1`'s *declared in one place* is this
-    /// slice; its *and every declared limit has a fixture just over it* half is
-    /// blocked on S3.
+    /// slice. Its *and every declared limit has a fixture just over it* half is
+    /// checked by `tests/limits_completeness.rs`, which walks every kind and holds
+    /// the ones still without a fixture in its `OWED` table; the fixtures
+    /// themselves are not all written.
     pub const ALL: &'static [LimitKind] = &[
         LimitKind::DecompressedPayloadBytes,
         LimitKind::TotalLoadMemory,
@@ -170,6 +179,7 @@ impl LimitKind {
         LimitKind::ResponseCurvePoints,
         LimitKind::ChainJointCount,
         LimitKind::StringBytes,
+        LimitKind::ExtensionNamespaceCount,
         LimitKind::ExtensionDataBytes,
     ];
 
@@ -201,6 +211,7 @@ impl LimitKind {
             LimitKind::ResponseCurvePoints => "response-curve-points",
             LimitKind::ChainJointCount => "chain-joint-count",
             LimitKind::StringBytes => "string-bytes",
+            LimitKind::ExtensionNamespaceCount => "extension-namespace-count",
             LimitKind::ExtensionDataBytes => "extension-data-bytes",
         }
     }
@@ -400,9 +411,9 @@ pub const FIGURES: &[Figure] = &[
         note: "an animation carries at most one track per parameter (VAL-27), so the \
                parameter limit bounds this one and the derivation is exact. The \
                dimension was measured on 2026-11-28 \
-               (docs/research/2026-11-28-animation-dimensions.md) at 200 for stress, \
-               and four times that is 800 — but a figure derived from a real bound \
-               beats a multiple of a workload, so the smaller one stands",
+               (docs/research/2026-11-28-animation-dimensions.md) at 150 for stress, \
+               and four times that is 600 — the same figure, so the derived bound \
+               and the multiple of a workload agree",
     },
     Figure {
         kind: LimitKind::KeyframesPerTrack,
@@ -469,12 +480,32 @@ pub const FIGURES: &[Figure] = &[
                is generous against every name a person types",
     },
     Figure {
+        kind: LimitKind::ExtensionNamespaceCount,
+        limit: Some(128),
+        basis: Basis::Provisional,
+        note: "no dimension: the table counts entities, never how many extensions \
+               write on one of them, and it never will — extension data is by \
+               definition not something that table measured. An object carries \
+               data for a handful of extensions, so 128 is far past any file a \
+               real toolchain produces. Not 64, which is TriggersPerAnimation's: \
+               the acceptance suite finds that figure's row by the figure, so two \
+               rows sharing it make the limit it pins ambiguous. It neither \
+               subsumes ExtensionDataBytes nor is subsumed by it — that figure \
+               bounds what one namespace carries here, this one bounds how many \
+               namespaces there are, and the two multiply. Their product is above \
+               DecompressedPayloadBytes, which is what bounds the total; what \
+               these two bound is the reservation taken before the structure is \
+               walked, which no byte ceiling reaches in time",
+    },
+    Figure {
         kind: LimitKind::ExtensionDataBytes,
         limit: Some(1024 * 1024),
         basis: Basis::Provisional,
         note: "no dimension: extension data is by definition not something this \
-               table measured. 1 MiB on one object is generous for structured \
-               values and well short of a payload smuggled through the marker",
+               table measured. 1 MiB under one namespace on one object is \
+               generous for structured values and well short of a payload \
+               smuggled through the marker. How many namespaces an object may \
+               carry is ExtensionNamespaceCount, not this",
     },
 ];
 

@@ -183,3 +183,9 @@ sweep.
 - **The derived mirror axes are computed from drawn geometry alone** — `judgment`
   → `test`: change a physics node's local offset and assert both derived axes are unchanged. Physics has an offset and draws nothing, so it is the first kind that could wrongly move them.
   Seeded at planning, 2026-11-27, on the physics-and-track revision.
+
+### Asserting over generated data
+
+- **An assertion reads its figure from the artifact, never compares the declaration with itself** — `judgment`
+  No general check exists; a reviewer has to see it. An assertion that walks the loaded puppet and an assertion that reads the same constant twice look identical at a glance, and the second passes whatever the generator actually emitted — so the test that was supposed to prove the artifact matches the table proves only that the table equals itself. *Caught:* three occurrences in S3, and the completeness walk's `every_kind_is_covered_or_owed` exists for the same reason — `FIGURES` walked against `LimitKind::ALL` compares the limit table with itself and cannot see a kind that has a figure and nothing exercising it.
+  Harvested at the S3 review, 2026-11-29.

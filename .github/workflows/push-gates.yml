@@ -63,6 +63,14 @@ jobs:
       - name: Gate 2 — the fixture corpus matches its builder
         run: ./scripts/fixtures-check.sh
 
+      # The generated workloads are not committed — they are several hundred
+      # megabytes for files the generator reproduces byte for byte — so the
+      # committed digest manifest is the only thing that can notice them
+      # changing. Measured at about seven seconds with the generator already
+      # built by the step above, which it is. docs/wip/s3-workload-generator.md.
+      - name: Gate 2 — the generated workloads match their digest manifest
+        run: ./scripts/workloads-check.sh
+
       - name: Gate 4 — documentation
         run: ./scripts/docs-check.sh
 
@@ -77,6 +85,13 @@ jobs:
 
       - name: Gate 5 — every action is pinned to a commit hash
         run: ./scripts/actions-pinned.sh
+
+      # The S2b review found four unbounded allocations by hand, one of them only
+      # because an agent looked past its brief. Every one was a length taken out of
+      # the file reserving capacity with nothing checked first, which is mechanical
+      # to find. docs/concerns/security.md.
+      - name: Gate 5 — every allocation from a file-derived length is bounded
+        run: ./scripts/allocation-bounded.sh
 
   # docs/stack.md: the build is additionally exercised on Windows and on a hosted
   # macOS runner, "which can say that it builds and that structural assertions pass

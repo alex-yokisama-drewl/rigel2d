@@ -98,13 +98,23 @@ What follows is the reason for the split:
 | `rigel-studio` | The editor |
 | `rigel-live` | The player |
 
-The crates live under `crates/`, on edition 2024 with resolver 3. `Cargo.lock` is committed
+The crates that make the product are above. These make its **test material**, and nothing above
+depends on them:
+
+| Crate | Owns |
+|---|---|
+| `rigel-fixtures` | The hand-authored puppet fixture corpus and its builder |
+| `rigel-workload` | The generator for the workloads too large to commit, and its digest manifest |
+
+Both depend on no other crate in the workspace, so that what they write is evidence about the
+format rather than about our own reader and writer. The crates live under `crates/`, on edition 2024 with resolver 3. `Cargo.lock` is committed
 because [ops.md](concerns/ops.md) requires release builds to pass `--locked`, and a lockfile that
 is not in the repository cannot be locked against.
 
-`rigel-format` is separate so that the validator and the workload generator build and run without
-a GPU or a window — which is what lets CI exercise them, and what makes a standalone validator a
-thing a third party can run.
+`rigel-format` is separate so that the validator builds and runs without a GPU or a window —
+which is what lets CI exercise it, and what makes a standalone validator a thing a third party
+can run. The workload generator needs no GPU either, but for a different reason: it depends on
+no crate in this workspace at all, so it is not downstream of this separation.
 
 ## Running locally **[proposed]**
 
@@ -175,10 +185,10 @@ for the Windows and macOS builds.
 | | Gate |
 |---|---|
 | 1 | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings` |
-| 2 | `cargo test --workspace --locked` — unit and acceptance tests, and the structural UI assertions — run through `scripts/test-record.sh`, then `scripts/tests-ran.sh` and `scripts/fixtures-check.sh` |
+| 2 | `cargo test --workspace --locked` — unit and acceptance tests, and the structural UI assertions — run through `scripts/test-record.sh`, then `scripts/tests-ran.sh`, `scripts/fixtures-check.sh` and `scripts/workloads-check.sh` |
 | 3 | The per-frame counters against their committed baseline, on the reference and stress puppets |
 | 4 | `scripts/docs-check.sh` |
-| 5 | `scripts/no-outbound.sh` over our own code, `scripts/locked-graph.sh` over the dependency graph, `scripts/actions-pinned.sh` over the workflow files |
+| 5 | `scripts/no-outbound.sh` over our own code, `scripts/locked-graph.sh` over the dependency graph, `scripts/actions-pinned.sh` over the workflow files, `scripts/allocation-bounded.sh` over the decoding path |
 
 Gate 3 is the one that carries the frame budget, and it runs without a GPU — see
 [runtime.md](runtime.md#counters-are-the-requirement-proposed). **It is not wired**, and the
@@ -188,16 +198,18 @@ run on Linux; the build is additionally exercised on Windows and on a hosted mac
 can say that it builds and that structural assertions pass and nothing more
 ([platform.md](requirements/platform.md) is explicit that no stronger macOS claim is founded).
 
-**Gate 2 is three steps, because a passing suite is not by itself evidence.** `cargo test` over a
-workspace with no test exits zero, so the second step reads the `tests_run` the record carries and
+**Gate 2 is separate steps, because a passing suite is not by itself evidence.** `cargo test` over
+a workspace with no test exits zero, so one step reads the `tests_run` the record carries and
 fails on zero — the entry in [ops.md](concerns/ops.md), bound from the first subsystem with tests
-to lose. The third checks the committed fixture corpus still reproduces from its builder, because
-the acceptance tests assert against those files and a drifted corpus quietly changes what they
+to lose. Two more check that the test material still reproduces from its generator: the committed
+fixture corpus against its builder, and the generated workloads against a committed digest
+manifest. The acceptance tests assert against both, and drifted material quietly changes what they
 mean. The suite runs through `scripts/test-record.sh` so that the step after it reads a record
 rather than re-running the suite to find out what happened
 ([testing.md](../.claude/rules/testing.md) makes results state on disk).
 
-**Gate 5 is three scripts, and the split is the point.** `scripts/no-outbound.sh` greps
+**Gate 5 is a set of source lints, and the split is the point** — each is blind to what the
+others see, which is why they are separate rather than one check. `scripts/no-outbound.sh` greps
 first-party source, so it is structurally blind to the dependency graph: a crate that pulls in an
 HTTP client transitively is invisible to it, which
 [security.md](concerns/security.md) records as the likeliest way the no-outbound decision actually
@@ -205,6 +217,14 @@ breaks. `scripts/locked-graph.sh` is the other half — it refuses a network cli
 an alternative registry and a registry dependency with no checksum. `scripts/actions-pinned.sh`
 refuses any `uses:` that is not a 40-hex commit hash, because a tag is a mutable pointer in
 somebody else's repository and one `@v4` would otherwise pass every gate here.
+`scripts/allocation-bounded.sh` refuses an allocation sized from a length the file controls with
+no load limit checked on that length first — the check
+[security.md](concerns/security.md) had described for two subsystems without implementing, and
+which found an unbounded reservation on its first run.
+
+**Each of these self-tests before it scans.** A lint that has never been seen to fail is not
+known to work, and this set has already produced one that could not: an awk reserved word made
+the scanner a syntax error, and a scanner that emits nothing reads as a clean tree.
 
 **Every one of those scripts runs `--self-test` before its real scan**, planting each forbidden
 and each allowed form and asserting the verdict. A deny-list verified only on the day it was

@@ -92,6 +92,15 @@ Universal entries reference them.
 - **Resident bytes for animation are linear in keyframes at a stated per-keyframe size** — `test`
   *Catches:* storage that fits the payload limit and not the memory budget — the distinction between a limit and a budget, made checkable.
   Seeded at the animation planning sweep, 2026-11-28.
+- **Generated artwork is not flattered by its own pattern** — `test`
+  `crates/rigel-workload`'s `payload_is_near_incompressible`: a generated payload must reach nine tenths of its raw RGBA8 size, a floor rather than the figure. *Caught:* a gradient-and-checker texture deflating about a hundred to one at megapixel sizes, so a workload reproduced every declared pixel and byte row exactly and made every *Puppet load* figure measured against it meaningless. Artwork entropy is not a row in the dimension table, so nothing else in this project would have seen it. Anything later that changes how a payload is generated is the thing this entry is for.
+  Harvested from S3 task 2, 2026-11-28.
+
+### What the tests themselves cost
+
+- **A test writing a large file removes it on every exit path, including a failed assertion** — `judgment`
+  → `script` or a shared guard once `tests/acceptance/support.rs::scratch` removes its directory for the whole acceptance suite; today only the workload tests carry one of their own. *Caught:* `scratch` never removing anything, for any test in that suite, leaving tens of thousands of directories on one machine — enough that a `/tmp` glob failed with *argument list too long*, which is also how an attempt to measure the leak by globbing goes wrong. A workload test writes hundreds of megabytes, so the failure mode is a full disk rather than clutter.
+  Harvested from S3 task 4, 2026-11-28.
 
 ### Input and editing
 

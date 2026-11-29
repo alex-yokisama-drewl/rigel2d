@@ -13,6 +13,11 @@ measurement, which counted animation *files* and never opened them.
 > per-animation figures remain a true description of the corpus; only the recommendation about
 > what a limit should bind is superseded.
 
+> **Erratum, 2026-11-29.** The *Per animation* table under *The distribution* has no header row,
+> so its seven columns are unnamed. In order they are: rig; animation; duration in seconds;
+> tracks in the animation; keyframes in the animation; keyframes per track, median; keyframes
+> per track, maximum. The figures are unchanged.
+
 ## Verdict
 
 **The rows below, with the table's own convention applied — reference at the corpus median, stress

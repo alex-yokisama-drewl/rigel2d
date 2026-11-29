@@ -66,9 +66,12 @@ Record the threat model, the roles, and anything exempt here on the first planni
 - **A committed set of hostile fixtures is rejected cleanly** — `judgment`
   → `test`. Truncated, cyclic, duplicate identifiers, out-of-range index, NaN, oversized dimensions, decompression bomb, traversal-style entry names, unknown sections.
   Seeded at planning, 2026-11-26.
-- **Load limits are defined in one place and each is exercised by a fixture just over it** — `judgment`
-  → `test`, where a limit with no fixture fails the check.
-  Seeded at planning, 2026-11-26.
+- **Load limits are defined in one place, and every declared limit either has a fixture just over it or a stated debt** — `test`
+  `crates/rigel-format/tests/limits_completeness.rs`, the walk described under *Every stored collection and string has a declared limit* below. A limit with no fixture fails the check unless it carries a row in that walk's `OWED` table saying what stands in the way, which is a debt the table makes countable rather than an exemption.
+  Seeded at planning, 2026-11-26. Implemented S3 task 1, 2026-11-28.
+- **The allocation gate fails when any one `within(..)` is deleted** — `judgment`
+  → `script` once `scripts/allocation-bounded.sh --self-test` plants a deletion in every source shape the gate scans rather than in the two it carries. The self-test proves the gate catches a sizing expression with no limit check in the shapes it knows about; the two holes S3 found were shapes it did not — a reservation `rustfmt` had wrapped, and a name checked in one match arm counting as checked in its sibling — each confirmed by running the previous script against a planted tree and watching it report `clean`. A gate nobody has seen fail is indistinguishable from one that is not running — which is how a `close`-named awk function made the whole scanner a syntax error and every planted violation pass.
+  Harvested at the S3 review, 2026-11-29.
 - **A failed load leaves the displayed puppet unchanged** — `judgment`
   → `test`: load a hostile fixture while a good puppet renders, and assert the rendered buffer is unchanged. Asserts [I4](../invariants.md).
   Seeded at planning, 2026-11-26.
@@ -77,11 +80,19 @@ Record the threat model, the roles, and anything exempt here on the first planni
   Harvested at the S2 review, 2026-11-28.
 - **Every allocation sized from a file-derived length is preceded by a limit check on that length** — `script`
   A grep over the decoding module for capacity reservation and collection over a length taken from the file, failing where no limit check precedes it. *Would have caught:* a parameter's axes and a physics node's output sources and output scales being unbounded, which the load-limit rule says cannot happen.
-  **No script implements this yet.** Nothing in `scripts/` or `tests/` does the work, which is why the S2b review found by hand what the grep would have found unasked: violations in one change, one of them only because an agent went looking past what it had been told to check. It is owed before the next subsystem adds decode paths. Tagged `script` for what it is meant to be, not for what exists.
-  Harvested at the S2 review, 2026-11-28.
-- **Every collection the decoder reads has a declared limit, checked mechanically** — `test`
-  The test half of the allocation entry above, which owns the class and the sites it was found at.
-  Harvested at the S2b review, 2026-11-28.
+  **`scripts/allocation-bounded.sh`, run as gate 5.** It reads `decode.rs` and `archive.rs` and requires every name in a sizing expression — `with_capacity`, `reserve`, `reserve_exact`, `vec![x; n]`, `collect` — to have appeared in a `within(LimitKind::_, ..)` call **earlier in the same function**; a constant sizes nothing from the file and passes. Same function, not same file, because a bound one frame up is one nobody rechecks when the callee grows a second caller; where that is the design it is an allowlist entry carrying the reason. Scope: the sizing expression, not what a loop then pushes. **On its first run it found a live one** — a `Vec::with_capacity` over the extension namespaces under one object's `x` marker, a stored collection with no `LimitKind` at all, which is the `LIM-8` failure this pair exists to catch. Closed with `LimitKind::ExtensionNamespaceCount`; its just-over fixture is owed in the completeness walk's `OWED` table.
+  Harvested at the S2 review, 2026-11-28. Implemented S3 task 1, 2026-11-28.
+- **Every collection the decoder reads has a declared limit, checked mechanically** — `judgment`
+  **Neither mechanical half reaches this entry as stated, and the gap is the point.**
+  `scripts/allocation-bounded.sh` catches a collection the decoder *reserves capacity for* with
+  no limit checked on its length — which is how the extension-namespace defect was found — and
+  `crates/rigel-format/tests/limits_completeness.rs` catches a `LimitKind` with neither a fixture
+  nor an owed row. Between them they do not enumerate the decoder's collections: one that is
+  grown by `push` rather than reserved for, and has no kind, is invisible to both. Closing that
+  needs a committed containment table of what the decoder reads, which is judgement about which
+  collections matter and is why this is not tagged `test`.
+  Harvested at the S2b review, 2026-11-28. Retagged at the S3 review, 2026-11-29, when the entry
+  was found claiming a test that does not exist.
 - **Evaluation never indexes one stored array by a count taken from another without a rule making them agree** — `test`
   *Catches:* a keyframe's `value` or a keypoint's `position` disagreeing with the parameter's axes. Validation zips them today, so a surplus coordinate is range-checked against nothing and an empty one against nothing at all. Ties to the arity `[open]` in `docs/format.md`, which nothing may assume an answer to.
   Harvested at the S2b review, 2026-11-28.
@@ -177,14 +188,14 @@ Record the threat model, the roles, and anything exempt here on the first planni
 - **A track's keyframe times are finite and strictly ordered, its values finite and within its parameter's range, and its blend durations finite and non-negative** — `judgment`
   → `test`, one rejected fixture per defect. Ordering is load-bearing rather than cosmetic: animation lookup seeks rather than scans, so unordered times give wrong results silently instead of failing.
   Seeded at planning, 2026-11-27, on the physics-and-track revision.
-- **Every stored collection and string has a declared limit, and the limit set and the schema agree** — `judgment`
-  → `script`: walk the format definition and fail on any collection or string with no limit, and on any limit with no just-over fixture. Physics nodes, tree depth through a chain, animations, tracks and keyframes are all newly countable and none is currently bounded. A kind added later with no limit then fails the check rather than shipping unbounded.
-  **No script implements this yet.** Nothing in `scripts/` or `tests/` walks the format definition, which is why the S2b review found by hand what the walk was supposed to catch. It is owed before the next subsystem adds decode paths. Tagged `script` for what it is meant to be, not for what exists.
-  Seeded at planning, 2026-11-27, on the physics-and-track revision.
+- **Every stored collection and string has a declared limit, and the limit set and the schema agree** — `test`
+  → **`crates/rigel-format/tests/limits_completeness.rs`, run with the suite at gate 2**, and `scripts/allocation-bounded.sh` at gate 5 for the source-text half. The walk holds two committed tables, `JUST_OVER` and `OWED`, and requires every `LimitKind` to be in exactly one: a kind added with neither fails on arrival, and a landed fixture that leaves its debt row behind fails the same test. Each fixture in `JUST_OVER` must then be **refused by the limit it was built for**, which is what tells a just-over fixture apart from one tripping a neighbouring limit first. The allocation gate reaches the other half — a collection the decoder reserves for with no kind at all cannot name one, so it fails there.
+  A `test` rather than the `script` first supposed: the subject is the limit table as data and a rejection read back from a load, and a shell script would have to re-parse the enum out of Rust and shell out to the validator. **`OWED` is where `LIM-1`'s second half actually stands**, and `docs/requirements/puppet-acceptance.md` under section J says why most kinds are in it.
+  Seeded at planning, 2026-11-27, on the physics-and-track revision. Implemented S3 task 1, 2026-11-28.
 - **An aggregate limit exists wherever per-item limits multiply** — `script`
   Extend the limits completeness walk above to require it. *Catches:* animation × track × keyframe limits permitting hundreds of millions of keyframes, bounded only by the parse-tree cap.
-  **No script implements this yet.** Nothing in `scripts/` or `tests/` does the work. Tagged `script` for what it is meant to be, not for what exists.
-  Seeded at the animation planning sweep, 2026-11-28.
+  **Half implemented.** The completeness walk asserts that the one declared aggregate, `TotalKeyframeCount`, sits below the product of the per-item limits it bounds — so an aggregate raised until it is decorative fails, with every per-item check still green. **The other half is not mechanical and may never be:** *wherever per-item limits multiply* needs someone to decide which products matter, and a table of chains written by hand is the judgement again wearing a walk's clothes. Tagged `script` for the half that is one; the rest is `judgment` until somebody shows otherwise.
+  Seeded at the animation planning sweep, 2026-11-28. Half implemented S3 task 1, 2026-11-28.
 - **Animation evaluation is finite for every finite file** — `test`
   Property test over keyframe times, Bézier control points, durations, a stalled frame interval and the representable extremes. Extends the physics finiteness entry above to animation. *Catches:* `f32::clamp` propagating NaN to geometry, `inf − inf` in a sum of in-range contributions whose range reaches the float limit, a zero derivative in a Newton step, and a zero-duration loop that never exits.
   Seeded at the animation planning sweep, 2026-11-28.

@@ -6,6 +6,7 @@ members = [
     "crates/rigel-runtime",
     "crates/rigel-studio",
     "crates/rigel-live",
+    "crates/rigel-workload",
 ]
 
 # Shared across every crate. See docs/stack.md for what each crate owns, and why
@@ -25,3 +26,29 @@ license = "MIT OR Apache-2.0"
 [workspace.dependencies]
 rigel-format = { path = "crates/rigel-format" }
 rigel-runtime = { path = "crates/rigel-runtime" }
+
+# The acceptance suite generates the reference and the stress workloads for
+# TOOL-1, which is a hundred megapixels of texture payload written and read back
+# on every `cargo test --workspace`. Unoptimised, that one criterion costs more
+# than the rest of the suite together; these three crates are the whole of the
+# pixel and compression work and optimising them brings it back under control.
+#
+# It is a build setting, not a test setting: nothing about what is asserted
+# changes. `rigel-format` is deliberately **not** in this list, so that the
+# peak-byte measurements in `tests/acceptance/limits.rs` are taken against the
+# profile the rest of the suite builds it under.
+#
+# That leaves `rigel-format` at one profile, **not the suite**: `rigel-format`
+# depends on `flate2`, which is overridden here, so every inflate the suite
+# performs now runs optimised inside an unoptimised `rigel-format`. The
+# peak-byte figures are unaffected — allocation is what they measure — but no
+# timing taken across this commit is comparable with one taken before it.
+# `crates/rigel-format/tests/fuzz.rs` is the case to watch: it is time-boxed
+# rather than input-counted, so faster inflate changes how many inputs one run
+# reaches, and its coverage is not comparable either side of this change.
+[profile.dev.package.rigel-workload]
+opt-level = 3
+[profile.dev.package.png]
+opt-level = 3
+[profile.dev.package.flate2]
+opt-level = 3

@@ -23,3 +23,7 @@ flate2 = { version = "1.1.11", default-features = false, features = ["rust_backe
 # never passing them through anybody's float formatter.
 [dev-dependencies]
 serde_json = "1.0.154"
+# TOOL-1 only, and it is the whole point of the criterion: the acceptance suite
+# is a third crate that may see both the generator and the reader, where
+# rigel-workload itself may see neither. docs/wip/s3-workload-generator.md.
+rigel-workload = { path = "../rigel-workload" }
