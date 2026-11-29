@@ -21,10 +21,32 @@ contributes nothing; and the name-resolution counter is zero.
 ## Status
 
 **Current task:** 6c — the accumulated transform is an affine matrix. Tasks 1 to 6 are done.
-**Blocked on:** nothing for 6c. **Task 6b is blocked on the owner** — stage 6's deformation model
-is specified nowhere and needs `tech-design`. **Gate 2 is red and must be**, until task 8 — see
-task 2. Every red test now belongs to a named task: `CHAIN-3` to 6b, `PHYS-2`/`3`/`4`/`6` to 7,
-and `END-3`/`INTERP-1`/`INTERP-5`/`LONG-1`/`LONG-2` to 8.
+**Blocked on:** nothing. **Task 6b is withdrawn** — see below.
+
+**Do this first, before task 6c: merge `master`.** It has moved a long way under this branch and
+carries the deformation model this branch blocked on.
+
+- **`docs/evaluation.md` will conflict, and the resolution is already decided.** Take **this
+  branch's** text for stages 1–5 and *Nothing non-finite reaches geometry*; take **master's**
+  for stage 5–6 and the new *Install derivation* section. Master rewrote stage 6 against the
+  older text deliberately, on the project's preference for a conflict git shows you over a
+  follow-up nobody makes. `docs/wip/plan.md` says the same thing.
+- **The `CHAIN` criteria have been restated on master** and no longer belong to this branch.
+  `CHAIN-3` is now an *authoring* criterion about moving a joint's rest position, and the
+  parameter-driven reading it was conflating became a new `CHAIN-5`. Both belong to **S4b/S4c**,
+  not here. After the merge, confirm no `CHAIN` test is left red against this branch's scope —
+  they live in `crates/rigel-runtime/tests/acceptance/deformation.rs`, with the stored-form half
+  in `crates/rigel-format/tests/acceptance/stored_shape.rs`.
+
+**The merge brings documents the code does not implement, and that is deliberate.** `format.md`
+on master describes version 2.0 — a cage, a chain deformer node kind, a `joint` binding — while
+`crates/rigel-format` still carries `NodeKind::MeshGroup` and the old shape. **Do not close that
+gap by renaming**: the rename rides with the reshape, as one change, in S4b.
+[plan.md](plan.md) records this under *What S4 onward inherit*.
+
+**Gate 2 is red and must be**, until task 8 — see task 2. Every red test belongs to a named
+task: `PHYS-2`/`3`/`4`/`6` to 7, and `END-3`/`INTERP-1`/`INTERP-5`/`LONG-1`/`LONG-2` to 8.
+**`CHAIN-3` is no longer on that list** — it left with task 6b.
 
 ---
 
@@ -87,7 +109,7 @@ read them there.
 | Section | Criteria | What it covers here |
 |---|---|---|
 | **O** | `DET-1`–`DET-6` | Bit-exactness on one platform, order independence, and the hand-derived expectation that keeps `DET-1` honest |
-| **P** | `CHAIN-1`–`CHAIN-4` | The deformation model: mesh groups and chain deformers as producers of offsets |
+| **P** | `CHAIN-1`, `CHAIN-2` only | The chain deformer's stored form surviving a round trip. **`CHAIN-3`, `CHAIN-4` and the new `CHAIN-5` left with task 6b** and belong to S4b/S4c; all five were restated on `master` and the section now traces to `deformation.md` |
 | **Q** | `PHYS-1`–`PHYS-10`, `TRACK-1`, `TRACK-2` | Physics as a node that reads backwards once, and what a track is |
 | **R** | `ADD-*`, `CLAMP-*`, `INTERP-*`, `END-*`, `LOST-*`, `UNF-1`, `LONG-1`–`LONG-3`, `ORD-1` | The evaluation half of the animation shape. `LONG-4` is already met by S3 |
 | — | `MAP-1`–`MAP-4` | Channel mapping: a channel reaches its parameter through a response curve |
@@ -451,9 +473,9 @@ the new rule, and the two documents say the separable extension.
 
 ### 6. Stage 5: tree transform, and geometry — `done`
 
-**Split from the original task 6 on 2026-11-29, which paired stage 5 with stage 6.** Stage 6 is
-not buildable: see task 6b. Stage 5 is fully specified and carries almost everything the original
-task was for, so it goes first and alone.
+**Split from the original task 6 on 2026-11-29, which paired stage 5 with stage 6.** Stage 6 was
+not buildable then and is not this branch's work now — task 6b is withdrawn and S4c owns it.
+Stage 5 is fully specified and carries almost everything the original task was for.
 
 Transforms accumulating root-down **by composing matrices**, each node's own matrix being the one
 stage 4 built for it. `Pose::transform` and `Pose::vertices` get bodies — geometry being rest
@@ -461,8 +483,10 @@ vertices with stage 4's deformation and stage 5's transform applied.
 
 `DET-1`, `DET-2`, `DET-3`, `CHAIN-1`, and the rest-pose trio below.
 
-**`CHAIN-3` stays red, and must.** It moves a joint and asserts the evaluated geometry along the
-chain changes; nothing evaluates a chain until task 6b. **Stage 6 must not be stubbed as a
+**`CHAIN-3` was red here, and left with task 6b.** It moved a joint and asserted the evaluated
+geometry along the chain changed; nothing on this branch evaluates a chain, and after the merge
+the restated `CHAIN-3` is an authoring criterion belonging to S4b/S4c. **Stage 6 must not be
+stubbed as a
 silent no-op** — a chain deformer at rest contributes zero offset, so a no-op stage 6 would make
 every fixture's geometry correct at rest and leave `CHAIN-3` as the only thing betraying that the
 model does not exist. That is the vacuous green this branch has now hit three times.
@@ -497,38 +521,35 @@ only reading consistent with stage 4 at the time and is not what stage 5 now say
 composition the two agree wherever the ancestor has no rotation or scale, so the test may pass
 unchanged; if it does not, **that is a finding and not a test to edit into agreement**.
 
-**Done when** those criteria pass, with `CHAIN-3` named as red for task 6b's reason.
+**Done when** those criteria pass. `CHAIN-3` was named red here for task 6b's reason and has
+since gone with it.
 
-### 6b. Stage 6: the deformation model — `blocked`
+### 6b. Stage 6: the deformation model — `withdrawn`
 
-**Blocked on a design decision, and the decision is the owner's.** Found on 2026-11-29 while
-briefing task 6: **nothing anywhere says how either producer of group offsets actually deforms
-anything.** This is the gap, stated precisely so nobody re-derives it:
+**Withdrawn on 2026-11-29. It is not this branch's work any more.** The blocker was real:
+nothing anywhere said how either producer of group offsets actually deformed anything — a mesh
+group's mesh had no stated mapping onto the vertices beneath it, and a chain deformer carried
+joints with no influence rule, no weights, and nothing in `format.md` at all.
 
-- **A mesh group.** `MeshGroup` carries a `mesh` and
-  [evaluation.md](../evaluation.md) says it *deforms everything beneath it with its own mesh*.
-  Nothing says how that mesh maps onto the vertices beneath it — which cell a child vertex falls
-  in, what weights it takes from that cell's corners, or what happens to a vertex outside the
-  mesh entirely. That mapping *is* the deformation model.
-- **A chain deformer.** `ChainDeformer` carries `id` and `joints`, each a position, and nothing
-  else — **no per-vertex weights and no influence rule** — while `evaluation.md` says it
-  *deforms the geometry along it*. [format.md](../format.md) does not describe a chain deformer
-  **at all**; it is a type in `puppet.rs` with no entry in the document that governs the format.
-  [2026-11-26-deformation-models.md](../research/2026-11-26-deformation-models.md) recommended
-  reserving *a sequence of pivots deforming a mesh, with per-vertex weights*; the pivots were
-  built and the weights were not.
+**That model has since been agreed**, and the work it creates is larger than a task. It is now
+two subsystems in [plan.md](plan.md):
 
-**Why this is the owner's and not a technical call.** How a mesh group and a chain deformer
-deform is the deformation model, which is what the editor is for — it decides what rigging feels
-like, what a rigger can express, and what the format must carry. It also needs format surface
-that does not exist, so it is `tech-design` before it is a task.
+| | |
+|---|---|
+| **S4b** | The stored form. `format.md` at **2.0** — a mesh group becomes a **cage** holding rows, columns and an extent; a **chain deformer** becomes a node kind; a part loses the chain deformer it carried; a `joint` binding kind arrives. Carries the `MeshGroup` → `Cage` rename, as one change with the reshape |
+| **S4c** | The evaluation half. Install derivation, stage 6, the install-work bound, and nothing non-finite reaching geometry |
 
-**What it is not.** Not `CHAIN-4`, which is a `judgment` criterion asserting the *absence* of
-weight-painted skinning and a general bone primitive. Whatever is settled here must keep that
-true.
+**S4 therefore closes at stage 5**, and its *Done when* in [plan.md](plan.md) was amended to say
+so. Nothing here evaluates a deformer, and that is correct rather than missing.
 
-**Done when** the model is settled, the format carries what it needs, and `CHAIN-3` passes over
-a joint that moves.
+Where the model is written down: [requirements/deformation.md](../requirements/deformation.md),
+[requirements/deformation-acceptance.md](../requirements/deformation-acceptance.md),
+[format.md](../format.md), and [evaluation.md](../evaluation.md) — all on `master`.
+
+**The one trap worth carrying forward.** Task 6 recorded that stage 6 must not be stubbed as a
+silent no-op, because a deformer at rest contributes zero and a no-op would leave every fixture
+correct at rest with one criterion betraying it. That is still true and is now **S4c's** to
+honour.
 
 ### 6c. The accumulated transform is an affine matrix — `todo`
 
