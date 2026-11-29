@@ -111,9 +111,10 @@ format rather than about our own reader and writer. The crates live under `crate
 because [ops.md](concerns/ops.md) requires release builds to pass `--locked`, and a lockfile that
 is not in the repository cannot be locked against.
 
-`rigel-format` is separate so that the validator and the workload generator build and run without
-a GPU or a window — which is what lets CI exercise them, and what makes a standalone validator a
-thing a third party can run.
+`rigel-format` is separate so that the validator builds and runs without a GPU or a window —
+which is what lets CI exercise it, and what makes a standalone validator a thing a third party
+can run. The workload generator needs no GPU either, but for a different reason: it depends on
+no crate in this workspace at all, so it is not downstream of this separation.
 
 ## Running locally **[proposed]**
 
@@ -187,7 +188,7 @@ for the Windows and macOS builds.
 | 2 | `cargo test --workspace --locked` — unit and acceptance tests, and the structural UI assertions — run through `scripts/test-record.sh`, then `scripts/tests-ran.sh`, `scripts/fixtures-check.sh` and `scripts/workloads-check.sh` |
 | 3 | The per-frame counters against their committed baseline, on the reference and stress puppets |
 | 4 | `scripts/docs-check.sh` |
-| 5 | `scripts/no-outbound.sh` over our own code, `scripts/locked-graph.sh` over the dependency graph, `scripts/actions-pinned.sh` over the workflow files |
+| 5 | `scripts/no-outbound.sh` over our own code, `scripts/locked-graph.sh` over the dependency graph, `scripts/actions-pinned.sh` over the workflow files, `scripts/allocation-bounded.sh` over the decoding path |
 
 Gate 3 is the one that carries the frame budget, and it runs without a GPU — see
 [runtime.md](runtime.md#counters-are-the-requirement-proposed). **It is not wired**, and the

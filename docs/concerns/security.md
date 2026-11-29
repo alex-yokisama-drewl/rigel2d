@@ -79,9 +79,17 @@ Record the threat model, the roles, and anything exempt here on the first planni
   A grep over the decoding module for capacity reservation and collection over a length taken from the file, failing where no limit check precedes it. *Would have caught:* a parameter's axes and a physics node's output sources and output scales being unbounded, which the load-limit rule says cannot happen.
   **`scripts/allocation-bounded.sh`, run as gate 5.** It reads `decode.rs` and `archive.rs` and requires every name in a sizing expression — `with_capacity`, `reserve`, `reserve_exact`, `vec![x; n]`, `collect` — to have appeared in a `within(LimitKind::_, ..)` call **earlier in the same function**; a constant sizes nothing from the file and passes. Same function, not same file, because a bound one frame up is one nobody rechecks when the callee grows a second caller; where that is the design it is an allowlist entry carrying the reason. Scope: the sizing expression, not what a loop then pushes. **On its first run it found a live one** — a `Vec::with_capacity` over the extension namespaces under one object's `x` marker, a stored collection with no `LimitKind` at all, which is the `LIM-8` failure this pair exists to catch. Closed with `LimitKind::ExtensionNamespaceCount`; its just-over fixture is owed in the completeness walk's `OWED` table.
   Harvested at the S2 review, 2026-11-28. Implemented S3 task 1, 2026-11-28.
-- **Every collection the decoder reads has a declared limit, checked mechanically** — `test`
-  The test half of the allocation entry above, which owns the class and the sites it was found at.
-  Harvested at the S2b review, 2026-11-28.
+- **Every collection the decoder reads has a declared limit, checked mechanically** — `judgment`
+  **Neither mechanical half reaches this entry as stated, and the gap is the point.**
+  `scripts/allocation-bounded.sh` catches a collection the decoder *reserves capacity for* with
+  no limit checked on its length — which is how the extension-namespace defect was found — and
+  `crates/rigel-format/tests/limits_completeness.rs` catches a `LimitKind` with neither a fixture
+  nor an owed row. Between them they do not enumerate the decoder's collections: one that is
+  grown by `push` rather than reserved for, and has no kind, is invisible to both. Closing that
+  needs a committed containment table of what the decoder reads, which is judgement about which
+  collections matter and is why this is not tagged `test`.
+  Harvested at the S2b review, 2026-11-28. Retagged at the S3 review, 2026-11-29, when the entry
+  was found claiming a test that does not exist.
 - **Evaluation never indexes one stored array by a count taken from another without a rule making them agree** — `test`
   *Catches:* a keyframe's `value` or a keypoint's `position` disagreeing with the parameter's axes. Validation zips them today, so a surplus coordinate is range-checked against nothing and an empty one against nothing at all. Ties to the arity `[open]` in `docs/format.md`, which nothing may assume an answer to.
   Harvested at the S2b review, 2026-11-28.
@@ -177,7 +185,7 @@ Record the threat model, the roles, and anything exempt here on the first planni
 - **A track's keyframe times are finite and strictly ordered, its values finite and within its parameter's range, and its blend durations finite and non-negative** — `judgment`
   → `test`, one rejected fixture per defect. Ordering is load-bearing rather than cosmetic: animation lookup seeks rather than scans, so unordered times give wrong results silently instead of failing.
   Seeded at planning, 2026-11-27, on the physics-and-track revision.
-- **Every stored collection and string has a declared limit, and the limit set and the schema agree** — `judgment`
+- **Every stored collection and string has a declared limit, and the limit set and the schema agree** — `test`
   → **`crates/rigel-format/tests/limits_completeness.rs`, run with the suite at gate 2**, and `scripts/allocation-bounded.sh` at gate 5 for the source-text half. The walk holds two committed tables, `JUST_OVER` and `OWED`, and requires every `LimitKind` to be in exactly one: a kind added with neither fails on arrival, and a landed fixture that leaves its debt row behind fails the same test. Each fixture in `JUST_OVER` must then be **refused by the limit it was built for**, which is what tells a just-over fixture apart from one tripping a neighbouring limit first. The allocation gate reaches the other half — a collection the decoder reserves for with no kind at all cannot name one, so it fails there.
   A `test` rather than the `script` first supposed: the subject is the limit table as data and a rejection read back from a load, and a shell script would have to re-parse the enum out of Rust and shell out to the validator. **`OWED` is where `LIM-1`'s second half actually stands** — most kinds have no just-over fixture, because a file one entity over four times a `stress` dimension is a generated one.
   Seeded at planning, 2026-11-27, on the physics-and-track revision. Implemented S3 task 1, 2026-11-28.

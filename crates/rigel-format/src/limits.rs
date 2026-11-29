@@ -12,8 +12,8 @@
 //! `LIM-4` fixes every limit at **four times the corresponding `stress`
 //! dimension**, and those dimensions are committed in
 //! `docs/requirements/platform.md`, *The reference puppet and the stress
-//! puppet*. S3 generates the *puppet*; the table is already there, so most of
-//! these figures are derived rather than chosen. [`Figure::basis`] says which of
+//! puppet*. The table is what these are derived from, so most of these figures
+//! are derived rather than chosen. [`Figure::basis`] says which of
 //! the three each one is and [`Figure::note`] says how it was reached, so that
 //! nothing here is a number without a reason behind it.
 //!

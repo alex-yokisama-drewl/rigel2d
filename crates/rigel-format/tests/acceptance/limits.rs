@@ -44,7 +44,10 @@ use crate::support::fixture;
 /// place**, and every kind the loader trusts resolves to a figure there.
 ///
 /// The other half — *and every declared limit has a fixture just over it* — is
-/// blocked on S3, as the module comment says. `LIM-8`'s *every stored collection
+/// owed rather than blocked: `tests/limits_completeness.rs` walks every kind and
+/// holds the ones without a fixture in its `OWED` table, so the debt is
+/// committed and countable, but most of those fixtures are still unwritten.
+/// `LIM-8`'s *every stored collection
 /// and string has a declared limit* is the same slice read the other way: a
 /// collection added to the format is added to [`LimitKind::ALL`], and this fails
 /// until it has a figure.

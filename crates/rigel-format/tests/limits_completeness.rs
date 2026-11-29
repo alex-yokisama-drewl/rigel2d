@@ -60,11 +60,16 @@ const JUST_OVER: &[(LimitKind, &str)] = &[
 /// A kind whose just-over fixture does not exist yet, and what stands between
 /// it and one.
 ///
-/// `LIM-1`'s second half is blocked on the generated workloads: a file one
-/// entity over a figure four times a `stress` dimension is thousands of
-/// entities, and `crates/rigel-fixtures` is the hand-authored corpus,
-/// deliberately small. `docs/wip/s3-workload-generator.md` is where that work
-/// is, and these rows retire as it lands.
+/// `LIM-1`'s second half is owed, not blocked. A file one entity over a figure
+/// four times a `stress` dimension is thousands of entities, and
+/// `crates/rigel-fixtures` is the hand-authored corpus, deliberately small — so
+/// each of these needs a declaration in `crates/rigel-workload`, which can
+/// build one, or a hand-authored fixture where the figure is small enough.
+///
+/// **The generator exists; it is not what is missing.** It emits valid puppets
+/// at or under the declared dimensions, and a just-over fixture is one entity
+/// past a *limit*, which is a different artifact and nobody has written it.
+/// A row retires when that artifact lands and moves to `JUST_OVER`.
 const OWED: &[(LimitKind, &str)] = &[
     (
         LimitKind::TotalLoadMemory,
