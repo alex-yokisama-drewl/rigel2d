@@ -127,7 +127,7 @@ Universal entries reference them.
   → `test` with an injected clock and a step input: assert the first response is frame N+1, not N and not N+2. Include the first frame after a load, after a replacement, and after a missed deadline. Nothing may evaluate the pass twice in one frame to catch up.
   Seeded at planning, 2026-11-27, on the physics-and-track revision.
 - **A chain of physics nodes lags by one frame whatever its depth** — `judgment`
-  → `test`: assert a chain of many segments and a chain of one respond on the same frame. Each node reads a previous frame that already carried its parent's displacement, so the delay must not accumulate — the obvious implementation mistake makes it accumulate and looks correct on a single pendulum.
+  → `test`: assert a chain of many nodes and a chain of one respond on the same frame. Each node reads a previous frame that already carried its parent's displacement, so the delay must not accumulate — the obvious implementation mistake makes it accumulate and looks correct on a single pendulum.
   Seeded at planning, 2026-11-27, on the physics-and-track revision.
 - **The generated workloads' per-kind node counts match the table's definition, with physics counted separately from `Nodes`** — `judgment`
   → `test` using a counter that shares no code with the generator: assert `Nodes` equals every kind but physics, and that tree entries in total equal `Nodes` plus `Physics nodes`. Catches a generator that reads the `Nodes` row alone and emits too small a tree.

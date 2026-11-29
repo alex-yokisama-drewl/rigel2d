@@ -41,8 +41,9 @@ chain deformer, exactly as art that wants a shared transform sits beneath a cont
 what lets a hair strand drawn as a base part and a separate highlight part share one chain,
 which a per-part form could never do.
 
-**A deformer may not be the root.** A deformer over the whole puppet has no use anyone has
-named, and permitting it later costs nothing.
+**A chain deformer may not be the root.** It bends geometry along a line, and a puppet-wide one
+deforms everything by a rule nobody can mean. **A cage may**, and ordinarily is — an undeformed
+cage is the container the root has always been.
 
 **Neither kind draws.** Both are subject to the existing rule for a node that renders nothing.
 
@@ -112,9 +113,9 @@ collection takes, and the format states it as one.
 
 Each point beneath the chain is projected onto that polyline at install, giving its position
 along the chain in rest arc length. **The two joints bracketing that position contribute, and
-no others**, blended by a smoothstep of the within-segment parameter — bounded at two
+no others**, blended by a smoothstep of the within-link parameter — bounded at two
 contributions per point whatever the chain's length, and smooth across a joint because
-smoothstep's derivative vanishes at both ends of a segment. Past either end the blend is
+smoothstep's derivative vanishes at both ends of a link. Past either end the blend is
 clamped: fully the first joint before the start, fully the last after the end, so a strand's
 root stays pinned and its tip swings rigidly.
 
@@ -139,7 +140,8 @@ inside a chain-wide binding would be indexed positionally, which is the objectio
 raises against the union model above; one binding per joint makes the target a reference, and
 the bindings on a chain compose under the existing ascending-binding-identifier rule.
 
-A joint's **length** is its rest distance to the next joint; the last joint has none.
+The span between adjacent joints is a **link**. A joint's **length** is the rest length of the
+link that leaves it, so the last joint has none.
 
 - **Length is drivable, and not driven is the default state.** There is no stored flag:
   *drivable* means a length binding exists, so the state has exactly one stored form.
@@ -148,7 +150,7 @@ A joint's **length** is its rest distance to the next joint; the last joint has 
   A contribution that changes nothing is `0` for an angle and `1` for a length, for the reason
   that section already gives about scale.
 - **A length is a scale on the rest length**, not an absolute, so it composes and mirrors like
-  every other scale. It is finite and strictly positive — a negative scale reverses a segment,
+  every other scale. It is finite and strictly positive — a negative scale reverses a link,
   which nothing wants and which the symmetry rules would have to answer for.
 - **The composed scale is clamped after composition.** Scales multiply, so many bindings on one
   joint can reach zero or overflow; the stage-2 clamp guards a parameter and not this.
@@ -161,8 +163,8 @@ channel binds only to a parameter is untouched. **A physics node drives a chain 
 by driving the parameter it already may.
 
 **Inserting or deleting a joint keeps its neighbours' length bindings and reports them.** The
-bindings stay valid — they reference a joint by identifier and still mean *scale this segment* —
-but the segment they scale has changed, and the operation's result names each joint whose rest
+bindings stay valid — they reference a joint by identifier and still mean *scale this link* —
+but the link they scale has changed, and the operation's result names each joint whose rest
 length moved. Marking them stale instead would mean storing the rest length each binding was
 authored against, which is derived data written into the file, and a kind of staleness with no
 count mismatch to derive it from.
@@ -264,7 +266,7 @@ until it is answered.
 
 ## Nothing degenerate and nothing non-finite reaches geometry **[proposed]**
 
-Derivation divides by a cell size and by a segment length, so rest geometry that makes either
+Derivation divides by a cell size and by a link length, so rest geometry that makes either
 zero is a load-time hazard rather than a rendering one. Each of the following is refused at
 validation by a named rule, with its own rejected fixture: a cage with fewer than two rows or
 columns, or a non-finite or non-positive extent on either axis; a chain with fewer than two
