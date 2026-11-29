@@ -33,14 +33,17 @@
 //! # Why so much of this is not read yet
 //!
 //! The pass is built one stage per task (`docs/wip/s4-evaluation-pass.md`), and
-//! this task is the resolution every later stage reads **through**. A row that
-//! nothing reads today is a reference that would otherwise be resolved inside
-//! the frame loop by the task that needs it, which is the thing the counter
-//! exists to catch. The module-wide `allow` goes when the last stage lands.
+//! this is the resolution every stage reads **through**. Stages 1 and 2 read
+//! the response curves, the ranges, the base drivers and the track order; the
+//! masks, the textures, the binding values and the physics outputs are stages
+//! 3 to 6's. A row that nothing reads today is a reference that would
+//! otherwise be resolved inside the frame loop by the task that needs it,
+//! which is the thing the counter exists to catch. The module-wide `allow`
+//! goes when the last stage lands.
 
 #![allow(dead_code)]
 
-use rigel_format::{BindingKind, Id, NodeBody, Puppet};
+use rigel_format::{BindingKind, EndBehaviour, Id, Interpolation, NodeBody, Puppet};
 
 use crate::handle::{AnimationHandle, ChannelHandle, NodeHandle, ParameterHandle};
 use crate::pose::PosedTransform;
@@ -77,6 +80,20 @@ pub(crate) struct ResolvedParameter {
     /// One or two. Every value this parameter carries has exactly this many
     /// coordinates (`docs/format.md`, `one-coordinate-per-axis`).
     pub(crate) axes: usize,
+    /// Each axis's declared range, narrowed to the precision the pass
+    /// evaluates in and **ordered low to high**, so stage 2's clamp needs no
+    /// guard against a file that stored them the other way round.
+    pub(crate) ranges: Vec<[f32; 2]>,
+    /// The channel mapping that feeds this parameter, as a position in
+    /// [`Resolved::mappings`].
+    ///
+    /// `at-most-one-base-driver` makes this at most one for a validated file;
+    /// where a caller installed a puppet carrying two, the last one stored
+    /// wins and nothing panics, because install cannot fail.
+    pub(crate) mapping: Option<usize>,
+    /// Whether a physics node drives this parameter, which is the other kind
+    /// of base driver the format defines (`docs/evaluation.md`).
+    pub(crate) driven_by_physics: bool,
 }
 
 /// One binding, with its parameter and its target resolved.
@@ -100,6 +117,20 @@ pub(crate) struct ResolvedBinding {
 pub(crate) struct ResolvedAnimation {
     pub(crate) id: Id,
     pub(crate) tracks: Vec<ResolvedTrack>,
+    /// Whether [`crate::Runtime::play`] may start it.
+    ///
+    /// `false` for an animation whose end behaviour this build has never heard
+    /// of: it **never starts**, not even when its trigger fires, because
+    /// treating it as loop, hold or release is the guess the rule forbids
+    /// (`UNF-1`, `docs/format.md`).
+    pub(crate) startable: bool,
+    /// What happens at the last keyframe.
+    pub(crate) end_behaviour: EndBehaviour,
+    /// The time of the last keyframe of any of its tracks — the animation's
+    /// own length, which a looping playhead is wrapped by and a holding one
+    /// stops at. Zero for an animation whose tracks carry one keyframe or
+    /// none, which is the zero-duration loop the security sweep names.
+    pub(crate) length: f64,
 }
 
 /// One track: the part of an animation that drives one parameter.
@@ -108,6 +139,14 @@ pub(crate) struct ResolvedTrack {
     pub(crate) parameter: Option<ParameterHandle>,
     /// Where this track sits in its animation's stored `tracks`.
     pub(crate) stored: usize,
+    /// Whether this track contributes nothing at every time.
+    ///
+    /// **The whole track, not the segment**: where a segment's interpolation
+    /// mode is one this build has never heard of, a track contributing across
+    /// part of its timeline and vanishing across the rest would pop at the
+    /// boundary (`UNF-1`, `docs/format.md`). Decided here so that the frame
+    /// loop never walks a track's keyframes looking for one.
+    pub(crate) inert: bool,
 }
 
 /// One channel the installed puppet has a mapping for.
@@ -132,6 +171,13 @@ pub(crate) struct ResolvedMapping {
     /// Where this mapping sits in [`rigel_format::Puppet::channel_mappings`],
     /// so stage 1 reaches its response curve without searching for it.
     pub(crate) stored: usize,
+    /// The response curve's points, **sorted by input**.
+    ///
+    /// Sorted here because nothing in the format says a writer orders them —
+    /// [`rigel_format`] validates that each pair is finite and nothing else —
+    /// and stage 1 finds the bracketing pair by binary search. Reported as a
+    /// gap in `docs/wip/s4-evaluation-pass.md`.
+    pub(crate) curve: Vec<[f64; 2]>,
 }
 
 /// A puppet's identifiers, resolved.
@@ -157,6 +203,19 @@ pub(crate) struct Resolved {
     /// not what a channel value of zero maps to (`docs/evaluation.md`,
     /// `LOST-1`).
     pub(crate) rest_parameters: Vec<f32>,
+    /// Where each parameter's run of coordinates starts in a flat per-axis
+    /// buffer, with the total at the end. [`crate::Pose`] is laid out by it,
+    /// and so are the rest values and the clamp states, so there is one
+    /// definition of the layout rather than three that must agree.
+    pub(crate) parameter_spans: Vec<usize>,
+    /// Every track that drives a parameter, as `(animation, track)` positions
+    /// in [`Resolved::animations`], **in the order stage 2 sums them**:
+    /// grouped by parameter, and within a parameter by animation identifier
+    /// and then by track identifier (`docs/evaluation.md`, *The order of the
+    /// sum is fixed by data*; `ADD-4`).
+    pub(crate) parameter_tracks: Vec<(u32, u32)>,
+    /// Where each parameter's run of [`Resolved::parameter_tracks`] starts.
+    pub(crate) parameter_track_spans: Vec<usize>,
     /// Each node's authored local transform, narrowed to the precision the
     /// pass evaluates in. What stage 4 sums its contributions onto.
     pub(crate) rest_transforms: Vec<PosedTransform>,
@@ -235,14 +294,29 @@ impl Resolved {
             }
         }
 
-        let parameters: Vec<ResolvedParameter> = puppet
+        let mut parameters: Vec<ResolvedParameter> = puppet
             .parameters
             .iter()
             .map(|parameter| ResolvedParameter {
                 id: parameter.id,
                 axes: parameter.axes.len(),
+                ranges: parameter
+                    .axes
+                    .iter()
+                    .map(|axis| {
+                        let [low, high] = axis.range;
+                        [low.min(high) as f32, low.max(high) as f32]
+                    })
+                    .collect(),
+                mapping: None,
+                driven_by_physics: false,
             })
             .collect();
+        for node in &nodes {
+            if let Some(driven) = node.drives {
+                parameters[driven.0].driven_by_physics = true;
+            }
+        }
 
         let animations: Vec<ResolvedAnimation> = puppet
             .animations
@@ -257,17 +331,37 @@ impl Resolved {
                         id: track.id,
                         parameter: parameter_of(track.parameter),
                         stored: at,
+                        inert: track.keyframes.iter().any(|keyframe| {
+                            matches!(keyframe.interpolation, Interpolation::Unfamiliar(_))
+                        }),
                     })
                     .collect(),
+                startable: !matches!(animation.end_behaviour, EndBehaviour::Unfamiliar(_)),
+                end_behaviour: animation.end_behaviour.clone(),
+                length: animation
+                    .tracks
+                    .iter()
+                    .filter_map(|track| track.keyframes.last().map(|keyframe| keyframe.time))
+                    .fold(0.0f64, f64::max),
             })
             .collect();
 
         let (channels, mappings, name_resolutions) = resolve_channels(puppet, &parameter_of);
+        for (at, mapping) in mappings.iter().enumerate() {
+            if let Some(parameter) = mapping.parameter {
+                parameters[parameter.0].mapping = Some(at);
+            }
+        }
+
+        let (parameter_tracks, parameter_track_spans) = parameter_tracks(&parameters, &animations);
 
         let resolved = Resolved {
             preorder: preorder(&nodes),
             mapping_targets: mapping_targets(puppet),
             rest_parameters: rest_parameters(puppet),
+            parameter_spans: spans(parameters.iter().map(|parameter| parameter.axes)),
+            parameter_tracks,
+            parameter_track_spans,
             rest_transforms: puppet
                 .nodes
                 .iter()
@@ -358,11 +452,14 @@ fn resolve_channels(
             .binary_search(&mapping.channel.as_str())
             .expect("every mapping's channel name is in the deduplicated list");
         channels[channel].mappings.push(at);
+        let mut curve = mapping.response_curve.points.clone();
+        curve.sort_by(|a, b| a[0].total_cmp(&b[0]));
         mappings.push(ResolvedMapping {
             id: mapping.id,
             channel: ChannelHandle(channel),
             parameter: parameter_of(mapping.parameter),
             stored: at,
+            curve,
         });
     }
     (channels, mappings, resolutions)
@@ -453,6 +550,55 @@ fn preorder(nodes: &[ResolvedNode]) -> Vec<NodeHandle> {
         }
     }
     out
+}
+
+/// Every track driving each parameter, in the order stage 2 sums them.
+///
+/// Grouped by parameter, and within a parameter by **animation identifier and
+/// then track identifier** — the order `docs/evaluation.md` fixes, derived
+/// once here so that a frame neither sorts nor searches for it. A track whose
+/// parameter resolves to nothing drives nothing and is not in the list.
+fn parameter_tracks(
+    parameters: &[ResolvedParameter],
+    animations: &[ResolvedAnimation],
+) -> (Vec<(u32, u32)>, Vec<usize>) {
+    let mut per_parameter: Vec<Vec<(Id, Id, u32, u32)>> = Vec::with_capacity(parameters.len());
+    per_parameter.resize_with(parameters.len(), Vec::new);
+    for (at, animation) in animations.iter().enumerate() {
+        for (track_at, track) in animation.tracks.iter().enumerate() {
+            if let Some(parameter) = track.parameter {
+                per_parameter[parameter.0].push((
+                    animation.id,
+                    track.id,
+                    at as u32,
+                    track_at as u32,
+                ));
+            }
+        }
+    }
+
+    let mut flat = Vec::new();
+    let mut spans = vec![0];
+    for mut tracks in per_parameter {
+        tracks.sort_by_key(|(animation, track, _, _)| (*animation, *track));
+        flat.extend(tracks.iter().map(|(_, _, at, track_at)| (*at, *track_at)));
+        spans.push(flat.len());
+    }
+    (flat, spans)
+}
+
+/// Where each entity's run starts in a flat buffer, with the total at the end.
+///
+/// One more entry than there are entities, so that a span is a pair of
+/// neighbours and the last entity needs no special case.
+pub(crate) fn spans(lengths: impl Iterator<Item = usize>) -> Vec<usize> {
+    let mut at = 0;
+    let mut spans = vec![0];
+    for length in lengths {
+        at += length;
+        spans.push(at);
+    }
+    spans
 }
 
 /// An identifier-to-position table, sorted so a lookup is a binary search.

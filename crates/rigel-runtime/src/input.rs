@@ -31,13 +31,21 @@ impl Timestep {
     /// step of stage 1 and a clock is input like any other
     /// (`docs/evaluation.md`). Zero is legal and is what a paused Studio
     /// scrubbing a timeline advances by — see [`crate::Runtime::seek`].
-    pub fn seconds(_seconds: f64) -> Result<Timestep, InputRefused> {
-        unimplemented!()
+    ///
+    /// A negative interval is refused as [`InputRefused::NotFinite`], which is
+    /// the nearest this enumeration has: it carries no variant meaning *out of
+    /// range for a clock*, and adding one would be surface nothing asserts.
+    /// Reported as a gap in `docs/wip/s4-evaluation-pass.md`.
+    pub fn seconds(seconds: f64) -> Result<Timestep, InputRefused> {
+        if !seconds.is_finite() || seconds < 0.0 {
+            return Err(InputRefused::NotFinite);
+        }
+        Ok(Timestep(seconds))
     }
 
     /// The interval, in seconds.
     pub fn as_seconds(self) -> f64 {
-        unimplemented!()
+        self.0
     }
 }
 
@@ -81,18 +89,20 @@ impl SceneEvent {
     pub const SOURCE_LOST: &'static str = "source_lost";
 
     /// An event of a stated name.
-    pub fn named(_name: &str) -> SceneEvent {
-        unimplemented!()
+    pub fn named(name: &str) -> SceneEvent {
+        SceneEvent {
+            name: name.to_owned(),
+        }
     }
 
     /// [`SceneEvent::ON_LOAD`].
     pub fn on_load() -> SceneEvent {
-        unimplemented!()
+        SceneEvent::named(SceneEvent::ON_LOAD)
     }
 
     /// [`SceneEvent::SOURCE_LOST`].
     pub fn source_lost() -> SceneEvent {
-        unimplemented!()
+        SceneEvent::named(SceneEvent::SOURCE_LOST)
     }
 }
 
@@ -100,8 +110,8 @@ impl fmt::Display for SceneEvent {
     /// The name, and nothing else. `LOST-2` serialises an event and asserts
     /// that what comes out carries no payload, so this is the serialised form
     /// and there is no other.
-    fn fmt(&self, _f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        unimplemented!()
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.name)
     }
 }
 
@@ -147,8 +157,26 @@ pub enum InputRefused {
 
 impl fmt::Display for InputRefused {
     /// Names a parameter by identifier and never by name.
-    fn fmt(&self, _f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        unimplemented!()
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            InputRefused::NotFinite => f.write_str("the value is not a finite number"),
+            InputRefused::NoSuchChannel => f.write_str("the puppet maps no channel of that name"),
+            InputRefused::AlreadyDriven { parameter } => write!(
+                f,
+                "parameter {} already has a base driver with data",
+                parameter.0
+            ),
+            InputRefused::WrongArity {
+                parameter,
+                axes,
+                found,
+            } => write!(
+                f,
+                "parameter {} declares an axis count of {axes} against a coordinate count of \
+                 {found}",
+                parameter.0
+            ),
+        }
     }
 }
 

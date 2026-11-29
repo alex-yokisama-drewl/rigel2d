@@ -44,8 +44,17 @@ pub struct ClampReport {
 
 impl std::fmt::Display for ClampReport {
     /// By identifier. Never the parameter's name (`CLAMP-5`).
-    fn fmt(&self, _f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        unimplemented!()
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "parameter {} axis {} {} clamping",
+            self.parameter.0,
+            self.axis,
+            match self.state {
+                ClampState::Started => "started",
+                ClampState::Stopped => "stopped",
+            }
+        )
     }
 }
 
@@ -74,6 +83,97 @@ pub struct ClampPrediction {
 ///
 /// Empty for a puppet whose contributions cannot reach an edge, which is what
 /// `rigged` is and what makes the criterion's other half worth asserting.
-pub fn predicted_clamps(_puppet: &Puppet) -> Vec<ClampPrediction> {
-    unimplemented!()
+///
+/// # What the file alone determines
+///
+/// Per axis, the smallest and largest the sum stage 2 takes could reach:
+///
+/// - the **base driver**'s own extent — the response curve's stored output
+///   range for a channel mapping, the parameter's declared range for a
+///   physics output, which is what the simulation's own clamp bounds it to,
+///   and the neutral keypoint for a parameter with neither;
+/// - plus, for **every track on that parameter in every animation**, the
+///   extent of its keyframe values less the neutral keypoint, because that is
+///   a track's contribution.
+///
+/// Every animation counts, not only a playing one: which animations play is
+/// exactly the live knowledge the prediction is defined to do without.
+pub fn predicted_clamps(puppet: &Puppet) -> Vec<ClampPrediction> {
+    let mut predicted = Vec::new();
+    for parameter in &puppet.parameters {
+        let axes = parameter.axes.len();
+        let neutral = parameter.keypoints.iter().find(|keypoint| keypoint.neutral);
+        let at = |axis: usize| {
+            neutral
+                .and_then(|keypoint| keypoint.position.get(axis).copied())
+                .unwrap_or(0.0)
+        };
+
+        let mut reach: Vec<[f64; 2]> = (0..axes).map(|axis| [at(axis), at(axis)]).collect();
+        if let Some(mapping) = puppet
+            .channel_mappings
+            .iter()
+            .find(|mapping| mapping.parameter == parameter.id)
+        {
+            if let Some(extent) = extent(mapping.response_curve.points.iter().map(|point| point[1]))
+                && let Some(first) = reach.first_mut()
+            {
+                *first = extent;
+            }
+        } else if drives(puppet, parameter.id)
+            && let Some(first) = reach.first_mut()
+        {
+            let [low, high] = parameter.axes[0].range;
+            *first = [low.min(high), low.max(high)];
+        }
+
+        for animation in &puppet.animations {
+            for track in &animation.tracks {
+                if track.parameter != parameter.id {
+                    continue;
+                }
+                for (axis, span) in reach.iter_mut().enumerate() {
+                    let Some([low, high]) = extent(
+                        track
+                            .keyframes
+                            .iter()
+                            .filter_map(|keyframe| keyframe.value.get(axis).copied()),
+                    ) else {
+                        continue;
+                    };
+                    span[0] += low - at(axis);
+                    span[1] += high - at(axis);
+                }
+            }
+        }
+
+        let beyond = reach.iter().enumerate().any(|(axis, [low, high])| {
+            let [declared_low, declared_high] = parameter.axes[axis].range;
+            *low < declared_low.min(declared_high) || *high > declared_low.max(declared_high)
+        });
+        if beyond {
+            predicted.push(ClampPrediction {
+                parameter: parameter.id,
+                reach,
+            });
+        }
+    }
+    predicted
+}
+
+/// Whether a physics node drives this parameter, which is the other base
+/// driver the format defines.
+fn drives(puppet: &Puppet, parameter: Id) -> bool {
+    puppet.nodes.iter().any(|node| match &node.body {
+        rigel_format::NodeBody::Physics(physics) => physics.output == parameter,
+        _ => false,
+    })
+}
+
+/// The smallest and largest of a sequence, or `None` when it is empty.
+fn extent(values: impl Iterator<Item = f64>) -> Option<[f64; 2]> {
+    values.fold(None, |found, value| match found {
+        None => Some([value, value]),
+        Some([low, high]) => Some([low.min(value), high.max(value)]),
+    })
 }

@@ -16,13 +16,17 @@
 //!
 //! **It is a contract**, and the tasks of `docs/wip/s4-evaluation-pass.md`
 //! implement it one at a time rather than inventing one. What is behind it
-//! today is the **resolution and the posed tree's storage**: every stored
-//! identifier resolved to a handle at install, the buffers one frame writes
-//! into, and the frame loop's own bookkeeping. **Every stage of the pass is
-//! still `unimplemented!()`**, and each says in its own body which task fills
-//! it — so the suite stays red where nothing is built rather than green over
-//! a rest pose. Where a type is shaped the way it is because a criterion
-//! demands it, the doc comment says which criterion.
+//! today is the resolution, the posed tree's storage and **stages 1 and 2**:
+//! every stored identifier resolved to a handle at install, the buffers one
+//! frame writes into, the frame loop's own bookkeeping, and one value per
+//! parameter — the base driver, every playing track added, then one clamp.
+//!
+//! **Stages 3 to 6 are not built.** [`Pose::transform`] and [`Pose::vertices`]
+//! still panic naming the task that fills them, deliberately: returning a
+//! node's authored transform and its rest vertices would be a *wrong* answer
+//! rather than a missing one, and every criterion that digests geometry would
+//! go green over a puppet that never moves. Where a type is shaped the way it
+//! is because a criterion demands it, the doc comment says which criterion.
 //!
 //! # The pass
 //!
@@ -59,6 +63,7 @@
 
 pub mod clamp;
 pub mod counters;
+mod driving;
 pub mod handle;
 pub mod input;
 pub mod pose;

@@ -10,6 +10,7 @@ use rigel_format::{Id, Puppet};
 
 use crate::clamp::ClampReport;
 use crate::counters::Counters;
+use crate::driving::{self, Playback};
 use crate::handle::{AnimationHandle, ChannelHandle, NodeHandle, ParameterHandle};
 use crate::input::{InputRefused, SceneEvent, Timestep};
 use crate::pose::{Pose, PosedTransform};
@@ -58,11 +59,12 @@ pub enum Embedding {
 /// so that issuing a playback command allocates nothing
 /// (`docs/concerns/performance.md`, *The frame loop* and *Physics timing*).
 ///
-/// The playback half of that is **not built yet**: what a playing animation
-/// has to remember is settled by the task that implements playing, which is
-/// task 8 of `docs/wip/s4-evaluation-pass.md`, and allocating a shape nobody
-/// has decided would be guessing at it. The resolution and the previous-frame
-/// store are here.
+/// A playing animation remembers **whether it is playing and where its
+/// playhead is**, which is what stage 2 needs to add a track's contribution
+/// and all it needs. Task 8 of `docs/wip/s4-evaluation-pass.md` owns what
+/// playing *over time* costs — the blend a release and a stop declare, and a
+/// seek that is logarithmic rather than a scan — and may want more state than
+/// two fields; what it must not do is allocate it when a command is issued.
 pub struct Runtime {
     /// Private throughout, so that the only route to a `Runtime` is an
     /// install, which is the moment every identifier resolves to a handle.
@@ -90,6 +92,28 @@ pub struct Runtime {
     /// At most one edge per axis per frame, so the capacity reserved at
     /// install is the bound and a frame never grows it (`CLAMP-5`).
     clamp_reports: Vec<ClampReport>,
+    /// Whether each parameter **axis** was clamping at the end of the last
+    /// frame, laid out by [`Resolved::parameter_spans`].
+    ///
+    /// The whole of what makes the reporting edge-triggered: a report is
+    /// emitted where this disagrees with what the frame found, and nowhere
+    /// else (`CLAMP-5`).
+    clamping: Vec<bool>,
+    /// Stage 1's input: the latest value of every channel a source is
+    /// sending, or `None` for a channel with no data.
+    ///
+    /// **Latest value wins and the queue never grows** — a source sending
+    /// faster than the frame rate has its intermediate values discarded
+    /// rather than buffered (`docs/evaluation.md`).
+    channels: Vec<Option<f64>>,
+    /// Studio's drive, flat, one run per parameter and laid out like the
+    /// pose's own parameter buffer.
+    drive: Vec<f32>,
+    /// Which parameters Studio is holding.
+    driven: Vec<bool>,
+    /// One playback state per animation, allocated here so that issuing a
+    /// playback command allocates nothing (`docs/concerns/performance.md`).
+    playback: Vec<Playback>,
     counters: Counters,
 }
 
@@ -114,6 +138,11 @@ impl Runtime {
             // transform (`docs/evaluation.md`).
             previous: resolved.rest_transforms.clone(),
             clamp_reports: Vec::with_capacity(resolved.rest_parameters.len()),
+            clamping: vec![false; resolved.rest_parameters.len()],
+            channels: vec![None; resolved.channels.len()],
+            drive: vec![0.0; resolved.rest_parameters.len()],
+            driven: vec![false; resolved.parameters.len()],
+            playback: vec![Playback::default(); resolved.animations.len()],
             counters: Counters { name_resolutions },
             pose,
             resolved,
@@ -234,12 +263,17 @@ impl Runtime {
     /// The finite check is here, at the boundary, and the clamp is not: a
     /// value is clamped to the *parameter's* range, which is reached only
     /// after the curve (`docs/runtime.md`, *The input boundary*).
-    pub fn set_channel(
-        &mut self,
-        _channel: ChannelHandle,
-        _value: f64,
-    ) -> Result<(), InputRefused> {
-        unimplemented!()
+    pub fn set_channel(&mut self, channel: ChannelHandle, value: f64) -> Result<(), InputRefused> {
+        if !value.is_finite() {
+            return Err(InputRefused::NotFinite);
+        }
+        match self.channels.get_mut(channel.0) {
+            Some(slot) => {
+                *slot = Some(value);
+                Ok(())
+            }
+            None => Err(InputRefused::NoSuchChannel),
+        }
     }
 
     /// Every channel has no data from the next frame on.
@@ -254,7 +288,7 @@ impl Runtime {
     /// `[open]` (`docs/requirements/puppet.md`). This is the data stopping;
     /// [`Runtime::raise`] is the scene saying so.
     pub fn lose_sources(&mut self) {
-        unimplemented!()
+        self.channels.fill(None);
     }
 
     /// Studio's drive: a rigger holding a parameter at a value.
@@ -271,17 +305,49 @@ impl Runtime {
     /// One coordinate per axis, or [`InputRefused::WrongArity`].
     pub fn drive_parameter(
         &mut self,
-        _parameter: ParameterHandle,
-        _value: &[f64],
+        parameter: ParameterHandle,
+        value: &[f64],
     ) -> Result<(), InputRefused> {
-        unimplemented!()
+        let declared = &self.resolved.parameters[parameter.0];
+        let (id, axes, mapping, by_physics) = (
+            declared.id,
+            declared.axes,
+            declared.mapping,
+            declared.driven_by_physics,
+        );
+        if value.len() != axes {
+            return Err(InputRefused::WrongArity {
+                parameter: id,
+                axes,
+                found: value.len(),
+            });
+        }
+        // The finite check, which is stage 1's first step and applies to a
+        // value arriving from an application exactly as to one arriving from
+        // a source.
+        if value.iter().any(|coordinate| !coordinate.is_finite()) {
+            return Err(InputRefused::NotFinite);
+        }
+        let occupied = by_physics
+            || mapping
+                .is_some_and(|at| self.channels[self.resolved.mappings[at].channel.0].is_some());
+        if occupied {
+            return Err(InputRefused::AlreadyDriven { parameter: id });
+        }
+
+        let start = self.resolved.parameter_spans[parameter.0];
+        for (axis, coordinate) in value.iter().enumerate() {
+            self.drive[start + axis] = *coordinate as f32;
+        }
+        self.driven[parameter.0] = true;
+        Ok(())
     }
 
     /// Releases a parameter Studio was driving, leaving its declared base
     /// driver to it again — or nothing, in which case it rests at its neutral
     /// keypoint.
-    pub fn release_parameter(&mut self, _parameter: ParameterHandle) {
-        unimplemented!()
+    pub fn release_parameter(&mut self, parameter: ParameterHandle) {
+        self.driven[parameter.0] = false;
     }
 
     /// The parameters Live offers as mapping targets, **in the rigger's
@@ -314,14 +380,28 @@ impl Runtime {
     /// Starting one that is already playing restarts nothing and is not an
     /// error: there is no precedence between animations and no replacing mode,
     /// so an animation is playing or it is not.
-    pub fn play(&mut self, _animation: AnimationHandle) {
-        unimplemented!()
+    pub fn play(&mut self, animation: AnimationHandle) {
+        if !self.resolved.animations[animation.0].startable {
+            return;
+        }
+        let state = &mut self.playback[animation.0];
+        if state.playing {
+            return;
+        }
+        state.playing = true;
+        state.playhead = 0.0;
     }
 
     /// Stops an animation, which then blends out over **each track's own**
     /// `blend_duration` and contributes nothing after that (`END-2`).
-    pub fn stop(&mut self, _animation: AnimationHandle) {
-        unimplemented!()
+    ///
+    /// **The blend-out ramp is task 8's** — `END-2` and `END-3` are the
+    /// criteria that measure it, and this task owns only the addition of a
+    /// playing track's contribution. What is here stops the contribution at
+    /// once, which is what a `blend_duration` of zero means and what every
+    /// fixture this task is measured against declares.
+    pub fn stop(&mut self, animation: AnimationHandle) {
+        self.playback[animation.0].playing = false;
     }
 
     /// Whether an animation is playing.
@@ -329,8 +409,8 @@ impl Runtime {
     /// `false` for an animation whose end behaviour this build does not
     /// understand, which **never starts** — not even when its trigger fires
     /// (`UNF-1`, `docs/format.md`).
-    pub fn is_playing(&self, _animation: AnimationHandle) -> bool {
-        unimplemented!()
+    pub fn is_playing(&self, animation: AnimationHandle) -> bool {
+        self.playback[animation.0].playing
     }
 
     /// Moves a playing animation's playhead to a stated time.
@@ -340,8 +420,14 @@ impl Runtime {
     /// costs what seeking one keyframe costs. The sampling route for a
     /// criterion with committed times — seek, then advance by a zero timestep
     /// to evaluate exactly there (`INTERP-1`, `LONG-1`, `LONG-2`).
-    pub fn seek(&mut self, _animation: AnimationHandle, _seconds: f64) {
-        unimplemented!()
+    ///
+    /// **The seek itself is this task's only because stage 2 needs a
+    /// playhead to sample at.** That it is logarithmic rather than a scan is
+    /// `LONG-3`'s and task 8's; what makes it one here is that the
+    /// bracketing keyframe is found by binary search on every sample rather
+    /// than by a cursor walked forward.
+    pub fn seek(&mut self, animation: AnimationHandle, seconds: f64) {
+        self.playback[animation.0].playhead = if seconds.is_finite() { seconds } else { 0.0 };
     }
 
     /// Where a playing animation's playhead is, or `None` when it is not
@@ -350,8 +436,9 @@ impl Runtime {
     /// **Wrapped, not accumulated** (`docs/concerns/performance.md`): a
     /// looping playhead that accumulated elapsed time would drift in float
     /// after hours, and the drift appears only hours into a stream.
-    pub fn playhead(&self, _animation: AnimationHandle) -> Option<f64> {
-        unimplemented!()
+    pub fn playhead(&self, animation: AnimationHandle) -> Option<f64> {
+        let state = &self.playback[animation.0];
+        state.playing.then_some(state.playhead)
     }
 
     /// The scene says something happened.
@@ -365,8 +452,23 @@ impl Runtime {
     ///
     /// An event nothing in the puppet waits on does nothing, and an event name
     /// the puppet carries that no scene raises never fires (`LOST-3`).
-    pub fn raise(&mut self, _event: &SceneEvent) {
-        unimplemented!()
+    pub fn raise(&mut self, event: &SceneEvent) {
+        for at in 0..self.puppet.animations.len() {
+            // Comparing two strings already held, which is why firing a
+            // trigger allocates nothing (`docs/concerns/performance.md`).
+            let waits = self.puppet.animations[at]
+                .triggers
+                .iter()
+                .any(|trigger| trigger.event == event.name);
+            if !waits || !self.resolved.animations[at].startable {
+                continue;
+            }
+            let state = &mut self.playback[at];
+            if !state.playing {
+                state.playing = true;
+                state.playhead = 0.0;
+            }
+        }
     }
 
     // -------------------------------------------------------------- frames
@@ -384,7 +486,7 @@ impl Runtime {
     ///
     /// Allocates nothing (`docs/concerns/performance.md`; a budget, not an
     /// invariant — see [I5](../../../docs/invariants.md)).
-    pub fn advance(&mut self, _timestep: Timestep) -> &Pose {
+    pub fn advance(&mut self, timestep: Timestep) -> &Pose {
         // The frame's own bookkeeping, which is all of the loop that does not
         // belong to a stage: what a caller reads about this frame is cleared,
         // the previous frame's accumulated transforms are swapped out rather
@@ -394,7 +496,33 @@ impl Runtime {
         self.pose.swap_accumulated(&mut self.previous);
         self.pose.begin_frame(&self.resolved);
 
-        // Stages 1 to 6 are tasks 4 to 8 of
+        // Every playhead moves before any stage samples one, so that a seek
+        // followed by a zero timestep evaluates exactly where the seek left
+        // it.
+        driving::advance_playheads(&self.resolved, &mut self.playback, timestep.as_seconds());
+
+        // Stage 1, input: the response curve and the clamp, the finite check
+        // having happened at the boundary.
+        driving::input(
+            &self.resolved,
+            &self.channels,
+            &self.drive,
+            &self.driven,
+            &mut self.pose,
+        );
+
+        // Stage 2, driving: one base driver, every playing track added, one
+        // clamp.
+        driving::driving(
+            &self.puppet,
+            &self.resolved,
+            &self.playback,
+            &mut self.pose,
+            &mut self.clamping,
+            &mut self.clamp_reports,
+        );
+
+        // Stages 3 to 6 are tasks 5 to 7 of
         // `docs/wip/s4-evaluation-pass.md`, in that order. Each writes into
         // the pose this frame has just reset, and none of them resolves a
         // name — which is what `Counters::name_resolutions` proves.
@@ -706,6 +834,597 @@ mod tests {
             puppet,
             "evaluation wrote back into the puppet"
         );
+    }
+
+    // ------------------------------------------------- stages 1 and 2
+    //
+    // Over a hand-built puppet rather than the corpus, because what these
+    // assert is arithmetic with known operands: the acceptance suite reads
+    // the committed expectations out of the fixtures, and a unit test that
+    // did the same would be the same test twice.
+
+    mod driving {
+        use rigel_format::{
+            Animation, Axis, AxisPolarity, ChannelMapping, CompositionMode, EndBehaviour,
+            Extensions, Interpolation, Keyframe, Keypoint, Node, Parameter, PhysicsNode, Preserved,
+            ResponseCurve, Track, Transform, Trigger,
+        };
+
+        use super::*;
+        use crate::clamp::ClampState;
+
+        /// The large value and the small one, chosen so that the sum differs
+        /// by grouping at the precision the pass evaluates in: `1e8 + 1.0`
+        /// rounds straight back to `1e8` in `f32` and does not in `f64`.
+        const LARGE: f64 = 1.0e8;
+        /// Finite in `f32`, where the maximum is about `3.4028e38`, and two
+        /// of them are not.
+        const NEAR_LIMIT: f64 = 3.0e38;
+
+        const BASE: Id = Id(20);
+        const ORDER: Id = Id(21);
+        const WIDE: Id = Id(22);
+        const PHYSICS_DRIVEN: Id = Id(23);
+        const TWO_D: Id = Id(24);
+
+        const UP: Id = Id(60);
+        const SMALL: Id = Id(64);
+        const NEGATE: Id = Id(66);
+        const OVERFLOW_A: Id = Id(68);
+        const OVERFLOW_B: Id = Id(70);
+        const UNFAMILIAR_END: Id = Id(72);
+        const UNFAMILIAR_MODE: Id = Id(74);
+        const TRIGGERED: Id = Id(76);
+
+        fn axis(low: f64, high: f64) -> Axis {
+            Axis {
+                range: [low, high],
+                polarity: AxisPolarity::Bilateral,
+            }
+        }
+
+        fn parameter(id: Id, axes: Vec<Axis>, neutral: Vec<f64>) -> Parameter {
+            Parameter {
+                id,
+                name: format!("parameter-{}", id.0),
+                axes,
+                keypoints: vec![Keypoint {
+                    id: Id(id.0 * 100),
+                    position: neutral,
+                    neutral: true,
+                }],
+                order: None,
+                mappable: true,
+            }
+        }
+
+        /// A track holding one value for a second, so that a contribution
+        /// does not move while a test reads it.
+        fn flat(id: Id, parameter: Id, value: Vec<f64>, mode: Interpolation) -> Track {
+            Track {
+                id,
+                parameter,
+                blend_duration: 0.0,
+                keyframes: vec![
+                    Keyframe {
+                        time: 0.0,
+                        value: value.clone(),
+                        interpolation: mode,
+                        control_points: None,
+                    },
+                    Keyframe {
+                        time: 1.0,
+                        value,
+                        interpolation: Interpolation::Linear,
+                        control_points: None,
+                    },
+                ],
+            }
+        }
+
+        fn animation(id: Id, track: Track, end_behaviour: EndBehaviour) -> Animation {
+            Animation {
+                id,
+                name: format!("animation-{}", id.0),
+                tracks: vec![track],
+                end_behaviour,
+                triggers: Vec::new(),
+            }
+        }
+
+        fn mapping(id: Id, channel: &str, parameter: Id, points: Vec<[f64; 2]>) -> ChannelMapping {
+            ChannelMapping {
+                id,
+                channel: channel.to_owned(),
+                parameter,
+                source: String::new(),
+                response_curve: ResponseCurve { points },
+            }
+        }
+
+        /// A puppet carrying one of everything stages 1 and 2 have to do.
+        fn subject() -> Puppet {
+            let mut triggered = animation(
+                TRIGGERED,
+                flat(Id(77), TWO_D, vec![0.25, 0.25], Interpolation::Linear),
+                EndBehaviour::Hold,
+            );
+            triggered.triggers = vec![Trigger {
+                event: "on_load".to_owned(),
+            }];
+
+            Puppet {
+                id: Id(1),
+                name: "driving".to_owned(),
+                high_water_mark: 10_000,
+                root: Id(10),
+                gravity: 1.0,
+                composition_mode: CompositionMode::Sum,
+                declared_version: None,
+                nodes: vec![
+                    Node {
+                        id: Id(10),
+                        parent: Id::NONE,
+                        name: "root".to_owned(),
+                        transform: Transform {
+                            translation: [0.0, 0.0],
+                            rotation: 0.0,
+                            scale: [1.0, 1.0],
+                        },
+                        body: NodeBody::Composite,
+                        extensions: Extensions::default(),
+                    },
+                    Node {
+                        id: Id(12),
+                        parent: Id(10),
+                        name: "pendulum".to_owned(),
+                        transform: Transform {
+                            translation: [0.0, 0.0],
+                            rotation: 0.0,
+                            scale: [1.0, 1.0],
+                        },
+                        body: NodeBody::Physics(PhysicsNode {
+                            length: 1.0,
+                            gravity: 1.0,
+                            frequency: 1.0,
+                            angle_damping: 0.5,
+                            length_damping: 0.5,
+                            output: PHYSICS_DRIVEN,
+                            output_source: Vec::new(),
+                            output_scale: Vec::new(),
+                        }),
+                        extensions: Extensions::default(),
+                    },
+                ],
+                parameters: vec![
+                    parameter(BASE, vec![axis(0.0, 1.0)], vec![0.25]),
+                    parameter(ORDER, vec![axis(-1.0e9, 1.0e9)], vec![0.0]),
+                    parameter(WIDE, vec![axis(-NEAR_LIMIT, NEAR_LIMIT)], vec![0.0]),
+                    parameter(PHYSICS_DRIVEN, vec![axis(-1.0, 1.0)], vec![0.0]),
+                    parameter(TWO_D, vec![axis(-1.0, 1.0), axis(0.0, 1.0)], vec![0.0, 0.0]),
+                ],
+                bindings: Vec::new(),
+                animations: vec![
+                    animation(
+                        UP,
+                        flat(Id(61), BASE, vec![0.5], Interpolation::Linear),
+                        EndBehaviour::Hold,
+                    ),
+                    animation(
+                        SMALL,
+                        flat(Id(65), ORDER, vec![1.0], Interpolation::Linear),
+                        EndBehaviour::Hold,
+                    ),
+                    animation(
+                        NEGATE,
+                        flat(Id(67), ORDER, vec![-LARGE], Interpolation::Linear),
+                        EndBehaviour::Hold,
+                    ),
+                    animation(
+                        OVERFLOW_A,
+                        flat(Id(69), WIDE, vec![NEAR_LIMIT], Interpolation::Linear),
+                        EndBehaviour::Hold,
+                    ),
+                    animation(
+                        OVERFLOW_B,
+                        flat(Id(71), WIDE, vec![NEAR_LIMIT], Interpolation::Linear),
+                        EndBehaviour::Hold,
+                    ),
+                    animation(
+                        UNFAMILIAR_END,
+                        flat(Id(73), BASE, vec![1.0], Interpolation::Linear),
+                        EndBehaviour::Unfamiliar("spin".to_owned()),
+                    ),
+                    animation(
+                        UNFAMILIAR_MODE,
+                        flat(
+                            Id(75),
+                            BASE,
+                            vec![1.0],
+                            Interpolation::Unfamiliar("ease".to_owned()),
+                        ),
+                        EndBehaviour::Hold,
+                    ),
+                    triggered,
+                ],
+                // The curve leaves the parameter's range deliberately, so
+                // that stage 1's own clamp has something to do.
+                channel_mappings: vec![
+                    mapping(Id(30), "in", BASE, vec![[0.0, 0.0], [0.5, 0.5], [1.0, 3.0]]),
+                    mapping(Id(31), "order_in", ORDER, vec![[0.0, 0.0], [1.0, LARGE]]),
+                ],
+                textures: Vec::new(),
+                extensions: Extensions::default(),
+                preserved: Preserved::default(),
+            }
+        }
+
+        /// A runtime over the subject, with a list of animations playing.
+        fn playing(animations: &[Id]) -> Runtime {
+            let mut runtime = Runtime::install(subject());
+            for animation in animations {
+                let handle = runtime.animation(*animation).expect("the animation");
+                runtime.play(handle);
+            }
+            runtime
+        }
+
+        fn value(runtime: &Runtime, parameter: Id) -> Vec<f32> {
+            let handle = runtime.parameter(parameter).expect("the parameter");
+            runtime.pose().parameter(handle).to_vec()
+        }
+
+        #[test]
+        fn a_timestep_refuses_what_is_not_an_interval() {
+            assert_eq!(Timestep::seconds(0.0).map(Timestep::as_seconds), Ok(0.0));
+            assert_eq!(
+                Timestep::seconds(1.0 / 60.0).map(Timestep::as_seconds),
+                Ok(1.0 / 60.0)
+            );
+            for refused in [-1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+                assert_eq!(
+                    Timestep::seconds(refused),
+                    Err(InputRefused::NotFinite),
+                    "{refused} was accepted as an interval"
+                );
+            }
+        }
+
+        #[test]
+        fn a_mapped_channel_reaches_its_parameter_through_the_curve_and_the_clamp() {
+            let mut runtime = playing(&[]);
+            let channel = runtime.connect_channel("in").expect("the channel");
+            runtime.set_channel(channel, 0.5).expect("accepted");
+            runtime.advance(frame());
+            assert_eq!(value(&runtime, BASE), vec![0.5], "the curve's value there");
+
+            // The curve's own output leaves the parameter's range, and the
+            // last step of stage 1 brings it back.
+            runtime.set_channel(channel, 1.0).expect("accepted");
+            runtime.advance(frame());
+            assert_eq!(value(&runtime, BASE), vec![1.0]);
+        }
+
+        /// The finite check is the **first** step of stage 1 and happens at
+        /// the boundary, so a non-finite value never reaches a curve.
+        #[test]
+        fn a_non_finite_channel_value_is_refused_where_it_arrives() {
+            let mut runtime = playing(&[]);
+            let channel = runtime.connect_channel("in").expect("the channel");
+            for refused in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+                assert_eq!(
+                    runtime.set_channel(channel, refused),
+                    Err(InputRefused::NotFinite)
+                );
+            }
+            runtime.advance(frame());
+            assert_eq!(value(&runtime, BASE), vec![0.25], "the neutral keypoint");
+        }
+
+        /// **Latest value wins. The queue never grows** — a source sending
+        /// faster than the frame rate has its intermediate values discarded.
+        #[test]
+        fn the_latest_channel_value_is_the_one_a_frame_sees() {
+            let mut runtime = playing(&[]);
+            let channel = runtime.connect_channel("in").expect("the channel");
+            for value in [0.0, 1.0, 0.5] {
+                runtime.set_channel(channel, value).expect("accepted");
+            }
+            runtime.advance(frame());
+            assert_eq!(value(&runtime, BASE), vec![0.5]);
+        }
+
+        /// `LOST-1`'s claim in the small: the parameter rests at its neutral
+        /// keypoint, **not at what a channel value of zero maps to**. The
+        /// curve here takes zero to zero and the neutral keypoint is `0.25`,
+        /// so the two are distinguishable.
+        #[test]
+        fn a_lost_source_rests_its_parameter_at_the_neutral_keypoint() {
+            let mut runtime = playing(&[]);
+            let channel = runtime.connect_channel("in").expect("the channel");
+            runtime.set_channel(channel, 0.0).expect("accepted");
+            runtime.advance(frame());
+            assert_eq!(
+                value(&runtime, BASE),
+                vec![0.0],
+                "zero's image under the curve"
+            );
+
+            runtime.lose_sources();
+            runtime.advance(frame());
+            assert_eq!(value(&runtime, BASE), vec![0.25]);
+        }
+
+        /// A track's contribution is its value **less the neutral keypoint**,
+        /// so a track resting at neutral contributes a true zero.
+        #[test]
+        fn a_track_contributes_its_value_less_the_neutral_keypoint() {
+            let mut runtime = playing(&[UP]);
+            let channel = runtime.connect_channel("in").expect("the channel");
+            runtime.set_channel(channel, 0.5).expect("accepted");
+            runtime.advance(frame());
+            assert_eq!(value(&runtime, BASE), vec![0.75], "0.5 + (0.5 - 0.25)");
+        }
+
+        /// The order is the base driver, then tracks **by animation
+        /// identifier and then by track identifier** — never the order the
+        /// animations were started in, nor the order they sit in the file.
+        #[test]
+        fn the_sum_is_taken_in_the_order_the_data_fixes() {
+            let specified = {
+                let mut runtime = playing(&[SMALL, NEGATE]);
+                let channel = runtime.connect_channel("order_in").expect("the channel");
+                runtime.set_channel(channel, 1.0).expect("accepted");
+                runtime.advance(frame());
+                value(&runtime, ORDER)
+            };
+            assert_eq!(
+                specified,
+                vec![0.0],
+                "the sum was not `(1e8 + 1.0) - 1e8`; 1.0 is what pairing the two large \
+                 values first gives"
+            );
+
+            let reversed = {
+                let mut runtime = playing(&[NEGATE, SMALL]);
+                let channel = runtime.connect_channel("order_in").expect("the channel");
+                runtime.set_channel(channel, 1.0).expect("accepted");
+                runtime.advance(frame());
+                value(&runtime, ORDER)
+            };
+            assert_eq!(reversed, specified, "the start order reached the sum");
+
+            let shuffled = {
+                let mut puppet = subject();
+                puppet.animations.reverse();
+                let mut runtime = Runtime::install(puppet);
+                for animation in [SMALL, NEGATE] {
+                    let handle = runtime.animation(animation).expect("the animation");
+                    runtime.play(handle);
+                }
+                let channel = runtime.connect_channel("order_in").expect("the channel");
+                runtime.set_channel(channel, 1.0).expect("accepted");
+                runtime.advance(frame());
+                value(&runtime, ORDER)
+            };
+            assert_eq!(shuffled, specified, "the stored order reached the sum");
+        }
+
+        /// **A non-finite sum rests the parameter at its neutral keypoint**,
+        /// not at a range edge: an edge is a value somebody might have meant.
+        #[test]
+        fn a_non_finite_sum_rests_at_neutral_rather_than_at_an_edge() {
+            let mut runtime = playing(&[OVERFLOW_A, OVERFLOW_B]);
+            runtime.advance(frame());
+            let found = value(&runtime, WIDE);
+            assert_eq!(
+                found,
+                vec![0.0],
+                "two finite contributions overflowed to an edge"
+            );
+            assert_ne!(
+                found,
+                vec![NEAR_LIMIT as f32],
+                "the range edge is not the rest"
+            );
+            assert!(
+                runtime.clamp_reports().is_empty(),
+                "a sum that was rested rather than clamped reported a clamp"
+            );
+        }
+
+        /// Edge-triggered and coalesced: once when an axis starts clamping,
+        /// once when it stops, never per frame.
+        #[test]
+        fn clamp_reporting_is_edge_triggered_and_names_the_parameter_by_identifier() {
+            let mut runtime = playing(&[UP]);
+            let channel = runtime.connect_channel("in").expect("the channel");
+
+            runtime.set_channel(channel, 0.0).expect("accepted");
+            for _ in 0..5 {
+                runtime.advance(frame());
+                assert!(runtime.clamp_reports().is_empty());
+            }
+
+            // The curve gives 3.0 and the track adds a quarter, against a
+            // range ending at 1.0.
+            runtime.set_channel(channel, 1.0).expect("accepted");
+            let mut edges = Vec::new();
+            for _ in 0..20 {
+                runtime.advance(frame());
+                edges.extend_from_slice(runtime.clamp_reports());
+            }
+            assert_eq!(
+                edges.len(),
+                1,
+                "a clamp held for twenty frames reported {edges:?}"
+            );
+            assert_eq!(edges[0].parameter, BASE);
+            assert_eq!(edges[0].axis, 0);
+            assert_eq!(edges[0].state, ClampState::Started);
+            assert!(
+                !edges[0].to_string().contains("parameter-20"),
+                "a report carried the parameter's name, which is puppet content"
+            );
+
+            runtime.set_channel(channel, 0.0).expect("accepted");
+            runtime.advance(frame());
+            assert_eq!(runtime.clamp_reports().len(), 1);
+            assert_eq!(runtime.clamp_reports()[0].state, ClampState::Stopped);
+            runtime.advance(frame());
+            assert!(
+                runtime.clamp_reports().is_empty(),
+                "the trailing edge repeated"
+            );
+        }
+
+        /// A value exactly at the edge is not clamping: the clamp changed
+        /// nothing, and a report there would be an edge nobody crossed.
+        #[test]
+        fn a_value_at_the_edge_is_not_clamping() {
+            let mut runtime = playing(&[]);
+            let handle = runtime.parameter(BASE).expect("the parameter");
+            runtime.drive_parameter(handle, &[1.0]).expect("accepted");
+            runtime.advance(frame());
+            assert_eq!(value(&runtime, BASE), vec![1.0]);
+            assert!(runtime.clamp_reports().is_empty());
+        }
+
+        #[test]
+        fn studios_drive_takes_the_base_slot_and_is_refused_where_it_has_data() {
+            let mut runtime = playing(&[]);
+            let physics = runtime.parameter(PHYSICS_DRIVEN).expect("the parameter");
+            assert_eq!(
+                runtime.drive_parameter(physics, &[0.5]),
+                Err(InputRefused::AlreadyDriven {
+                    parameter: PHYSICS_DRIVEN
+                }),
+                "a second base driver on a parameter a physics node drives"
+            );
+
+            let base = runtime.parameter(BASE).expect("the parameter");
+            assert_eq!(
+                runtime.drive_parameter(base, &[0.5]),
+                Ok(()),
+                "a mapped parameter whose channel is not sending has no data in its slot"
+            );
+            let channel = runtime.connect_channel("in").expect("the channel");
+            runtime.set_channel(channel, 0.5).expect("accepted");
+            assert_eq!(
+                runtime.drive_parameter(base, &[0.5]),
+                Err(InputRefused::AlreadyDriven { parameter: BASE }),
+                "a drive was accepted onto a parameter whose channel is sending"
+            );
+        }
+
+        #[test]
+        fn a_drive_declares_one_coordinate_per_axis_and_each_one_finite() {
+            let mut runtime = playing(&[]);
+            let two_d = runtime.parameter(TWO_D).expect("the parameter");
+            assert_eq!(
+                runtime.drive_parameter(two_d, &[0.5]),
+                Err(InputRefused::WrongArity {
+                    parameter: TWO_D,
+                    axes: 2,
+                    found: 1
+                })
+            );
+            assert_eq!(
+                runtime.drive_parameter(two_d, &[0.5, f64::NAN]),
+                Err(InputRefused::NotFinite)
+            );
+            assert_eq!(runtime.drive_parameter(two_d, &[0.5, 0.5]), Ok(()));
+        }
+
+        /// Each axis clamps against its own declared range, and releasing
+        /// leaves the parameter at its neutral keypoint again.
+        #[test]
+        fn a_driven_two_dimensional_parameter_clamps_per_axis_and_is_released() {
+            let mut runtime = playing(&[]);
+            let two_d = runtime.parameter(TWO_D).expect("the parameter");
+            runtime
+                .drive_parameter(two_d, &[0.5, 9.0])
+                .expect("accepted");
+            runtime.advance(frame());
+            assert_eq!(value(&runtime, TWO_D), vec![0.5, 1.0]);
+
+            runtime.release_parameter(two_d);
+            runtime.advance(frame());
+            assert_eq!(value(&runtime, TWO_D), vec![0.0, 0.0]);
+        }
+
+        /// **An animation whose end behaviour this build has never heard of
+        /// never starts**, not even when a trigger fires: treating it as
+        /// loop, hold or release is the guess the rule forbids.
+        #[test]
+        fn an_animation_with_an_unfamiliar_end_behaviour_never_starts() {
+            let mut runtime = playing(&[UNFAMILIAR_END]);
+            let handle = runtime.animation(UNFAMILIAR_END).expect("the animation");
+            assert!(!runtime.is_playing(handle));
+            runtime.raise(&SceneEvent::on_load());
+            assert!(!runtime.is_playing(handle));
+            runtime.advance(frame());
+            assert_eq!(value(&runtime, BASE), vec![0.25], "it contributed anyway");
+        }
+
+        /// Where a segment's mode is unfamiliar the **whole track**
+        /// contributes nothing, because a track vanishing across part of its
+        /// timeline would pop at the boundary.
+        #[test]
+        fn a_track_carrying_an_unfamiliar_mode_contributes_nothing_anywhere() {
+            let mut runtime = playing(&[UNFAMILIAR_MODE]);
+            let handle = runtime.animation(UNFAMILIAR_MODE).expect("the animation");
+            assert!(
+                runtime.is_playing(handle),
+                "the animation itself still plays"
+            );
+            for seconds in [0.0, 0.25, 0.5, 1.0, 2.0] {
+                runtime.seek(handle, seconds);
+                runtime.advance(Timestep(0.0));
+                assert_eq!(value(&runtime, BASE), vec![0.25], "at {seconds}s");
+            }
+        }
+
+        /// A trigger starts **exactly the animation it lives on**, and an
+        /// event nothing in the puppet waits on does nothing.
+        #[test]
+        fn a_trigger_starts_its_own_animation_and_no_other() {
+            let mut runtime = playing(&[]);
+            runtime.raise(&SceneEvent::named("plugin_ribbon_snapped"));
+            for animation in runtime.animations() {
+                assert!(
+                    !runtime.is_playing(animation),
+                    "an unraised event started one"
+                );
+            }
+
+            runtime.raise(&SceneEvent::on_load());
+            for animation in runtime.animations() {
+                assert_eq!(
+                    runtime.is_playing(animation),
+                    runtime.animation_id(animation) == TRIGGERED,
+                    "the load event started the wrong set"
+                );
+            }
+            runtime.advance(frame());
+            assert_eq!(value(&runtime, TWO_D), vec![0.25, 0.25]);
+        }
+
+        /// Playing an animation that is already playing restarts nothing.
+        #[test]
+        fn playing_what_is_already_playing_leaves_the_playhead_where_it_was() {
+            let mut runtime = playing(&[UP]);
+            let handle = runtime.animation(UP).expect("the animation");
+            runtime.seek(handle, 0.5);
+            runtime.play(handle);
+            assert_eq!(runtime.playhead(handle), Some(0.5));
+            runtime.stop(handle);
+            assert_eq!(
+                runtime.playhead(handle),
+                None,
+                "a stopped animation has no playhead"
+            );
+        }
     }
 
     #[test]

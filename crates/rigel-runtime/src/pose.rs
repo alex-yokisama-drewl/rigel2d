@@ -111,8 +111,8 @@ impl Pose {
     /// Frame 0, which is what every physics node reads when there is no
     /// previous frame (`docs/evaluation.md`, *Physics reads backwards, once*).
     pub(crate) fn at_rest(resolved: &Resolved) -> Pose {
-        let parameter_spans = spans(resolved.parameters.iter().map(|parameter| parameter.axes));
-        let node_spans = spans(resolved.nodes.iter().map(|node| node.vertices));
+        let parameter_spans = resolved.parameter_spans.clone();
+        let node_spans = crate::resolve::spans(resolved.nodes.iter().map(|node| node.vertices));
         let vertices = *node_spans.last().expect("spans end with the total");
         let mut pose = Pose {
             frame: 0,
@@ -178,6 +178,18 @@ impl Pose {
     /// exactly, never at a range edge (`CLAMP-3`).
     pub fn parameter(&self, parameter: ParameterHandle) -> &[f32] {
         &self.parameters[self.parameter_spans[parameter.0]..self.parameter_spans[parameter.0 + 1]]
+    }
+
+    /// The same run, for the stage that writes it.
+    ///
+    /// Stages 1 and 2 accumulate in place: the reset leaves each parameter at
+    /// its neutral keypoint, stage 1 writes the base driver over it and
+    /// stage 2 adds each playing track's contribution and then clamps. There
+    /// is no second buffer, because a second buffer is a copy per frame of
+    /// something nothing else reads.
+    pub(crate) fn parameter_mut(&mut self, parameter: ParameterHandle) -> &mut [f32] {
+        &mut self.parameters
+            [self.parameter_spans[parameter.0]..self.parameter_spans[parameter.0 + 1]]
     }
 
     /// A node's **own** composed transform: stage 4's sum of the bindings on
@@ -248,17 +260,3 @@ const REST: PosedTransform = PosedTransform {
     rotation: 0.0,
     scale: [1.0, 1.0],
 };
-
-/// Where each entity's run starts in a flat buffer, with the total at the end.
-///
-/// One more entry than there are entities, so that a span is a pair of
-/// neighbours and the last entity needs no special case.
-fn spans(lengths: impl Iterator<Item = usize>) -> Vec<usize> {
-    let mut at = 0;
-    let mut spans = vec![0];
-    for length in lengths {
-        at += length;
-        spans.push(at);
-    }
-    spans
-}

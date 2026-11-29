@@ -20,7 +20,7 @@ contributes nothing; and the name-resolution counter is zero.
 
 ## Status
 
-**Current task:** 4 — stages 1 and 2, input and driving. Tasks 1 to 3 are done.
+**Current task:** 5 — stages 3 and 4, binding evaluation and composition. Tasks 1 to 4 are done.
 **Blocked on:** nothing. **Gate 2 is red and must be**, until task 8 — see task 2.
 
 ---
@@ -282,13 +282,15 @@ asserted zero over a frame.
 Both done, the second in `crates/rigel-runtime/src/runtime.rs`'s own tests rather than in the
 acceptance suite — see *Assumptions* for why the acceptance form of it cannot run until task 4.
 
-### 4. Stages 1–2: input and driving — `todo`
+### 4. Stages 1–2: input and driving — `done`
 
 Channel mapping through the response curve, the base driver, tracks added, the one clamp.
 `MAP-*`, `ADD-*`, `CLAMP-*`, `LOST-*`, `UNF-1`. A parameter with no data rests at its neutral
 keypoint; a non-finite sum rests it there too, not at a range edge.
 
-**Done when** those criteria pass.
+Of those criteria, the ones still red are red on a **later task**, not on this one — `ADD-5` and
+`CLAMP-1` on stage 4, `CLAMP-3` and `UNF-1` on stage 6's geometry — except `LOST-3`, which is red
+on a fixture defect this task found and must not fix. See *Contradicts docs*.
 
 ### 5. Stages 3–4: binding evaluation and composition — `todo`
 
@@ -450,6 +452,45 @@ that fills it.
 - **`ORD-1` and `MAP-1` pass**; nothing that passed before fails. `.test-results/` carries the
   run.
 
+Task 4. Stages 1 and 2, and the playhead stage 2 samples at.
+
+- **`crates/rigel-runtime/src/driving.rs`**, a private module: the response curve, a track's
+  value at a time, what an animation's end behaviour does to its playhead, and the two stages as
+  free functions over borrowed fields of `Runtime`. Nothing in it allocates, resolves a name or
+  searches by identifier — every list it walks and every buffer it writes is built at install.
+- **Stage 1** is the response curve and the clamp. The finite check is at the boundary, in
+  `Runtime::set_channel` and `Runtime::drive_parameter`, where `docs/runtime.md` puts it;
+  normalisation is Live's configuration and never reaches this crate. A parameter whose base
+  driver has no data is left where the frame's reset put it, which is its neutral keypoint.
+- **Stage 2** writes one value per parameter in place: the base driver, then every playing
+  track's contribution — its curve's value **less the neutral keypoint** — added in the order
+  `Resolved::parameter_tracks` fixes, then one clamp per axis. A non-finite sum rests that axis
+  at its neutral coordinate and reports no clamp.
+- **The clamp report is edge-triggered against a per-axis `clamping` flag** held on the
+  `Runtime`, so a held clamp reports once and the storage is bounded by the puppet.
+- **`Runtime` gained the input and playback state, all sized at install**: the latest value of
+  every channel, Studio's drive and which parameters it holds, one `Playback` per animation, and
+  the clamp flags. `set_channel`, `lose_sources`, `drive_parameter`, `release_parameter`, `play`,
+  `stop`, `is_playing`, `seek`, `playhead` and `raise` all have bodies.
+- **`Timestep::seconds` and `as_seconds`**, which is what unblocked every acceptance test that
+  advances a frame, and `SceneEvent`'s constructors and `Display`. `InputRefused` and
+  `ClampReport` display by identifier and never by name.
+- **`predicted_clamps`**, in `clamp.rs`: a pure function of the file. Per axis, the base driver's
+  own extent — the response curve's stored output range, the declared range for a physics output,
+  the neutral keypoint for a parameter with neither — plus every track's keyframe extent less the
+  neutral keypoint, against the range the parameter declares.
+- **`Resolved` carries what the stages read**: each parameter's narrowed ranges, its base driver,
+  whether a physics node drives it; each animation's length, end behaviour and whether it may
+  start; each track's inertness; each mapping's response curve sorted by input; the flat
+  parameter spans, which `Pose` is now laid out by rather than computing its own.
+- **Unit tests** in `driving.rs` over hand-built tracks and curves, and in `runtime.rs` over a
+  hand-built puppet carrying one of everything the stages do — an order-sensitive sum, an
+  overflowing one, a two-dimensional parameter, a physics-driven one, an unfamiliar end
+  behaviour, an unfamiliar segment mode and a trigger.
+- **The acceptance suite went from seven passing to thirty-one**, with nothing that passed before
+  failing. `.test-results/` carries the run. Which criteria those are, and which of them are
+  green over a puppet that still never moves, is in *Traps*.
+
 **Decisions made:**
 
 The four settled before the branch are in *Decisions* above, each saying on its own line whether
@@ -580,6 +621,50 @@ Task 3.
   read one channel, and a handle whose value depended on the order a collection iterated would
   be one more thing standing between two runs and bit-exactness.
 
+Task 4.
+
+- **The narrowing from `f64` to `f32` happens where a stored number becomes an evaluated one,
+  and every sum after it is `f32`.** *The pass evaluates in 32-bit floating point* does not by
+  itself say whether a keyframe's **interpolation** is done in the stored precision and narrowed,
+  or narrowed and then interpolated, and the two differ in the last bits. The stored precision,
+  because `LONG-2`'s own reference scan in the acceptance suite interpolates in `f64` and
+  narrows the result, and an implementation that disagreed with the reference would be wrong by
+  the only measure there is. The response curve follows the same rule, for symmetry.
+- **A non-finite sum rests the offending axis at its neutral coordinate, not the whole
+  parameter.** `docs/evaluation.md` says *a non-finite sum rests the parameter at its neutral
+  keypoint* and separately makes the clamp and the clamp report per axis; nothing says which a
+  two-dimensional parameter follows. Per axis, because that is what everything beside it is, and
+  because resting an axis whose own sum is finite would be discarding a value that is fine. No
+  fixture has a two-dimensional parameter that can overflow, so nothing asserts it either way.
+- **An axis whose clamp changed nothing is not clamping**, so a sum landing exactly on a range
+  edge reports no edge. The alternative — comparing against the edge — reports a clamp on a
+  value that was never clamped, and `rigged:saturating`'s own *free* case lands exactly on the
+  edge, so it would report one there.
+- **Stage 1's clamp applies to the base driver, and is reported to nobody.** `docs/evaluation.md`
+  is explicit that it is not the same clamp as stage 2's; a report from it would be a report
+  about a mapped channel rather than about a parameter leaving its range, which is what
+  `CLAMP-5` is about.
+- **Studio's drive is refused where the parameter is a physics output, or where its channel
+  mapping has a value this frame.** *Has data* rather than *exists*: `ADD-5` drives a parameter
+  that carries a channel mapping whose channel nothing has connected, and expects that to be
+  accepted.
+- **A looping playhead is wrapped by `rem_euclid`, so a playhead at exactly the animation's
+  length is at its start.** `docs/format.md` says a looping animation *restarts at the last
+  keyframe*, which is that. It has a consequence for task 8 — see *Contradicts docs*.
+- **The Bézier solve is here, by bisection at a fixed count.** It belongs to task 8 (`INTERP-5`,
+  `INTERP-6`), and is written now because stage 2 samples every playing track and a hole in the
+  sampler is a panic inside the frame loop. Task 8 owns asserting it; what is here is bisection
+  rather than Newton, because a Newton step divides by a derivative a degenerate segment makes
+  zero, and a fixed count rather than a convergence test, because the bit-exact claim would
+  otherwise depend on the arithmetic.
+- **A response curve's points are sorted by input at install.** Nothing in the format requires a
+  writer to order them — see *Contradicts docs* — and sorting in the frame loop is not an
+  option. A curve with no points produces no base value and leaves its parameter at neutral;
+  outside the stored domain the first and last values are held, which is the rule a track's
+  keyframes already follow.
+- **A channel mapping feeds axis 0 of its parameter.** Also a gap rather than a decision — see
+  *Contradicts docs*.
+
 **Contradicts docs:**
 
 - **[puppet-acceptance.md](../requirements/puppet-acceptance.md) *Criteria not written* has no
@@ -707,6 +792,48 @@ Task 3. The first two are the ones worth routing.
 - **`Runtime`'s own doc said install creates every playback state a puppet can reach.** It does
   not — see *Deferred* — and the doc now names the task that will.
 
+Task 4. The first is the one that needs somebody else's hand.
+
+- **`LOST-3` and `LOST-4` cannot both pass over `rigged:triggered` as it is built, and the
+  fixture is what is wrong.** `rigged:triggered` hangs every trigger — `on_load`, `source_lost`
+  and the unraised `plugin_ribbon_snapped` — on `A_IDLE`, the only animation `rigged` carries.
+  `LOST-4` raises each recognised event and asserts `A_IDLE` starts; `LOST-3` raises the same
+  events and then asserts that every animation waiting on the unraised name is **not** playing,
+  which is `A_IDLE` again. Both tests read their criteria correctly: what is missing is an
+  animation behind the unraised name **alone**, which is what `LOST-3`'s *the other triggers are
+  unaffected* presumes. `LOST-3` is red for this and nothing else, and the fix is a fixture
+  change that `docs/testing.md` says the implementer is the one person who must not make.
+- **Nothing states which axis of a two-dimensional parameter a channel mapping feeds.**
+  [format.md](../format.md) *A channel mapping* gives a mapping a channel, a parameter and a
+  curve; a curve takes one number to one number; and [evaluation.md](../evaluation.md) stage 1
+  clamps *to the parameter's range* without saying where the one number lands. Implemented as
+  axis 0, the rest left at their neutral coordinate. No fixture maps a channel to a
+  two-dimensional parameter, so nothing asserts it.
+- **Nothing states the shape of a response curve.** The validator requires its points to be
+  finite pairs and nothing else: not that there are at least two, not that they ascend by
+  input, not what input domain they must cover.
+  [performing.md](../requirements/performing.md) *Normalisation is the recipient's* says the
+  curve is *defined over the normalised channel* and [evaluation.md](../evaluation.md) says it
+  takes *the normalised channel onto the parameter's axis*, and neither pins the domain. Task 2
+  recorded the between-the-points half of this and the owner settled it as linear; **the
+  ordering, the emptiness and the domain are still open**, and the code works around all of
+  them rather than assuming.
+- **`InputRefused` has no variant for an interval that is negative rather than non-finite**,
+  although `Timestep::seconds`'s own doc comment says it refuses both. `NotFinite` is returned
+  for a negative interval. Nothing asserts the variant, and adding one would be public surface
+  nothing reads.
+- **`LONG-1` and `LONG-2` compare a two-dimensional parameter's value against a single
+  coordinate.** `expected_parameter` in the acceptance suite sums `position[0]` and returns one
+  `f32`, and the parameter it is asked about in `long-animation` declares two axes — so the
+  assertion compares a two-element run with a one-element vector and can never hold. Task 8's
+  to settle; reported here so that it is not read as an implementation failure.
+- **`INTERP-1` and `INTERP-5` sweep a segment's closing endpoint over an animation that loops.**
+  Both seek to the last keyframe's time, where a looping playhead has already wrapped to the
+  animation's start, so the value they read is the **opening** keyframe's. `docs/format.md` says
+  a looping animation *restarts at the last keyframe*, so the wrap is the specified behaviour
+  and the sweep's endpoint is the thing to reconcile. Task 8's, and the reason those two fail
+  at their last sample rather than anywhere in the interior.
+
 **Traps:**
 
 - **Where a defect fixture puts its wrong arity decides whether it carries one defect or two.**
@@ -773,6 +900,31 @@ Task 3.
   implementation that indexed a children map directly would hang on a cycle rather than refuse
   it, and `rigged:cycle` never reaches `install` to say so.
 
+Task 4.
+
+- **Task 3's rest-pose trap fired, and these are the criteria it caught.** `CHAIN-2` and
+  `PHYS-10` are now **green over a puppet that still never moves**. `CHAIN-2` asserts that
+  evaluating a chain deformer bakes nothing into the file, and nothing deforms; `PHYS-10`
+  asserts that zero gravity stops every pendulum, and every displacement it reads is
+  `composed_transform` less the authored transform, which is zero for every node until stage 4
+  exists. They were red only because `play` and `advance` panicked. **Whoever lands stages 4
+  and 6 must re-read both**, because nobody re-examines a green test unless they already knew
+  to.
+- **`concern_the_frame_loop_allocates_nothing` is green and measures less than it will.** It
+  runs frames over `rigged:physics-chain` with nothing playing, so what it covers today is the
+  bookkeeping and stages 1 and 2. Each later stage has to keep it green over more.
+- **`CLAMP-4` is green for a structural reason rather than an evaluated one.** The pass never
+  writes back, so two saves taken in different states are equal however little the pass does.
+  It will stay green through every later task without asserting more than it does now.
+- **Where a frame's output is `0.0` for several reasons at once, an assertion cannot tell them
+  apart.** `END-3` fails with *the releasing animation contributes nothing at its last
+  keyframe*, `left: [0.0] right: [0.0]` — an `assert_ne!` against a resting value that is also
+  zero. The same shape will recur in stage 4: a parameter at neutral, a contribution of nothing
+  and a node that never moved all read alike.
+- **`Pose::parameter_mut` is re-sliced per parameter rather than held across the track loop.**
+  A `&mut [f32]` held while `Resolved` is read is fine; one held across a push into the clamp
+  reports is not. Re-slicing is an index pair and costs nothing, and the shape is deliberate.
+
 **Assumptions:**
 
 - ~~The rule covers a keypoint's `position` and a keyframe's `value` and **not** a Bézier
@@ -813,7 +965,20 @@ Task 3.
   test binary and this crate must not register one, so the claim belongs to
   `concern_the_frame_loop_allocates_nothing` in the acceptance suite — which cannot advance a
   frame until `Timestep::seconds` exists. The frame loop is written to allocate nothing and is
-  unmeasured until then.
+  unmeasured until then. **Both are now measured** — `Timestep::seconds` exists and both
+  concern tests are green.
+
+Task 4. Each is in *Contradicts docs* with the sentence the documents owe.
+
+- **A channel mapping feeds axis 0 of a two-dimensional parameter.** Unasserted anywhere,
+  because no fixture maps a channel to one.
+- **A response curve's points may arrive unordered, may be absent, and say nothing about their
+  input domain**, so stage 1 sorts them, treats an empty curve as no data and holds the end
+  values outside the stored domain. No fixture exercises any of the three.
+- **A non-finite sum rests the offending axis rather than the whole parameter.** Unasserted,
+  because no fixture has a two-dimensional parameter that can overflow.
+- **`rigged:triggered` needs a second animation** carrying only the unraised event, which is
+  what `LOST-3` is written against. Not made here, deliberately.
 
 **Deferred:**
 
@@ -844,6 +1009,21 @@ Task 3.
 - **`resolve.rs` carries a module-wide `allow(dead_code)`.** Most of what it resolves is read by
   stages that do not exist, and a reference the resolution did not carry would be one the stage
   that needed it resolved inside the frame loop instead. The attribute goes with the last stage.
+
+Task 4.
+
+- **The blend a track declares.** A track blends in and out over its own `blend_duration`, on a
+  start, on a stop and on a release. `END-2` and `END-3` are the criteria that measure it and
+  they are task 8's; `Runtime::stop` and a release currently cut the contribution off at once,
+  which is what a duration of zero means and what every fixture this task is measured against
+  declares. `END-3` is red on exactly this.
+- **A seek that is logarithmic *by construction*.** The bracketing keyframe is found by binary
+  search on every sample, so a time jump does not scan — but `LONG-3` wants the claim asserted
+  and `docs/concerns/performance.md` wants a forward cursor ruled out, and both are task 8's
+  with S6's counters behind them.
+- **Physics as a base driver.** A parameter a physics node drives has no base value until
+  task 7, so it rests at its neutral keypoint. Stage 2 reads nothing about it beyond refusing
+  Studio's drive onto it.
 
 ---
 
