@@ -69,6 +69,9 @@ Record the threat model, the roles, and anything exempt here on the first planni
 - **Load limits are defined in one place and each is exercised by a fixture just over it** — `test`
   `crates/rigel-format/tests/limits_completeness.rs`, the walk described under *Every stored collection and string has a declared limit* below. A limit with no fixture fails the check unless it carries a row in that walk's `OWED` table saying what stands in the way, which is a debt the table makes countable rather than an exemption.
   Seeded at planning, 2026-11-26. Implemented S3 task 1, 2026-11-28.
+- **The allocation gate fails when any one `within(..)` is deleted** — `judgment`
+  → `script` once `scripts/allocation-bounded.sh --self-test` plants a deletion in every source shape the gate scans rather than in the two it carries. The self-test proves the gate catches a sizing expression with no limit check in the shapes it knows about; both holes found on this branch were shapes it did not, each confirmed by running the previous script against a planted tree and watching it report `clean`. A gate nobody has seen fail is indistinguishable from one that is not running — which is how a `close`-named awk function made the whole scanner a syntax error and every planted violation pass.
+  Harvested at the S3 review, 2026-11-29.
 - **A failed load leaves the displayed puppet unchanged** — `judgment`
   → `test`: load a hostile fixture while a good puppet renders, and assert the rendered buffer is unchanged. Asserts [I4](../invariants.md).
   Seeded at planning, 2026-11-26.

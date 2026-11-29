@@ -23,10 +23,16 @@ implementing actually run.
 ## Status
 
 **Current task:** 1, 2, 3 and 4 done. **Task 5 is in flight: the review has run and its
-blocking findings are fixed** — see the `*Task 5 fixes:*` entries in every handoff slot. What is
-left of task 5 is routing that handoff into the project documentation, carrying what S4 and S5
-inherit into `plan.md`, and deleting this file.
-**Blocked on:** nothing. Every declaration the generator commits — `probe`, `long-animation`,
+blocking findings are fixed** — see the `*Task 5 fixes:*` entries in every handoff slot. The
+owner has approved and this session has applied two of the three items that were waiting on
+them: `LIM-1` is split into the half the walk enforces and the half it owes, and four of the six
+proposed checklist entries are adopted. What is left of task 5 is `platform.md`'s
+extreme-density sentence, the rest of the handoff routing, carrying what S4 and S5 inherit into
+`plan.md`, and deleting this file.
+**Blocked on:** the owner's choice on `platform.md`'s extreme-density sentence — move it to
+`long-animation`, or make the `stress` rows say which of them the dense animation is exempt
+from. [format.md](../format.md)'s second copy of the sentence, which also says *two hundred
+tracks* against a row that has been 150 since 2026-11-29, is fixed with whichever is chosen. Every declaration the generator commits — `probe`, `long-animation`,
 `reference`, `stress` — generates, validates, loads and reproduces every dimension declared for
 it; the digest manifest carries a row for each and is checked on push. `Dimensions::problems`
 refused none of them, so the table as the owner corrected it on 2026-11-29 describes puppets that

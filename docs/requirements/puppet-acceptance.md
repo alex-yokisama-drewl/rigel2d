@@ -100,7 +100,7 @@ workloads** — `reference`, `stress` and `long-animation` — whose size is why
 committed instead. They regenerate deterministically, and a committed digest manifest,
 [`crates/rigel-workload/digests.txt`](../../crates/rigel-workload/digests.txt), checked by
 `scripts/workloads-check.sh`, stands in for committing them: a generator that drifts fails the
-check rather than silently changing what the criteria assert against. [LIM-1](#j-load-limits-proposed) makes a declared load limit with no fixture a failure.
+check rather than silently changing what the criteria assert against. [LIM-1](#j-load-limits-proposed) makes a declared load limit that has neither a fixture nor a stated debt a failure.
 
 ## A. Every entity has a stable identity **[proposed]**
 
@@ -310,14 +310,26 @@ A **load limit** is not a ceiling and not an authoring limit.
 
 | ID | Operation and assertion | How |
 |---|---|---|
-| **LIM-1** | Every load limit is declared in one place, and every declared limit has a fixture just over it. A limit with no fixture fails the check | `script` |
+| **LIM-1** | Every load limit is declared in one place, and every declared limit is **either covered by a fixture just over it or carries a row stating what stands between it and one**. Neither is a failure; so is both, which is a landed fixture that left its debt row behind. What the second half does *not* assert is that the debt is paid — see below | `test` |
 | **LIM-2** | For each **declared** limit — the requirement names decompressed payload size, texture dimensions, vertex, node and parameter counts, tree depth, string length and total load memory, and [LIM-8](#j-load-limits-proposed) is what reaches the counts it does not name — the just-over fixture fails the load with a readable error, and **peak resident bytes during the failed load stay below the declared payload limit**. That bound is exact and is the half that can be asserted, **for every limit except an aggregate count** | `test` |
 | **LIM-3** | `rigged:decompression-bomb` declares a size within the limit and expands far beyond it. Assert the load fails **without having allocated the expansion**: peak resident bytes during the attempt stay below the declared limit, which is what "checked before allocating" means in practice | `test` |
 | **LIM-4** | Every limit **except those [LIM-9](#j-load-limits-proposed) names** is **4× the corresponding `stress` dimension**, and `stress` loads successfully. The multiple is stated and provisional, so assert the figure rather than "at or above" — a drift to 1.01× would pass the weaker form while turning a defence into an authoring limit. For the **node count** the corresponding dimension is the **sum** of [platform.md](platform.md#the-reference-puppet-and-the-stress-puppet-proposed)'s `Nodes` and `Physics nodes` rows, which that table states in terms, because physics nodes are tree entries additional to the `Nodes` row. **Wrong build:** derives the node limit from the `Nodes` row alone, so the figure asserted here is short by the physics count and the limit tightens toward the workload it is meant to clear | `test` |
 | **LIM-5** | No load limit appears as a choice presented to the person rigging. Read at review and at the interface gate | `judgment` |
 | **LIM-6** | The time bound is **linear work, not wall clock**. With no reference machine a wall-clock figure would gate nothing, so assert instead that the work done on a rejected load grows linearly in the declared size across two fixtures an order of magnitude apart, and that no loop in the rejection path is unbounded | `test` |
 | **LIM-7** | Load limits bind an entry **nothing references** and an entry this build **only carries**. One fixture puts a texture just over the dimension limit where no part references it; another puts material just over the payload limit inside the opaquely preserved region of a later-version file. Assert both fail the load with a readable error, and that peak resident bytes stay below the declared payload limit in each. **Wrong build:** checks limits only on entries the loader walks, so an evasion is put exactly where nothing renders it and is allocated in full before anything notices | `test` |
-| **LIM-8** | **Every stored collection and string has a declared limit**, and the limit set and the format definition agree. Walk the format definition and fail on any collection or string with no limit; [LIM-1](#j-load-limits-proposed) is the other half, failing on any limit with no just-over fixture. **Physics nodes, tree depth through a physics chain, animations, tracks per animation and keyframes per track are all countable and none is in the list the requirement enumerates**, which stops at parameters, nodes and depth; the governing sentence is *every size and count the loader trusts*, and driving the check from the format rather than from that list is what bounds a kind added later on arrival. Carried from [concerns/security.md](../concerns/security.md) | `script` |
+| **LIM-8** | **Every stored collection and string has a declared limit**, and the limit set and the format definition agree. Walk the format definition and fail on any collection or string with no limit; [LIM-1](#j-load-limits-proposed) is the other half, failing on any limit that has neither a just-over fixture nor a stated debt. **Physics nodes, tree depth through a physics chain, animations, tracks per animation and keyframes per track are all countable and none is in the list the requirement enumerates**, which stops at parameters, nodes and depth; the governing sentence is *every size and count the loader trusts*, and driving the check from the format rather than from that list is what bounds a kind added later on arrival. Carried from [concerns/security.md](../concerns/security.md) | `script` |
+
+**LIM-1's fixture half is owed rather than enforced, and the criterion says so deliberately.** A
+file one entity over a limit set at four times a `stress` dimension is a generated artifact of
+thousands of entities, not something `crates/rigel-fixtures` can hold, so most kinds have no
+just-over fixture and will not have one until a declaration in `crates/rigel-workload` builds it
+or the figure turns out small enough to hand-author. The debt is carried per kind in the
+completeness walk's `OWED` table, beside the `JUST_OVER` table of kinds that do have one; a row
+moves between them when its fixture lands. **An earlier form of this criterion read *a limit with
+no fixture fails the check*, which nothing could satisfy** — it described the state the project
+wants rather than the one the walk enforces, and a criterion that cannot pass tells a reader
+nothing about whether the build is wrong. The goal is unchanged: every row in `OWED` is meant to
+retire.
 
 **An aggregate count limit is the class LIM-2's peak bound cannot bind.** A fixture one item over
 an aggregate must be read almost to its end before a running count can exceed it, so the parse

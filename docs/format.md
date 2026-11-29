@@ -634,9 +634,10 @@ figure wrong.
 **Three ceilings sit above any figure here, and only the lowest one matters.** A reader setting
 or revising this limit has to check it against all of them, not only the first: a figure set
 against one ceiling can sit above the next and never fire, and a file just over it is then
-refused for the wrong rule, so it cannot have the fixture
-[requirements/puppet-acceptance.md](requirements/puppet-acceptance.md)'s `LIM-1` requires of
-every declared limit. [decisions.md](decisions.md) carries the figures this lesson was learned on.
+refused for the wrong rule, so it cannot have the just-over fixture
+[requirements/puppet-acceptance.md](requirements/puppet-acceptance.md)'s `LIM-1` wants of every
+declared limit, and would sit in that walk's `OWED` table with no route out of it.
+[decisions.md](decisions.md) carries the figures this lesson was learned on.
 
 | Ceiling | Unit | Admits, in keyframes | Moves with number spelling? |
 |---|---|---|---|
