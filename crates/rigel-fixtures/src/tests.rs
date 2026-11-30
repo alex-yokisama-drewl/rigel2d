@@ -328,7 +328,7 @@ fn rigged_carries_everything_the_catalogue_row_names() {
         .filter(|n| n["parent"].as_u64() == Some(N_BODY) && n["kind"] == "part")
         .map(|n| n["id"].as_u64().unwrap())
         .collect();
-    assert_eq!(part_children, vec![N_FACE, N_HAIR]);
+    assert_eq!(part_children, vec![N_FACE]);
 
     // "a third part at root referencing the same texture as one of those two"
     assert_eq!(
@@ -458,10 +458,61 @@ fn rigged_carries_everything_the_catalogue_row_names() {
     }
     assert!(on_cage.get("stale").is_none());
 
-    // "a chain deformer on one part"
-    let chain = &node_by_id(puppet, N_HAIR)["chain_deformer"];
-    assert_eq!(chain["id"].as_u64(), Some(CHAIN));
-    assert_eq!(chain["joints"].as_array().unwrap().len(), 3);
+    // "a chain deformer node with joints, holding two sibling parts of its own
+    // — a strand and its highlight — and with its joints stored in an authored
+    // order that differs from their identifier order"
+    let chain = node_by_id(puppet, N_CHAIN);
+    assert_eq!(chain["kind"], "chain_deformer");
+    assert_eq!(chain["parent"].as_u64(), Some(N_BODY));
+    assert!(
+        chain.get("mesh").is_none() && chain.get("texture").is_none(),
+        "a chain deformer draws nothing of its own"
+    );
+    let joint_ids: Vec<u64> = chain["joints"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|j| j["id"].as_u64().unwrap())
+        .collect();
+    assert_eq!(
+        joint_ids,
+        vec![CHAIN_JOINT_ROOT, CHAIN_JOINT_MID, CHAIN_JOINT_TIP]
+    );
+    assert!(
+        joint_ids.windows(2).any(|pair| pair[0] > pair[1]),
+        "the authored order must differ from the identifier order, or a build \
+         that sorted `joints` would pass CHN-1 unchanged: {joint_ids:?}"
+    );
+    for joint in chain["joints"].as_array().unwrap() {
+        assert!(
+            joint.get("length").is_none(),
+            "nothing stores a joint's length: it is the rest length of the link \
+             leaving it"
+        );
+    }
+    let beneath: Vec<u64> = array(puppet, "nodes")
+        .iter()
+        .filter(|n| n["parent"].as_u64() == Some(N_CHAIN))
+        .map(|n| n["id"].as_u64().unwrap())
+        .collect();
+    assert_eq!(
+        beneath,
+        vec![N_HAIR, N_HAIR_HIGHLIGHT],
+        "a strand and its highlight share one chain"
+    );
+
+    // "a part is a leaf and carries no deformer of its own"
+    for node in array(puppet, "nodes") {
+        if node["kind"] != "part" {
+            continue;
+        }
+        for key in ["chain_deformer", "joints", "rows", "columns", "extent"] {
+            assert!(
+                node.get(key).is_none(),
+                "a part carries {key}, and a part is a leaf"
+            );
+        }
+    }
 
     // "a physics subtree — a physics node anchored under the cage, offset
     // from its anchor and driving one parameter that nothing else drives,

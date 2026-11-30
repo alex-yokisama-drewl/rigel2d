@@ -198,17 +198,16 @@
       "additionalProperties": false
     },
     "chain_deformer": {
+      "description": "A chain deformer's joints, in authored order. The array is never sorted: the order is the polyline, so a canonical sort by identifier would rewire the chain into a different shape with every value in the file unchanged. The deformer carries no identifier of its own \u2014 it is a node, and the node's identifier is the chain's.",
       "type": "object",
       "required": [
-        "id",
         "joints"
       ],
       "properties": {
-        "id": {
-          "$ref": "#/$defs/entity_identifier"
-        },
         "joints": {
+          "description": "At least two \u2014 one link. Below that there is no polyline to parameterise by arc length and nothing for a point beneath to sit between (chain-at-least-two-joints).",
           "type": "array",
+          "minItems": 2,
           "items": {
             "$ref": "#/$defs/joint"
           }
@@ -241,10 +240,11 @@
           "$ref": "#/$defs/transform"
         },
         "kind": {
-          "description": "At this version these four are the whole list. A file declaring a later minor version may carry a kind this build has never heard of, which it preserves opaquely \u2014 see README.md.",
+          "description": "At this version these five are the whole list. A file declaring a later minor version may carry a kind this build has never heard of, which it preserves opaquely \u2014 see README.md.",
           "enum": [
             "part",
             "cage",
+            "chain_deformer",
             "composite",
             "physics"
           ]
@@ -284,9 +284,6 @@
               },
               "provenance": {
                 "$ref": "#/$defs/provenance"
-              },
-              "chain_deformer": {
-                "$ref": "#/$defs/chain_deformer"
               }
             }
           }
@@ -318,6 +315,29 @@
               },
               "extent": {
                 "$ref": "#/$defs/cage_extent"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "chain_deformer"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "description": "A chain deformer carries its joints and nothing else. Nothing stores per-point influence, and nothing stores a joint's length: a joint's length is the rest length of the link that leaves it, so the last joint has none.",
+            "required": [
+              "joints"
+            ],
+            "properties": {
+              "joints": {
+                "$ref": "#/$defs/chain_deformer/properties/joints"
               }
             }
           }

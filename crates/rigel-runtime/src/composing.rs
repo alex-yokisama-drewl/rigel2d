@@ -366,7 +366,6 @@ mod tests {
                     texture_flip: TextureFlip::default(),
                     mask: Id::NONE,
                     provenance: None,
-                    chain_deformer: None,
                 }),
                 extensions: Extensions::default(),
             }],

@@ -545,6 +545,7 @@ fn kind_counts(loaded: &Puppet) -> BTreeMap<&'static str, i128> {
         let kind = match node.body {
             NodeBody::Part(_) => "part",
             NodeBody::Cage(_) => "cage",
+            NodeBody::ChainDeformer(_) => "chain_deformer",
             NodeBody::Composite => "composite",
             NodeBody::Physics(_) => "physics",
         };

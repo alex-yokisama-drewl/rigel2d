@@ -352,6 +352,16 @@ fn backup_path(path: &Path, held: FormatVersion) -> PathBuf {
 /// [`crate::decode`] sorts nothing: a `Puppet` built or edited in memory — a
 /// trigger added in Studio — has never been near the decoder, and an order it
 /// could only inherit from a read would make one puppet have two spellings.
+///
+/// **A chain deformer's `joints` is the one collection carrying identifiers
+/// that is deliberately absent from the list above** (`CHN-1`,
+/// `docs/format.md`). Its order *is* the polyline, so sorting it by identifier
+/// would rewire the chain into a different shape with every value in the file
+/// unchanged — a corruption no value comparison finds, and one a rigger meets
+/// as the rig bending somewhere else after inserting a joint mid-chain. A
+/// per-axis list is positional for the same kind of reason and is likewise
+/// never sorted. What is still owed is making the exemption a **declaration**
+/// rather than this absence, so a collection added later cannot inherit it.
 fn canonicalise(puppet: &Puppet) -> Puppet {
     let mut out = puppet.clone();
 
@@ -1015,6 +1025,28 @@ impl Writer<'_> {
                 out.integer("columns", cage.columns);
                 out.put("extent", pair(cage.extent));
             }
+            NodeBody::ChainDeformer(chain) => {
+                out.text("kind", "chain_deformer");
+                // **In authored order.** `joints` is the one collection whose
+                // order is the polyline rather than a sort, so `canonicalise`
+                // leaves it alone and so does this (`CHN-1`).
+                out.put(
+                    "joints",
+                    Json::Array(
+                        chain
+                            .joints
+                            .iter()
+                            .map(|joint| {
+                                let mut held = Object::new();
+                                held.integer("id", joint.id.0);
+                                held.put("position", pair(joint.position));
+                                self.preserve(&mut held, joint.id, &[]);
+                                held.into_json()
+                            })
+                            .collect(),
+                    ),
+                );
+            }
             NodeBody::Part(part) => {
                 out.text("kind", "part");
                 self.part(&mut out, node.id, part);
@@ -1048,28 +1080,6 @@ impl Writer<'_> {
             record.text("content_hash", &provenance.content_hash);
             self.preserve(&mut record, owner, &["provenance"]);
             out.put("provenance", record.into_json());
-        }
-        if let Some(chain) = &part.chain_deformer {
-            let mut deformer = Object::new();
-            deformer.integer("id", chain.id.0);
-            deformer.put(
-                "joints",
-                Json::Array(
-                    chain
-                        .joints
-                        .iter()
-                        .map(|joint| {
-                            let mut held = Object::new();
-                            held.integer("id", joint.id.0);
-                            held.put("position", pair(joint.position));
-                            self.preserve(&mut held, joint.id, &[]);
-                            held.into_json()
-                        })
-                        .collect(),
-                ),
-            );
-            self.preserve(&mut deformer, chain.id, &[]);
-            out.put("chain_deformer", deformer.into_json());
         }
     }
 
@@ -1486,7 +1496,7 @@ impl Writer<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::puppet::{Axis, AxisPolarity, BindingKind, Cage, Keypoint};
+    use crate::puppet::{Axis, AxisPolarity, BindingKind, Cage, ChainDeformer, Joint, Keypoint};
 
     fn transform() -> Transform {
         Transform {
@@ -1791,6 +1801,63 @@ mod tests {
             )
             .into_bytes()
         );
+    }
+
+    /// **A chain deformer's `joints` are written as authored and never
+    /// sorted** — the one collection carrying identifiers that the canonical
+    /// order leaves alone (`CHN-1`, `docs/format.md`).
+    ///
+    /// The order *is* the polyline, so a sort by identifier would rewire the
+    /// chain into a different shape with every value in the file unchanged,
+    /// which is a corruption no value comparison finds. The subject's joints
+    /// are therefore in an order that is **not** their identifier order, and
+    /// the written bytes are asserted to carry that order back: a writer that
+    /// sorted them would produce the ascending one.
+    #[test]
+    fn a_chains_joints_are_written_as_authored_and_never_sorted() {
+        let mut subject = subject();
+        let authored = vec![
+            Joint {
+                id: Id(81),
+                position: [0.0, 0.0],
+            },
+            Joint {
+                id: Id(83),
+                position: [0.0, 6.0],
+            },
+            Joint {
+                id: Id(82),
+                position: [0.0, 12.0],
+            },
+        ];
+        let ascending: Vec<u64> = {
+            let mut out: Vec<u64> = authored.iter().map(|joint| joint.id.0).collect();
+            out.sort_unstable();
+            out
+        };
+        assert_ne!(
+            ascending,
+            authored.iter().map(|joint| joint.id.0).collect::<Vec<_>>(),
+            "the premise: authored order differs from identifier order, or a \
+             writer that sorted would be indistinguishable from one that did not"
+        );
+        subject.nodes[1].body = NodeBody::ChainDeformer(ChainDeformer {
+            joints: authored.clone(),
+        });
+
+        let canonical = canonicalise(&subject);
+        let text = String::from_utf8(
+            Writer { puppet: &canonical }
+                .document()
+                .to_canonical_bytes(),
+        )
+        .expect("UTF-8");
+        let at = |id: u64| {
+            text.find(&format!(r#"{{"id":{id},"position""#))
+                .expect("every joint is written")
+        };
+        assert!(at(81) < at(83), "the authored order survives the writer");
+        assert!(at(83) < at(82), "and the out-of-order pair with it");
     }
 
     /// An animation's triggers are put in event-name order **by the writer**,

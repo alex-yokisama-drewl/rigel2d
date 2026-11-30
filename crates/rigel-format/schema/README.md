@@ -36,6 +36,8 @@ Each rule the validator names, and which side of the line it falls on. The rule 
 | `response-curve-at-least-two-points` | yes | `minItems: 2` on a curve's `points`, which is the whole rule: fewer is not a function over a domain |
 | `cage-resolution-at-least-two` | yes | `rows` and `columns` each carry a minimum of two, which is the whole rule: below it the cell size the install derivation divides by is zero |
 | `cage-extent-positive` | yes | `exclusiveMinimum: 0` on both members of a cage's `extent`. Its *finite* half is `numbers-finite`'s, above, and the two stay apart because a non-finite extent and a zero one are different defects |
+| `chain-at-least-two-joints` | yes | `minItems: 2` on a chain deformer's `joints`, which is the whole rule: one joint bounds no link, so there is nothing to parameterise by arc length |
+| `chain-link-above-floor` | no | the distance between two **adjacent** entries of an array, against a floor in single precision. Non-adjacent joints may coincide, so it is not a uniqueness constraint either |
 | `cage-binding-declares-its-grid` | no | whether `grid` belongs on a binding depends on the **kind of the node its `target` names**, which is a reference the schema cannot follow |
 | `cage-binding-values-match-its-own-grid` | no | compares the length of each entry of `values` against the product of the two numbers in `grid` — an arithmetic relation between two members |
 | `physics-constant-within-range` | lower bounds | `length` and `frequency` above zero, `gravity` and the dampings at or above it. Upper bounds are `[open]` in `docs/format.md` pending the integrator-stability sweep, so neither the schema nor the validator states one |

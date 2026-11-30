@@ -15,7 +15,7 @@ new limit has its own rejected fixture; `joints` survives a canonical save in au
 
 ## Status
 
-**Current task:** 3 — a chain deformer becomes a node kind.
+**Current task:** 4 — the `joint` binding kind.
 **Blocked on:** nothing. **One answer is owed and does not block task 2:** the current version
 is **2.1**, and [format.md](../format.md) has been corrected to match. The minor is never zero:
 `VER-4` needs a fixture at an earlier version this build *upgrades*, a differing major is
@@ -26,8 +26,9 @@ about the break turns on the minor.
 **Starting state:** master at `e290d0f`, `docs-check` clean. S4 merged as PR #17. The documents
 described format major 2 and **the code still carried the 1.x shape** — `NodeKind::MeshGroup`
 and a part that owns its chain deformer. That gap is deliberate and this subsystem is what
-closes it. Task 2 closed the cage half; **a part still owns its chain deformer**, which is
-task 3's.
+closes it. Task 2 closed the cage half and task 3 the chain's: **the stored form is now at major
+2 throughout** — a cage, a chain deformer node, and a part that is a leaf. What is left of the
+1.x shape is the `joint` binding, which has no stored form at all yet and is task 4's.
 
 ---
 
@@ -293,7 +294,7 @@ and `VAL-13`'s sweeps over the catalogue to find. **`rigged:binding-count-surplu
 The module landed as its own file, `tests/acceptance/deformation_degenerate.rs`: 9 passing, 9
 `#[ignore]`d naming the chain and joint fixtures they wait on.
 
-### 3. A chain deformer becomes a node kind — `todo`
+### 3. A chain deformer becomes a node kind — `done`
 
 **Fixtures owed here**, from task 2b's commission, each specified in its write-up:
 `rigged:chain-joints-below-two`, `rigged:chain-joint-position-nonfinite`, a fixture for **two
@@ -312,6 +313,31 @@ deformer it used to own. Containment: a chain deformer may not be the root, a ca
 **Done when:** `DEF-3` and `DEF-4`'s validation halves pass, `rigged:part-contains` and
 `rigged:chain-root` are each refused naming their rule, and a canonical save round-trips
 `joints` in authored order.
+
+**Done.** `DEF-3` and `DEF-4`'s validation halves pass, including the clause the move off the
+part was made for: `rigged`'s chain holds a strand and its highlight. The suite is red in **two**
+places and **both are task 4's** — `jnt_1` and `jnt_3`, which need the `joint` binding kind.
+`jnt_6` went green on the way, because *no channel mapping and no physics node names a joint* now
+has joints to be true of. Seven red became two, and twenty-two `#[ignore]`d rows became fourteen.
+
+The refusals, verbatim, for the fixtures this task owed:
+
+| Fixture | Refused by |
+|---|---|
+| `rigged:chain-joints-below-two` | `chain-at-least-two-joints` |
+| `rigged:chain-joints-coincident` | `chain-link-above-floor` |
+| `rigged:chain-link-below-floor` | `chain-link-above-floor` |
+| `rigged:chain-joint-position-nonfinite` | `numbers-finite` |
+| `rigged:chain-root` | `root-is-a-kind-that-contains` |
+| `rigged:part-contains-chain-deformer` | `containment` |
+| `rigged:physics-contains-chain-deformer` | `containment` |
+| `rigged:binding-count-surplus-unmarked` | `binding-value-count-agrees-with-stale-mark` |
+| `rigged:cage-binding-count-surplus` | `cage-binding-values-match-its-own-grid` |
+| `chain-folded`, `one-cage-root`, `rigged:chain-insert` | nothing — accepted |
+
+`VAL-16` is already declaration-driven and needed no change. The one sibling phrasing left is
+[format.md](../format.md)'s *The root is a cage or a composite*, which names the chain deformer's
+exclusion in its own next sentence and is still true.
 
 ### 4. The `joint` binding kind — `todo`
 
@@ -424,6 +450,35 @@ than deleting it.
   on the node's origin, from the closed form in `format.md`. Unit-tested, including the
   reflection property `CAGE-1` names.
 
+*(task 3)*
+
+- **`NodeKind::ChainDeformer` and `NodeBody::ChainDeformer(ChainDeformer)`**, stored as
+  `kind: "chain_deformer"`. It carries `joints` and **nothing else** — not even an identifier of
+  its own, because a chain deformer is a node and the node's identifier is the chain's. Each
+  joint carries an `id` and a `position`; nothing stores a length, and nothing stores influence.
+- **A part is a leaf.** `Part::chain_deformer` is gone from the type, `PART_KEYS`, the schema and
+  the writer, so a 2.x file carrying one on a part is refused as unmarked data.
+- **Containment, in both directions.** The declaration gains a chain-deformer row — contains any
+  kind, **may not be the root** — and the chain deformer is added to what a cage and a composite
+  may contain. `VAL-23` drives itself over the square of `NodeKind::ALL`, so the two newly
+  forbidden pairs needed fixtures and the five newly permitted ones needed carrying in
+  `rigged:containment-permitted`.
+- **Two new validation rules**, each with a row in `schema/README.md`'s boundary table, unit
+  tests, and a rejected fixture verified through `rigel-validate`:
+  `chain-at-least-two-joints`, and **`chain-link-above-floor`** — the link floor, below.
+- **`joints` is written as authored and never sorted.** `canonicalise` leaves it alone, which it
+  already did by omission; what is new is that `rigged` now makes the omission *testable*, and a
+  unit test in `save.rs` asserts the written bytes carry the authored order back.
+- **`rigged` gained what the catalogue requires**: a chain deformer node under the cage holding
+  **two sibling parts** — `hair` and the new `hair_highlight` — and joints whose authored order
+  (81, 83, 82) differs from their identifier order, so a build that sorted `joints` is caught by
+  `CHN-1` rather than passing it unchanged.
+- **New fixtures**, each in the table under task 3 above, plus the standalone `chain-folded` and
+  `one-cage-root` and the accepted `rigged:chain-insert`.
+- **The runtime carries the kind without evaluating it.** A chain deformer owns no points, so it
+  contributes no node span and no rest positions. **Nothing derives influence and nothing is
+  displaced** — that stays S4c's.
+
 **Decisions made:**
 
 - **2.1 rather than 2.0**, above in *Decisions*. Touches `[proposed]` — flagged.
@@ -469,6 +524,37 @@ than deleting it.
   here derives influence or displaces anything**, which stays S4c's.
 - **`rigged`'s cage binding reads `body_lean`**, the parameter the transform binding on that same
   cage already reads. The reason is in *Traps*.
+
+*(task 3)*
+
+- **The link floor is `(length as f32).is_normal()`**, measured on the difference of the two
+  positions. `DEG-1` asks for *a normal positive number in the evaluation precision*, and
+  evaluation precision is already pinned at `f32` by `VAL-18` and `validate::finite`. Normality is
+  a stricter bound than *the reciprocal is finite* — `1.0 / f32::MAX` is subnormal, not zero — and
+  it is the one the criterion names, so it is the one implemented. A unit test asserts a link
+  **at** the floor is accepted, which is what keeps the rule from drifting into the rig-sanity
+  threshold that is Studio's.
+- **`rigged:chain-joints-coincident` keeps its name and carries exact coincidence**, and
+  `rigged:chain-link-below-floor` is a **second** fixture for the same rule carrying a `1e-300`
+  link. The acceptance module names the first; the second is the case that tells the floor apart
+  from a rule written as equality, and neither name would be honest about the other's content.
+  Two fixtures naming one rule is the cage resolution's precedent.
+- **The chain deformer node keeps identifier 80**, the one the record on the part used to carry,
+  and its joints keep 81–83. The reshape is then a move rather than a reissue, and `ID-4`'s
+  high-water mark is untouched.
+- **`rigged:chain-root` changes the root node's *kind*** rather than re-rooting the tree.
+  Re-parenting would orphan the composite and the cage and the fixture would carry two defects. A
+  chain contains any kind, so every child below stays permitted and the only thing wrong with the
+  file is what it is rooted at.
+- **The degenerate chains are added beside `rigged`'s own**, as the degenerate cages are. Cutting
+  `rigged`'s chain down would leave it the parent of two parts, and the fixture would read as
+  being about containment.
+- **`superseded-part-deformer` now spells its identifiers as literals.** It was reading `CHAIN`
+  and `CHAIN_JOINT_TIP`, which are `rigged`'s and move with it — the time bomb its own comment
+  warns about, one indirection further out than the one task 1 guarded.
+- **The non-finite joint position is `numbers-finite`, not the floor.** The link check skips any
+  pair with a non-finite endpoint, so one defect names one rule — the split task 2 made between
+  `numbers-finite` and `cage-extent-positive`, for the same reason.
 
 **Contradicts docs:**
 
@@ -522,6 +608,43 @@ than deleting it.
   (*every module that sizes an allocation from stored counts is inside the gate's scope*) is the
   same gap read from the other side.
 
+*(task 3)*
+
+- **[format.md](../format.md), *Validation* and *A chain deformer*: "no two adjacent joints
+  coincident".** Both say it twice, as exact coincidence. `DEG-1` replaced that wording with the
+  **link floor** on 2026-11-30 — a link of `1e-300` is finite, positive and not coincident, and
+  its reciprocal overflows — and those two passages were not carried along. The build implements
+  the floor, which is what the criterion asks for, so **the document is behind its own
+  criterion** in two places. `rigged:chain-link-below-floor` is the file that fails a build
+  written to the document's wording and passes one written to `DEG-1`'s.
+- **The floor's distinguishing case has no design-blind test.** The degenerate module was
+  commissioned against the *coincident* wording, so its row names
+  `rigged:chain-joints-coincident` and nothing in `tests/acceptance/` names a sub-normal link.
+  The `1e-300` fixture is covered by the corpus's expected-outcome check and by an
+  implementer-written unit test — which is exactly the shape task 1b existed to stop. One
+  design-blind row would close it.
+- **[format.md](../format.md), *Validation*: "a binding's target resolving to something its kind
+  admits — a `deformation` binding to a part or a cage" is not implemented.** A `deformation`
+  binding on a composite or a physics node is accepted today: `points_of` returns `None` and no
+  rule fires. That is **pre-existing** — it predates the cage and the chain alike — but a chain
+  deformer widens the set of kinds it is wrong about. It belongs with task 4, which lands the
+  other half of the same sentence (*a `joint` binding to a joint*). A unit test now pins the half
+  that does hold, so a build that started comparing a chain against zero points fails loudly.
+- **[puppet-acceptance.md](../requirements/puppet-acceptance.md)'s fixture catalogue does not
+  list the new fixtures.** Nothing checks that it does — `catalogue.json` is generated from the
+  builder and the suite reads that — so the document and the corpus can drift silently. This is
+  not new with task 3, but task 3 adds twelve files to the gap.
+- **[deformation-acceptance.md](../requirements/deformation-acceptance.md), `CHN-1`: the
+  canonical-ordering check should exempt `joints` "by declaration rather than by omission".** It
+  is still an omission. `canonicalise` sorts the collections it names and leaves everything else
+  alone, so a collection added later inherits the exemption silently. The acceptance module says
+  the same and reports it as a gap. Deferred, below, with the reason.
+- **[format.md](../format.md), *The node tree*, is silent on the stored token for a chain
+  deformer.** It names the kinds in prose — *part*, *cage*, *chain deformer* — and the other
+  three tokens are settled by the corpus. Read here as `chain_deformer`, the `snake_case` of the
+  sanctioned term, which is the rule `crates/rigel-fixtures/README.md` states for keys and not
+  for kind values.
+
 **Traps:**
 
 - **A fixture for a superseded shape derived from the current base fixture is a time bomb.** It
@@ -559,6 +682,24 @@ than deleting it.
   target kind, because the reader has no target to look at. The cage's own limits fire first on
   a file that declares a `grid`, and `VertexCount` is what stands behind one that does not.
 
+*(task 3)*
+
+- **`VAL-23` is driven over the square of `NodeKind::ALL`, so adding a kind is nine new
+  obligations, not one.** Two forbidden pairs need their own rejected fixture, five permitted
+  ones need carrying in `rigged:containment-permitted`, and the two remaining come free from
+  `rigged`. The failure is a clear panic naming the pair, but only after the two `match`
+  statements in `tests/acceptance/validation.rs` are given an arm — and those are in an
+  acceptance file, where the mechanical arm is allowed and the assertion is not.
+- **`Expect::Rejected` alone does not check *which* rule fired.** The corpus check asserts only
+  accepted-or-rejected, so a fixture refused by a neighbouring rule still passes it. Every new
+  rejected fixture here was run through `rigel-validate` by hand and the rule read off; the table
+  under task 3 is that output.
+- **The predicate `moves_a_physics_anchor` rests on did not fire this time**, and the reason is
+  worth knowing: task 3 adds a node but no binding. `rigged`'s chain sits under the cage and is
+  **not** an ancestor of the physics node, so *a binding on a node at or above a physics node*
+  is unchanged. Task 4 adds a `joint` binding and should check this again before assuming it is
+  safe. **The predicate becomes correct in S4c** — do not fix it before then.
+
 **Assumptions:**
 
 - That section M's acceptance tests being implementer-written is acceptable for now, flagged
@@ -569,6 +710,12 @@ than deleting it.
 - *(task 2)* That the cage figures in `rigel-workload` — a four-by-four grid at 400 by 400 —
   stand until task 6. `platform.md`'s dimension table has no cage row, so there is nothing to
   derive them from, and choosing what the budgets are stated against is a dimension question.
+
+- *(task 3)* That `rigged:chain-link-below-floor` being covered only by an implementer-written
+  unit test is acceptable for now, on the same terms as the two assumptions above. One
+  design-blind row against the floor's own wording would close it.
+- *(task 3)* That the `chain_deformer` kind token is right, per *Contradicts docs*. Nothing in
+  `format.md` states it, and changing it later is a format break.
 
 **Deferred:**
 
@@ -581,6 +728,19 @@ than deleting it.
 - *(task 2)* **The cage's resolution as a declared workload dimension.** Task 6's.
 - Everything the assignment's *Out of scope* lists, unchanged.
 
+- *(task 3)* **Making the `joints` ordering exemption a declaration.** `CHN-1` asks for one and
+  the honest mechanical form is a table `canonicalise` *reads*, which is a restructuring of the
+  writer's ordering pass rather than a constant beside it — a constant nothing consults is
+  decoration that goes stale exactly as silently as the omission does. Better done when task 6
+  and S4c add collections. Reported above.
+- *(task 3)* **The kind rule for a `deformation` binding's target.** Task 4's, with the other
+  half of the same sentence. Reported above.
+- *(task 3)* **A fixture for a 2.x file carrying `chain_deformer` on a part.** It would be a
+  second fixture for `unmarked-data`, which already has one, and `superseded-part-deformer`
+  covers the shape at the version that wrote it. Noted so it is a choice rather than an omission.
+- *(task 3)* **`LimitKind::ChainJointCount`'s just-over fixture.** Still in the completeness
+  walk's `OWED` table with its reason, unchanged by this task.
+
 **Tried and rejected:**
 
 - *(task 2)* **`rigged`'s cage binding on `head_turn`, and then on `mouth_open`.** Both are in
@@ -588,3 +748,6 @@ than deleting it.
 - *(task 2)* **Imposing the degenerate-cage defects on `rigged`'s own cage.** It carries a
   deformation binding, so every resolution change is two defects and the rejection names two
   rules.
+- *(task 3)* **Asserting that a `deformation` binding on a chain deformer is refused as a kind
+  mismatch.** It is not refused at all — see *Contradicts docs*. The unit test was rewritten to
+  pin what does hold rather than to assert a rule that does not exist yet.

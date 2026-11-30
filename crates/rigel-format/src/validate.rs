@@ -237,6 +237,30 @@ pub enum Rule {
     /// disagree with the grid it itself declares is a file contradicting
     /// itself (`docs/format.md`, *Stale bindings are a state*; `CAGE-6`).
     CageBindingValuesMatchItsOwnGrid,
+    /// A chain deformer carries **at least 2 joints** — one link (`DEG-1`,
+    /// `docs/format.md`).
+    ///
+    /// One joint bounds no link, so there is no polyline to parameterise by arc
+    /// length and nothing for a point beneath to sit between.
+    ChainAtLeastTwoJoints,
+    /// Two **adjacent** joints lie far enough apart that the link between them
+    /// has a length the arc-length parameterisation can divide by (`DEG-1`).
+    ///
+    /// **The floor, and why it is not equality.** The link length must be a
+    /// *normal positive* number at the precision evaluation uses, which is what
+    /// keeps its reciprocal finite. Exact coincidence is the limiting case and
+    /// not the rule: a link of `1e-300` is finite, positive and non-coincident,
+    /// and its reciprocal overflows — so a rule written as equality is evadable
+    /// by a stranger's writer in a different spelling.
+    ///
+    /// **Not a rig-sanity threshold.** A link too short to have been *meant* is
+    /// Studio's warning, not the validator's, the split `docs/format.md`
+    /// already makes for the physics frontier.
+    ///
+    /// **Adjacent only.** A chain doubling back so that two *non-adjacent*
+    /// joints coincide is valid: arc length stays monotone along the polyline
+    /// and no divisor is zero.
+    ChainLinkAboveFloor,
 }
 
 impl Rule {
@@ -287,6 +311,8 @@ impl Rule {
             Rule::CageExtentPositive => "cage-extent-positive",
             Rule::CageBindingDeclaresItsGrid => "cage-binding-declares-its-grid",
             Rule::CageBindingValuesMatchItsOwnGrid => "cage-binding-values-match-its-own-grid",
+            Rule::ChainAtLeastTwoJoints => "chain-at-least-two-joints",
+            Rule::ChainLinkAboveFloor => "chain-link-above-floor",
         }
     }
 }
@@ -467,6 +493,7 @@ pub fn validate(puppet: &Puppet) -> Result<(), Vec<Violation>> {
     checks.channel_mappings();
     checks.base_drivers();
     checks.cages();
+    checks.chains();
     checks.physics();
     checks.numbers();
 
@@ -834,7 +861,9 @@ impl<'a> Checks<'a> {
                         );
                     }
                 }
-                NodeBody::Cage(_) | NodeBody::Composite => {}
+                // A cage, a chain deformer and a composite reference
+                // nothing of their own; a joint names nothing either.
+                NodeBody::Cage(_) | NodeBody::ChainDeformer(_) | NodeBody::Composite => {}
             }
         }
 
@@ -1478,6 +1507,73 @@ impl<'a> Checks<'a> {
         }
     }
 
+    /// A chain deformer's rest geometry is non-degenerate: at least one link,
+    /// and every link long enough to divide by (`DEG-1`, `docs/format.md`).
+    ///
+    /// Refused at load rather than guarded at install, because install cannot
+    /// fail ([I4](../../../docs/invariants.md)) and the arc-length
+    /// parameterisation divides by a link's length.
+    ///
+    /// **Finiteness is not here.** A non-finite joint position is
+    /// [`Rule::NumbersFinite`]'s, reached by the walk over every stored number,
+    /// which is what lets one fixture carry one defect and name one rule. A
+    /// position that fails that walk also fails the floor below, so the walk's
+    /// verdict is the one that has to be first past the post: it is, because a
+    /// non-finite coordinate makes the link length non-finite, and this check
+    /// is written so that **only a finite pair** is measured.
+    fn chains(&mut self) {
+        for node in &self.puppet.nodes {
+            let NodeBody::ChainDeformer(chain) = &node.body else {
+                continue;
+            };
+            if chain.joints.len() < 2 {
+                self.violate(
+                    Rule::ChainAtLeastTwoJoints,
+                    vec![node.id],
+                    Some("joints"),
+                    format!("{}, and a chain is at least one link", chain.joints.len()),
+                );
+                continue;
+            }
+            for pair in chain.joints.windows(2) {
+                let (from, to) = (pair[0], pair[1]);
+                if !finite(from.position[0])
+                    || !finite(from.position[1])
+                    || !finite(to.position[0])
+                    || !finite(to.position[1])
+                {
+                    // The finiteness walk names this one. Measuring a link
+                    // against a coordinate that is not a number would refuse it
+                    // twice, under two rules.
+                    continue;
+                }
+                let length = link_length(from.position, to.position);
+                if !length.is_normal() {
+                    // Both figures, because they differ on the case the floor
+                    // exists for: a link a double calls `1e-300` is zero to the
+                    // thing that divides by it, and a rejection naming only the
+                    // zero sends the rigger looking for two joints they can see
+                    // are apart.
+                    let authored = (to.position[0] - from.position[0])
+                        .hypot(to.position[1] - from.position[1]);
+                    self.violate(
+                        Rule::ChainLinkAboveFloor,
+                        vec![node.id, from.id, to.id],
+                        Some("joints"),
+                        format!(
+                            "a link of {authored:e} between two adjacent joints, which \
+                             is {length:e} at the precision evaluation uses; a link is \
+                             a normal positive number there — at or below {:e} its \
+                             reciprocal overflows and the arc-length parameterisation \
+                             divides by it",
+                            f32::MIN_POSITIVE
+                        ),
+                    );
+                }
+            }
+        }
+    }
+
     fn physics(&mut self) {
         for node in &self.puppet.nodes {
             let NodeBody::Physics(physics) = &node.body else {
@@ -1570,15 +1666,13 @@ impl<'a> Checks<'a> {
         for node in &puppet.nodes {
             self.transform(node.id, "transform", &node.transform);
             match &node.body {
-                NodeBody::Part(part) => {
-                    self.mesh(node.id, &part.mesh);
-                    if let Some(chain) = &part.chain_deformer {
-                        for joint in &chain.joints {
-                            self.pair(joint.id, "position", joint.position);
-                        }
+                NodeBody::Part(part) => self.mesh(node.id, &part.mesh),
+                NodeBody::Cage(cage) => self.pair(node.id, "extent", cage.extent),
+                NodeBody::ChainDeformer(chain) => {
+                    for joint in &chain.joints {
+                        self.pair(joint.id, "position", joint.position);
                     }
                 }
-                NodeBody::Cage(cage) => self.pair(node.id, "extent", cage.extent),
                 NodeBody::Composite => {}
                 NodeBody::Physics(physics) => {
                     for constant in PhysicsConstant::ALL {
@@ -1746,14 +1840,30 @@ fn span(range: [f64; 2]) -> (f64, f64) {
 /// The two kinds a `deformation` binding may target, and nothing else: a part's
 /// mesh vertices, and a cage's grid points — which are `rows * columns` and are
 /// derived from the resolution rather than stored (`docs/format.md`, *A
-/// binding*). A composite and a physics node own no points, which is what makes
-/// a `deformation` binding on either a kind mismatch rather than a count one.
+/// binding*). A composite, a chain deformer and a physics node own no points,
+/// which is what makes a `deformation` binding on any of them a kind mismatch
+/// rather than a count one — a chain is driven through its joints, by a `joint`
+/// binding, and never by offsets on points it does not have.
 fn points_of(node: &Node) -> Option<usize> {
     match &node.body {
         NodeBody::Part(part) => Some(part.mesh.vertices.len()),
         NodeBody::Cage(cage) => Some(cage.points() as usize),
-        NodeBody::Composite | NodeBody::Physics(_) => None,
+        NodeBody::ChainDeformer(_) | NodeBody::Composite | NodeBody::Physics(_) => None,
     }
+}
+
+/// The length of the link between two adjacent joints, **at the precision
+/// evaluation uses**.
+///
+/// Measured in `f32` because that is what divides by it, and because `VAL-18`
+/// requires finiteness to be judged where evaluation happens rather than where
+/// the file was parsed: a link a double calls `1e-300` is zero to the thing
+/// that takes its reciprocal, and two tools reading one file must not disagree
+/// about whether it is valid.
+fn link_length(from: [f64; 2], to: [f64; 2]) -> f32 {
+    let dx = (to[0] - from[0]) as f32;
+    let dy = (to[1] - from[1]) as f32;
+    dx.hypot(dy)
 }
 
 /// The cage a node is, or `None` for a node of any other kind.
@@ -1821,9 +1931,9 @@ mod tests {
 
     use crate::containment::NodeKind;
     use crate::puppet::{
-        Animation, Axis, AxisPolarity, Binding, Cage, ChannelMapping, CompositionMode, Extensions,
-        Keyframe, Keypoint, Mesh, Node, OutputSource, Parameter, Part, PhysicsNode, Preserved,
-        ResponseCurve, TextureFlip, TextureRecord, Track,
+        Animation, Axis, AxisPolarity, Binding, Cage, ChainDeformer, ChannelMapping,
+        CompositionMode, Extensions, Joint, Keyframe, Keypoint, Mesh, Node, OutputSource,
+        Parameter, Part, PhysicsNode, Preserved, ResponseCurve, TextureFlip, TextureRecord, Track,
     };
 
     /// The cage every test subject here carries: a three-by-four grid, which
@@ -1834,6 +1944,23 @@ mod tests {
             rows: 3,
             columns: 4,
             extent: [128.0, 96.0],
+        }
+    }
+
+    /// The chain every test subject here carries: two joints a whole unit
+    /// apart, which is well clear of the link floor.
+    fn chain() -> ChainDeformer {
+        ChainDeformer {
+            joints: vec![
+                Joint {
+                    id: Id(80),
+                    position: [0.0, 0.0],
+                },
+                Joint {
+                    id: Id(81),
+                    position: [0.0, 24.0],
+                },
+            ],
         }
     }
 
@@ -1888,7 +2015,6 @@ mod tests {
             texture_flip: TextureFlip::default(),
             mask: Id::NONE,
             provenance: None,
-            chain_deformer: None,
         }
     }
 
@@ -2168,6 +2294,141 @@ mod tests {
         assert_names(&puppet, Rule::BindingValueCountAgreesWithStaleMark);
     }
 
+    // ----------------------------------------------- the chain deformer
+
+    /// A subject whose node 3 is a chain deformer, with the binding moved off
+    /// it: a chain owns no points, so a `deformation` binding on one is a kind
+    /// mismatch and would be a second defect.
+    fn with_a_chain() -> Puppet {
+        let mut puppet = subject();
+        puppet.nodes[1] = node(3, 2, NodeBody::ChainDeformer(chain()));
+        puppet.bindings.clear();
+        puppet
+    }
+
+    #[test]
+    fn a_well_formed_chain_is_valid() {
+        assert_eq!(rules(&with_a_chain()), Vec::new());
+    }
+
+    /// One joint bounds no link, so there is nothing to parameterise by arc
+    /// length. Zero joints is the same defect and names the same rule.
+    #[test]
+    fn a_chain_below_two_joints_is_refused() {
+        for keep in [0, 1] {
+            let mut puppet = with_a_chain();
+            let NodeBody::ChainDeformer(held) = &mut puppet.nodes[1].body else {
+                panic!("node 3 is a chain deformer")
+            };
+            held.joints.truncate(keep);
+            assert_names(&puppet, Rule::ChainAtLeastTwoJoints);
+        }
+    }
+
+    /// **The link floor, and why it is not equality.** Exact coincidence is the
+    /// limiting case; a link of `1e-300` is finite, strictly positive and not
+    /// coincident, and is zero at the precision that takes its reciprocal. A
+    /// build written as `a != b` accepts the second row and divides by zero at
+    /// install.
+    #[test]
+    fn two_adjacent_joints_below_the_link_floor_are_refused() {
+        for position in [[0.0, 0.0], [1e-300, 0.0], [0.0, 1e-300]] {
+            let mut puppet = with_a_chain();
+            let NodeBody::ChainDeformer(held) = &mut puppet.nodes[1].body else {
+                panic!("node 3 is a chain deformer")
+            };
+            held.joints[1].position = position;
+            assert_names(&puppet, Rule::ChainLinkAboveFloor);
+        }
+    }
+
+    /// The floor is where the reciprocal stops being finite, so a link just
+    /// above it is **accepted**: the rule is not a rig-sanity threshold, which
+    /// is Studio's warning rather than the validator's.
+    #[test]
+    fn a_link_just_above_the_floor_is_accepted() {
+        let mut puppet = with_a_chain();
+        let NodeBody::ChainDeformer(held) = &mut puppet.nodes[1].body else {
+            panic!("node 3 is a chain deformer")
+        };
+        held.joints[1].position = [f64::from(f32::MIN_POSITIVE), 0.0];
+        assert_eq!(rules(&puppet), Vec::new());
+        assert!(
+            (1.0f32 / f32::MIN_POSITIVE).is_finite(),
+            "the premise: at the floor the reciprocal is still finite"
+        );
+    }
+
+    /// **The converse, and the clause a *refuse every coincident pair* build
+    /// fails.** A chain doubling back so that two **non-adjacent** joints
+    /// coincide is valid: arc length stays monotone along the polyline and no
+    /// divisor is zero.
+    #[test]
+    fn a_folded_chain_whose_non_adjacent_joints_coincide_is_valid() {
+        let mut puppet = with_a_chain();
+        let NodeBody::ChainDeformer(held) = &mut puppet.nodes[1].body else {
+            panic!("node 3 is a chain deformer")
+        };
+        held.joints.push(Joint {
+            id: Id(82),
+            position: [24.0, 12.0],
+        });
+        held.joints.push(Joint {
+            id: Id(83),
+            // Back where the first joint sits, and not adjacent to it.
+            position: held.joints[0].position,
+        });
+        assert_eq!(rules(&puppet), Vec::new());
+    }
+
+    /// A non-finite joint position is the finiteness walk's, and the link floor
+    /// stays silent on it: one defect names one rule.
+    #[test]
+    fn a_non_finite_joint_position_is_the_finiteness_rule_alone() {
+        let mut puppet = with_a_chain();
+        let NodeBody::ChainDeformer(held) = &mut puppet.nodes[1].body else {
+            panic!("node 3 is a chain deformer")
+        };
+        held.joints[1].position = [f64::INFINITY, 0.0];
+        let named = rules(&puppet);
+        assert!(named.contains(&Rule::NumbersFinite), "{named:?}");
+        assert!(
+            !named.contains(&Rule::ChainLinkAboveFloor),
+            "a position that is not a number must not be measured as a link too: {named:?}"
+        );
+    }
+
+    /// A chain deformer **owns no points**, so a `deformation` binding on one
+    /// is never judged against a count: a chain is driven through its joints
+    /// and never by offsets on points it does not have.
+    ///
+    /// What `docs/format.md` asks for and this build does **not** yet do is
+    /// refuse such a binding as a kind mismatch. That rule — *a binding's
+    /// target resolving to something its kind admits* — is unimplemented for
+    /// every kind that owns no points, a composite and a physics node included,
+    /// and it lands with the `joint` binding kind. This test pins the half that
+    /// holds, so that a build which started comparing against zero points would
+    /// fail here rather than silently refuse a valid count.
+    #[test]
+    fn a_chain_deformer_owns_no_points() {
+        assert_eq!(
+            points_of(&node(3, 2, NodeBody::ChainDeformer(chain()))),
+            None
+        );
+        let mut puppet = subject();
+        puppet.nodes[1] = node(3, 2, NodeBody::ChainDeformer(chain()));
+        puppet.bindings[0].kind = BindingKind::Deformation;
+        puppet.bindings[0].values =
+            BindingValues::Deformation(vec![
+                vec![[0.0, 0.0]; 3];
+                puppet.parameters[0].keypoints.len()
+            ]);
+        assert!(
+            !rules(&puppet).contains(&Rule::BindingValueCountAgreesWithStaleMark),
+            "a chain owns no points, so there is no count for a binding to disagree with"
+        );
+    }
+
     // --------------------------------------------------------- identity
 
     #[test]
@@ -2241,6 +2502,7 @@ mod tests {
         let body = |kind: NodeKind| match kind {
             NodeKind::Part => NodeBody::Part(part()),
             NodeKind::Cage => NodeBody::Cage(cage()),
+            NodeKind::ChainDeformer => NodeBody::ChainDeformer(chain()),
             NodeKind::Composite => NodeBody::Composite,
             NodeKind::Physics => NodeBody::Physics(physics()),
         };
@@ -3445,6 +3707,8 @@ mod tests {
         Rule::CageExtentPositive,
         Rule::CageBindingDeclaresItsGrid,
         Rule::CageBindingValuesMatchItsOwnGrid,
+        Rule::ChainAtLeastTwoJoints,
+        Rule::ChainLinkAboveFloor,
     ];
 
     /// [`EVERY_RULE`] really is every rule: the `match` is exhaustive, so a
@@ -3492,6 +3756,8 @@ mod tests {
                 Rule::CageExtentPositive => "",
                 Rule::CageBindingDeclaresItsGrid => "",
                 Rule::CageBindingValuesMatchItsOwnGrid => "",
+                Rule::ChainAtLeastTwoJoints => "",
+                Rule::ChainLinkAboveFloor => "",
             };
         }
         let mut names: Vec<&str> = EVERY_RULE.iter().map(|rule| rule.as_str()).collect();

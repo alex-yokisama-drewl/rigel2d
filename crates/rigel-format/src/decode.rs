@@ -146,14 +146,7 @@ pub(crate) const PUPPET_KEYS: &[&str] = &[
 ];
 /// What every node carries, whatever its kind.
 pub(crate) const NODE_KEYS: &[&str] = &["id", "parent", "name", "transform", "kind"];
-pub(crate) const PART_KEYS: &[&str] = &[
-    "mesh",
-    "texture",
-    "texture_flip",
-    "mask",
-    "provenance",
-    "chain_deformer",
-];
+pub(crate) const PART_KEYS: &[&str] = &["mesh", "texture", "texture_flip", "mask", "provenance"];
 pub(crate) const CAGE_KEYS: &[&str] = &["rows", "columns", "extent"];
 pub(crate) const PHYSICS_KEYS: &[&str] = &[
     "length",
@@ -169,7 +162,9 @@ pub(crate) const TRANSFORM_KEYS: &[&str] = &["translation", "rotation", "scale"]
 pub(crate) const MESH_KEYS: &[&str] = &["vertices", "uvs", "triangles"];
 pub(crate) const FLIP_KEYS: &[&str] = &["left_right", "top_bottom"];
 pub(crate) const PROVENANCE_KEYS: &[&str] = &["source_id", "content_hash"];
-pub(crate) const CHAIN_KEYS: &[&str] = &["id", "joints"];
+/// A chain deformer is a node, so its identifier is the node's and is in
+/// [`NODE_KEYS`]. `joints` is the whole of what the kind adds.
+pub(crate) const CHAIN_KEYS: &[&str] = &["joints"];
 pub(crate) const JOINT_KEYS: &[&str] = &["id", "position"];
 pub(crate) const PARAMETER_KEYS: &[&str] =
     &["id", "name", "axes", "keypoints", "order", "mappable"];
@@ -202,7 +197,8 @@ pub(crate) const TEXTURE_KEYS: &[&str] = &["id", "name", "authored_size", "crop"
 pub(crate) const EXTENSION_KEYS: &[&str] = &["version", "name", "data"];
 
 /// The node kinds this build has code for.
-pub(crate) const KNOWN_NODE_KINDS: &[&str] = &["part", "cage", "composite", "physics"];
+pub(crate) const KNOWN_NODE_KINDS: &[&str] =
+    &["part", "cage", "chain_deformer", "composite", "physics"];
 
 // ------------------------------------------------------------- the helpers
 
@@ -717,6 +713,7 @@ impl Decoder {
         let (body, kind_keys): (NodeBody, &[&str]) = match kind {
             "composite" => (NodeBody::Composite, &[]),
             "cage" => (NodeBody::Cage(self.cage(fields)?), CAGE_KEYS),
+            "chain_deformer" => (NodeBody::ChainDeformer(self.chain(fields)?), CHAIN_KEYS),
             "part" => (NodeBody::Part(self.part(id, fields)?), PART_KEYS),
             "physics" => (NodeBody::Physics(self.physics(id, fields)?), PHYSICS_KEYS),
             other => return Err(malformed(format!("{other:?} is not a node kind"))),
@@ -817,30 +814,22 @@ impl Decoder {
             None => None,
         };
 
-        let chain_deformer = match self.optional(fields, "chain_deformer") {
-            Some(value) => Some(self.chain(value)?),
-            None => None,
-        };
-
         Ok(Part {
             mesh,
             texture,
             texture_flip,
             mask,
             provenance,
-            chain_deformer,
         })
     }
 
-    fn chain(&mut self, value: &Json) -> Result<ChainDeformer, Rejection> {
-        let fields = self.object(value, "a chain deformer")?;
-        let id = self.identifier(
-            self.required(fields, "id", "a chain deformer")?,
-            "a chain deformer's id",
-        )?;
-        self.extensions_preserved(id, &[], fields)?;
-        self.sweep(id, &[], fields, CHAIN_KEYS);
-
+    /// A chain deformer: its `joints`, in authored order, and nothing else.
+    ///
+    /// The identifier is the **node's** — a chain deformer is a node kind, not
+    /// a record hanging off one — so nothing is read for it here. The order of
+    /// `joints` is the polyline and is read as it stands; neither this nor the
+    /// writer sorts it (`CHN-1`).
+    fn chain(&mut self, fields: &[(String, Json)]) -> Result<ChainDeformer, Rejection> {
         let items = self.array(
             self.required(fields, "joints", "a chain deformer")?,
             "a chain deformer's joints",
@@ -862,7 +851,7 @@ impl Decoder {
                 )?,
             });
         }
-        Ok(ChainDeformer { id, joints })
+        Ok(ChainDeformer { joints })
     }
 
     fn physics(

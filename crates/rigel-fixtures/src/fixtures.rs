@@ -168,10 +168,22 @@ const FORBIDDEN_CONTAINMENT: &[(&str, u64, &str, &str)] = &[
         "a part contains a physics node",
     ),
     (
+        "rigged:part-contains-chain-deformer",
+        N_FACE,
+        "chain_deformer",
+        "a part contains a chain deformer",
+    ),
+    (
         "rigged:physics-contains-part",
         N_PHYSICS_TIP,
         "part",
         "a physics node contains a part",
+    ),
+    (
+        "rigged:physics-contains-chain-deformer",
+        N_PHYSICS_TIP,
+        "chain_deformer",
+        "a physics node contains a chain deformer",
     ),
     (
         "rigged:physics-contains-cage",
@@ -248,6 +260,7 @@ pub fn all() -> Vec<Fixture> {
     physics(&mut c);
     textures(&mut c);
     cages(&mut c);
+    chains(&mut c);
     containers(&mut c);
     c.0
 }
@@ -381,6 +394,149 @@ fn cages(c: &mut Catalogue) {
                 .pop();
         },
     );
+
+    // The other direction. The stored `grid` still agrees with the cage's rows
+    // and columns, so the staleness rule cannot fire first and the one defect is
+    // the count against the binding's own grid.
+    c.variant(
+        "rigged:cage-binding-count-surplus",
+        Expect::Rejected,
+        "the cage binding one offset past the grid it itself declares",
+        |doc| {
+            let binding = doc.binding(B_BODY_DEFORMATION);
+            let values = binding
+                .get_mut("values")
+                .and_then(Value::as_array_mut)
+                .expect("the binding's values");
+            let offsets = values[0].as_array_mut().expect("one keypoint's offsets");
+            let last = offsets.last().cloned().expect("at least one offset");
+            offsets.push(last);
+        },
+    );
+}
+
+// ---------------------------------------------------------- the chain deformer
+
+/// One chain deformer carrying one defect, added beside `rigged`'s own.
+///
+/// **Added rather than imposed on `rigged`'s chain**, for the reason the cage
+/// fixtures are: `rigged`'s chain holds the strand and its highlight, so a
+/// chain cut down to one joint there would still be the parent of two parts and
+/// the fixture would read as being about containment. The added chain holds
+/// nothing, so its one defect is its joints.
+fn degenerate_chain(joints: &'static [(u64, [f64; 2])]) -> impl FnOnce(&mut Doc) {
+    move |doc: &mut Doc| {
+        doc.push_node(puppet::chain_node(
+            SPARE,
+            "degenerate_chain",
+            N_ROOT,
+            joints,
+        ));
+    }
+}
+
+/// A chain deformer's rest geometry.
+///
+/// `DEG-1`'s chain rows, one defect per fixture. Two of them are the **link
+/// floor**, which replaced *coincident*: adjacent joints must lie far enough
+/// apart that the link length is a normal positive number at the precision
+/// evaluation uses, which is what keeps the reciprocal the arc-length
+/// parameterisation takes finite. Exact coincidence is the limiting case and
+/// `rigged:chain-link-below-floor` is the one that tells the floor apart from a
+/// rule written as equality.
+fn chains(c: &mut Catalogue) {
+    c.variant(
+        "rigged:chain-joints-below-two",
+        Expect::Rejected,
+        "a chain of one joint, which bounds no link at all",
+        degenerate_chain(&[(SPARE + 1, [0.0, 0.0])]),
+    );
+    c.variant(
+        "rigged:chain-joints-coincident",
+        Expect::Rejected,
+        "a chain whose second and third joints sit at one rest position, so the \
+         link between them has no length",
+        degenerate_chain(&[
+            (SPARE + 1, [0.0, 0.0]),
+            (SPARE + 2, [0.0, 24.0]),
+            (SPARE + 3, [0.0, 24.0]),
+        ]),
+    );
+    // **The fixture the floor exists for, and the one exact equality misses.**
+    // `1e-300` is finite, strictly positive and not coincident, and it is zero
+    // at the precision that divides by it.
+    c.variant(
+        "rigged:chain-link-below-floor",
+        Expect::Rejected,
+        "a chain whose first link is 1e-300 long — not coincident, and below the \
+         floor its reciprocal stays finite above",
+        degenerate_chain(&[
+            (SPARE + 1, [0.0, 0.0]),
+            (SPARE + 2, [1e-300, 0.0]),
+            (SPARE + 3, [0.0, 24.0]),
+        ]),
+    );
+    // Non-finite is the finiteness walk's, as a cage's extent already is: the
+    // two rules stay apart so one fixture carries one defect. `1e400` is strict
+    // JSON that overflows on parse, which `serde_json` cannot hold in a value.
+    c.variant(
+        "rigged:chain-joint-position-nonfinite",
+        Expect::Rejected,
+        "a chain one of whose joint positions is not finite on one axis",
+        |doc| {
+            degenerate_chain(&[
+                (SPARE + 1, [0.0, 0.0]),
+                (SPARE + 2, [0.0, 24.0]),
+                (SPARE + 3, [0.0, 48.0]),
+            ])(doc);
+            let placeholder = doc.raws.add("1e400");
+            doc.node(SPARE)
+                .get_mut("joints")
+                .and_then(Value::as_array_mut)
+                .expect("the chain's joints")[1]
+                .as_object_mut()
+                .expect("a joint")
+                .get_mut("position")
+                .and_then(Value::as_array_mut)
+                .expect("a joint's position")[0] = placeholder;
+        },
+    );
+
+    // A joint inserted mid-chain, carrying the highest identifier in its chain,
+    // so a build that sorted `joints` would move it to the end (`CHN-1`).
+    c.variant(
+        "rigged:chain-insert",
+        Expect::Accepted,
+        "a joint inserted mid-chain, carrying the highest identifier of its chain",
+        |doc| {
+            doc.node(N_CHAIN)
+                .get_mut("joints")
+                .and_then(Value::as_array_mut)
+                .expect("the chain's joints")
+                .insert(2, json!({"id": SPARE, "position": [24.0, 9.0]}));
+        },
+    );
+
+    // **A chain deformer may not be the root.** One change: the root node's
+    // kind. A chain contains any kind, so every child below stays permitted and
+    // the only thing wrong with the file is what it is rooted at.
+    c.variant(
+        "rigged:chain-root",
+        Expect::Rejected,
+        "the root is a chain deformer, which bends everything by a rule nobody \
+         can mean",
+        |doc| {
+            let root = doc.node(N_ROOT);
+            root.insert("kind".into(), json!("chain_deformer"));
+            root.insert(
+                "joints".into(),
+                json!([
+                    {"id": SPARE, "position": [0.0, 0.0]},
+                    {"id": SPARE + 1, "position": [0.0, 64.0]},
+                ]),
+            );
+        },
+    );
 }
 
 /// The row count `rigged:cage-grid-over-limit` uses, chosen so that both
@@ -413,6 +569,50 @@ fn base(c: &mut Catalogue) {
         "the smallest valid puppet: a root that contains, one part, one texture",
         archive_of(
             &one_part,
+            VERSION_MAJOR,
+            VERSION_MINOR,
+            &[puppet::texture_payloads()[0].clone()],
+        ),
+    );
+
+    // The smallest puppet rooted at a **deformer**. A cage may be the root,
+    // because an undeformed cage is the plain container art sits in under a
+    // shared transform — which is `DEF-4`'s acceptance half, against the chain
+    // deformer's rejection.
+    let mut one_cage_root = puppet::one_part();
+    one_cage_root
+        .obj()
+        .insert("name".into(), json!("one-cage-root"));
+    {
+        let root = one_cage_root.node(N_ROOT);
+        root.insert("kind".into(), json!("cage"));
+        root.insert("name".into(), json!("body"));
+        root.insert("rows".into(), json!(CAGE_ROWS));
+        root.insert("columns".into(), json!(CAGE_COLUMNS));
+        root.insert("extent".into(), json!(CAGE_EXTENT));
+    }
+    c.push(
+        "one-cage-root",
+        Expect::Accepted,
+        "the smallest puppet rooted at a deformer: a cage, one part, one texture",
+        archive_of(
+            &one_cage_root,
+            VERSION_MAJOR,
+            VERSION_MINOR,
+            &[puppet::texture_payloads()[0].clone()],
+        ),
+    );
+
+    // A chain doubling back, so that two **non-adjacent** joints coincide.
+    // Valid: arc length stays monotone and no link has zero length.
+    let folded = puppet::chain_folded();
+    c.push(
+        "chain-folded",
+        Expect::Accepted,
+        "a chain whose polyline doubles back so its first and last joints share a \
+         rest position, every adjacent pair a whole link apart",
+        archive_of(
+            &folded,
             VERSION_MAJOR,
             VERSION_MINOR,
             &[puppet::texture_payloads()[0].clone()],
@@ -921,6 +1121,39 @@ fn tree(c: &mut Catalogue) {
                 "composite_physics",
                 SPARE + 1,
             ));
+            // The chain deformer's pairs. `rigged` itself carries cage-contains-
+            // chain and chain-contains-part, so what is left is a chain under a
+            // composite and each remaining kind under a chain.
+            doc.push_node(puppet::leaf_node(
+                SPARE + 4,
+                "chain_deformer",
+                "composite_chain",
+                N_ROOT,
+            ));
+            doc.push_node(puppet::leaf_node(
+                SPARE + 5,
+                "cage",
+                "chain_cage",
+                SPARE + 4,
+            ));
+            doc.push_node(puppet::leaf_node(
+                SPARE + 6,
+                "chain_deformer",
+                "chain_chain",
+                SPARE + 4,
+            ));
+            doc.push_node(puppet::leaf_node(
+                SPARE + 7,
+                "composite",
+                "chain_composite",
+                SPARE + 4,
+            ));
+            doc.push_node(puppet::leaf_node(
+                SPARE + 8,
+                "physics",
+                "chain_physics",
+                SPARE + 4,
+            ));
         },
     );
 }
@@ -1079,6 +1312,19 @@ fn parameters_and_tracks(c: &mut Catalogue) {
         Expect::Rejected,
         "a deformation binding whose value count no longer matches its mesh, unmarked",
         drop_one_deformation_offset,
+    );
+
+    // The **surplus** mirror of the fixture above, which drops one. A build
+    // comparing with `<` rather than `!=`, or one trusting a count it has
+    // already allocated against, accepts this and is refused by nothing in the
+    // corpus without it. A surplus is also the shape an out-of-bounds read is
+    // driven by, which is why `concerns/security.md` is on this row.
+    c.variant(
+        "rigged:binding-count-surplus-unmarked",
+        Expect::Rejected,
+        "a deformation binding carrying one offset more than its mesh has \
+         vertices, unmarked",
+        add_one_deformation_offset,
     );
 
     c.variant(
@@ -2215,6 +2461,23 @@ fn unfamiliar_end_behaviour(doc: &mut Doc) {
 
 /// Shorten every keypoint's offset list by one vertex, so the deformation no
 /// longer matches the mesh it applies to.
+/// One offset **more** than the mesh has vertices, at every keypoint.
+///
+/// The last offset repeated rather than a new value: the fixture is about the
+/// count and nothing else.
+fn add_one_deformation_offset(doc: &mut Doc) {
+    let values = doc
+        .binding(B_FACE_DEFORMATION)
+        .get_mut("values")
+        .and_then(Value::as_array_mut)
+        .unwrap();
+    for per_keypoint in values.iter_mut() {
+        let offsets = per_keypoint.as_array_mut().unwrap();
+        let last = offsets.last().cloned().expect("at least one offset");
+        offsets.push(last);
+    }
+}
+
 fn drop_one_deformation_offset(doc: &mut Doc) {
     let values = doc
         .binding(B_FACE_DEFORMATION)
@@ -2298,10 +2561,7 @@ fn identifiers(c: &mut Catalogue) {
         "an identifier above the high-water mark the puppet records",
         |doc| {
             let joints = doc
-                .node(N_HAIR)
-                .get_mut("chain_deformer")
-                .and_then(Value::as_object_mut)
-                .unwrap()
+                .node(N_CHAIN)
                 .get_mut("joints")
                 .and_then(Value::as_array_mut)
                 .unwrap();
@@ -2319,10 +2579,7 @@ fn identifiers(c: &mut Catalogue) {
         "an entity carrying the reserved identifier zero",
         |doc| {
             let joints = doc
-                .node(N_HAIR)
-                .get_mut("chain_deformer")
-                .and_then(Value::as_object_mut)
-                .unwrap()
+                .node(N_CHAIN)
                 .get_mut("joints")
                 .and_then(Value::as_array_mut)
                 .unwrap();

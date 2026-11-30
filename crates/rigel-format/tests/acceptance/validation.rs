@@ -478,6 +478,7 @@ fn val_23_containment_is_enforced_in_both_directions() {
     let kind_of = |body: &NodeBody| match body {
         NodeBody::Part(_) => NodeKind::Part,
         NodeBody::Cage(_) => NodeKind::Cage,
+        NodeBody::ChainDeformer(_) => NodeKind::ChainDeformer,
         NodeBody::Composite => NodeKind::Composite,
         NodeBody::Physics(_) => NodeKind::Physics,
     };
@@ -518,6 +519,7 @@ fn forbidden_fixture(parent: NodeKind, child: NodeKind) -> String {
     let name = |kind: NodeKind| match kind {
         NodeKind::Part => "part",
         NodeKind::Cage => "cage",
+        NodeKind::ChainDeformer => "chain-deformer",
         NodeKind::Composite => "composite",
         NodeKind::Physics => "physics",
     };

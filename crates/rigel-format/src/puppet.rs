@@ -207,10 +207,9 @@ impl Puppet {
         let mut out = vec![self.id];
         for node in &self.nodes {
             out.push(node.id);
-            if let NodeBody::Part(part) = &node.body
-                && let Some(chain) = &part.chain_deformer
-            {
-                out.push(chain.id);
+            // A chain deformer *is* a node, so its own identifier is already
+            // in; its joints are entities of their own and are not.
+            if let NodeBody::ChainDeformer(chain) = &node.body {
                 out.extend(chain.joints.iter().map(|joint| joint.id));
             }
         }
@@ -282,7 +281,7 @@ pub struct Node {
     pub extensions: Extensions,
 }
 
-/// The four kinds of node, each with what only that kind carries.
+/// The kinds of node, each with what only that kind carries.
 ///
 /// Closed, by construction: a kind this build does not know never reaches the
 /// tree, because an unknown kind arrives only in a file declaring a later version
@@ -294,6 +293,14 @@ pub enum NodeBody {
     /// Bends everything beneath it with a regular grid of points. One of the
     /// two **deformer** node kinds (`docs/vocabulary.md`).
     Cage(Cage),
+    /// Bends everything beneath it along a sequence of joints. The other
+    /// **deformer** node kind, and the only bone-like primitive there is
+    /// (`docs/vocabulary.md`).
+    ///
+    /// **Two kinds, not one kind with a mode.** The validator and the deletion
+    /// cascade reason over kind, and a kind that meant two things would need an
+    /// exception in each (`DEF-1`).
+    ChainDeformer(ChainDeformer),
     /// Renders its children to a buffer so blending and masking apply to the
     /// group. Carries nothing of its own.
     Composite,
@@ -307,13 +314,20 @@ impl NodeBody {
         match self {
             NodeBody::Part(_) => NodeKind::Part,
             NodeBody::Cage(_) => NodeKind::Cage,
+            NodeBody::ChainDeformer(_) => NodeKind::ChainDeformer,
             NodeBody::Composite => NodeKind::Composite,
             NodeBody::Physics(_) => NodeKind::Physics,
         }
     }
 }
 
-/// A node that draws a mesh with a texture on it.
+/// A node that draws a mesh with a texture on it. **A leaf**: it carries no
+/// deformer of its own.
+///
+/// The field that used to hold a chain deformer is gone at format major 2. The
+/// art a chain bends sits beneath a [`NodeBody::ChainDeformer`] node instead,
+/// which is what lets a strand drawn as two parts — a strand and its highlight
+/// — share one chain (`DEF-3`, `docs/format.md`, *A part's mesh*).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Part {
     pub mesh: Mesh,
@@ -327,8 +341,6 @@ pub struct Part {
     /// Where this part's artwork came from. Never a path, a username or a
     /// machine name, and never resolved (`FILE-5`, `CANON-2`, `EXEC-1`).
     pub provenance: Option<Provenance>,
-    /// A permanent part of the rig, not a bulk edit (`CHAIN-1`, `CHAIN-2`).
-    pub chain_deformer: Option<ChainDeformer>,
 }
 
 /// A node that bends everything beneath it with a regular grid of points.
@@ -453,17 +465,38 @@ pub struct Provenance {
     pub content_hash: String,
 }
 
-/// A sequence of linked joints deforming geometry along it.
+/// A node that bends everything beneath it along a sequence of **joints**.
+///
+/// **It carries no identifier of its own**: a chain deformer is a node, and the
+/// node's identifier is the chain's. At format major 1 it was a field on a part
+/// and needed one; the move to a node kind is what lets two sibling parts share
+/// one chain (`DEF-3`).
+///
+/// **Nothing stores per-point influence**, for the reason a cage stores no
+/// mapping: a point's position along the chain in rest arc length is derived at
+/// install (`INF-1`, `docs/vocabulary.md`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChainDeformer {
-    pub id: Id,
+    /// **In authored order, and never sorted.** The order *is* the polyline, so
+    /// a canonical sort by identifier would rewire the chain into a different
+    /// shape with every value in the file unchanged (`CHN-1`,
+    /// `docs/format.md`, *Canonical serialisation*).
     pub joints: Vec<Joint>,
 }
 
-/// One joint of a chain deformer.
+/// One link of a chain deformer: an identifier and a rest position.
+///
+/// **Never a bone and never a node** — a joint belongs to its chain and never
+/// appears in the tree as an entry of its own (`docs/vocabulary.md`). It still
+/// carries an identifier, because that is what a `joint` binding names it by.
+///
+/// **Nothing stores a length.** A joint's length is the rest length of the
+/// **link** that leaves it, derived from the two positions, so the last joint
+/// has none.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Joint {
     pub id: Id,
+    /// The joint's rest position in the chain's own node space.
     pub position: [f64; 2],
 }
 
@@ -938,9 +971,25 @@ mod tests {
                     }),
                     extensions: Extensions::default(),
                 },
+                // The chain deformer is a node of its own, and the part is a
+                // leaf beneath it. Its joints are entities with identifiers;
+                // the chain's own identifier is the node's.
+                Node {
+                    id: Id(5),
+                    parent: Id(3),
+                    name: "chain".to_owned(),
+                    transform: transform(),
+                    body: NodeBody::ChainDeformer(ChainDeformer {
+                        joints: vec![Joint {
+                            id: Id(6),
+                            position: [0.0, 0.0],
+                        }],
+                    }),
+                    extensions: Extensions::default(),
+                },
                 Node {
                     id: Id(4),
-                    parent: Id(3),
+                    parent: Id(5),
                     name: "part".to_owned(),
                     transform: transform(),
                     body: NodeBody::Part(Part {
@@ -949,13 +998,6 @@ mod tests {
                         texture_flip: TextureFlip::default(),
                         mask: Id::NONE,
                         provenance: None,
-                        chain_deformer: Some(ChainDeformer {
-                            id: Id(5),
-                            joints: vec![Joint {
-                                id: Id(6),
-                                position: [0.0, 0.0],
-                            }],
-                        }),
                     }),
                     extensions: Extensions::default(),
                 },
@@ -1053,9 +1095,9 @@ mod tests {
                 .chain(std::iter::once(20))
                 .map(Id)
                 .collect::<Vec<_>>(),
-            "the puppet, every node, the chain deformer and its joint, the \
-             texture, the parameter and its keypoint, the binding, the \
-             animation and its track, and the channel mapping"
+            "the puppet, every node — the chain deformer among them — its \
+             joint, the texture, the parameter and its keypoint, the binding, \
+             the animation and its track, and the channel mapping"
         );
     }
 
@@ -1118,6 +1160,7 @@ mod tests {
             vec![
                 NodeKind::Composite,
                 NodeKind::Cage,
+                NodeKind::ChainDeformer,
                 NodeKind::Part,
                 NodeKind::Physics
             ]

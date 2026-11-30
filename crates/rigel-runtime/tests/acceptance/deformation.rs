@@ -36,7 +36,7 @@ fn chain_of(puppet: &mut rigel_format::Puppet) -> &mut rigel_format::ChainDeform
         .nodes
         .iter_mut()
         .find_map(|node| match &mut node.body {
-            rigel_format::NodeBody::Part(part) => part.chain_deformer.as_mut(),
+            rigel_format::NodeBody::ChainDeformer(chain) => Some(chain),
             _ => None,
         })
         .expect("rigged carries a chain deformer")

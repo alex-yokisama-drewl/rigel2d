@@ -569,8 +569,6 @@ fn def_3_no_part_in_any_fixture_carries_a_deformer_of_its_own() {
 /// This is the whole case the move off the part was made for, and no fixture in
 /// the catalogue carries it: `rigged`'s chain holds one part.
 #[test]
-#[ignore = "needs rigged's chain deformer to hold two sibling parts — see DEF-3, and \
-            the fixture catalogue in puppet-acceptance.md describes only one"]
 fn def_3_two_sibling_parts_sit_beneath_one_chain_deformer() {
     let doc = puppet_json(&fixture("rigged"));
     let chain = json_node_carrying(&doc, "joints");
@@ -591,8 +589,6 @@ fn def_3_two_sibling_parts_sit_beneath_one_chain_deformer() {
 /// It bends geometry along a line, and a puppet-wide one deforms everything by a
 /// rule nobody can mean.
 #[test]
-#[ignore = "needs rigged:chain-root — a chain deformer as the root, otherwise the \
-            base fixture's own shape. See DEF-4"]
 fn def_4_a_chain_deformer_may_not_be_the_root() {
     let rule = the_rule_named("rigged:chain-root");
     assert!(
@@ -611,8 +607,6 @@ fn def_4_a_chain_deformer_may_not_be_the_root() {
 /// transform, which is the job the kind it replaced was doing as the root
 /// already. *Evaluates* is S4c's.
 #[test]
-#[ignore = "needs one-cage-root — a cage as the root containing one part and one \
-            texture, the smallest puppet rooted at a deformer. See DEF-4"]
 fn def_4_a_cage_may_be_the_root() {
     let path = fixture("one-cage-root");
     assert!(
@@ -979,9 +973,6 @@ fn chn_1_joints_are_stored_in_authored_order_and_never_sorted() {
 /// A rigger inserting a joint mid-chain would otherwise find the rig bend
 /// somewhere else on the next save.
 #[test]
-#[ignore = "needs rigged:chain-insert — rigged with a joint inserted mid-chain, \
-            carrying the highest identifier in that chain so a sort would move it \
-            to the end. See CHN-1"]
 fn chn_1_a_joint_inserted_mid_chain_keeps_its_place() {
     let source = fixture("rigged:chain-insert");
     let before = puppet_json(&source);

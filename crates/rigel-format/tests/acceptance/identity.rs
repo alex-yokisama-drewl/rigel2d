@@ -52,7 +52,7 @@ fn references(puppet: &Puppet) -> Vec<(&'static str, Id, Id)> {
                 out.push(("part.mask", node.id, part.mask));
             }
             NodeBody::Physics(physics) => out.push(("physics.output", node.id, physics.output)),
-            NodeBody::Cage(_) | NodeBody::Composite => {}
+            NodeBody::Cage(_) | NodeBody::ChainDeformer(_) | NodeBody::Composite => {}
         }
     }
     for binding in &puppet.bindings {
@@ -301,7 +301,6 @@ fn id_4_a_deleted_identifier_is_never_reissued() {
                 texture_flip: Default::default(),
                 mask: Id::NONE,
                 provenance: None,
-                chain_deformer: None,
             }),
             extensions: Default::default(),
         });
@@ -449,7 +448,7 @@ fn id_8_every_piece_of_a_puppet_survives_a_round_trip() {
     assert!(
         before.nodes.iter().any(|n| matches!(
             &n.body,
-            NodeBody::Part(part) if part.chain_deformer.as_ref().is_some_and(|c| !c.joints.is_empty())
+            NodeBody::ChainDeformer(chain) if !chain.joints.is_empty()
         )),
         "a chain deformer and its joints"
     );

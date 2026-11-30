@@ -13,6 +13,18 @@
       "note": "the smallest valid puppet: a root that contains, one part, one texture"
     },
     {
+      "expect": "accepted",
+      "file": "one-cage-root.rigel2d",
+      "name": "one-cage-root",
+      "note": "the smallest puppet rooted at a deformer: a cage, one part, one texture"
+    },
+    {
+      "expect": "accepted",
+      "file": "chain-folded.rigel2d",
+      "name": "chain-folded",
+      "note": "a chain whose polyline doubles back so its first and last joints share a rest position, every adjacent pair a whole link apart"
+    },
+    {
       "expect": "rejected",
       "file": "root-is-part.rigel2d",
       "name": "root-is-part",
@@ -206,9 +218,21 @@
     },
     {
       "expect": "rejected",
+      "file": "rigged.part-contains-chain-deformer.rigel2d",
+      "name": "rigged:part-contains-chain-deformer",
+      "note": "a part contains a chain deformer"
+    },
+    {
+      "expect": "rejected",
       "file": "rigged.physics-contains-part.rigel2d",
       "name": "rigged:physics-contains-part",
       "note": "a physics node contains a part"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.physics-contains-chain-deformer.rigel2d",
+      "name": "rigged:physics-contains-chain-deformer",
+      "note": "a physics node contains a chain deformer"
     },
     {
       "expect": "rejected",
@@ -299,6 +323,12 @@
       "file": "rigged.binding-count-mismatch-unmarked.rigel2d",
       "name": "rigged:binding-count-mismatch-unmarked",
       "note": "a deformation binding whose value count no longer matches its mesh, unmarked"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.binding-count-surplus-unmarked.rigel2d",
+      "name": "rigged:binding-count-surplus-unmarked",
+      "note": "a deformation binding carrying one offset more than its mesh has vertices, unmarked"
     },
     {
       "expect": "accepted",
@@ -791,6 +821,48 @@
       "file": "rigged.cage-binding-count.rigel2d",
       "name": "rigged:cage-binding-count",
       "note": "the cage binding one offset short of the grid it itself declares"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.cage-binding-count-surplus.rigel2d",
+      "name": "rigged:cage-binding-count-surplus",
+      "note": "the cage binding one offset past the grid it itself declares"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.chain-joints-below-two.rigel2d",
+      "name": "rigged:chain-joints-below-two",
+      "note": "a chain of one joint, which bounds no link at all"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.chain-joints-coincident.rigel2d",
+      "name": "rigged:chain-joints-coincident",
+      "note": "a chain whose second and third joints sit at one rest position, so the link between them has no length"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.chain-link-below-floor.rigel2d",
+      "name": "rigged:chain-link-below-floor",
+      "note": "a chain whose first link is 1e-300 long — not coincident, and below the floor its reciprocal stays finite above"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.chain-joint-position-nonfinite.rigel2d",
+      "name": "rigged:chain-joint-position-nonfinite",
+      "note": "a chain one of whose joint positions is not finite on one axis"
+    },
+    {
+      "expect": "accepted",
+      "file": "rigged.chain-insert.rigel2d",
+      "name": "rigged:chain-insert",
+      "note": "a joint inserted mid-chain, carrying the highest identifier of its chain"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.chain-root.rigel2d",
+      "name": "rigged:chain-root",
+      "note": "the root is a chain deformer, which bends everything by a rule nobody can mean"
     },
     {
       "expect": "rejected",

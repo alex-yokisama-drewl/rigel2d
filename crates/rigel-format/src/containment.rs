@@ -22,6 +22,7 @@
 pub enum NodeKind {
     Part,
     Cage,
+    ChainDeformer,
     Composite,
     Physics,
 }
@@ -32,6 +33,7 @@ impl NodeKind {
     pub const ALL: &'static [NodeKind] = &[
         NodeKind::Part,
         NodeKind::Cage,
+        NodeKind::ChainDeformer,
         NodeKind::Composite,
         NodeKind::Physics,
     ];
@@ -60,11 +62,16 @@ pub struct Declaration {
 /// |---|---|---|
 /// | Part | no | nothing — a part is a leaf |
 /// | Cage | yes | any kind |
+/// | Chain deformer | **no** | any kind |
 /// | Composite | yes | any kind |
 /// | Physics | no | physics only |
 ///
 /// The root is a kind that contains, because a puppet rooted at a part would
-/// have to be re-rooted the moment a second part arrived.
+/// have to be re-rooted the moment a second part arrived. **A chain deformer
+/// contains and still may not be the root**: it bends geometry along a line,
+/// and a puppet-wide one deforms everything by a rule nobody can mean
+/// (`DEF-4`). So *a kind that contains* is a necessary condition and never a
+/// sufficient one — physics is the other kind it does not settle.
 pub const DECLARATIONS: &[Declaration] = &[
     Declaration {
         kind: NodeKind::Part,
@@ -77,6 +84,18 @@ pub const DECLARATIONS: &[Declaration] = &[
         may_contain: &[
             NodeKind::Part,
             NodeKind::Cage,
+            NodeKind::ChainDeformer,
+            NodeKind::Composite,
+            NodeKind::Physics,
+        ],
+    },
+    Declaration {
+        kind: NodeKind::ChainDeformer,
+        may_be_root: false,
+        may_contain: &[
+            NodeKind::Part,
+            NodeKind::Cage,
+            NodeKind::ChainDeformer,
             NodeKind::Composite,
             NodeKind::Physics,
         ],
@@ -87,6 +106,7 @@ pub const DECLARATIONS: &[Declaration] = &[
         may_contain: &[
             NodeKind::Part,
             NodeKind::Cage,
+            NodeKind::ChainDeformer,
             NodeKind::Composite,
             NodeKind::Physics,
         ],
@@ -184,14 +204,19 @@ mod tests {
             may_contain(NodeKind::Physics, NodeKind::Physics),
             Some(true)
         );
-        for child in [NodeKind::Part, NodeKind::Cage, NodeKind::Composite] {
+        for child in [
+            NodeKind::Part,
+            NodeKind::Cage,
+            NodeKind::ChainDeformer,
+            NodeKind::Composite,
+        ] {
             assert_eq!(may_contain(NodeKind::Physics, child), Some(false));
         }
     }
 
     #[test]
     fn the_kinds_that_contain_contain_every_kind() {
-        for parent in [NodeKind::Cage, NodeKind::Composite] {
+        for parent in [NodeKind::Cage, NodeKind::ChainDeformer, NodeKind::Composite] {
             for child in NodeKind::ALL {
                 assert_eq!(
                     may_contain(parent, *child),

@@ -682,11 +682,24 @@ mod tests {
         // preorder with siblings in draw order.
         assert_eq!(
             puppet.nodes.iter().map(|n| n.id.0).collect::<Vec<_>>(),
-            vec![10, 11, 12, 13, 14, 15, 16, 17]
+            vec![10, 11, 12, 80, 13, 18, 14, 15, 16, 17]
         );
         assert_eq!(node(&puppet, 10).parent, Id::NONE, "the root has no parent");
         assert!(matches!(node(&puppet, 10).body, NodeBody::Composite));
         assert!(matches!(node(&puppet, 11).body, NodeBody::Cage(_)));
+
+        // The chain deformer is a node of its own, holding the strand and its
+        // highlight, and its joints are in authored rather than identifier
+        // order.
+        let NodeBody::ChainDeformer(chain) = &node(&puppet, 80).body else {
+            panic!("node 80 is a chain deformer")
+        };
+        assert_eq!(
+            chain.joints.iter().map(|j| j.id.0).collect::<Vec<_>>(),
+            vec![81, 83, 82]
+        );
+        assert_eq!(node(&puppet, 13).parent, Id(80));
+        assert_eq!(node(&puppet, 18).parent, Id(80));
 
         let NodeBody::Part(hair) = &node(&puppet, 13).body else {
             panic!("node 13 is a part")
@@ -694,12 +707,6 @@ mod tests {
         assert_eq!(hair.texture, Id(21), "a part references a texture");
         assert_eq!(hair.mask, Id(17));
         assert_eq!(hair.texture_flip, TextureFlip::default(), "absent is unset");
-        let chain = hair.chain_deformer.as_ref().expect("a chain deformer");
-        assert_eq!(chain.id, Id(80));
-        assert_eq!(
-            chain.joints.iter().map(|j| j.id.0).collect::<Vec<_>>(),
-            vec![81, 82, 83]
-        );
         let provenance = hair.provenance.as_ref().expect("import provenance");
         assert_eq!(provenance.source_id, "layer-hair");
 

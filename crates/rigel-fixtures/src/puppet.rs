@@ -36,11 +36,17 @@ pub const PUPPET: u64 = 1;
 pub const N_ROOT: u64 = 10; // composite, the root
 pub const N_BODY: u64 = 11; // cage
 pub const N_FACE: u64 = 12; // part, under the cage
-pub const N_HAIR: u64 = 13; // part, under the cage
+pub const N_HAIR: u64 = 13; // part, under the chain deformer — the strand
 pub const N_PHYSICS: u64 = 14; // physics, under the cage
 pub const N_PHYSICS_TIP: u64 = 15; // physics, under the physics node
 pub const N_HAIR_BACK: u64 = 16; // part at root, sharing the hair texture
 pub const N_FACE_MASK: u64 = 17; // part at root, masking the hair
+/// The strand's **highlight**: the second part beneath the chain deformer.
+///
+/// `DEF-3`'s whole case, and the one a per-part deformer could not express — a
+/// strand drawn as two parts sharing one chain. Without it `rigged` cannot
+/// carry the clause the move off the part was made for.
+pub const N_HAIR_HIGHLIGHT: u64 = 18; // part, under the chain deformer
 
 pub const T_FACE: u64 = 20; // content inside transparent padding
 pub const T_HAIR: u64 = 21; // shared by two parts
@@ -81,8 +87,18 @@ pub const TR_LEAN: u64 = 62;
 
 pub const CM_MOUTH: u64 = 70;
 
-pub const CHAIN: u64 = 80;
-pub const CHAIN_JOINT_TIP: u64 = 83;
+/// The chain deformer, which is a **node** at format major 2. Its identifier is
+/// the node's, and the joints below carry their own.
+pub const N_CHAIN: u64 = 80; // chain deformer, under the cage
+
+// The joints, in **authored** order root to tip — and deliberately not in
+// identifier order. The mid joint carries the highest identifier of the three,
+// as a joint inserted mid-chain after the first two were authored does, so that
+// a build which sorted `joints` is caught by `CHN-1` rather than passing it
+// unchanged. Ascending identifiers would make the two builds indistinguishable.
+pub const CHAIN_JOINT_ROOT: u64 = 81;
+pub const CHAIN_JOINT_TIP: u64 = 82;
+pub const CHAIN_JOINT_MID: u64 = 83;
 
 pub const HIGH_WATER_MARK: u64 = 10000;
 
@@ -341,12 +357,45 @@ pub fn cage_node(
     value
 }
 
+/// A chain deformer node: its `joints`, in **authored** order, and nothing else.
+///
+/// The order is the polyline and is written as it stands. Nothing stores a
+/// joint's length — that is the rest length of the link leaving it — and
+/// nothing stores per-point influence.
+pub fn chain_node(id: u64, name: &str, parent: u64, joints: &[(u64, [f64; 2])]) -> Value {
+    let mut value = node(id, "chain_deformer", name, parent, identity());
+    {
+        let object = value.as_object_mut().expect("node is an object");
+        object.insert(
+            "joints".into(),
+            Value::Array(
+                joints
+                    .iter()
+                    .map(|(id, position)| json!({"id": id, "position": position}))
+                    .collect(),
+            ),
+        );
+    }
+    value
+}
+
 /// A leaf node of a given kind, for the containment fixtures. A part needs a
 /// texture and a mesh to be a part at all, and a cage needs its resolution and
 /// extent; a composite and a physics node are complete empty.
 pub fn leaf_node(id: u64, kind: &str, name: &str, parent: u64) -> Value {
     if kind == "cage" {
         return cage_node(id, name, parent, CAGE_ROWS, CAGE_COLUMNS, CAGE_EXTENT);
+    }
+    if kind == "chain_deformer" {
+        // The shortest well-formed chain: two joints, one link, far clear of
+        // the link floor. A containment fixture must carry one defect, so the
+        // chain it adds has to be valid in itself.
+        return chain_node(
+            id,
+            name,
+            parent,
+            &[(id * 10, [0.0, 0.0]), (id * 10 + 1, [0.0, 24.0])],
+        );
     }
     let mut value = node(id, kind, name, parent, identity());
     if kind == "part" {
@@ -407,11 +456,25 @@ fn nodes() -> Vec<Value> {
         );
     }
 
+    // A chain deformer, a permanent part of the rig rather than a bulk edit, and
+    // a **node** of its own: it holds the strand and its highlight, which is the
+    // case a deformer owned by a part could not express (`DEF-3`).
+    let chain = chain_node(
+        N_CHAIN,
+        "hair_chain",
+        N_BODY,
+        &[
+            (CHAIN_JOINT_ROOT, [24.0, 0.0]),
+            (CHAIN_JOINT_MID, [24.0, 6.0]),
+            (CHAIN_JOINT_TIP, [24.0, 12.0]),
+        ],
+    );
+
     let mut hair = node(
         N_HAIR,
         "part",
         "hair",
-        N_BODY,
+        N_CHAIN,
         transform(0.0, -40.0, 0.0, 1.0, 1.0),
     );
     {
@@ -421,23 +484,33 @@ fn nodes() -> Vec<Value> {
         // One part acting as a mask for another: the reference is held by the
         // part that is masked, so deleting the mask leaves this one unmasked.
         object.insert("mask".into(), json!(N_FACE_MASK));
-        // A chain deformer, a permanent part of the rig rather than a bulk edit.
-        object.insert(
-            "chain_deformer".into(),
-            json!({
-                "id": CHAIN,
-                "joints": [
-                    {"id": 81, "position": [24.0, 0.0]},
-                    {"id": 82, "position": [24.0, 6.0]},
-                    {"id": CHAIN_JOINT_TIP, "position": [24.0, 12.0]},
-                ],
-            }),
-        );
         object.insert(
             "provenance".into(),
             provenance(
                 "layer-hair",
                 "2b4d6f8a0c2e4b6d8f1f0a3c5d7e9b1d3f5a7c9e0b2d4f6a8c0e1b3d5f7a9c0e",
+            ),
+        );
+    }
+
+    // The strand's highlight: the **second** part beneath that one chain. A
+    // per-part deformer would need its own duplicate of the strand's chain here.
+    let mut highlight = node(
+        N_HAIR_HIGHLIGHT,
+        "part",
+        "hair_highlight",
+        N_CHAIN,
+        transform(0.0, -40.0, 0.0, 1.0, 1.0),
+    );
+    {
+        let object = highlight.as_object_mut().unwrap();
+        object.insert("texture".into(), json!(T_HAIR));
+        object.insert("mesh".into(), quad(48.0, 16.0));
+        object.insert(
+            "provenance".into(),
+            provenance(
+                "layer-hair-highlight",
+                "5e7f9b0d2f4a6c8e0b1d3f5a7c9e0b2d4f6a8c0e1b3d5f7a9c0e2b4d6f8a0c2e",
             ),
         );
     }
@@ -527,7 +600,9 @@ fn nodes() -> Vec<Value> {
         root,
         body,
         face,
+        chain,
         hair,
+        highlight,
         physics,
         physics_tip,
         hair_back,
@@ -838,6 +913,60 @@ pub fn one_part() -> Doc {
     Doc::new(Value::Object(root))
 }
 
+/// `chain-folded`: a chain doubling back so two **non-adjacent** joints
+/// coincide, with art beneath it. **Valid, and the converse `DEG-1` names.**
+///
+/// Arc length stays monotone along the polyline and no link has zero length, so
+/// nothing a derivation divides by is zero. A build that refused every
+/// coincident pair rather than every coincident *adjacent* pair turns this legal
+/// folded strand into an unopenable file.
+pub fn chain_folded() -> Doc {
+    let mut part = node(N_FACE, "part", "strand", N_CHAIN, identity());
+    {
+        let object = part.as_object_mut().unwrap();
+        object.insert("texture".into(), json!(T_FACE));
+        object.insert("mesh".into(), quad(64.0, 64.0));
+    }
+    // Out and back: the first and the last joint share a rest position, and
+    // every adjacent pair is a whole link apart.
+    let chain = chain_node(
+        N_CHAIN,
+        "folded",
+        N_ROOT,
+        &[
+            (CHAIN_JOINT_ROOT, [0.0, 0.0]),
+            (CHAIN_JOINT_TIP, [0.0, 32.0]),
+            (CHAIN_JOINT_MID, [24.0, 16.0]),
+            (CHAIN_JOINT_MID + 1, [0.0, 0.0]),
+        ],
+    );
+
+    let mut root = Map::new();
+    root.insert("composition_mode".into(), json!("sum"));
+    root.insert("high_water_mark".into(), json!(HIGH_WATER_MARK));
+    root.insert("id".into(), json!(4));
+    root.insert("name".into(), json!("chain-folded"));
+    root.insert(
+        "nodes".into(),
+        json!([
+            node(N_ROOT, "composite", "root", 0, identity()),
+            chain,
+            part,
+        ]),
+    );
+    root.insert("root".into(), json!(N_ROOT));
+    root.insert(
+        "textures".into(),
+        json!([{
+            "authored_size": [64, 64],
+            "crop": [16, 12, 24, 20],
+            "id": T_FACE,
+            "name": "face",
+        }]),
+    );
+    Doc::new(Value::Object(root))
+}
+
 /// `superseded-part-deformer`: the stored shape format 2 replaced, declaring the
 /// version that wrote it.
 ///
@@ -890,12 +1019,15 @@ pub fn superseded_part_deformer() -> Doc {
         // The field 2.0 removed: a part owning its deformer.
         object.insert(
             "chain_deformer".into(),
+            // Literals, not the constants `rigged` uses: this fixture is
+            // frozen at the superseded shape, and a constant that moves with
+            // `rigged` would drag it along.
             json!({
-                "id": CHAIN,
+                "id": 80,
                 "joints": [
                     {"id": 81, "position": [24.0, 0.0]},
                     {"id": 82, "position": [24.0, 6.0]},
-                    {"id": CHAIN_JOINT_TIP, "position": [24.0, 12.0]},
+                    {"id": 83, "position": [24.0, 12.0]},
                 ],
             }),
         );

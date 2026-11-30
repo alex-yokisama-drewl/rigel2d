@@ -405,7 +405,6 @@ fn deg_1_a_degenerate_cage_rejection_names_the_cage() {
 /// One joint bounds no link, so there is no polyline to parameterise by arc
 /// length and nothing for a point beneath to sit between.
 #[test]
-#[ignore = "needs rigged:chain-joints-below-two — see DEG-1"]
 fn deg_1_a_chain_below_two_joints_is_refused() {
     refused_fixture("rigged:chain-joints-below-two");
 }
@@ -415,7 +414,6 @@ fn deg_1_a_chain_below_two_joints_is_refused() {
 /// A zero-length link is the divisor the arc-length parameterisation divides
 /// by.
 #[test]
-#[ignore = "needs rigged:chain-joints-coincident — see DEG-1"]
 fn deg_1_two_adjacent_coincident_joints_are_refused() {
     refused_fixture("rigged:chain-joints-coincident");
 }
@@ -428,7 +426,6 @@ fn deg_1_two_adjacent_coincident_joints_are_refused() {
 /// The loading half only. *And evaluates* needs the evaluation pass and is
 /// S4c's.
 #[test]
-#[ignore = "needs chain-folded — see DEG-1"]
 fn deg_1_a_folded_chain_is_valid() {
     let path = fixture("chain-folded");
     assert!(
@@ -443,7 +440,6 @@ fn deg_1_a_folded_chain_is_valid() {
 
 /// DEG-1 — a non-finite joint position.
 #[test]
-#[ignore = "needs rigged:chain-joint-position-nonfinite — see DEG-1"]
 fn deg_1_a_non_finite_joint_position_is_refused() {
     refused_fixture("rigged:chain-joint-position-nonfinite");
 }

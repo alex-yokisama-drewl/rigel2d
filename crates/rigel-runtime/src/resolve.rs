@@ -544,7 +544,9 @@ impl Resolved {
                         None,
                     ),
                     NodeBody::Cage(cage) => (cage.points() as usize, None, None, None),
-                    NodeBody::Composite => (0, None, None, None),
+                    // A chain deformer owns no points: it is driven through
+                    // its joints, never by offsets on points it does not have.
+                    NodeBody::ChainDeformer(_) | NodeBody::Composite => (0, None, None, None),
                     NodeBody::Physics(physics) => (0, None, None, parameter_of(physics.output)),
                 };
                 ResolvedNode {
@@ -898,7 +900,10 @@ fn rest_vertices(puppet: &Puppet) -> Vec<[f32; 2]> {
                 );
             }
             NodeBody::Cage(cage) => rest.extend(cage_rest_points(cage)),
-            NodeBody::Composite | NodeBody::Physics(_) => {}
+            // A chain deformer's joints are not points it owns — nothing
+            // deforms them, and a `deformation` binding on one is a kind
+            // mismatch the validator refuses.
+            NodeBody::ChainDeformer(_) | NodeBody::Composite | NodeBody::Physics(_) => {}
         }
     }
     rest
@@ -1547,7 +1552,6 @@ mod tests {
             texture_flip: TextureFlip::default(),
             mask,
             provenance: None,
-            chain_deformer: None,
         })
     }
 
