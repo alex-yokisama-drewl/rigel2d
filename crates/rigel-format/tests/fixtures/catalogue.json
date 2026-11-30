@@ -1040,6 +1040,12 @@
     },
     {
       "expect": "rejected",
+      "file": "derived-influence-over-limit.rigel2d",
+      "name": "derived-influence-over-limit",
+      "note": "cages at the full grid hanging beneath a stack of them, carrying no parameter — a few kilobytes of file whose derived influence is one leaf cage past what the player's memory budget admits"
+    },
+    {
+      "expect": "rejected",
       "file": "deformer-nesting-over-limit.rigel2d",
       "name": "deformer-nesting-over-limit",
       "note": "one more nested cage than the deformer nesting cap admits, carrying no parameter, so nothing but that cap is exceeded"

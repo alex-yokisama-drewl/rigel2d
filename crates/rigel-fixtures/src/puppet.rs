@@ -233,6 +233,100 @@ pub const PROVISIONAL_DEFORMER_NESTING: u64 = 16;
 /// one**, or `install-work-worst-case:over` stops being just over anything.
 pub const INSTALL_WORK_LIMIT: u64 = 16_777_216;
 
+/// The limit on **derived influence**, in bytes — what the install derivation
+/// *keeps*, as against how long it takes (`docs/format.md`, *Load limits*;
+/// `docs/evaluation.md`, *Install derivation*).
+///
+/// **The figure in `crates/rigel-format/src/limits.rs` must match this one**, or
+/// `derived-influence-over-limit` is just over nothing.
+pub const DERIVED_INFLUENCE_LIMIT: u64 = 64 * 1024 * 1024;
+
+/// Bytes one point-pass and one node-pass are charged against
+/// [`DERIVED_INFLUENCE_LIMIT`].
+///
+/// **Both must match the constants of the same names in
+/// `crates/rigel-format/src/limits.rs`**, which is where they are reasoned
+/// about and where the runtime's own store is asserted against them. They are
+/// repeated here because this crate depends on no other crate in the workspace,
+/// and the straddle below cannot be stated without them.
+pub const DERIVED_INFLUENCE_ENTRY_BYTES: u64 = 20;
+/// See [`DERIVED_INFLUENCE_ENTRY_BYTES`].
+pub const DERIVED_INFLUENCE_NODE_PASS_BYTES: u64 = 64;
+
+/// Cages nested over `derived-influence-over-limit`'s leaves.
+///
+/// One short of [`PROVISIONAL_DEFORMER_NESTING`], because the leaf cages are
+/// themselves deformers and stand one level further down: a path through a leaf
+/// carries this many deformers **and the leaf**, which is exactly the nesting
+/// cap. One more and the fixture is refused by the nesting limit instead of its
+/// own.
+pub const DERIVED_INFLUENCE_NESTING: u64 = PROVISIONAL_DEFORMER_NESTING - 1;
+
+/// Rows and columns on every cage of `derived-influence-over-limit`.
+///
+/// Square, and at exactly [`PROVISIONAL_CAGE_GRID_POINTS`] — the densest cage
+/// the format admits, which is what keeps the fixture's **node count** in the
+/// twenties while its derived store runs to tens of megabytes. That ratio is
+/// the point of the fixture: a cage's grid points are derived from its `rows`
+/// and `columns`, so a few kilobytes of JSON owns millions of point-passes and
+/// no payload or parse-tree figure can see them coming.
+pub const DERIVED_INFLUENCE_CAGE_SIDE: u64 = 128;
+
+/// Cages hanging beneath the nested stack, each at the full grid.
+///
+/// The quantity the straddle below is expressed in: this many leaves is over
+/// the limit and one fewer is under it.
+pub const DERIVED_INFLUENCE_LEAVES: u64 = 7;
+
+/// `derived-influence-over-limit` straddles its limit by **one leaf cage** —
+/// at compile time, because neither half is visible in the file and both can
+/// be lost by an edit elsewhere.
+///
+/// The three neighbouring limits it has to clear are asserted here too. A cage
+/// denser than the grid limit, or a stack one deeper than the nesting cap,
+/// makes the fixture a just-over fixture for somebody else's limit — which is
+/// the failure `docs/requirements/puppet-acceptance.md` names and the
+/// completeness walk in `crates/rigel-format/tests/limits_completeness.rs`
+/// checks by reading the rejection back.
+const _: () = {
+    let points = DERIVED_INFLUENCE_CAGE_SIDE * DERIVED_INFLUENCE_CAGE_SIDE;
+    assert!(
+        points <= PROVISIONAL_CAGE_GRID_POINTS,
+        "every cage must clear the grid-point limit"
+    );
+    assert!(
+        DERIVED_INFLUENCE_CAGE_SIDE <= PROVISIONAL_CAGE_ROWS
+            && DERIVED_INFLUENCE_CAGE_SIDE <= PROVISIONAL_CAGE_COLUMNS,
+        "every cage must clear both factor limits"
+    );
+    // The stack and one leaf cage below it: strictly fewer than the cap, which
+    // is the same statement as `stack + the leaf <= the cap`.
+    assert!(
+        DERIVED_INFLUENCE_NESTING < PROVISIONAL_DEFORMER_NESTING,
+        "a path through a leaf cage must clear the nesting cap"
+    );
+
+    // What one node-pass costs: an entry for each point the node owns, one
+    // more for its own origin, and the bookkeeping that locates both.
+    let cage_pass =
+        (points + 1) * DERIVED_INFLUENCE_ENTRY_BYTES + DERIVED_INFLUENCE_NODE_PASS_BYTES;
+    let n = DERIVED_INFLUENCE_NESTING;
+    // The stack: the cage at level L is beneath L deformers.
+    let nested = n * (n - 1) / 2 * cage_pass;
+    // One quad beneath the whole stack, so the fixture draws something.
+    let art = n * ((4 + 1) * DERIVED_INFLUENCE_ENTRY_BYTES + DERIVED_INFLUENCE_NODE_PASS_BYTES);
+    // Each leaf cage is beneath the whole stack.
+    let leaf = n * cage_pass;
+    assert!(
+        nested + art + (DERIVED_INFLUENCE_LEAVES - 1) * leaf <= DERIVED_INFLUENCE_LIMIT,
+        "one leaf cage fewer must be inside the limit"
+    );
+    assert!(
+        nested + art + DERIVED_INFLUENCE_LEAVES * leaf > DERIVED_INFLUENCE_LIMIT,
+        "derived-influence-over-limit must be refused"
+    );
+};
+
 /// Keypoints on `install-work-worst-case`'s diagonal parameter.
 ///
 /// The worst case `docs/concerns/performance.md` records: a **sparse
@@ -1190,6 +1284,82 @@ pub fn install_work_worst_case(levels: u64, diagonal_keypoints: u64) -> Doc {
     if !parameters.is_empty() {
         root.insert("parameters".into(), Value::Array(parameters));
     }
+    root.insert("root".into(), json!(FIRST));
+    root.insert(
+        "textures".into(),
+        json!([{
+            "authored_size": [64, 64],
+            "crop": [16, 12, 24, 20],
+            "id": T_FACE,
+            "name": "face",
+        }]),
+    );
+    Doc::new(Value::Object(root))
+}
+
+/// The puppet the **derived-influence** limit is built against: a stack of
+/// cages with a fan of dense cages hanging beneath all of them.
+///
+/// The quantity is what install **keeps**, not how long it takes — one entry
+/// per point-pass and one more per node-pass — so the shape that reaches it is
+/// not the one `install_work_worst_case` is built on. That fixture's cost is a
+/// sparse parameter's cubic fill solve and its tree is twelve points in all;
+/// this one carries no parameter at all and is nothing but tree.
+///
+/// **A cage is the amplifier.** Its grid points are derived from its `rows` and
+/// `columns`, so each node here is a hundred-odd bytes of JSON owning
+/// [`DERIVED_INFLUENCE_CAGE_SIDE`] squared points, every one of which takes an
+/// entry under each of the cages above it. The file is a few kilobytes and the
+/// store it would keep is tens of megabytes, which is the amplification no
+/// payload or parse-tree figure can see.
+///
+/// The `leaves` hang from the bottom of the stack rather than extending it:
+/// a deeper stack would be refused by the nesting cap, and leaves beneath the
+/// whole stack multiply by the same depth without adding to it.
+pub fn derived_influence_worst_case(levels: u64, side: u64, leaves: u64) -> Doc {
+    assert!(levels >= 1, "the root is a cage, so there is always one");
+    // Numbered clear of `rigged`'s blocks, as `install_work_worst_case`'s are
+    // and for the same reason.
+    const FIRST: u64 = 100;
+    let mut nodes = Vec::new();
+    for level in 0..levels {
+        let id = FIRST + level;
+        let parent = if level == 0 { 0 } else { id - 1 };
+        nodes.push(cage_node(
+            id,
+            &format!("cage_{level}"),
+            parent,
+            side,
+            side,
+            CAGE_EXTENT,
+        ));
+    }
+    let deepest = FIRST + levels - 1;
+    for leaf in 0..leaves {
+        nodes.push(cage_node(
+            FIRST + levels + leaf,
+            &format!("leaf_{leaf}"),
+            deepest,
+            side,
+            side,
+            CAGE_EXTENT,
+        ));
+    }
+
+    let mut part = node(FIRST + levels + leaves, "part", "art", deepest, identity());
+    {
+        let object = part.as_object_mut().expect("a node is an object");
+        object.insert("texture".into(), json!(T_FACE));
+        object.insert("mesh".into(), quad(64.0, 64.0));
+    }
+    nodes.push(part);
+
+    let mut root = Map::new();
+    root.insert("composition_mode".into(), json!("sum"));
+    root.insert("high_water_mark".into(), json!(HIGH_WATER_MARK));
+    root.insert("id".into(), json!(6));
+    root.insert("name".into(), json!("derived-influence-over-limit"));
+    root.insert("nodes".into(), Value::Array(nodes));
     root.insert("root".into(), json!(FIRST));
     root.insert(
         "textures".into(),

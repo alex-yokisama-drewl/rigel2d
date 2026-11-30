@@ -16,8 +16,8 @@ rest coordinates, outermost-last; and nothing degenerate or non-finite reaches g
 
 ## Status
 
-**Current task:** 2b and 5b — the two halves of the limits conversation — then 10
-(tasks 4b, 5, 6, 7, 8, 8b and 9 are done; the workspace carries no ignored test)
+**Current task:** 5b, then 10
+(tasks 2b, 4b, 5, 6, 7, 8, 8b and 9 are done; the workspace carries no ignored test)
 **Blocked on:** nothing
 
 ---
@@ -294,6 +294,38 @@ From [deformation-acceptance.md](../requirements/deformation-acceptance.md): sec
   what makes *a deformer nobody deformed changes nothing* true of an anchor to the bit, as it
   already is of the geometry.
 
+- **The derived influence store gets a limit of its own rather than a written acceptance.** Task
+  2b offered both and the measurement decided it: the entry is 20 bytes, not 16, so the ceiling
+  `install-work` left standing is 335 MB and not 268 — half the player's 700 MB budget, reachable
+  from a **1 KB** file. Accepting that would mean accepting that a stranger's puppet can take
+  half the budget before any art is loaded, which is the shape [I1](../invariants.md)'s threat
+  model is about. The acceptance was a real option and it is the worse one.
+- **The figure is 64 MiB on a `Basis::Memory` footing, set from the player's budget.** Under a
+  tenth of 700 MB, and still under a fifth of it if the store's growing vectors hold twice their
+  length — which a doubling allocator permits and nothing here prevents. The stress workload
+  derives about 1.5 MB, so the figure is some forty times it, which is what *deliberately far
+  above any authored puppet* means for this basis. **A multiple of the workload would be the
+  wrong quantity**, the same argument `Basis::Memory` already carries: what decides this number
+  is the budget it has to leave room in, not what a rigger builds.
+- **The memory charge is a second closed form and not a reading of the work charge.** They differ
+  in exactly one place and it matters: a pass under a **chain** costs that chain's joints in work
+  — the arc position is found by searching the polyline — and **one entry** in memory, because
+  what the search produces is one link and one fraction of it whatever the chain's length.
+  Deriving one from the other would over-charge a chain by up to 256× on a figure justified in
+  bytes, which stops being safe over-charging and becomes a different limit. The two share the
+  tree walk and nothing else; `Tree` now answers both *what does a point cost above here* and
+  *how many deformers are above here*.
+- **The per-entry byte figures live in `rigel-format` and are asserted from `rigel-runtime`.**
+  The store is the runtime's and the limit is the loader's, and `rigel-format` depends on nothing
+  in this crate and must not. So the figure is stated where the limit is reasoned about, and
+  `influence::charged_bytes` fails there if an entry outgrows it — the same shape as *the figure
+  in `limits.rs` must match `crates/rigel-fixtures`*, which the corpus constants already use.
+- **`derived-influence-over-limit` is a real just-over fixture rather than an `OWED` row.** It is
+  **1,018 bytes** and straddles the figure by **one leaf cage**, asserted at compile time in
+  `crates/rigel-fixtures`. The file size is the finding as much as the fixture is: a hand-built
+  corpus can express this limit precisely *because* a cage amplifies, which is the same fact
+  that makes the limit necessary.
+
 ## Tried and rejected
 
 ## Caught at gate
@@ -316,7 +348,7 @@ searching the polyline — which is why the install charge multiplies a point-pa
 joint count.
 **Done when:** as above, including points past either end of the chain.
 
-### 2b. The derived influence store gets a ceiling anyone has chosen — `todo`
+### 2b. The derived influence store gets a ceiling anyone has chosen — `done`
 
 Tasks 1 and 2 created an allocation that did not exist before: the derivation is kept, so the
 store is one entry per point-pass. A cage's entry is 16 bytes, and the `install-work` figure is
@@ -337,6 +369,21 @@ corrected; this task is the other half.
 a closed form over stored counts; **or** the ceiling is measured against the budget and
 deliberately accepted, with the figure and the reasoning recorded. Picking the second is a real
 answer and must be written down as one, not reached by not doing the first.
+
+**The limit was built, not the acceptance**, and the measurement is what decided it. The entry is
+**20 bytes and not 16** — `Option<CageInfluence>` has no niche to put its `None` in — so the
+ceiling `install-work` left standing is **335 MB**, not 268, and up to twice that while the
+store's vectors hold more than their length. Half the player's whole 700 MB budget, on a machine
+whose stress workload already spends 300 MB of it on textures, is not a ceiling anybody would
+choose; and the file that reaches it is **1 KB**, because a cage's grid points are derived from
+its `rows` and `columns` rather than stored. That amplification is the decompression bomb's shape
+in a quantity no payload or parse-tree figure can see, which is what makes it a limit rather than
+a budget.
+
+`LimitKind::DerivedInfluenceBytes`, `Basis::Memory`, **64 MiB**, charged in
+`crates/rigel-format/src/derived_influence.rs` at load. Entry and node-pass byte figures live in
+`limits.rs`; the store they describe is the runtime's, so `influence.rs` asserts its own structs
+against them rather than `rigel-format` reaching across.
 
 ### 3. Stage 6: a cage deforms what is beneath it — `done`
 The cage's own grid points move by the deformation bindings on it; each point beneath is

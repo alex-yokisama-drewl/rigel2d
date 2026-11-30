@@ -192,15 +192,21 @@ pub enum LimitKind {
     /// **Operations the install derivation performs over a whole puppet**,
     /// computed from stored counts before any derivation runs.
     ///
-    /// The one limit that is not about memory. A file can be inside every
-    /// figure above and still take minutes to install, because deriving
-    /// influence allocates almost nothing: nesting multiplies the derivation
-    /// over points, and filling a **sparse two-dimensional parameter** solves a
-    /// system cubic in its grid's rows plus columns. A load that never finishes
-    /// is neither a load that failed nor one that succeeded, so
+    /// The one limit about how long a load takes rather than what it holds. A
+    /// file can be inside every byte figure above and still take minutes to
+    /// install: nesting multiplies the derivation over points, and filling a
+    /// **sparse two-dimensional parameter** solves a system cubic in its grid's
+    /// rows plus columns. A load that never finishes is neither a load that
+    /// failed nor one that succeeded, so
     /// [`I4`](../../../docs/invariants.md) does not bite and nothing reports a
     /// failure either (`docs/format.md`, *Load limits*;
     /// `docs/evaluation.md`, *Install derivation*).
+    ///
+    /// **It is not a memory limit and never was one**, which is a correction:
+    /// this doc comment used to say the derivation *allocates almost nothing*,
+    /// and that is false of any build that **keeps** what it derives — which is
+    /// the whole point of deriving once. What the store holds is
+    /// [`LimitKind::DerivedInfluenceBytes`], a figure of its own.
     ///
     /// **Checked at load and never at install**, because install cannot fail:
     /// there is no refusal path once it has started.
@@ -208,6 +214,30 @@ pub enum LimitKind {
     /// What the charge counts is in `crate::install_work`, which is the one
     /// place the function lives.
     InstallWork,
+    /// **Bytes of derived influence the install derivation would keep**, over
+    /// the whole puppet, computed from stored counts before any of it runs.
+    ///
+    /// Influence is derived once at install and **kept** — that is what
+    /// deriving once is for — so the store is one entry per point-pass and one
+    /// more per node-pass, and neither is anything a file states. The quantity
+    /// this bounds therefore appears in no byte figure above:
+    /// [`LimitKind::ParseTreeBytes`] and [`LimitKind::TotalLoadMemory`] bound
+    /// the load, and this store is allocated afterwards.
+    ///
+    /// **A cage amplifies, which is why this is a limit and not a budget.** A
+    /// cage's grid points are derived from its `rows` and `columns`, so a
+    /// hundred bytes of JSON owns up to [`LimitKind::CageGridPointCount`]
+    /// points, each taking an entry under every deformer enclosing it. A file
+    /// of a few kilobytes can reach hundreds of megabytes of resident derived
+    /// influence, which is the decompression bomb's shape in a quantity no
+    /// decompressed-byte figure can see.
+    ///
+    /// **Checked at load and never at install**, for the reason
+    /// [`LimitKind::InstallWork`] gives: install cannot fail
+    /// ([`I4`](../../../docs/invariants.md)).
+    ///
+    /// What the charge counts is in `crate::derived_influence`.
+    DerivedInfluenceBytes,
     /// Bytes in any stored string.
     StringBytes,
     /// Namespaces carried under **one object's** `x` marker — how many distinct
@@ -257,6 +287,7 @@ impl LimitKind {
         LimitKind::CageGridPointCount,
         LimitKind::DeformerNestingDepth,
         LimitKind::InstallWork,
+        LimitKind::DerivedInfluenceBytes,
         LimitKind::StringBytes,
         LimitKind::ExtensionNamespaceCount,
         LimitKind::ExtensionDataBytes,
@@ -294,6 +325,7 @@ impl LimitKind {
             LimitKind::CageGridPointCount => "cage-grid-point-count",
             LimitKind::DeformerNestingDepth => "deformer-nesting-depth",
             LimitKind::InstallWork => "install-work",
+            LimitKind::DerivedInfluenceBytes => "derived-influence-bytes",
             LimitKind::StringBytes => "string-bytes",
             LimitKind::ExtensionNamespaceCount => "extension-namespace-count",
             LimitKind::ExtensionDataBytes => "extension-data-bytes",
@@ -371,6 +403,33 @@ pub struct Figure {
 const fn stress(dimension: u64) -> Option<u64> {
     Some(4 * dimension)
 }
+
+/// Bytes one **point-pass** holds in the derived influence store: one point's
+/// influence under one deformer enclosing it.
+///
+/// A cage's entry is a cell and a pair of bilinear coordinates and a chain's is
+/// a link and a fraction of it, so the two kinds differ — this is the **wider**
+/// of them, charged for both. Over-charging a chain by the difference is safe;
+/// under-charging is the hole the limit exists to close
+/// (`docs/evaluation.md`, *Install derivation*).
+///
+/// **The store is the runtime's and this figure describes it from outside.**
+/// `rigel-format` installs nothing and cannot see `rigel_runtime::influence`,
+/// so the contract is asserted from the other side: a test there fails if an
+/// entry of either kind outgrows this figure. Raising it there without raising
+/// it here would leave this limit measuring a store that no longer exists.
+pub const DERIVED_INFLUENCE_ENTRY_BYTES: u64 = 20;
+
+/// Bytes one **node-pass** holds beyond its origin's entry: the bookkeeping
+/// the store keeps per node per enclosing deformer.
+///
+/// A node beneath a deformer costs a record locating its run of entries and a
+/// record locating its own origin's. Both are per node-pass rather than per
+/// point-pass, so they are charged separately and the charge over-states a
+/// node that owns no points — which has only the second.
+///
+/// Asserted from `rigel-runtime` like [`DERIVED_INFLUENCE_ENTRY_BYTES`].
+pub const DERIVED_INFLUENCE_NODE_PASS_BYTES: u64 = 64;
 
 /// The one place every load limit is declared (`LIM-1`).
 ///
@@ -641,9 +700,9 @@ pub const FIGURES: &[Figure] = &[
         limit: Some(16_777_216),
         basis: Basis::Work,
         note: "set from how long an install may take and not from what it holds -- \
-               though deriving once means keeping the result, so this figure also \
-               bounds the derived influence store transitively, at one entry per \
-               point-pass. See docs/evaluation.md, *Install derivation*. \
+               what it holds is DerivedInfluenceBytes, which this figure used to \
+               stand in for transitively and no longer has to. \
+               See docs/evaluation.md, *Install derivation*. \
                2^24 operations, where an operation is one point's influence \
                derived under one deformer, one link projection of a chain's \
                per-point arc search, or one step of a sparse parameter's fill \
@@ -664,6 +723,29 @@ pub const FIGURES: &[Figure] = &[
                all for a cubic quantity. It must match INSTALL_WORK_LIMIT in \
                crates/rigel-fixtures, or install-work-worst-case:over is just \
                over nothing",
+    },
+    Figure {
+        kind: LimitKind::DerivedInfluenceBytes,
+        limit: Some(64 * 1024 * 1024),
+        basis: Basis::Memory,
+        note: "set from memory and not from the workload, and from the player's \
+               budget rather than from any count a file states. The stress \
+               workload derives about 1.5 MB of influence -- some 65,000 \
+               point-passes at 20 bytes, plus its node-passes -- so 64 MiB is \
+               about forty times it and no authored rig approaches it. The \
+               ceiling it sits under is docs/requirements/platform.md's 700 MB \
+               resident for the player, on a machine where RAM and GPU memory \
+               are one pool and the stress workload already spends 300 MB of it \
+               on textures. 64 MiB is under a tenth of that budget, and still \
+               under a fifth of it if the store's growing vectors hold twice \
+               their length, which a doubling allocator permits. Without this \
+               figure the only thing bounding the store was InstallWork, \
+               transitively, at 2^24 point-passes -- some 335 MB of kept \
+               influence, which is half the player's whole budget reachable \
+               from a few kilobytes of JSON, because a cage's grid points are \
+               derived from its rows and columns rather than stored. It must \
+               match DERIVED_INFLUENCE_LIMIT in crates/rigel-fixtures, or \
+               derived-influence-over-limit is just over nothing",
     },
     Figure {
         kind: LimitKind::StringBytes,
@@ -830,6 +912,27 @@ mod tests {
         let figure = declared_limit(LimitKind::InstallWork).expect("a figure");
         let root = (figure as f64).cbrt().round() as u64;
         assert_eq!(root * root * root, figure, "{figure} is not a cube");
+    }
+
+    /// The derived-influence figure binds tighter than the install-work figure
+    /// already did transitively, or it bounds nothing that was not bounded.
+    ///
+    /// The assertion [`LimitKind::TotalKeyframeCount`] carries against the
+    /// per-item limits it aggregates, applied to the one quantity two limits
+    /// reach from different directions. A point-pass under a cage is one
+    /// operation *and* one entry, so the work figure already caps the store at
+    /// its own figure times an entry; a memory figure at or above that product
+    /// would leave every file install-work admits inside it and refuse nothing.
+    #[test]
+    fn the_influence_store_is_bounded_below_what_the_work_figure_already_reached() {
+        let store = declared_limit(LimitKind::DerivedInfluenceBytes).expect("a figure");
+        let transitive = declared_limit(LimitKind::InstallWork).expect("a figure")
+            * DERIVED_INFLUENCE_ENTRY_BYTES;
+        assert!(
+            store < transitive,
+            "install work already held the store under {transitive} bytes and \
+             this figure is {store}, which bounds nothing it did not"
+        );
     }
 
     /// `LIM-4` fixes a derived limit at four times a `stress` dimension, and

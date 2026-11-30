@@ -1636,3 +1636,53 @@ mod tests {
         );
     }
 }
+
+/// The store's side of `rigel_format`'s derived-influence limit.
+///
+/// `LimitKind::DerivedInfluenceBytes` is charged at **load**, from stored
+/// counts, because install cannot fail (`I4`) — so the loader has to know what
+/// an entry here costs without being able to see this module.
+/// `rigel-format` depends on nothing in this crate and must not, so the figure
+/// lives there and the contract is asserted from here: an entry that outgrows
+/// it makes a limit stated in bytes measure a store that no longer exists, and
+/// under-charging is the hole the limit exists to close
+/// (`docs/evaluation.md`, *Install derivation*).
+///
+/// A failure here is not a reason to change the assertion. It is a reason to
+/// raise `DERIVED_INFLUENCE_ENTRY_BYTES` and re-derive the figure beside it,
+/// which is the memory argument that figure was set by.
+#[cfg(test)]
+mod charged_bytes {
+    use super::*;
+    use rigel_format::{DERIVED_INFLUENCE_ENTRY_BYTES, DERIVED_INFLUENCE_NODE_PASS_BYTES};
+
+    /// One point-pass is one entry, of whichever kind the deformer above it
+    /// is, and the charge is the **wider** of the two.
+    #[test]
+    fn a_point_pass_entry_is_within_its_charge() {
+        let charged = DERIVED_INFLUENCE_ENTRY_BYTES as usize;
+        let cage = std::mem::size_of::<Option<CageInfluence>>();
+        let chain = std::mem::size_of::<Option<ChainInfluence>>();
+        assert!(
+            cage <= charged,
+            "a cage's entry is {cage} bytes against a charge of {charged}"
+        );
+        assert!(
+            chain <= charged,
+            "a chain's entry is {chain} bytes against a charge of {charged}"
+        );
+    }
+
+    /// One node-pass holds a record locating that node's run of entries and a
+    /// record locating its own origin's, beyond the origin entry itself.
+    #[test]
+    fn the_node_pass_bookkeeping_is_within_its_charge() {
+        let charged = DERIVED_INFLUENCE_NODE_PASS_BYTES as usize;
+        let held = std::mem::size_of::<Beneath>() + std::mem::size_of::<OriginBeneath>();
+        assert!(
+            held <= charged,
+            "a node-pass keeps {held} bytes of bookkeeping against a charge of \
+             {charged}"
+        );
+    }
+}

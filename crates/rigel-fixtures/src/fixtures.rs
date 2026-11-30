@@ -1053,6 +1053,28 @@ fn install_work(c: &mut Catalogue) {
         ),
     );
 
+    // What the install **keeps**, which is the other limit over the same
+    // derivation and a different quantity. The straddle is asserted at compile
+    // time in `puppet.rs`: one leaf cage fewer is inside the figure.
+    let store = puppet::derived_influence_worst_case(
+        DERIVED_INFLUENCE_NESTING,
+        DERIVED_INFLUENCE_CAGE_SIDE,
+        DERIVED_INFLUENCE_LEAVES,
+    );
+    c.push(
+        "derived-influence-over-limit",
+        Expect::Rejected,
+        "cages at the full grid hanging beneath a stack of them, carrying no parameter \
+         — a few kilobytes of file whose derived influence is one leaf cage past what \
+         the player's memory budget admits",
+        archive_of(
+            &store,
+            VERSION_MAJOR,
+            VERSION_MINOR,
+            &[puppet::texture_payloads()[0].clone()],
+        ),
+    );
+
     // Deformers one past their own cap, with no parameter at all: the nesting
     // limit fires in the reader's tree walk, before any install charge is
     // computed, so this fixture cannot be refused by the install-work limit

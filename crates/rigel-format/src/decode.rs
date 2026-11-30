@@ -675,6 +675,17 @@ impl Decoder {
             &bindings,
         )?;
 
+        // And what that install would **keep**, which is a different quantity
+        // and a different limit: the work figure bounds how long deriving
+        // takes, this one bounds the store it leaves behind. Charged after it,
+        // so that a file over both is refused for the cost of installing it
+        // before the cost of holding it — the order in which a person would
+        // meet the two.
+        crate::derived_influence::refuse_overlarge_influence_store(
+            &nodes,
+            &self.preserved.opaque_nodes,
+        )?;
+
         Ok(Puppet {
             id,
             name,

@@ -71,6 +71,14 @@ const JUST_OVER: &[(LimitKind, &str)] = &[
     // `install-work-worst-case`, which loads — so *refused by this limit and not
     // a neighbour* is asserted differentially as well as by this walk.
     (LimitKind::InstallWork, "install-work-worst-case:over"),
+    // The other limit over the same derivation: what installing keeps rather
+    // than what installing costs. Its fixture is one leaf cage past the figure
+    // and carries no parameter at all, so the install-work limit standing
+    // beside it cannot be what refuses it.
+    (
+        LimitKind::DerivedInfluenceBytes,
+        "derived-influence-over-limit",
+    ),
 ];
 
 /// A kind whose just-over fixture does not exist yet, and what stands between
