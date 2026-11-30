@@ -61,5 +61,6 @@ mod animation;
 mod concerns;
 mod deformation;
 mod determinism;
+mod grid;
 mod mapping;
 mod physics;

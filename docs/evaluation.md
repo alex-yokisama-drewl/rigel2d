@@ -302,8 +302,12 @@ however many happen to be there.
 the stored ones** — the value they imply if the two axes do not interact. Precisely: per
 component, the least-squares fit of `f(u, v) = a(u) + b(v)` over that parameter's stored
 positions. For the case riggers meet, a grid whose fourth corner nobody authored, that is
-`f(1, 0) + f(0, 1) − f(0, 0)`. **It is derived at install and never in the frame loop**, like the
-grid itself.
+`f(1, 0) + f(0, 1) − f(0, 0)` — **a consequence of the fit on that grid, and not a second rule**.
+The fit is over the whole parameter's stored positions, never over one cell's corners: the two
+agree on every grid small enough to hold a single cell, and diverge wherever the stored data
+interacts, so a build that completes each unstored position from its own cell is right on every
+fixture that existed before `GRID-4` and wrong on a rig. **It is derived at install and never in
+the frame loop**, like the grid itself.
 
 **Because the alternative is visibly wrong on the case two-dimensional parameters exist for.** An
 unstored corner contributing the identity — which is what this section said between 2026-11-29
@@ -319,6 +323,21 @@ is one too. A multiplicative reading is arguable; it is recorded rather than set
 nothing distinguishes them — no fixture carries a scale delta other than `1.0`, and an additive
 fit over values that are all `1.0` is `1.0` everywhere.
 
+**The fit fills absences and never moves a stored position.** A least-squares fit does not in
+general reproduce the points it was fitted to, so the evaluated grid is a mixture: stored values
+wherever a keypoint exists, fitted ones only where none does. The alternative — evaluating the
+fit everywhere — discards authored data and silently smooths away every interaction a rigger
+put in. The consequence worth stating, because it is easy to read the other way: *the two axes
+do not interact* is a claim about **the filled position**, not about the grid. Where the stored
+data interacts, the evaluated surface interacts too.
+
+**Holding outside a parameter's stored coordinates is a clamp on the coordinate**, per axis,
+applied before evaluation — not a lookup of the last stored keypoint's value. On a grid the two
+differ: the held coordinate pair may itself land on an unstored position, and what is held there
+is that position's separable extension like any other. Clamping the coordinate is one rule for
+both cases; holding a value needs the extension special-cased and gives the identity at a held
+position nobody authored.
+
 **Where nothing is stored there is nothing to extend from, and the contribution is the
 identity**: `0` for translation, rotation and a deformation offset, and `1` for scale, which is
 the contribution that changes nothing as
@@ -327,11 +346,20 @@ A literal zero in the scale slot is not a non-contribution at all — an absent 
 *w* would multiply the node's scale by `1 - w` and collapse it, the exact failure the argument
 against summing scale names.
 
-**Where the stored positions leave the fit underdetermined the minimum-norm one is taken.** Two
-stored positions on a diagonal tie neither of the other corners to anything: each has its row
-fitted from one of them and its column from the other, with nothing relating the two halves. The
-minimum-norm fit is the one choice symmetric between the two axes, and it puts both corners at
-the mean of what the two imply.
+**Where the stored positions leave the fit underdetermined the minimum-norm one is taken —
+minimum norm of the coefficient vector `(a, b)`**, not of the fitted values. The distinction is
+invisible on a diagonal pair, where both give the plain mean, and matters on any larger
+disconnected grid; and it is the coefficient reading that produces the symmetry this rule is
+justified by. Two stored positions on a diagonal tie neither of the other corners to anything:
+each has its row fitted from one of them and its column from the other, with nothing relating
+the two halves. The minimum-norm fit is the one choice symmetric between the two axes, and it
+puts both corners at the mean of what the two imply.
+
+**The identity above is a definition, not a branch a frame reaches.** A grid is the cross product
+of the coordinates its stored keypoints carry, so every row and every column holds at least one
+stored position by construction and the fit never runs out of data. The clause says what the
+contribution *would* be, which is what makes `1` rather than `0` the right value in the scale
+slot; no evaluation arrives there.
 
 **Dropping the unstored position and renormalising over the stored ones is the other wrong
 answer**, and the more plausible one: it agrees with every other rule over a complete grid, which

@@ -199,7 +199,13 @@ whitespace, a fixed number format, UTF-8.
 
 **Ordering is part of the canonical form.** `nodes` is in depth-first preorder, and order among
 siblings is draw order — the one thing order is allowed to decide. Every other collection is
-ordered by identifier, with these exceptions: keypoints by position along their axis, keyframes
+ordered by identifier, with these exceptions: keypoints by position, **compared coordinate by
+coordinate with the first axis major** — a parameter may declare two axes, so *along their axis*
+would name no order for a two-dimensional one, and a writer choosing the other major order
+produces a file this one's validator refuses by name (`VAL-4`) rather than a file that loads
+with every binding value attached to the wrong keypoint. The comparison is **strict**: two
+keypoints at one position are out of order as well, because interpolating between them has no
+defined result. Then keyframes
 by time, an animation's triggers by event name, because a trigger has no identifier, and **a
 chain deformer's `joints`, which are not sorted at all**. **A per-axis list is positional**
 and is never sorted either: its entries are matched to the parameter's axes by position, so a

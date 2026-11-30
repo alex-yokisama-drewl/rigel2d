@@ -189,6 +189,10 @@ sweep.
 - **An assertion reads its figure from the artifact, never compares the declaration with itself** — `judgment`
   No general check exists; a reviewer has to see it. An assertion that walks the loaded puppet and an assertion that reads the same constant twice look identical at a glance, and the second passes whatever the generator actually emitted — so the test that was supposed to prove the artifact matches the table proves only that the table equals itself. *Caught:* three occurrences in S3, and the completeness walk's `every_kind_is_covered_or_owed` exists for the same reason — `FIGURES` walked against `LimitKind::ALL` compares the limit table with itself and cannot see a kind that has a figure and nothing exercising it.
   Harvested at the S3 review, 2026-11-29.
+- **A rule that only runs on data the corpus does not carry has a fixture that carries it, and the fixture commits what each rejected rule would have given** — `test`
+  The test asserts inequality against the rejected answers as well as equality with the specified one, which is what makes it capable of failing. *Catches:* every two-dimensional parameter in the corpus but one being a complete grid, where the separable extension, the identity rule and drop-and-renormalise all agree — so the wrong one of the three shipped and was found by inspection. Criteria: `GRID-1` to `GRID-7` in `docs/requirements/puppet-acceptance.md`.
+  Caught at review, 2026-11-30, on the S4 evaluation-pass review.
+
 ### What a deformer stores, what is derived, and what an edit to one reports
 
 - **A staleness derivation compares the shape a stored value was authored against, not only the count** — `test`
