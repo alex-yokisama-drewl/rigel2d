@@ -1,10 +1,13 @@
 //! The separable extension, over the committed corpus.
 //!
-//! **Not an acceptance test, and deliberately not in `tests/acceptance/`.** No
-//! criterion in `docs/requirements/puppet-acceptance.md` covers a sparse grid
-//! yet, and the one person who must not write the criterion that judges a rule
-//! is the one who implemented it (`docs/testing.md`). A criterion is owed and
-//! is reported as owed.
+//! **Not an acceptance test, and deliberately not in `tests/acceptance/`.**
+//! Written by the implementer of the rule it judges, which is why it is not
+//! one (`docs/testing.md`): tests written by the author of the code encode the
+//! code's assumptions. The criterion that was owed when this was written now
+//! exists — section S of `docs/requirements/puppet-acceptance.md`, commissioned
+//! design-blind, with `GRID-1` asserting the same thing over the same fixture
+//! and the same two alternatives. This survives as the implementer's own
+//! check, and section S is what actually accepts the rule.
 //!
 //! What this is instead is the reader `rigged:sparse-grid` needs. That fixture
 //! commits, at three positions, what the separable extension gives and what

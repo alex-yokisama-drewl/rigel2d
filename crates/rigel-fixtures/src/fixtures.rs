@@ -3955,9 +3955,10 @@ fn opposed_hair_offsets(x: f64) -> Value {
 /// a(1)  =  y(1,0)                        = 10
 /// ```
 ///
-/// The residuals are `+1, −1, −1, +1` over the four positions of the left-hand
-/// block and `0` at `(1, 0)`, which sum to zero along every row and every
-/// column — the normal equations, satisfied. Four of the five stored positions
+/// The residuals `y − f`, in the order `(-1,0), (-1,1), (0,0), (0,1)`, are
+/// `−1, +1, +1, −1` over the four positions of the left-hand block, and `0` at
+/// `(1, 0)`. They sum to zero along every row and every column — the normal
+/// equations, satisfied. Four of the five stored positions
 /// therefore differ from the fit, which is what `GRID-3` needs and what
 /// `rigged:sparse-grid` cannot offer.
 ///
@@ -4340,10 +4341,12 @@ fn transform_delta(tx: f64, ty: f64, rotation: f64, sx: f64, sy: f64) -> Value {
 /// real scale delta, and both readings give `[2, 4]` at the corner.
 ///
 /// **A scale of `1` everywhere would have been the easier way to the same
-/// safety, and it is not enough.** `GRID-6`'s other half asserts the linear
-/// part has a non-zero determinant, and a fixture whose every stored scale is
-/// `1` cannot tell a build that fills the corner correctly from one that
-/// ignores the fill and returns the identity.
+/// safety, and it is not enough.** With every stored scale `1`, **the scale
+/// slot alone** cannot tell a build that fills the corner correctly from one
+/// that ignores the fill and returns the identity, because both read `1`.
+/// Scoped to the scale deliberately: such a build would still differ in
+/// translation and rotation, so `GRID-6`'s bit-identity half would catch it.
+/// What the delta buys is a scale that is observably wrong when the fill is.
 fn sparse_grid_transform(doc: &mut Doc) {
     push_parameter(
         doc,

@@ -329,8 +329,9 @@ one is `s10·s01/s00`. Those are equal exactly when `(s10 − s00)(s01 − s00) 
 the scale is **constant along one of the two edges leaving the origin position**. A scale of `1`
 at the origin position alone does not do it. `rigged:sparse-grid-transform` holds its scale at
 `1` along the swept edge and carries a real delta along the lifted one, which keeps the two
-readings indistinguishable while still giving the fixture a scale to get wrong — an all-`1`
-fixture could not tell a correct fill from one that returns the identity.
+readings indistinguishable while still giving the fixture a scale to get wrong: with every
+stored scale `1`, **the scale slot alone** could not tell a correct fill from one returning the
+identity, because both would read `1`.
 
 **The fit fills absences and never moves a stored position.** A least-squares fit does not in
 general reproduce the points it was fitted to, so the evaluated grid is a mixture: stored values

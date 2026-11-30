@@ -344,6 +344,20 @@ fn grid_6_an_unstored_position_under_a_transform_binding_is_the_authored_one() {
          value"
     );
 
+    // Non-vacuity, as `GRID-2` guards itself: the two puppets differ only in
+    // the fourth keypoint, so a build that applies no transform binding at all
+    // returns the node's rest transform for both and satisfies the equality
+    // above — and the determinant below, which is then `1`. Asserting the
+    // corner differs from the parameter's origin position is what makes the
+    // binding observable, and so what makes this criterion able to fail.
+    let origin = vec![0.0; corner.len()];
+    assert_ne!(
+        transform_bits_at(&unstored, parameter, node, &corner),
+        transform_bits_at(&unstored, parameter, node, &origin),
+        "the transform binding contributes nothing at the unstored corner, so the equality \
+         above holds vacuously and this criterion asserts nothing"
+    );
+
     // The named disaster, asserted on its own so that it fails by its own
     // name: a scale slot extended to a literal zero has no inverse.
     let mut runtime = rigel_runtime::Runtime::install(unstored.clone());
@@ -394,8 +408,8 @@ fn grid_7_an_underdetermined_fit_takes_the_minimum_norm_one() {
         assert_ne!(
             found,
             support::offsets(case, "nearest"),
-            "{name}: the unstored position took the nearer stored value rather than the \
-             mean of the two, which is not symmetric between the axes"
+            "{name}: the unstored position took the value its own row implies rather than \
+             the mean of the two, which is not symmetric between the axes"
         );
     }
 }

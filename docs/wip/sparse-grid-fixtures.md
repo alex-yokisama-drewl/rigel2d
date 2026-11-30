@@ -6,9 +6,8 @@ inherit* — the row about the sparse-grid criteria and the fixtures they wait o
 S4c.**
 
 Section S of [puppet-acceptance.md](../requirements/puppet-acceptance.md) was commissioned
-design-blind and its tests are written. Three of its rows run; the rest are `#[ignore]`d on
-fixtures the corpus does not carry. This feature builds those fixtures and removes the
-`#[ignore]`s. **No production code changes** — if a criterion fails once its fixture exists,
+design-blind and its tests are written. Its rows were ignored on fixtures the corpus did not carry. This feature builds those fixtures
+and removes the `#[ignore]`s. **No production code changes** — if a criterion fails once its fixture exists,
 that is a finding about the build and is reported, not fixed here.
 
 > This file lives only on its branch and is deleted in the last commit before merge. It exists
@@ -39,8 +38,8 @@ Build the fixtures named below, with their committed expectations hand-derived f
   implementation, which is their whole value. A test that fails against a correct fixture is a
   finding — report it, leave it failing, do not touch the assertion.
 - `GRID-1`, `GRID-2`, `GRID-8` — already running against `rigged:sparse-grid`.
-- The scale question (additive versus multiplicative extension). The transform pair keeps every
-  stored scale at the origin position `1`, where both readings agree, **deliberately**.
+- The scale question (additive versus multiplicative extension). The transform pair is built so
+  the two readings agree on it, **deliberately** — see the decision below for the condition.
 
 ### Doc set
 
@@ -130,7 +129,8 @@ position. Commits the minimum-norm answer beside the `identity` and the `nearest
 
 The same puppet twice, differing only in the fourth keypoint being authored at the separable
 value in the second. A **transform** binding, not a deformation one — the only place a zero in
-the scale slot can happen. Every stored scale at the origin position is `1`. Serves `GRID-6`,
+the scale slot can happen. Its stored scale is constant along one of the two edges leaving the origin position, which is
+what makes the two readings of scale extension agree. Serves `GRID-6`,
 which asserts the two give a **bit-identical** accumulated transform.
 
 **Done when:** `GRID-6` runs un-`#[ignore]`d and the suite is green. No user gate.
@@ -201,6 +201,21 @@ The scale question stays **open**; only its justification changes.
 
 **Contradicts docs:**
 
+- **`GRID-6` could not fail**, and no reviewer of the fixtures could have seen it — the defect is
+  in the blind-written criterion. Its two assertions (bit-identity between the pair, non-zero
+  determinant) are both satisfied by a build applying **no transform binding at all**, because
+  the two puppets differ only in the fourth keypoint. The criterion and its test now carry a
+  non-vacuity guard, as `GRID-2` already did. Strengthening a criterion that cannot fail is not
+  the forbidden act of editing a test to make it pass.
+- **`crates/rigel-runtime/src/composing.rs`** carried the same false sentence as
+  `evaluation.md` section 3 — *no fixture carries a scale delta other than `1.0`*. It is a code
+  comment, so neither the no-production-code scope nor a documentation pass reached it.
+- **`crates/rigel-runtime/tests/separable_extension.rs`** said no criterion covers a sparse grid
+  yet. Section S covers it, and did before this branch.
+- **`plan.md` carried two fixture-debt rows, not one.** The second said `GRID-4` waits on
+  `rigged:sparse-grid-nonseparable` and that every grid in the corpus holds one cell; both are
+  now false.
+
 - **[puppet-acceptance.md](../requirements/puppet-acceptance.md) `GRID-6`, and the catalogue
   row for `rigged:sparse-grid-transform`, give a reason that does not establish what it
   claims.** Both say the row does not distinguish additive from multiplicative extension of
@@ -244,6 +259,13 @@ The scale question stays **open**; only its justification changes.
 
 **Deferred:**
 
-- **Task 4, the documentation catch-up**, which the owner holds.
+- Nothing. Task 4, the documentation catch-up, was done by the dispatching session rather than
+  the implementer, and is `done`.
+- **Two nits left for a criterion amendment**, because both need `GRID-6`'s or `GRID-3`'s text
+  changed and neither is load-bearing today: `rigged:sparse-grid-nonseparable`'s expectation
+  block uses the key `identity` in two senses (*the unstored position contributing nothing* in
+  `cases`, *a build holding the last stored keypoint's value* in `held`), which coincide at the
+  one `held` case carrying a non-null value; and `rigged:sparse-grid-transform-authored`
+  inherits `at` and `separable` from its twin, where neither describes the file carrying them.
 
 **Tried and rejected:**
