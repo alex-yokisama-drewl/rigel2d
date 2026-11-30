@@ -210,9 +210,9 @@ the curve a function of time.
 
 ### Physics reads backwards, once **[proposed]**
 
-Physics reads the previous frame's **anchor** — its ancestors' accumulated transform composed
-with the node's own *undisplaced* composed transform, as [vocabulary.md](vocabulary.md) defines
-it — which is what makes hair follow a head turn. That is the one backward read, it is a frame
+Physics reads the previous frame's **anchor** — its ancestors' accumulated transform **as stage 5
+produced it**, composed with the node's own *undisplaced* composed transform, as
+[vocabulary.md](vocabulary.md) defines it — which is what makes hair follow a head turn. That is the one backward read, it is a frame
 old deliberately, and it is why the pass never iterates. **The anchor is not the node's own
 accumulated transform**: that carries the node's own displacement, so reading it would be
 self-referential and the simulation would feed on its output and run away.
@@ -223,8 +223,18 @@ A **deformer's** displacement of the node's own origin is not the node's output,
 cannot run away — and it **belongs in the anchor**: a physics node directly beneath a bent cage
 whose anchor excluded it would hang straight off the bend while the art around it moved, which is
 [`DEF-7`](requirements/deformation-acceptance.md)'s own wrong build one level down. The anchor is
-the ancestors' accumulated transform composed with the node's own composed transform **including
-any deformer displacement of its origin and excluding its own physics displacement**.
+the ancestors' accumulated transform **as stage 5 produced it**, composed with the node's own
+composed transform **including any deformer displacement of its origin and excluding its own
+physics displacement**.
+
+**Stage 5's, and not stage 6's, and the difference is not cosmetic.** A parent has two accumulated
+transforms in a frame: the one stage 5 built the node's own matrix from, and the one stage 6 left
+after displacing the parent's origin. Composing with the second carries the parent's origin
+displacement down **as well as** the node's own, so a physics node beneath another physics node
+beneath one cage takes that cage's map **twice** — which is precisely what *It does not cascade*
+forbids. The anchor is therefore assembled on both sides of stage 6: the ancestors' half before
+it, the node's own origin displacement after. Recovering stage 5's value afterwards by
+subtracting the displacement back out is not the same thing, because `(t + s) − s` is not `t`.
 
 A physics node reads
 no node by reference — the ancestors' transform is where the tree puts it, not something stored
