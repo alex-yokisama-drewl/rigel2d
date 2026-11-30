@@ -230,9 +230,14 @@ fn bracket(coordinates: &[f64], value: f64) -> (usize, usize, f64) {
 /// of the stored ones, in every component **including scale**: interpolation
 /// within a binding is a weighted sum in every component, so the extension is
 /// one too. A multiplicative reading of the scale half is arguable and nothing
-/// in the corpus tells them apart, since no fixture carries a scale delta
-/// other than `1.0` — and the two agree there, because an additive fit over
-/// values that are all `1.0` is `1.0` everywhere.
+/// in the corpus tells them apart, because the corpus is **built so that it
+/// cannot**: writing the three stored scales of a cell `s00` at the origin
+/// position, `s10` and `s01`, the two readings agree exactly when
+/// `(s10 - s00)(s01 - s00) = 0` — the scale constant along one of the two
+/// edges leaving the origin position. `docs/evaluation.md` section 3 owns the
+/// derivation. `rigged:sparse-grid-transform` holds its scale at `1` along one
+/// edge and carries a real delta along the other, so it stays neutral between
+/// the readings while still having a scale to get wrong.
 ///
 /// Where there is **no fill**, which is a binding storing no values at all,
 /// the corner contributes the identity: `0` for translation and rotation and

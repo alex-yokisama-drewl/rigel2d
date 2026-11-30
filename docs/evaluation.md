@@ -319,9 +319,19 @@ say.
 
 **Scale is extended additively, like every other component**, because interpolation within a
 binding is a weighted sum in every component including scale, and an extension of a weighted sum
-is one too. A multiplicative reading is arguable; it is recorded rather than settled, because
-nothing distinguishes them — no fixture carries a scale delta other than `1.0`, and an additive
-fit over values that are all `1.0` is `1.0` everywhere.
+is one too. A multiplicative reading is arguable and is **recorded rather than settled**, because
+nothing in the corpus distinguishes them.
+
+**What makes the two readings agree is narrower than it looks, and the corpus is built to it
+deliberately.** Writing the scale at the three stored positions of a single cell `s00` at the
+origin position, `s10` and `s01`, the additive fill is `s10 + s01 − s00` and the multiplicative
+one is `s10·s01/s00`. Those are equal exactly when `(s10 − s00)(s01 − s00) = 0` — that is, when
+the scale is **constant along one of the two edges leaving the origin position**. A scale of `1`
+at the origin position alone does not do it. `rigged:sparse-grid-transform` holds its scale at
+`1` along the swept edge and carries a real delta along the lifted one, which keeps the two
+readings indistinguishable while still giving the fixture a scale to get wrong: with every
+stored scale `1`, **the scale slot alone** could not tell a correct fill from one returning the
+identity, because both would read `1`.
 
 **The fit fills absences and never moves a stored position.** A least-squares fit does not in
 general reproduce the points it was fitted to, so the evaluated grid is a mixture: stored values

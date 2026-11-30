@@ -3592,6 +3592,33 @@ const KS_UP: u64 = 1382;
 const KS_ACROSS: u64 = 1383;
 const BS_PUPIL: u64 = 1384;
 
+/// `rigged:sparse-grid-nonseparable`: the 3×2 parameter whose stored data no
+/// separable surface fits, and the binding that reads it.
+const PN_MOUTH_SHAPE: u64 = 1390;
+const KN_IN_SHUT: u64 = 1391;
+const KN_IN_OPEN: u64 = 1392;
+const KN_NEUTRAL: u64 = 1393;
+const KN_OPEN: u64 = 1394;
+const KN_OUT_SHUT: u64 = 1395;
+const BN_MOUTH_SHAPE: u64 = 1396;
+
+/// `rigged:sparse-grid-diagonal`: the parameter whose two stored positions sit
+/// on a diagonal, and the binding that reads it.
+const PD_BROW_SHAPE: u64 = 1400;
+const KD_NEUTRAL: u64 = 1401;
+const KD_BOTH_RAISED: u64 = 1402;
+const BD_BROW_SHAPE: u64 = 1403;
+
+/// `rigged:sparse-grid-transform` and `…-authored`: the parameter whose fourth
+/// grid position one of the pair stores and the other does not, and the
+/// **transform** binding that reads it.
+const PT_HAIR_FLICK: u64 = 1410;
+const KT_REST: u64 = 1411;
+const KT_SWEPT: u64 = 1412;
+const KT_LIFTED: u64 = 1413;
+const KT_BOTH: u64 = 1414;
+const BT_HAIR_FLICK: u64 = 1415;
+
 /// The large value, its negation and the small one, in the order the sum is
 /// specified to take them.
 ///
@@ -3875,6 +3902,522 @@ fn sparse_grid(doc: &mut Doc) {
             ],
         }),
     );
+}
+
+/// A per-vertex offset list for the hair part's quad carrying one value on the
+/// first vertex, with the second component the **negation** of the first.
+///
+/// One number per grid position, read twice with opposite signs: a build that
+/// evaluates one component and copies it to the other, or that loses a sign in
+/// one and not the other, fails on every case below. The zero cases are
+/// written as [`hair_offsets`] instead, so that no committed figure is `-0.0`.
+fn opposed_hair_offsets(x: f64) -> Value {
+    hair_offsets(x, -x)
+}
+
+/// `rigged:sparse-grid-nonseparable`: a 3×2 grid with its sixth position
+/// unstored, stored data **no separable surface fits**, and a declared range
+/// wider than its stored coordinates on both axes.
+///
+/// `rigged:sparse-grid` cannot reach any of what this fixture is for. Three
+/// stored positions on a two-by-two grid are fitted *exactly*, so on it the
+/// fit and the stored values agree everywhere and a build that evaluated the
+/// fit at a stored position would pass; and its declared range is its stored
+/// span, so nothing can be driven outside its stored coordinates.
+///
+/// The parameter is a mouth: how far the corners pull on one axis, how far it
+/// opens on the other. The two interact — a wide-open mouth is not the sum of
+/// a wide one and an open one — which is exactly the data a separable surface
+/// cannot reproduce.
+///
+/// # The stored grid
+///
+/// Coordinates are `-1, 0, 1` on the pull axis and `0, 1` on the openness
+/// axis, both declared over `[-2, 2]`. The grid is their cross product, six
+/// positions, and `(1, 1)` carries no keypoint.
+///
+/// | | openness `0` | openness `1` |
+/// |---|---|---|
+/// | pull `-1` | 4 | 12 |
+/// | pull `0` | 2 | 6 |
+/// | pull `1` | 10 | **nothing is stored** |
+///
+/// # The fit, by hand
+///
+/// Minimising `Σ (y − a(u) − b(v))²` over the five stored positions, with the
+/// gauge `b(0) = 0` — the gauge cancels out of every `a(u) + b(v)`, so fixing
+/// one costs nothing:
+///
+/// ```text
+/// b(1) = (y(-1,1) + y(0,1) − y(-1,0) − y(0,0)) / 2 = (12 + 6 − 4 − 2) / 2 = 6
+/// a(-1) = (y(-1,0) + y(-1,1) − b(1)) / 2 = (4 + 12 − 6) / 2 = 5
+/// a(0)  = (y(0,0)  + y(0,1)  − b(1)) / 2 = (2 +  6 − 6) / 2 = 1
+/// a(1)  =  y(1,0)                        = 10
+/// ```
+///
+/// The residuals `y − f`, in the order `(-1,0), (-1,1), (0,0), (0,1)`, are
+/// `−1, +1, +1, −1` over the four positions of the left-hand block, and `0` at
+/// `(1, 0)`. They sum to zero along every row and every column — the normal
+/// equations, satisfied. Four of the five stored positions
+/// therefore differ from the fit, which is what `GRID-3` needs and what
+/// `rigged:sparse-grid` cannot offer.
+///
+/// **The unstored position** takes `a(1) + b(1) = 16`. Completing it from the
+/// three corners of its own cell instead gives `y(1,0) + y(0,1) − y(0,0) = 14`
+/// — the two differ by half the block's interaction, and that difference is
+/// the whole of `GRID-4`.
+///
+/// # The evaluated grid
+///
+/// Stored values where a keypoint exists, the fit only where none does:
+///
+/// | | openness `0` | openness `1` |
+/// |---|---|---|
+/// | pull `-1` | 4 | 12 |
+/// | pull `0` | 2 | 6 |
+/// | pull `1` | 10 | **16**, filled |
+///
+/// Every figure committed below is a bilinear interpolation of four of those,
+/// and every one of them is exactly representable in `f32`, so each criterion
+/// is an equality rather than a tolerance.
+///
+/// # What the alternatives are
+///
+/// - `fit` — the separable surface evaluated at a **stored** position, which
+///   is what a build that fits once and evaluates the fit everywhere gives.
+/// - `local` — the unstored position completed from the three corners of its
+///   own cell, which is right on every two-by-two grid and wrong here.
+/// - `identity` — the unstored position contributing nothing.
+/// - `renormalised` — the unstored position dropped and the remaining corners'
+///   weights rescaled to sum to one. `null` at the position itself, where the
+///   weights it would divide by are zero.
+/// - `extrapolated` — the last cell's bilinear surface continued past its
+///   edge, which is what a build that does not clamp the coordinate gives.
+fn sparse_grid_nonseparable(doc: &mut Doc) {
+    push_parameter(
+        doc,
+        json!({
+            "axes": [
+                {"polarity": "bilateral", "range": [-2.0, 2.0]},
+                {"polarity": "unipolar", "range": [-2.0, 2.0]},
+            ],
+            "id": PN_MOUTH_SHAPE,
+            "keypoints": [
+                {"id": KN_IN_SHUT, "position": [-1.0, 0.0]},
+                {"id": KN_IN_OPEN, "position": [-1.0, 1.0]},
+                {"id": KN_NEUTRAL, "neutral": true, "position": [0.0, 0.0]},
+                {"id": KN_OPEN, "position": [0.0, 1.0]},
+                {"id": KN_OUT_SHUT, "position": [1.0, 0.0]},
+            ],
+            "name": "mouth_shape",
+        }),
+    );
+    // On the hair part, which carries no other binding, so the deformation a
+    // test reads there is this binding's contribution and nothing else.
+    push_binding(
+        doc,
+        json!({
+            "id": BN_MOUTH_SHAPE,
+            "kind": "deformation",
+            "parameter": PN_MOUTH_SHAPE,
+            "target": N_HAIR,
+            "values": [
+                opposed_hair_offsets(4.0),
+                opposed_hair_offsets(12.0),
+                opposed_hair_offsets(2.0),
+                opposed_hair_offsets(6.0),
+                opposed_hair_offsets(10.0),
+            ],
+        }),
+    );
+
+    expect_evaluation(
+        doc,
+        json!({
+            "node": N_HAIR,
+            "parameter": PN_MOUTH_SHAPE,
+            // GRID-3: each stored position evaluates to its own stored value,
+            // beside what the fit would give there. Four of the five differ.
+            "stored": [
+                {
+                    "at": [-1.0, 0.0],
+                    "expected": opposed_hair_offsets(4.0),
+                    "fit": opposed_hair_offsets(5.0),
+                },
+                {
+                    "at": [-1.0, 1.0],
+                    "expected": opposed_hair_offsets(12.0),
+                    "fit": opposed_hair_offsets(11.0),
+                },
+                {
+                    "at": [0.0, 0.0],
+                    "expected": opposed_hair_offsets(2.0),
+                    "fit": opposed_hair_offsets(1.0),
+                },
+                {
+                    "at": [0.0, 1.0],
+                    "expected": opposed_hair_offsets(6.0),
+                    "fit": opposed_hair_offsets(7.0),
+                },
+                // The one position the fit reproduces: it is the only stored
+                // position in its row, so nothing pulls it off its own value.
+                {
+                    "at": [1.0, 0.0],
+                    "expected": opposed_hair_offsets(10.0),
+                    "fit": opposed_hair_offsets(10.0),
+                },
+            ],
+            // GRID-4: the unstored position and the inside of its cell.
+            "cases": [
+                {
+                    "name": "at_the_position_nobody_authored",
+                    "at": [1.0, 1.0],
+                    "expected": opposed_hair_offsets(16.0),
+                    "local": opposed_hair_offsets(14.0),
+                    "identity": hair_offsets(0.0, 0.0),
+                    "renormalised": null,
+                },
+                // (2 + 10 + 6 + 16) / 4 against (2 + 10 + 6 + 14) / 4, and
+                // against 18 / 4 for the identity. Renormalised, the three
+                // stored corners carry a quarter each out of three quarters,
+                // which is their plain mean, 6.
+                {
+                    "name": "at_the_centre_of_its_cell",
+                    "at": [0.5, 0.5],
+                    "expected": opposed_hair_offsets(8.5),
+                    "local": opposed_hair_offsets(8.0),
+                    "identity": opposed_hair_offsets(4.5),
+                    "renormalised": opposed_hair_offsets(6.0),
+                },
+                // Halfway along the edge the unstored position sits on, where
+                // it carries half the weight rather than a quarter.
+                {
+                    "name": "halfway_along_its_cells_open_edge",
+                    "at": [0.5, 1.0],
+                    "expected": opposed_hair_offsets(11.0),
+                    "local": opposed_hair_offsets(10.0),
+                    "identity": opposed_hair_offsets(3.0),
+                    "renormalised": opposed_hair_offsets(6.0),
+                },
+            ],
+            // GRID-4's other half: the cell whose four corners are all stored
+            // is plain bilinear interpolation, whatever rule a build uses for
+            // what is unstored in the cell next door.
+            "agrees": [
+                {
+                    "name": "the_centre_of_the_fully_stored_cell",
+                    "at": [-0.5, 0.5],
+                    "expected": opposed_hair_offsets(6.0),
+                },
+                {
+                    "name": "a_quarter_of_the_way_up_the_fully_stored_cell",
+                    "at": [-0.5, 0.25],
+                    "expected": opposed_hair_offsets(4.5),
+                },
+            ],
+            // GRID-5: outside the stored coordinates, per axis. `identity` is
+            // what a build that holds *the last stored keypoint's value*
+            // gives, and it is `null` wherever the held coordinate pair lands
+            // on a position that is stored — there the two agree.
+            "held": [
+                {
+                    "name": "below_the_first_pull",
+                    "at": [-1.5, 0.5],
+                    "expected": opposed_hair_offsets(8.0),
+                    "extrapolated": opposed_hair_offsets(10.0),
+                    "identity": null,
+                },
+                {
+                    "name": "above_the_last_pull",
+                    "at": [1.5, 0.5],
+                    "expected": opposed_hair_offsets(13.0),
+                    "extrapolated": opposed_hair_offsets(17.5),
+                    "identity": null,
+                },
+                {
+                    "name": "below_the_first_openness",
+                    "at": [0.5, -0.5],
+                    "expected": opposed_hair_offsets(6.0),
+                    "extrapolated": opposed_hair_offsets(3.5),
+                    "identity": null,
+                },
+                {
+                    "name": "above_the_last_openness",
+                    "at": [0.5, 1.5],
+                    "expected": opposed_hair_offsets(11.0),
+                    "extrapolated": opposed_hair_offsets(13.5),
+                    "identity": null,
+                },
+                // The sparse half: both coordinates held, landing on the
+                // position nobody authored. What is held there is that
+                // position's separable extension, and a build that held the
+                // last stored keypoint's value finds none and gives the
+                // identity.
+                {
+                    "name": "above_the_last_on_both_onto_the_unstored_position",
+                    "at": [1.5, 1.5],
+                    "expected": opposed_hair_offsets(16.0),
+                    "extrapolated": opposed_hair_offsets(24.5),
+                    "identity": hair_offsets(0.0, 0.0),
+                },
+                {
+                    "name": "below_the_first_on_both",
+                    "at": [-1.5, -0.5],
+                    "expected": opposed_hair_offsets(4.0),
+                    "extrapolated": hair_offsets(0.0, 0.0),
+                    "identity": null,
+                },
+            ],
+        }),
+    );
+}
+
+/// `rigged:sparse-grid-diagonal`: two stored positions on a diagonal, which
+/// leaves the fit **underdetermined**.
+///
+/// The parameter is a brow, raised at the inner end on one axis and at the
+/// outer end on the other, and the rigger authored two positions of the four:
+/// the resting one and both ends raised together. That is the shape every
+/// other fixture's grid cannot produce — the stored positions share neither a
+/// row nor a column, so each unstored position has its row fitted from one of
+/// them and its column from the other, and nothing in the data relates the two
+/// halves.
+///
+/// | | outer `0` | outer `1` |
+/// |---|---|---|
+/// | inner `0` | `[6, −2]` | **nothing is stored** |
+/// | inner `1` | **nothing is stored** | `[2, 6]` |
+///
+/// # Why the mean, by hand
+///
+/// Minimising `Σ (y − a(u) − b(v))²` over the two stored positions fits each
+/// of them exactly and constrains nothing else: the one equation `a(0) + b(0)
+/// = [6, −2]` and the one equation `a(1) + b(1) = [2, 6]`. The coordinates
+/// split into two connected components, `{a(0), b(0)}` and `{a(1), b(1)}`,
+/// and an unstored position straddles them — so what it evaluates to depends
+/// entirely on how the free direction within each component is resolved.
+///
+/// [evaluation.md](../../../docs/evaluation.md) takes the **minimum norm of
+/// the coefficient vector**, which within a component splits its value evenly:
+///
+/// ```text
+/// a(0) = b(0) = [6, −2] / 2 = [3, −1]
+/// a(1) = b(1) = [2,  6] / 2 = [1,  3]
+/// ```
+///
+/// Both unstored positions then take `[3, −1] + [1, 3] = [4, 2]` — the plain
+/// mean of what the two stored positions imply, and the one answer symmetric
+/// between the two axes. Every figure is exactly representable in `f32`.
+///
+/// # What the alternatives are
+///
+/// - `identity` — the unstored positions contributing nothing.
+/// - `nearest` — the free direction resolved by **its own row** rather than
+///   split: `[6, −2]` at `(0, 1)`, whose row holds the resting position, and
+///   `[2, 6]` at `(1, 0)`, whose row holds the raised one. Both stored
+///   positions are one step from either unstored one, so there is no nearer;
+///   a build that picks one is picking an axis, and the same rig then behaves
+///   differently depending on which axis the rigger authored first. That is
+///   the whole of why the minimum-norm fit is the rule.
+///
+/// **Deliberately not sampled: the centre of the cell.** There the mean, the
+/// row-resolved answer and the column-resolved one all coincide, because the
+/// two unstored corners carry equal weight and the two choices swap between
+/// them. A case taken there would assert nothing.
+fn sparse_grid_diagonal(doc: &mut Doc) {
+    push_parameter(
+        doc,
+        json!({
+            "axes": [
+                {"polarity": "unipolar", "range": [0.0, 1.0]},
+                {"polarity": "unipolar", "range": [0.0, 1.0]},
+            ],
+            "id": PD_BROW_SHAPE,
+            "keypoints": [
+                {"id": KD_NEUTRAL, "neutral": true, "position": [0.0, 0.0]},
+                {"id": KD_BOTH_RAISED, "position": [1.0, 1.0]},
+            ],
+            "name": "brow_shape",
+        }),
+    );
+    // On the hair part, which carries no other binding, and with a **non-zero**
+    // value at the origin position: a zero there would make the mean half of
+    // the other stored value, which several wrong rules also give.
+    push_binding(
+        doc,
+        json!({
+            "id": BD_BROW_SHAPE,
+            "kind": "deformation",
+            "parameter": PD_BROW_SHAPE,
+            "target": N_HAIR,
+            "values": [hair_offsets(6.0, -2.0), hair_offsets(2.0, 6.0)],
+        }),
+    );
+
+    expect_evaluation(
+        doc,
+        json!({
+            "node": N_HAIR,
+            "parameter": PD_BROW_SHAPE,
+            "cases": [
+                {
+                    "name": "the_outer_end_raised_alone",
+                    "at": [0.0, 1.0],
+                    "expected": hair_offsets(4.0, 2.0),
+                    "identity": hair_offsets(0.0, 0.0),
+                    "nearest": hair_offsets(6.0, -2.0),
+                },
+                {
+                    "name": "the_inner_end_raised_alone",
+                    "at": [1.0, 0.0],
+                    "expected": hair_offsets(4.0, 2.0),
+                    "identity": hair_offsets(0.0, 0.0),
+                    "nearest": hair_offsets(2.0, 6.0),
+                },
+            ],
+        }),
+    );
+}
+
+/// One entry of a transform binding's `values`: a delta on each component.
+///
+/// A delta rather than an absolute transform, which is what lets the bindings
+/// on one node be summed — `docs/format.md`, *Those values are contributions,
+/// not absolutes*. The contribution that changes nothing is `0` for
+/// translation and rotation and `1` for scale, because scale multiplies where
+/// the others sum.
+fn transform_delta(tx: f64, ty: f64, rotation: f64, sx: f64, sy: f64) -> Value {
+    json!({"rotation": rotation, "scale": [sx, sy], "translation": [tx, ty]})
+}
+
+/// `rigged:sparse-grid-transform`: a sparse grid read by a **transform**
+/// binding, which is the only place a literal zero in the scale slot can
+/// happen.
+///
+/// Every other sparse grid in the corpus is read by a deformation binding,
+/// whose identity is zero in every component. A transform's is not: scale
+/// multiplies where translation and rotation sum, so its identity is `1`, and
+/// a build that implements *contributes nothing* as a zeroed value entry
+/// multiplies the node's scale by `1 − w` and **collapses it** the first time
+/// the parameter reaches the unstored corner.
+///
+/// The parameter is a hair flick: how far the hair lifts on one axis and how
+/// far it sweeps on the other. The rigger authored three positions of four.
+///
+/// | | sweep `0` | sweep `1` |
+/// |---|---|---|
+/// | lift `0` | `[2, −4]`, `0.25`, `[1, 1]` | `[6, 8]`, `0.75`, `[1, 1]` |
+/// | lift `1` | `[−10, 12]`, `0.5`, `[2, 4]` | **nothing is stored** |
+///
+/// # The separable value, by hand
+///
+/// Three stored positions on a two-by-two grid are fitted exactly, so the
+/// least-squares separable surface reproduces each of them and the unstored
+/// corner takes `f(1, 0) + f(0, 1) − f(0, 0)`, per component:
+///
+/// ```text
+/// translation = [−10 + 6 − 2, 12 + 8 + 4] = [−6, 24]
+/// rotation    =  0.5 + 0.75 − 0.25        =  1.0
+/// scale       = [2 + 1 − 1, 4 + 1 − 1]    = [2, 4]
+/// ```
+///
+/// Every figure is exactly representable in `f32`. `…-authored` is this
+/// puppet with that value stored at a fourth keypoint and nothing else
+/// changed, which is what `GRID-6` compares the two against — so the
+/// criterion carries no transform algebra of its own.
+///
+/// # Why the scale here settles nothing about scale
+///
+/// [evaluation.md](../../../docs/evaluation.md) section 3 extends scale
+/// **additively**, like every other component, and records a multiplicative
+/// reading as arguable rather than settling it. This fixture must not decide
+/// that question by accident, so its scales are chosen to make the two
+/// readings agree at the unstored corner.
+///
+/// They agree exactly when `(s(1,0) − s(0,0)) (s(0,1) − s(0,0))` is zero —
+/// `s(1,0) + s(0,1) − s(0,0)` equals `s(1,0) s(0,1) / s(0,0)` precisely then.
+/// So the scale is `1` at the origin position **and constant along the sweep
+/// edge leaving it**, which leaves the lift edge free: `[2, 4]` there is a
+/// real scale delta, and both readings give `[2, 4]` at the corner.
+///
+/// **A scale of `1` everywhere would have been the easier way to the same
+/// safety, and it is not enough.** With every stored scale `1`, **the scale
+/// slot alone** cannot tell a build that fills the corner correctly from one
+/// that ignores the fill and returns the identity, because both read `1`.
+/// Scoped to the scale deliberately: such a build would still differ in
+/// translation and rotation, so `GRID-6`'s bit-identity half would catch it.
+/// What the delta buys is a scale that is observably wrong when the fill is.
+fn sparse_grid_transform(doc: &mut Doc) {
+    push_parameter(
+        doc,
+        json!({
+            "axes": [
+                {"polarity": "unipolar", "range": [0.0, 1.0]},
+                {"polarity": "bilateral", "range": [-1.0, 1.0]},
+            ],
+            "id": PT_HAIR_FLICK,
+            "keypoints": [
+                {"id": KT_REST, "neutral": true, "position": [0.0, 0.0]},
+                {"id": KT_SWEPT, "position": [0.0, 1.0]},
+                {"id": KT_LIFTED, "position": [1.0, 0.0]},
+            ],
+            "name": "hair_flick",
+        }),
+    );
+    // On the hair part, which carries no other binding of either kind, so the
+    // accumulated transform a test reads there is the hair's authored
+    // transform with this binding's contribution composed onto it and nothing
+    // else. Its ancestors' transforms are the same in both of the pair and
+    // cancel out of the comparison.
+    push_binding(
+        doc,
+        json!({
+            "id": BT_HAIR_FLICK,
+            "kind": "transform",
+            "parameter": PT_HAIR_FLICK,
+            "target": N_HAIR,
+            "values": [
+                transform_delta(2.0, -4.0, 0.25, 1.0, 1.0),
+                transform_delta(6.0, 8.0, 0.75, 1.0, 1.0),
+                transform_delta(-10.0, 12.0, 0.5, 2.0, 4.0),
+            ],
+        }),
+    );
+
+    expect_evaluation(
+        doc,
+        json!({
+            "node": N_HAIR,
+            "parameter": PT_HAIR_FLICK,
+            "at": [1.0, 1.0],
+            // What `…-authored` stores at its fourth keypoint, so that the
+            // pair's one difference is readable without diffing two archives.
+            "separable": transform_delta(-6.0, 24.0, 1.0, 2.0, 4.0),
+        }),
+    );
+}
+
+/// `rigged:sparse-grid-transform-authored`: the same puppet, with the fourth
+/// grid position **authored** at the separable value.
+///
+/// The one difference between the pair, and the whole of `GRID-6`: what the
+/// first fixture's build has to derive, this one stores. The keypoint goes
+/// last in `keypoints`, which is where `[1, 1]` belongs under the canonical
+/// order — by position, first axis major — and the value goes last in
+/// `values`, because a binding's n-th value belongs to its parameter's n-th
+/// stored keypoint.
+fn sparse_grid_transform_authored(doc: &mut Doc) {
+    sparse_grid_transform(doc);
+    doc.parameter(PT_HAIR_FLICK)
+        .get_mut("keypoints")
+        .and_then(Value::as_array_mut)
+        .expect("the flick parameter has keypoints")
+        .push(json!({"id": KT_BOTH, "position": [1.0, 1.0]}));
+    doc.binding(BT_HAIR_FLICK)
+        .get_mut("values")
+        .and_then(Value::as_array_mut)
+        .expect("the flick binding has values")
+        .push(transform_delta(-6.0, 24.0, 1.0, 2.0, 4.0));
 }
 
 /// `rigged:off-centre-curve`: a response curve that maps a channel value of
@@ -4241,5 +4784,33 @@ fn evaluation(c: &mut Catalogue) {
         "a two-dimensional parameter with one grid position unauthored, with what the \
          separable extension gives there committed beside what the two wrong rules give",
         sparse_grid,
+    );
+    c.variant(
+        "rigged:sparse-grid-nonseparable",
+        Expect::Accepted,
+        "a 3×2 grid with one position unstored, stored data no separable surface fits, and a \
+         declared range wider than its stored coordinates on both axes",
+        sparse_grid_nonseparable,
+    );
+    c.variant(
+        "rigged:sparse-grid-diagonal",
+        Expect::Accepted,
+        "two stored positions on a diagonal, leaving the fit underdetermined, with the \
+         minimum-norm answer committed beside the identity and the row-resolved one",
+        sparse_grid_diagonal,
+    );
+    c.variant(
+        "rigged:sparse-grid-transform",
+        Expect::Accepted,
+        "a sparse grid read by a transform binding, which is the only place a literal zero in \
+         the scale slot can happen",
+        sparse_grid_transform,
+    );
+    c.variant(
+        "rigged:sparse-grid-transform-authored",
+        Expect::Accepted,
+        "`rigged:sparse-grid-transform` with its unstored position authored at the separable \
+         value, and nothing else changed",
+        sparse_grid_transform_authored,
     );
 }

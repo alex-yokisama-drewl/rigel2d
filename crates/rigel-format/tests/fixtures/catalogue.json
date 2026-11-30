@@ -655,6 +655,30 @@
       "note": "a two-dimensional parameter with one grid position unauthored, with what the separable extension gives there committed beside what the two wrong rules give"
     },
     {
+      "expect": "accepted",
+      "file": "rigged.sparse-grid-nonseparable.rigel2d",
+      "name": "rigged:sparse-grid-nonseparable",
+      "note": "a 3×2 grid with one position unstored, stored data no separable surface fits, and a declared range wider than its stored coordinates on both axes"
+    },
+    {
+      "expect": "accepted",
+      "file": "rigged.sparse-grid-diagonal.rigel2d",
+      "name": "rigged:sparse-grid-diagonal",
+      "note": "two stored positions on a diagonal, leaving the fit underdetermined, with the minimum-norm answer committed beside the identity and the row-resolved one"
+    },
+    {
+      "expect": "accepted",
+      "file": "rigged.sparse-grid-transform.rigel2d",
+      "name": "rigged:sparse-grid-transform",
+      "note": "a sparse grid read by a transform binding, which is the only place a literal zero in the scale slot can happen"
+    },
+    {
+      "expect": "accepted",
+      "file": "rigged.sparse-grid-transform-authored.rigel2d",
+      "name": "rigged:sparse-grid-transform-authored",
+      "note": "`rigged:sparse-grid-transform` with its unstored position authored at the separable value, and nothing else changed"
+    },
+    {
       "expect": "rejected",
       "file": "rigged.nan.rigel2d",
       "name": "rigged:nan",

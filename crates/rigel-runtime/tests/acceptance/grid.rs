@@ -14,13 +14,15 @@
 //! extension, the identity rule and drop-and-renormalise all coincide. A test
 //! sampling only there passes for every build and asserts nothing.
 //!
-//! **What this module cannot assert yet.** `GRID-3` … `GRID-7` need fixtures
-//! the corpus does not carry, each named in the test's own `#[ignore]` reason
-//! and specified in `docs/requirements/puppet-acceptance.md` section S. With
+//! **Why `rigged:sparse-grid` is not the fixture for most of these.** With
 //! three stored positions on a two-by-two grid the least-squares fit is
-//! **exact**, so `rigged:sparse-grid` cannot tell *the stored values are used
-//! as stored* from *everything is the fit*, and its declared range is its
-//! stored span, so it cannot reach outside its own stored coordinates either.
+//! **exact**, so it cannot tell *the stored values are used as stored* from
+//! *everything is the fit*; and its declared range is its stored span, so it
+//! cannot reach outside its own stored coordinates either. `GRID-3` to
+//! `GRID-7` therefore read the fixtures built for them —
+//! `rigged:sparse-grid-nonseparable`, `…-diagonal` and the `…-transform`
+//! pair — each specified in `docs/requirements/puppet-acceptance.md`
+//! section S and hand-derived from `docs/evaluation.md` section 3.
 
 use rigel_format::{Id, Puppet};
 
@@ -200,7 +202,6 @@ fn grid_2_the_extension_is_additive_so_the_two_axes_do_not_interact() {
 /// — which is why the fixture this needs carries stored values that **no**
 /// separable surface reproduces.
 #[test]
-#[ignore = "needs rigged:sparse-grid-nonseparable — see puppet-acceptance.md section S"]
 fn grid_3_a_stored_position_is_never_refitted() {
     let puppet = support::puppet("rigged:sparse-grid-nonseparable");
     let expected = support::expectations(&puppet);
@@ -235,7 +236,6 @@ fn grid_3_a_stored_position_is_never_refitted() {
 /// of the fit rather than the rule: where the stored data is not separable the
 /// two differ, and the fixture commits both.
 #[test]
-#[ignore = "needs rigged:sparse-grid-nonseparable — see puppet-acceptance.md section S"]
 fn grid_4_the_fit_is_global_over_the_stored_positions_not_local_to_the_cell() {
     let puppet = support::puppet("rigged:sparse-grid-nonseparable");
     let expected = support::expectations(&puppet);
@@ -291,7 +291,6 @@ fn grid_4_the_fit_is_global_over_the_stored_positions_not_local_to_the_cell() {
 /// extension. A build holding *the last stored keypoint's* value instead
 /// agrees everywhere else and differs here.
 #[test]
-#[ignore = "needs rigged:sparse-grid-nonseparable — see puppet-acceptance.md section S"]
 fn grid_5_outside_the_stored_coordinates_each_axis_holds() {
     let puppet = support::puppet("rigged:sparse-grid-nonseparable");
     let expected = support::expectations(&puppet);
@@ -329,7 +328,6 @@ fn grid_5_outside_the_stored_coordinates_each_axis_holds() {
 /// the separable value — so any build that treats the unstored corner as
 /// anything else separates them.
 #[test]
-#[ignore = "needs rigged:sparse-grid-transform and …-authored — see section S"]
 fn grid_6_an_unstored_position_under_a_transform_binding_is_the_authored_one() {
     let unstored = support::puppet("rigged:sparse-grid-transform");
     let authored = support::puppet("rigged:sparse-grid-transform-authored");
@@ -344,6 +342,20 @@ fn grid_6_an_unstored_position_under_a_transform_binding_is_the_authored_one() {
         transform_bits_at(&authored, authored_parameter, node, &corner),
         "the unstored corner does not behave as the same corner authored at the separable \
          value"
+    );
+
+    // Non-vacuity, as `GRID-2` guards itself: the two puppets differ only in
+    // the fourth keypoint, so a build that applies no transform binding at all
+    // returns the node's rest transform for both and satisfies the equality
+    // above — and the determinant below, which is then `1`. Asserting the
+    // corner differs from the parameter's origin position is what makes the
+    // binding observable, and so what makes this criterion able to fail.
+    let origin = vec![0.0; corner.len()];
+    assert_ne!(
+        transform_bits_at(&unstored, parameter, node, &corner),
+        transform_bits_at(&unstored, parameter, node, &origin),
+        "the transform binding contributes nothing at the unstored corner, so the equality \
+         above holds vacuously and this criterion asserts nothing"
     );
 
     // The named disaster, asserted on its own so that it fails by its own
@@ -374,7 +386,6 @@ fn grid_6_an_unstored_position_under_a_transform_binding_is_the_authored_one() {
 /// axes, which is the whole of its justification and is why the expectation is
 /// the plain mean.
 #[test]
-#[ignore = "needs rigged:sparse-grid-diagonal — see puppet-acceptance.md section S"]
 fn grid_7_an_underdetermined_fit_takes_the_minimum_norm_one() {
     let puppet = support::puppet("rigged:sparse-grid-diagonal");
     let expected = support::expectations(&puppet);
@@ -397,8 +408,8 @@ fn grid_7_an_underdetermined_fit_takes_the_minimum_norm_one() {
         assert_ne!(
             found,
             support::offsets(case, "nearest"),
-            "{name}: the unstored position took the nearer stored value rather than the \
-             mean of the two, which is not symmetric between the axes"
+            "{name}: the unstored position took the value its own row implies rather than \
+             the mean of the two, which is not symmetric between the axes"
         );
     }
 }
