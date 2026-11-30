@@ -15,7 +15,7 @@ new limit has its own rejected fixture; `joints` survives a canonical save in au
 
 ## Status
 
-**Current task:** 7 — review, route the handoff, move the plan on.
+**Current task:** 7a — fix the review's findings. Then land.
 **Blocked on:** nothing. **One answer is owed and does not block task 2:** the current version
 is **2.1**, and [format.md](../format.md) has been corrected to match. The minor is never zero:
 `VER-4` needs a fixture at an earlier version this build *upgrades*, a differing major is
@@ -515,6 +515,47 @@ Measured, for whoever sizes the next declaration: the install charge the stress 
 carries is **25,615 operations against `InstallWork`'s 16,777,216**, and the reference workload's
 is 8,462. `limits.rs` said *four orders of magnitude* and now says three — see *Contradicts
 docs*.
+
+### 7a. Fix the review's findings — `todo`
+
+Three reviews ran. The documentation findings are fixed and committed; the security sweep's new
+checklist entries are in. **These are the code findings.**
+
+**Blocking — both confirmed by running `rigel-validate` on hand-built files:**
+
+1. **The link floor measures the wrong quantity.** `validate.rs`'s `link_length` subtracts at
+   `f64` and narrows the result; evaluation narrows the coordinates **first** and subtracts at
+   `f32`. Joints at `[1000.0, 0]` and `[1000.00001, 0]` are accepted and are the *same point* in
+   `f32`, so the link evaluation divides by is exactly zero. **This is `DEG-1`'s own *evadable
+   in a different spelling* failure, moved from the value to the origin** — and the function's
+   own doc comment claims it measures in `f32` *because that is what divides by it*. Every
+   existing check sits at or beside the origin, where both readings agree, so none can tell them
+   apart: not the `1e-300` fixture, not the implementer's unit tests, and not the design-blind
+   row, which was written against the earlier *coincident* wording.
+2. **A binding targeting a node of an unfamiliar kind makes the whole file unopenable.**
+   `Checks::references` and `part.mask` resolve against typed nodes only, while task 4b built
+   `Checks::tree` over every stored entry and used it for parents and containment. This
+   contradicts `UNK-1`, which is `[decided]`, the later-declared-version rule, and
+   `decisions.md`'s *unrecognised data is preserved*.
+
+**The same class as finding 1, found independently by the security sweep:** a cage's **extent**
+and a joint's **length scale** are both checked as `is_finite() && <= 0.0`. `1e-300` passes,
+narrows to zero in `f32`, and the cell size is what install divides by.
+
+**Both reviewers independently found the install charge under-charges** where the unit of work
+is not constant: a chain point's arc position is found by searching the polyline, so one charged
+operation buys up to `ChainJointCount` projections; and the fill is per **component**, where the
+charge is per binding. Over-charging is safe and under-charging is the hole.
+
+**Also:** parent resolution does a linear `find` at every step up the ancestor chain, in two
+walks — a 15 KB file inside every declared limit validates in **1.5 s**, measured, with the
+stored array order as the lever. And an unrecognised node stored *before* a typed sibling comes
+back *after* it, which breaks `EXT-7` and draw order. And `issue_identifier` panics on a
+file-derived high-water mark at its maximum.
+
+**Done when:** both blocking findings are fixed with fixtures that would have caught them —
+**away from the origin** for the first — the divisor floors are consistent, and anything left is
+declined in the handoff with a reason.
 
 ### 7. Review, route the handoff, move the plan on — `todo`
 

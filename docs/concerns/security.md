@@ -240,6 +240,27 @@ Record the threat model, the roles, and anything exempt here on the first planni
 - **A deformer binding's stored value count equals what its target implies, in both directions, and a stale binding is skipped before any index is taken** — `test`
   Fixtures with too many values, too few, and a stale binding whose count disagrees with a resized cage or a shortened chain.
   Seeded at planning, deformation model, 2026-11-29.
+- **Every divisor reachable from a stored value is guarded by a floor at the evaluation precision, never by sign or by equality** — `test`
+  Driven from a committed table of divisors — a cage's cell size, a link's length, a joint's length scale, any normalisation — each with a `1e-300` fixture and a just-above-the-floor fixture that loads. *Catches:* the evasion the link floor was written for, left standing wherever a check reads `<= 0.0` instead. A cage extent of `1e-300` is finite and positive in `f64`, narrows to zero in `f32`, and the cell size is what install divides by.
+  Caught at review, 2026-11-30, on the S4b review.
+- **The install-work charge is a true upper bound, proved by counting the work install does** — `test`
+  Per charged term, drive the real derivation over the worst-case fixture and assert the operations performed do not exceed the charge. *Catches:* a charge whose definition of *one operation* differs from what install actually does — the binding term is charged once per binding where the fit is per **component**, and a chain's point-pass is charged as one operation however many joints the projection walks. Neither is exploitable until install exists, which is what makes it cheap to fix now and expensive to find later.
+  Caught at review, 2026-11-30, on the S4b review.
+- **A save is refused when the load would refuse its result** — `test`
+  Apply every declared `LimitKind` at save, or round-trip through the reader inside save. *Catches:* an author building, in Studio, a puppet that saves and then will not load — a sparse diagonal parameter or deep nesting — and any limit later added to the reader alone.
+  Caught at review, 2026-11-30, on the S4b review.
+- **A load-time walk over the tree is linear in entries, and the worst-case shape has a time-bounded test** — `test`
+  A deep spine with maximal leaves. *Catches:* a walk that does a linear search over all nodes at each step up a parent chain, which is quadratic and is paid at **load**, where the install-work limit cannot see it.
+  Caught at review, 2026-11-30, on the S4b review.
+- **The licensed carry path has a counting-allocator fixture** — `test`
+  A file at a later minor carrying many small unmarked members and opaque entries, asserted under `TotalLoadMemory`. *Catches:* amplification on the path that preserves what this build does not understand, which the existing peak-memory entry reaches only for the unlicensed path and which the allocation gate cannot see because the growth is by `push` rather than by a reservation.
+  Caught at review, 2026-11-30, on the S4b review.
+- **Issuing an identifier cannot panic on a file-derived high-water mark** — `test`
+  Load a puppet declaring the mark at its maximum, issue an identifier, require a clean refusal. *Catches:* a hostile file crashing Studio on the first identifier it issues. The reasoning in place reads *a puppet has not issued 2^64 identifiers*, which is true of what this build issued and irrelevant to what a file declares.
+  Caught at review, 2026-11-30, on the S4b review.
+- **The allocation gate's scope is asserted rather than declared** — `script`
+  The script fails when a file matching a sizing pattern is absent from its scanned set. *Catches:* the gate passing because it is not looking — its scope is the decoder and the archive reader, and every other crate that sizes from stored counts is outside it.
+  Caught at review, 2026-11-30, on the S4b review.
 - **Every operation an author performs yields a state the save-time validator accepts** — `test`
   Property test over extremes of brush, relax, mirror and resolution change, then run the validator; a rigger must not be able to build an unsaveable puppet out of legal steps.
   Seeded at planning, deformation model, 2026-11-29.
