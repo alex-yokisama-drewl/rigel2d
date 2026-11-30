@@ -1,0 +1,221 @@
+# Feature: S4c — deformer evaluation, install derivation and stage 6
+
+**Branch:** `feature/s4c-deformer-evaluation`
+**Phase subsystem:** S4c in [plan.md](plan.md)
+
+S4b landed the deformation model's stored form: a cage, a chain deformer and `joint` bindings
+read, validate and write at format 2.1, and **a deformer loads and does nothing**. This makes
+them evaluate. Influence is derived once at install from rest geometry and never in the frame
+loop; a cage and a chain each deform what is beneath them; nesting sums displacements taken from
+rest coordinates, outermost-last; and nothing degenerate or non-finite reaches geometry.
+
+> This file lives only on its branch and is deleted in the last commit before merge. It exists
+> so a session that has never seen this work can pick it up from this file alone — and so an
+> implementer with no other context can be briefed from it. Strip anything that stops serving
+> either. Git holds the history.
+
+## Status
+
+**Current task:** 1 — install derivation for a cage
+**Blocked on:** nothing
+
+---
+
+## Assignment
+
+### Goal
+
+A puppet carrying a cage or a chain deformer evaluates to a posed tree in which what sits beneath
+each deformer is displaced as [evaluation.md](../evaluation.md) sets, with every per-point
+mapping derived at install from rest geometry.
+
+### Out of scope
+
+- **Anything the render stage owns.** S4c produces displaced geometry; S5 turns it into a command
+  stream. No GPU work, no command stream.
+- **Studio's authoring operations** — section N of
+  [deformation-acceptance.md](../requirements/deformation-acceptance.md). There is no editor yet.
+- **A stored per-vertex influence override.** `[open]` in
+  [deformation.md](../requirements/deformation.md) and nothing may assume it. Influence is
+  derived, always.
+- **Driving a joint by coordinates.** Explicitly out of scope in the requirement.
+- **Re-deriving on a rest-geometry edit.** The rule is stated and the trigger is an editor
+  operation that does not exist. Derive at install; leave the incremental path.
+
+### Doc set
+
+- `CLAUDE.md` — current state and invariants
+- `docs/vocabulary.md` — **load-bearing.** A *cage* is not a mesh group and holds no mesh; a
+  *joint* is not a bone and not a node; *influence* is not a weight and is never painted or
+  stored; a *deformation* is offsets on a node's own points, not what a deformer does to what is
+  beneath it
+- `docs/invariants.md` — **I2** and **I4** bind this work directly
+- `docs/evaluation.md` — *5–6. Tree transform and deformer evaluation*, *A deformer contributes a
+  displacement taken from rest coordinates*, *A cage*, *A chain deformer*, *What it costs per
+  frame*, *Install derivation*, and *Nothing non-finite reaches geometry*. **This is the
+  specification.**
+- `docs/requirements/deformation.md` — the model, and the `[open]` on composed-scale bounds
+- `docs/requirements/deformation-acceptance.md` — sections E, F, G, H, I, L
+- `docs/format.md` — what a cage, a chain deformer and a `joint` binding store, and the
+  install-work limit
+- `docs/concerns/performance.md` — the frame loop's budget
+
+### Acceptance criteria
+
+From [deformation-acceptance.md](../requirements/deformation-acceptance.md): sections **E**
+(influence derived, never stored), **F** (nesting composes displacements from rest coordinates),
+**G** (work bounded before any of it runs), **H** (`DEG-2`, `DEG-3`, `DEG-4`, `DEG-6`), **I**
+(diagnostics), and the **evaluated-geometry halves** of `UNK-1` and `UNK-4` in section L.
+
+`DEG-5` is `#[ignore]`d on two fixtures the corpus does not carry — see task 9.
+
+### Concern criteria
+
+- **I2** — nothing but rendered puppet content reaches the render surface, on every degenerate
+  and extreme path. `DEG-6` is the assertion.
+- **I4** — install cannot fail. The work bound is therefore checked at **load**, which S4b
+  already landed; S4c must stay inside a bound already committed.
+- **I5** — no GPU resource creation in the frame loop. Untouched here, but the per-frame work
+  this adds is what `docs/concerns/performance.md` budgets.
+- `docs/concerns/security.md` — degenerate rest geometry must never reach a divisor.
+
+### Already ruled out
+
+- **Carrying a point through each nested deformer in turn.** Rejected in `evaluation.md`:
+  contributions are computed from rest coordinates and summed, outermost-last, because summation
+  is not associative and a deformer's effect must not depend on what inner ones did.
+- **Re-deriving the mapping in the frame loop.** That is the whole reason install derivation
+  exists; it would put a division, and for a chain a search, in the per-frame path.
+- **Recomputing a chain's joint prefix per point.** The walk happens once per chain per frame.
+  The obvious per-point implementation makes the cost the product of joints and points.
+- **A posed form carrying a translation-rotation-scale triple.** `evaluation.md` is explicit: a
+  non-uniformly scaled ancestor with a rotated descendant produces a shear no triple represents.
+  The accumulated form holds a matrix product.
+- **Storing influence.** Section E, and `docs/vocabulary.md`.
+
+---
+
+## Decisions
+
+- **The composed length-scale clamp is `[1/64, 64]`, provisional.**
+  [deformation.md](../requirements/deformation.md) leaves the bounds `[open]` and says what
+  settles them is "a figure chosen against a real rig". There is no real rig on disk, and the
+  requirement is only that the bounds leave headroom above zero so a product of many bindings
+  cannot collapse a link. Powers of two so the clamp is exact in binary and the figure is
+  obviously a placeholder rather than a measurement. **The `[open]` stays open** — this is a
+  guard against collapse, not an answer to the question, and the section is not promoted.
+
+## Tried and rejected
+
+## Caught at gate
+
+---
+
+## Tasks
+
+One commit each. Status: `todo` / `awaiting approval` / `done`.
+
+### 1. Install derivation for a cage — `todo`
+Each point beneath a cage gets its cell and its bilinear coordinates within that cell, from
+**rest** geometry. Outside the grid the cell index is clamped and the coordinates are not.
+**Done when:** derivation is covered by unit tests including points outside the grid, and the
+derived values are not written to the puppet (`CANON-1` still holds).
+
+### 2. Install derivation for a chain — `todo`
+Each point beneath a chain gets its position along the rest polyline in arc length, found by
+searching the polyline — which is why the install charge multiplies a point-pass by the chain's
+joint count.
+**Done when:** as above, including points past either end of the chain.
+
+### 3. Stage 6: a cage deforms what is beneath it — `todo`
+The cage's own grid points move by the deformation bindings on it; each point beneath is
+reconstructed from its cell's four deformed corners by the derived bilinear coordinates, and the
+difference from its rest position is that cage's contribution. Outside the grid this is linear
+extrapolation, continuous across the boundary with no special case.
+**Done when:** section B and the cage half of F pass.
+
+### 4. Stage 6: a chain deforms what is beneath it — `todo`
+The joint walk happens **once per chain per frame**. A point takes its contribution from the two
+joints bracketing its arc-length position and no others, blended by the cubic smoothstep
+`3t² − 2t³`; past either end the blend clamps to the nearer end joint. A driven length re-maps
+arc-length positions proportionally **within the link it scales**.
+**Done when:** section C and the chain half of F pass, and a counter shows the walk runs once per
+chain per frame rather than once per point.
+
+### 5. Nesting sums displacements taken from rest coordinates — `todo`
+Outermost-last, siblings in tree order.
+**Done when:** section F passes whole, including a nested case whose grouping the sum order
+decides.
+
+### 6. Degenerate and non-finite: the fallback table — `todo`
+`evaluation.md`'s *Nothing non-finite reaches geometry*, and the composed-scale clamp decided
+above. Degenerate rest geometry never reaches a divisor.
+**Done when:** `DEG-2`, `DEG-3`, `DEG-4` pass, each fallback fires under its own fixture, and
+`DEG-6` asserts the render surface structurally.
+
+### 7. Unfamiliar kinds evaluate inertly — `todo`
+The evaluated-geometry halves of `UNK-1` (a subtree beneath an unknown deformer kind draws at
+rest, undeformed) and `UNK-4` (an unrecognised binding kind contributes nothing).
+**Done when:** both pass against the fixtures S4b built.
+
+### 8. `moves_a_physics_anchor` becomes correct — `todo`
+[plan.md](plan.md) records it as **knowingly wrong until S4c**: it reads *a binding on a node at
+or above a physics node* as *a binding that moves that node's anchor*, which a deformation
+binding does not. It becomes correct when a deformer displaces descendant origins, which is this
+subsystem. **Four S4b tasks each checked it and left it deliberately — do not treat it as a
+stray.**
+**Done when:** it reflects what actually moves an anchor, with a test that fails against the old
+reading.
+
+### 9. `DEG-5`'s two fixtures — `todo`
+`rigged:joint-binding-count-surplus` and `…-deficit`. The one remaining `#[ignore]` in the
+workspace.
+**Done when:** `DEG-5` runs un-`#[ignore]`d and the workspace carries no ignored test.
+
+### 10. The documents catch up, and the plan moves on — `todo`
+Including two items carried into this branch rather than left in a session: the **CI concurrency
+defect** (below) and anything the handoff turns up.
+**Done when:** `scripts/docs-check.sh` is clean, `doc-reviewer` has run over this feature's blast
+radius, and `plan.md` records S4c done with what S5 inherits.
+
+---
+
+## Carried in
+
+**The CI concurrency defect**, found while landing S4b and deliberately not fixed there.
+`.github/workflows/push-gates.yml`'s concurrency group is
+`push-gates-${{ github.event.pull_request.number || github.ref }}`, which gives a `push` run
+`refs/heads/<branch>` and a `pull_request` run the PR number — **different groups**, so the whole
+workflow runs twice, concurrently, on metered runners. Its own comment says the key exists to
+prevent exactly that.
+
+It is **not** merely wasted minutes: both runs attach check runs under the same required context
+names to the same commit, so a macOS job that the runner queue times out at 15 minutes leaves a
+`cancelled` check that blocks the merge even when its twin is green. `enforce_admins` is on, so
+nobody can override it. PR #18 hit this and needed the push run's job re-run separately.
+
+**The comment's own stated intent is also wrong.** Putting both events in one group with
+`cancel-in-progress` would reliably leave a *cancelled* check under a required name, which is the
+failure above. The fix is to not double-trigger: keep `push` for same-repo branches and let
+`pull_request` fire only for forks, via a job-level guard on
+`github.event.pull_request.head.repo.full_name != github.repository`.
+
+**Scoped here rather than as a `small-fix`** because it is a configuration change to how the
+project's gates run, which that lane excludes, and getting it wrong either ungates the default
+branch or blocks every merge. It belongs in task 10 or its own branch once S4c is not in flight.
+
+---
+
+## Handoff
+
+**Built:**
+
+**Decisions made:**
+
+**Contradicts docs:**
+
+**Traps:**
+
+**Assumptions:**
+
+**Deferred:**
