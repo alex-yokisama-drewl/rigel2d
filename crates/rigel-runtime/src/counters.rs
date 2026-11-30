@@ -15,6 +15,12 @@
 //!
 //! Points outside a cage's extent are the exception, and are here because the
 //! model deliberately tells nobody about them (`INF-7`).
+//!
+//! The two joint counters are a third thing again: they rise **every frame**,
+//! and what is asserted is what they rise *by*. A per-frame quantity whose
+//! value is fixed by the puppet rather than by what is beneath it is the one
+//! shape in which *the cost does not grow with the art* is a counter rather
+//! than a promise.
 
 /// What the runtime has counted since it was installed.
 ///
@@ -50,4 +56,23 @@ pub struct Counters {
     /// nobody, so a counter is the only route by which a bug report could
     /// show it happened (`INF-7`).
     pub points_outside_a_cage: u64,
+    /// How many times a chain deformer's joints have been walked: its posed
+    /// frames found by applying each joint's composed angle and length
+    /// scale from the first joint on.
+    ///
+    /// **Once per chain per frame, never per point** (`WORK-3`). The obvious
+    /// implementation recomputes the prefix for each point and makes the
+    /// cost the product of joints and points, which is pleasant on a test
+    /// strand and useless on real hair — so the assertion is that this rises
+    /// by the chain count across a frame, whatever is beneath them.
+    pub joint_walks: u64,
+    /// How many joint contributions have been blended into a point: **two
+    /// per point per chain enclosing it**, whatever the chain's length
+    /// (`CHN-3`).
+    ///
+    /// A build that blends over a window of joints, or over all of them,
+    /// looks right on a short chain and makes a long strand mushy. The count
+    /// is what tells the two apart, because the geometry of a three-joint
+    /// chain does not.
+    pub joint_contributions: u64,
 }

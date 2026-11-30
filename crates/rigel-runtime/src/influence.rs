@@ -52,12 +52,15 @@
 //!
 //! # What reads it
 //!
-//! [`crate::deforming`], which is stage 6: a cage's half reads
-//! [`CageInfluence`] and a chain's — still owed — will read
-//! [`ChainInfluence`]. The module-wide `allow` covers what the second half
-//! will consume, as [`crate::resolve`]'s does.
-
-#![allow(dead_code)]
+//! [`crate::deforming`], which is stage 6: a cage's contribution is
+//! reconstructed from [`CageInfluence`] and a chain's blended from
+//! [`ChainInfluence`].
+//!
+//! **The single arc-length number is not one of them.** A position is held
+//! as a link and a fraction of it, which is the form the quantity is used
+//! in; [`ChainRest::arc`] converts and nothing calls it, so it carries an
+//! `allow` of its own rather than the module-wide one it had while nothing
+//! here was read at all.
 
 use rigel_format::{Cage, NodeBody, Puppet};
 
@@ -88,6 +91,21 @@ pub(crate) struct Beneath {
     pub(crate) node: NodeHandle,
     /// Where this node's points start in the deformer's influences.
     pub(crate) at: usize,
+    /// The **rest** transform from this node's own space into the
+    /// deformer's, which is the matrix the derivation located these points
+    /// with.
+    ///
+    /// Kept so that stage 6 can put a point back where the derivation found
+    /// it: a chain's contribution is a rigid frame applied to the point's
+    /// rest position in the chain's own space, and that position is **one
+    /// transform per node** rather than one position per point. Storing the
+    /// positions instead would be an entry per point-pass, which is the
+    /// quantity task 2b is already weighing against the player's memory
+    /// budget; recomputing is four multiplies and four adds.
+    ///
+    /// A cage needs none of this: its contribution is the reconstruction of
+    /// its own grid offsets, which does not read the point at all.
+    pub(crate) rest: AccumulatedTransform,
 }
 
 /// What the points beneath a deformer take from it, by the deformer's kind.
@@ -110,7 +128,13 @@ pub(crate) enum Influences {
         points: Vec<Option<CageInfluence>>,
     },
     /// A chain: each point's position along the rest polyline.
-    Chain(Vec<Option<ChainInfluence>>),
+    Chain {
+        /// Which chain this is, as a position in
+        /// [`crate::resolve::Resolved::chains`] — which is where its rest
+        /// polyline and its run of the per-joint buffers live.
+        chain: usize,
+        points: Vec<Option<ChainInfluence>>,
+    },
 }
 
 /// What one point beneath a **cage** takes from it.
@@ -228,6 +252,7 @@ pub(crate) struct Derivation {
 pub(crate) fn derive(
     puppet: &Puppet,
     nodes: &[ResolvedNode],
+    chain_of: &[Option<usize>],
     preorder: &[NodeHandle],
     rest_vertices: &[[f32; 2]],
     node_spans: &[usize],
@@ -244,7 +269,9 @@ pub(crate) fn derive(
         // the derivation would divide by is one the fallback exists for.
         let rest = match &node.body {
             NodeBody::Cage(cage) => CageRest::of(cage).map(Rest::Cage),
-            NodeBody::ChainDeformer(chain) => ChainRest::of(chain).map(Rest::Chain),
+            NodeBody::ChainDeformer(chain) => chain_of[at]
+                .zip(ChainRest::of(chain))
+                .map(|(which, rest)| Rest::Chain(which, rest)),
             NodeBody::Part(_) | NodeBody::Composite | NodeBody::Physics(_) => None,
         };
         let Some(rest) = rest else {
@@ -259,7 +286,10 @@ pub(crate) fn derive(
                     columns: rest.resolution[0],
                     points: Vec::new(),
                 },
-                Rest::Chain(_) => Influences::Chain(Vec::new()),
+                Rest::Chain(which, _) => Influences::Chain {
+                    chain: *which,
+                    points: Vec::new(),
+                },
             },
         });
         rests.push(rest);
@@ -326,7 +356,9 @@ pub(crate) fn derive(
 /// nothing else.
 enum Rest {
     Cage(CageRest),
-    Chain(ChainRest),
+    /// The chain's position in [`crate::resolve::Resolved::chains`], and its
+    /// rest polyline in the form the search over it needs.
+    Chain(usize, ChainRest),
 }
 
 /// One node's points, located in one enclosing deformer.
@@ -341,9 +373,10 @@ fn take(
     let deformer = &mut derived.deformers[found];
     deformer.beneath.push(Beneath {
         node,
+        rest: *relative,
         at: match &deformer.influences {
             Influences::Cage { points, .. } => points.len(),
-            Influences::Chain(influences) => influences.len(),
+            Influences::Chain { points, .. } => points.len(),
         },
     });
     for point in points {
@@ -359,8 +392,8 @@ fn take(
                 }
                 points.push(influence);
             }
-            (Rest::Chain(rest), Influences::Chain(influences)) => {
-                influences.push(placed.and_then(|placed| rest.at(placed)));
+            (Rest::Chain(_, rest), Influences::Chain { points, .. }) => {
+                points.push(placed.and_then(|placed| rest.at(placed)));
             }
             // Unreachable: the two lists are built in one pass and a
             // deformer's influences are the arm its rest geometry chose. A
@@ -516,6 +549,9 @@ struct Link {
     at: [f32; 2],
     /// Where this link starts, in rest arc length along the whole polyline.
     ///
+    /// Read by [`ChainRest::arc`] alone, which is the conversion between the
+    /// two spellings of a position along the chain.
+    ///
     /// A link left out of [`ChainRest::links`] adds nothing to what follows
     /// it: its length is zero, subnormal or not a number, and the first of
     /// those is the only reading that makes the arc length of the rest of the
@@ -601,6 +637,20 @@ impl ChainRest {
     /// A position's arc length along the rest polyline — the quantity
     /// `docs/evaluation.md`'s *Install derivation* names, recovered from the
     /// form it is held in.
+    ///
+    /// **Nothing calls it**, and that is the point of the form: stage 6 wants
+    /// the link and the fraction, so the single number is never recovered in
+    /// a frame. It stays because it is what makes the two spellings
+    /// demonstrably the same quantity, and because an editor re-deriving one
+    /// point against a moved joint will want it.
+    // `allow` rather than `expect`, because the unit tests below do call it:
+    // the expectation would be unfulfilled in a test build and fulfilled in
+    // every other, which is a lint that fails one of the two.
+    #[allow(
+        dead_code,
+        reason = "the conversion the stored form's equivalence rests on; \
+                  stage 6 reads the link and the fraction instead"
+    )]
     fn arc(&self, influence: &ChainInfluence) -> Option<f32> {
         let link = self.links.iter().find(|link| link.from == influence.link)?;
         Some(link.start + influence.within * link.length)
@@ -780,10 +830,13 @@ mod tests {
         points: usize,
     ) -> Vec<Option<ChainInfluence>> {
         let (influences, at) = run(derived, deformer, node);
-        let Influences::Chain(influences) = influences else {
+        let Influences::Chain {
+            points: derived, ..
+        } = influences
+        else {
             panic!("node {deformer} is a chain deformer");
         };
-        influences[at..at + points].to_vec()
+        derived[at..at + points].to_vec()
     }
 
     /// One point's position along a chain, as a link and a fraction of it.

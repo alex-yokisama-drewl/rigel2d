@@ -11,7 +11,7 @@ use rigel_format::{Id, Puppet};
 use crate::clamp::ClampReport;
 use crate::composing;
 use crate::counters::Counters;
-use crate::deforming;
+use crate::deforming::{self, JointFrame};
 use crate::driving::{self, Playback};
 use crate::handle::{AnimationHandle, ChannelHandle, NodeHandle, ParameterHandle};
 use crate::input::{InputRefused, SceneEvent, Timestep};
@@ -81,6 +81,16 @@ pub struct Runtime {
     resolved: Resolved,
     /// The posed tree, allocated at install and reset per frame.
     pose: Pose,
+    /// Every chain deformer's posed joint frames, laid out by
+    /// [`crate::resolve::ResolvedChain::at`].
+    ///
+    /// Stage 6's own scratch, written whole by the walk each frame and read
+    /// by the blend immediately after. Allocated here for the reason the
+    /// simulation's store is: a buffer sized on first use is first-use work
+    /// inside the frame loop (`WORK-4`). It is not part of the [`Pose`]
+    /// because nothing outside the pass reads it — what a caller sees of a
+    /// posed chain is the geometry beneath it.
+    joint_frames: Vec<JointFrame>,
     /// Every physics node's running state, the **anchor each one reads a
     /// frame late**, and what the last frame's simulation produced.
     ///
@@ -141,6 +151,18 @@ impl Runtime {
     pub fn install_for(embedding: Embedding, puppet: Puppet) -> Runtime {
         let (resolved, name_resolutions) = Resolved::of(&puppet);
         let mut pose = Pose::at_rest(&resolved);
+        // Every scratch buffer a frame needs, sized **here**: sizing one on
+        // first use is first-use work after frame one (`WORK-4`).
+        let mut joint_frames = vec![JointFrame::default(); resolved.joints];
+        let mut counters = Counters {
+            name_resolutions,
+            // Install's, every one of them: the frame loop derives no
+            // influence, so these never move again.
+            influence_derivations: resolved.influence.derivations,
+            points_outside_a_cage: resolved.influence.outside,
+            joint_walks: 0,
+            joint_contributions: 0,
+        };
         // The installed rest state is a **posed** tree, not a half-filled
         // buffer: stage 5 and the geometry it feeds run once here, so that
         // `Runtime::pose` before the first `advance` is the puppet at rest
@@ -150,7 +172,9 @@ impl Runtime {
         // Stage 6 over the rest state too, so that the installed pose is the
         // one the first `advance` reproduces: at rest every deformer
         // contributes exactly zero, and asserting that it does is `DEF-6`.
-        deforming::deforming(&resolved, &mut pose);
+        // It walks each chain once, which is why `joint_walks` starts at the
+        // chain count rather than at zero.
+        deforming::deforming(&resolved, &mut pose, &mut joint_frames, &mut counters);
         Runtime {
             embedding,
             // Every bob at rest on its own arm, read off the transforms stage
@@ -164,13 +188,8 @@ impl Runtime {
             drive: vec![0.0; resolved.rest_parameters.len()],
             driven: vec![false; resolved.parameters.len()],
             playback: vec![Playback::default(); resolved.animations.len()],
-            counters: Counters {
-                name_resolutions,
-                // Install's, every one of them: the frame loop derives no
-                // influence, so these never move again.
-                influence_derivations: resolved.influence.derivations,
-                points_outside_a_cage: resolved.influence.outside,
-            },
+            counters,
+            joint_frames,
             pose,
             resolved,
             puppet,
@@ -633,10 +652,15 @@ impl Runtime {
         // stage 5's transform.
         tree::geometry(&self.resolved, &mut self.pose);
 
-        // Stage 6, deformer evaluation: each deformer's displacement, taken
-        // from a point's **rest** coordinates and added into everything
-        // beneath it, outermost-last. A chain's half is S4c's task 4.
-        deforming::deforming(&self.resolved, &mut self.pose);
+        // Stage 6, deformer evaluation: every chain's joints walked once,
+        // then each deformer's displacement — taken from a point's **rest**
+        // coordinates — added into everything beneath it, outermost-last.
+        deforming::deforming(
+            &self.resolved,
+            &mut self.pose,
+            &mut self.joint_frames,
+            &mut self.counters,
+        );
 
         // The tail of stage 5: each physics node's **anchor**, for the next
         // frame's one backward read. Written here because it needs this

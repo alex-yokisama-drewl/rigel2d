@@ -57,6 +57,26 @@ impl PosedTransform {
     }
 }
 
+/// One joint's **composed** drive: stage 4's sum of the `joint` bindings on
+/// it.
+///
+/// **A joint is not a node** (`docs/vocabulary.md`), so this is a buffer of
+/// its own rather than an entry in the per-node one. The two quantities
+/// compose the way `docs/evaluation.md` section 4 composes everything else:
+/// **angles sum and length scales multiply**, so the contribution that
+/// changes nothing is `0` for the angle and `1` for the scale.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PosedJoint {
+    /// The bend at this joint, in radians, **relative to the previous link**
+    /// — so a straight chain is all zeros whichever way it points
+    /// (`CHN-10`).
+    pub(crate) angle: f32,
+    /// A scale on the rest length of the link **leaving** this joint. The
+    /// last joint of a chain has no link leaving it, so its own is composed
+    /// and scales nothing.
+    pub(crate) length: f32,
+}
+
 /// One node's **accumulated** transform: stage 5's output, an affine matrix.
 ///
 /// `docs/evaluation.md` section 5–6 accumulates transforms from the root down
@@ -192,6 +212,13 @@ pub struct Pose {
     vertices: Vec<[f32; 2]>,
     /// Where each node's run of vertices starts, with the total at the end.
     node_spans: Vec<usize>,
+    /// Stage 4's third output: each joint's composed drive, flat, one run
+    /// per chain in the layout [`crate::resolve::ResolvedChain::at`] fixes.
+    ///
+    /// Reset to the contribution that changes nothing at the start of every
+    /// frame, for the reason the deformation buffer is: a frame's reset is a
+    /// fill and no frame allocates.
+    joints: Vec<PosedJoint>,
 }
 
 impl Pose {
@@ -219,6 +246,7 @@ impl Pose {
             deformation: vec![[0.0, 0.0]; vertices],
             vertices: vec![[0.0, 0.0]; vertices],
             node_spans,
+            joints: vec![UNDRIVEN; resolved.joints],
         };
         pose.reset(resolved);
         pose
@@ -252,6 +280,7 @@ impl Pose {
         // overwrites.
         self.accumulated.copy_from_slice(&resolved.rest_accumulated);
         self.deformation.fill([0.0, 0.0]);
+        self.joints.fill(UNDRIVEN);
         // The geometry buffer is not reset: stage 5's geometry writes every
         // node's whole run every frame, so a reset would be a copy nothing
         // reads.
@@ -334,6 +363,24 @@ impl Pose {
         &mut self.deformation[self.node_spans[node.0]..self.node_spans[node.0 + 1]]
     }
 
+    /// One joint's composed drive, for the stage that sums into it.
+    ///
+    /// Stage 4 composes **in place**, onto the drive that changes nothing
+    /// the frame's reset put here, for the reason
+    /// [`Pose::parameter_mut`] gives.
+    pub(crate) fn joint_mut(&mut self, at: usize) -> Option<&mut PosedJoint> {
+        self.joints.get_mut(at)
+    }
+
+    /// One joint's composed drive, for the walk that poses the chain.
+    ///
+    /// The drive that changes nothing for a joint no buffer covers, which
+    /// needs a puppet whose chains were laid out against a different tree
+    /// and is unreachable from an install.
+    pub(crate) fn joint(&self, at: usize) -> PosedJoint {
+        self.joints.get(at).copied().unwrap_or(UNDRIVEN)
+    }
+
     /// A node's final transform, stage 5: its own composed transform
     /// accumulated with every ancestor's, root down, as an affine matrix.
     ///
@@ -395,13 +442,9 @@ impl Pose {
     /// reaching geometry (`CLAMP-3`, `UNF-1`, the physics bounds). Every
     /// coordinate here is finite for every file, on every path.
     ///
-    /// **Stage 6 is in it for a cage, and is owed for a chain deformer.** A
-    /// deformer contributes a displacement taken from a point's rest
-    /// coordinates to everything beneath it, and the contributions sum
-    /// outermost-last ([`crate::deforming`]). A chain is still inert, and is
-    /// deliberately **not stubbed as a no-op**: a chain at rest contributes
-    /// zero offset, so a no-op would make every fixture's geometry correct
-    /// at rest with nothing betraying that the walk is missing.
+    /// **Stage 6 is in it**: each deformer enclosing a point contributes a
+    /// displacement taken from that point's rest coordinates, and the
+    /// contributions sum outermost-last ([`crate::deforming`]).
     ///
     /// Empty for a node with no mesh.
     pub fn vertices(&self, node: NodeHandle) -> &[[f32; 2]] {
@@ -418,6 +461,16 @@ impl Pose {
     pub(crate) fn geometry_mut(&mut self, node: NodeHandle) -> (&[[f32; 2]], &mut [[f32; 2]]) {
         let span = self.node_spans[node.0]..self.node_spans[node.0 + 1];
         (&self.deformation[span.clone()], &mut self.vertices[span])
+    }
+
+    /// One node's geometry, for the stage that displaces it.
+    ///
+    /// Stage 6 adds each enclosing deformer's contribution into what the
+    /// geometry stage left here, which is why it is a mutable slice rather
+    /// than a second buffer: a second buffer would be a copy per frame of
+    /// what nothing else reads.
+    pub(crate) fn vertices_mut(&mut self, node: NodeHandle) -> &mut [[f32; 2]] {
+        &mut self.vertices[self.node_spans[node.0]..self.node_spans[node.0 + 1]]
     }
 
     /// A **cage's** own grid offsets and one node's geometry at once, for
@@ -450,6 +503,13 @@ const REST: PosedTransform = PosedTransform {
     translation: [0.0, 0.0],
     rotation: 0.0,
     scale: [1.0, 1.0],
+};
+
+/// A joint nothing drives: the contribution that changes nothing, which is
+/// `0` for an angle that sums and `1` for a length scale that multiplies.
+const UNDRIVEN: PosedJoint = PosedJoint {
+    angle: 0.0,
+    length: 1.0,
 };
 
 /// The identity, which is what the accumulated buffer is **sized** with.

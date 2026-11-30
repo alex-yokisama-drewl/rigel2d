@@ -16,7 +16,7 @@ rest coordinates, outermost-last; and nothing degenerate or non-finite reaches g
 
 ## Status
 
-**Current task:** 4 — stage 6, a chain deforms what is beneath it
+**Current task:** 2b — a ceiling for the derived influence store, then 5 — nesting
 **Blocked on:** nothing
 
 ---
@@ -149,6 +149,33 @@ From [deformation-acceptance.md](../requirements/deformation-acceptance.md): sec
   innermost first and **outermost last** with no per-point ordering work. Two sibling deformers
   never enclose one point, so the order between them decides nothing, and it is the tree's own
   regardless.
+- **A joint's posed frame is held as a displacement from its rest position and a cumulative
+  bend, never as a position.** The walk accumulates `rot(bend) · span · scale − span`, so an
+  undriven chain's displacement is a sum of exact zeros and `cos 0 − 1` is exactly zero.
+  `CHN-10` asks for an undriven oblique chain's posed geometry to equal its rest geometry
+  **exactly**, and the absolute form cannot give it: it recovers a rest position by accumulating
+  differences, and `p + (q − p)` is not `q` in `f32`.
+- **A driven length stretches a point along its own link's rest direction, measured from
+  whichever bracketing joint is placing it.** Both joints bracketing a link use **that link's**
+  scale and no other, which is what makes *proportionally within the link it scales* true at
+  both ends: the start of the scaled link stays on its joint and so does the end. Folding the
+  scale into a joint's own frame instead — the obvious alternative — leaks it into the
+  neighbouring link and moves the next joint off the end of the one it bounds. The link's unit
+  direction is derived at install (one division per link, never per frame), so the stretch is a
+  dot product.
+- **Joint bindings compose into a per-joint buffer on the pose, off a list of their own.** A
+  joint is not a node, so a `joint` binding is on no node's binding list;
+  `Resolved::joint_bindings` is in ascending binding identifier because the resolved binding
+  list already is, which is the order section 4 fixes. Angles sum and length scales multiply,
+  matching a transform binding's rotation and scale. An **undriven length is `1`** wherever it
+  is read — the stored form has no flag, so an absent length is the contribution that changes
+  nothing rather than a hole — and a `joint` binding now gets a separable-extension fill like
+  every other kind, which it was skipped for while nothing read it.
+- **Two per-frame counters, `joint_walks` and `joint_contributions`.** The first is `WORK-3`'s
+  *once per chain per frame, never per point*, and the second is `CHN-3`'s *two joints and no
+  others* — neither is observable in the geometry of a short chain, which is the case a wrong
+  build is written against. They are the first counters here that rise every frame; what is
+  asserted is what they rise *by*.
 - **A point's arc-length position is the nearest point on the rest polyline, ties to the earlier
   link.** `evaluation.md`'s *A chain deformer* never stated a projection rule — a point beneath a
   chain is in the plane, not on the polyline — so task 2 inferred it from `CHN-6`, which requires
@@ -208,7 +235,7 @@ difference from its rest position is that cage's contribution. Outside the grid 
 extrapolation, continuous across the boundary with no special case.
 **Done when:** section B and the cage half of F pass.
 
-### 4. Stage 6: a chain deforms what is beneath it — `todo`
+### 4. Stage 6: a chain deforms what is beneath it — `done`
 The joint walk happens **once per chain per frame**. A point takes its contribution from the two
 joints bracketing its arc-length position and no others, blended by the cubic smoothstep
 `3t² − 2t³`; past either end the blend clamps to the nearer end joint. A driven length re-maps
@@ -284,6 +311,19 @@ branch or blocks every merge. It belongs in task 10 or its own branch once S4c i
 
 **Built:**
 
+- `crates/rigel-runtime/src/deforming.rs` — **stage 6**, both halves. Deformers are evaluated in
+  reverse preorder (`Derivation::order`), so each point's sum is innermost-first and
+  outermost-last. A cage's contribution is the bilinear reconstruction of its own grid offsets
+  at the derived coordinates; a chain's is the cubic-smoothstep blend of its two bracketing
+  joints' posed frames, with a driven length re-mapping positions within the link it scales.
+  Either way the contribution is a displacement in the deformer's own node space and reaches
+  the frame through that node's accumulated **linear** part.
+- The **joint walk**: every chain posed once per frame, before any point is touched, into a
+  scratch sized at install and held on the `Runtime`.
+- **Joint binding evaluation**, which did not exist: `Resolved::chains`, a joint identifier
+  index, `Resolved::joint_bindings`, a `Values::Joint` fill, and a per-joint composed-drive
+  buffer on the `Pose` reset each frame to *angle 0, length 1*.
+- Two per-frame counters: `joint_walks` and `joint_contributions`.
 - `crates/rigel-runtime/src/influence.rs` — influence derived at install from rest geometry,
   reached through `Resolved::influence`. A cage's half: each point beneath gets its cell, clamped
   into the grid, and its bilinear coordinates within it, unclamped. A chain's half: each point
@@ -294,6 +334,31 @@ branch or blocks every merge. It belongs in task 10 or its own branch once S4c i
 **Decisions made:** in *Decisions* above.
 
 **Contradicts docs:**
+
+- **`docs/requirements/deformation-acceptance.md`, `CHN-6`: "the strip's width is preserved
+  under a pure rotation of a joint".** Not true of the model the same documents specify, except
+  where the two bracketing joints share a posed frame. Blending two rigid frames linearly
+  scales a perpendicular offset by `cos(d/2)`, `d` being the angle between them — a strip
+  across a link whose ends differ by a quarter turn loses 29% of its width.
+  [deformation.md](../requirements/deformation.md)'s *Blending happens between adjacent joints
+  only* names that shortening itself and accepts it, small because adjacent joints differ by
+  small angles. The clause holds under a rotation of the chain's **first** joint, which turns
+  every frame alike, and that is how the test asserts it; as written it reads as a general
+  guarantee, and a build written from it would renormalise the blended rotation, which is a
+  different model.
+- **`docs/evaluation.md`, *A chain deformer*, does not say what the **first** joint's angle is
+  relative to**, that joint having no previous link. The build takes it as a bend of the whole
+  chain about that joint — the cumulative sum starts at it — which is the only reading under
+  which a straight chain is all zeros *and* a first-joint angle does anything. Worth a sentence
+  where the relative-angle rule is stated.
+- **`docs/evaluation.md`'s *A deformer contributes a displacement taken from rest coordinates*
+  says what a deformer does to a **point**, and `DEF-7` asserts it of a child node's
+  **origin**.** The install derivation covers the points of nodes that own points — a part's
+  mesh and a cage's grid — and a node's own origin is not among them, so `DEF-7`'s *the child's
+  evaluated origin is displaced by the map at that origin's rest position* has nothing behind
+  it and no task in this feature claims it. Either the derivation gains a per-node origin pass
+  or `DEF-7` is restated; it is a real gap rather than a wording one, because a rotation nested
+  under a bent cage currently stays put while the art around it moves.
 
 - **`docs/evaluation.md`, *Install derivation*: "It allocates almost nothing, so no memory limit
   sees a file that takes minutes to install."** The first clause is false of any build that
@@ -313,6 +378,20 @@ branch or blocks every merge. It belongs in task 10 or its own branch once S4c i
   undefined; ties go to the earlier link here, which keeps the result the data's.
 
 **Traps:**
+
+- **A chain's posed frames must be relative, not absolute.** Accumulating joint positions and
+  subtracting the rest position gives a displacement that is not exactly zero for an undriven
+  chain, and `CHN-10` asks for exactly. The same trap in the other half: a cage's contribution
+  taken as *reconstruction minus rest position* is not exactly zero for an undeformed cage,
+  which `DEF-6` asks for. Both are one shape — subtract where the quantities cancel **before**
+  they are rounded, not after.
+- **A `joint` binding's target is a joint identifier, so `node_of` returns `None` for it** and
+  the binding silently belongs to no node's list. That is correct and is why there is a second
+  list; a build that only ever walks node binding lists evaluates every chain as undriven, and
+  every fixture asserted at rest still passes.
+- **The last joint of a chain has a composed length that scales nothing**, because it leaves no
+  link. The walk composes it anyway and stores zero stretch for it, so a file carrying one —
+  which `joint-length-not-on-a-last-joint` refuses, but install cannot — changes nothing.
 
 - **A cage's axes are `[columns, rows]`, not `[rows, columns]`.** Axis zero is spanned by the
   columns and axis one by the rows, and the stored resolution names them the other way round.
@@ -336,9 +415,25 @@ branch or blocks every merge. It belongs in task 10 or its own branch once S4c i
 
 **Deferred:**
 
-- The rest position of a point **in the deformer's node space** is recomputed rather than stored.
-  Stage 6 for a chain will want it, to apply a blended joint frame to it; whether it is cheaper
-  to keep than to recompute is that task's measurement, not this one's guess.
-- The **joint walk** and the posed joint frames. Task 4's, and per frame rather than per install.
+- **`DEF-7`, a deformer moving node origins and not only points** — see *Contradicts docs*. No
+  task in this feature covers it, and the derivation has no entry for a node's own origin.
+- **`WORK-2`'s separate counters** for a deformer's own control points and the points beneath
+  it. `joint_walks` and `joint_contributions` are the two the chain criteria name; the full
+  per-term set belongs with the counter baseline, which `docs/runtime.md` puts in S6.
+- The **composed length-scale clamp** of `[1/64, 64]`, recorded above and still task 6's. Task 4
+  guards only against a non-finite composed angle or scale, which contribute nothing rather
+  than reaching geometry; the clamp against a product that collapses a link is the fallback
+  table's.
+- **Fixtures and acceptance tests for sections B and C.** `cage-one-cell`, `cage-outside`,
+  `chain-straight`, `chain-overhang`, `chain-strip` and the rest are named in the criteria and
+  are not in the corpus, so every criterion above is asserted by a unit test building the same
+  geometry in code. The expectations are hand-derived either way, but the acceptance suite is
+  still owed the rows.
+
+Settled rather than deferred, from task 2's list: the rest position of a point in the
+deformer's node space is **recomputed**, from one rest transform per node kept on `Beneath`.
+Storing it per point would be an entry per point-pass, which is the quantity task 2b is already
+weighing against the player's memory budget; recomputing is four multiplies and four adds. A
+cage needs it not at all.
 
 **Tried and rejected:**

@@ -58,10 +58,10 @@
 //! expectation depends on — `1e8 - 1e8 + 1.0` is `1.0` in that order and `0.0`
 //! regrouped, and at a wider precision the fixture asserts nothing.
 
-use rigel_format::{BindingValues, Puppet, Transform};
+use rigel_format::{BindingValues, JointDrive, Puppet, Transform};
 
 use crate::handle::NodeHandle;
-use crate::pose::{Pose, PosedTransform};
+use crate::pose::{Pose, PosedJoint, PosedTransform};
 use crate::resolve::{Fill, Grid, Resolved, ResolvedNode};
 
 /// Stages 3 and 4, over every node.
@@ -76,6 +76,45 @@ pub(crate) fn composing(puppet: &Puppet, resolved: &Resolved, pose: &mut Pose) {
             continue;
         }
         compose_node(puppet, resolved, pose, NodeHandle(at), node);
+    }
+    compose_joints(puppet, resolved, pose);
+}
+
+/// Every `joint` binding, summed into the joint it names.
+///
+/// **A joint is not a node**, so these are on no node's binding list and
+/// have a list of their own ([`Resolved::joint_bindings`]) — already in
+/// ascending binding identifier, which for the bindings on one joint is the
+/// order section 4 fixes.
+///
+/// **Angles sum and length scales multiply**, matching the rule for a
+/// transform binding's rotation and scale and for the reason section 4 gives
+/// about scale: a scale that accumulated by addition would have `0` for *no
+/// change*, and a composed `-1` would reverse the link.
+fn compose_joints(puppet: &Puppet, resolved: &Resolved, pose: &mut Pose) {
+    for binding_at in &resolved.joint_bindings {
+        let binding = &resolved.bindings[*binding_at];
+        if binding.stale {
+            continue;
+        }
+        let (Some(parameter), Some(joint)) = (binding.parameter, binding.joint) else {
+            continue;
+        };
+        let BindingValues::Joint(values) = &puppet.bindings[binding.stored].values else {
+            // The kind says a joint and the values say something else, which
+            // the decoder cannot produce: it reads the values under the kind.
+            continue;
+        };
+        let grid = &resolved.parameters[parameter.0].grid;
+        let corners = corners(grid, pose.parameter(parameter));
+        if corners.used == 0 {
+            continue;
+        }
+        let contribution = joint_at(values, grid, &corners, binding.fill.as_ref());
+        if let Some(composed) = pose.joint_mut(joint) {
+            composed.angle += contribution.angle;
+            composed.length *= contribution.length;
+        }
     }
 }
 
@@ -132,11 +171,10 @@ fn compose_node(
                 }
             }
             // **A `joint` binding drives a joint, and a joint is not a node.**
-            // Its target never resolves to a node handle, so no node's binding
-            // list carries it and this arm is unreachable from a loaded
-            // puppet. It stays because `BindingValues` is matched exhaustively
-            // and *nothing evaluates a deformer yet* — posing a chain is S4c's
-            // (`docs/wip/s4b-deformation-stored-form.md`).
+            // Its target never resolves to a node handle, so no node's
+            // binding list carries it and this arm is unreachable from a
+            // loaded puppet. [`compose_joints`] is where one is summed, off
+            // a list of its own.
             BindingValues::Joint(_) => {}
         }
     }
@@ -280,6 +318,48 @@ fn transform_at(
         translation: [translation[0] as f32, translation[1] as f32],
         rotation: rotation as f32,
         scale: [scale[0] as f32, scale[1] as f32],
+    }
+}
+
+/// A joint binding's contribution at a point on the grid: a bend and a scale
+/// on the length of the link leaving the joint.
+///
+/// A grid position with no stored keypoint takes the separable extension, as
+/// a transform binding's does. Where there is **none** the corner contributes
+/// the identity — `0` for the angle and `1` for the length — for the reason
+/// [`transform_at`] gives about its scale slot: a literal zero there would
+/// multiply the composed scale by `1 - w` and collapse the link.
+///
+/// **A length that is not driven is `1`.** There is no stored flag for
+/// whether a length is drivable — *drivable* means a binding drives it —
+/// so an absent length is the state that changes nothing rather than a hole
+/// (`JNT-3`, `docs/requirements/deformation.md`).
+fn joint_at(
+    values: &[JointDrive],
+    grid: &Grid,
+    corners: &Corners,
+    fill: Option<&Fill>,
+) -> PosedJoint {
+    let mut angle = 0.0f64;
+    let mut length = 0.0f64;
+    for (cell, weight) in &corners.cells[..corners.used] {
+        match stored(grid, *cell).and_then(|keypoint| values.get(keypoint)) {
+            Some(value) => {
+                angle += weight * value.angle;
+                length += weight * value.length.unwrap_or(1.0);
+            }
+            None => match fill.and_then(|fill| fill.joint(grid.position(*cell))) {
+                Some(value) => {
+                    angle += weight * value[0];
+                    length += weight * value[1];
+                }
+                None => length += weight,
+            },
+        }
+    }
+    PosedJoint {
+        angle: angle as f32,
+        length: length as f32,
     }
 }
 
