@@ -319,9 +319,17 @@ columns, or a non-finite or non-positive extent on either axis; a chain with few
 joints, with two adjacent joints coincident at rest, or with a non-finite joint position; a stored length
 scale that is not finite and positive; a non-finite stored angle.
 
-A cage or chain node whose own transform is not invertible is **inert** — influence is derived in
-node space from rest geometry, and a non-invertible deformer contributes nothing rather than
-producing an undefined map.
+A cage or chain node whose transform is not invertible is **inert**: it contributes nothing rather
+than producing an undefined map. A singular linear part projects every displacement onto a line,
+and a map that collapses a plane to a line is not a deformation.
+
+**The reason given here used to be that influence is derived in node space from rest geometry**,
+which presupposes inverting the deformer's transform to reach node space. The build does not:
+a point is located by composing **down** from the deformer, so a singular deformer reaches no
+divisor at install and the derivation needs this rule not at all. The rule holds for the reason
+above instead. **Inertness is measured on the *accumulated* map**, at evaluation precision, so an
+authored singular scale, a scale driven to zero, and a singular **ancestor** all count — the last
+being a reading this requirement does not otherwise address.
 
 [evaluation.md](../evaluation.md)'s rules on what may reach geometry gain rows for
 this stage: a deformer whose composed output is non-finite contributes the identity and its

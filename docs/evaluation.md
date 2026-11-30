@@ -655,12 +655,24 @@ binding may store values that overflow on their own.
 Each fallback is finite by construction, and each prefers a pose a person can recognise as wrong
 over one that cannot be drawn:
 
-| Where | What happens |
-|---|---|
-| A node's composed transform is non-finite | That node rests at its authored transform |
-| Composing down the tree overflows anyway | That node collapses onto its parent |
-| A vertex overflows | It falls back to the node's origin |
-| A deformation offset is non-finite | It contributes nothing |
+| Stage | Where | What happens |
+|---|---|---|
+| 5 | A node's composed transform is non-finite | That node rests at its authored transform |
+| 5 | Composing down the tree overflows anyway | That node collapses onto its parent |
+| 5 | A vertex overflows | It falls back to the node's origin **as the pass has it** — possibly already displaced by an inner deformer, rather than stage 5's. Both are finite; which one was unstated until stage 6 gave a node two |
+| 5 | A deformation offset is non-finite | It contributes nothing |
+| 6 | A deformer's own accumulated linear part is **not invertible** | That deformer is **inert**: exactly zero to every point and every origin beneath it, while every other deformer enclosing them still acts. Measured on the accumulated map and at evaluation precision, so a scale driven to zero and a singular *ancestor* both count |
+| 6 | A deformer's composed output is non-finite | It contributes the identity |
+| 6 | A deformed position overflows | That point falls back to the node's origin, as an overflowing vertex does |
+| 6 | A descendant origin passes through an overflowing deformer | That node rests at its authored origin |
+| 4 | A joint's **composed length scale** leaves its bounds, or is `NaN` | Clamped to the bounds; `NaN` becomes `1`. Scales multiply, so many bindings on one joint reach zero or overflow, and stage 2's clamp guards a *parameter* rather than this. The **angle is deliberately not clamped** — a bend of any finite magnitude is a pose, not a degeneracy |
+
+**Rows 5 and below were missing while this section's opening claimed to cover stages 3 to 6.**
+Every row it carried was stage 5's, each already built and tested; the rules stage 6 actually
+needs lived only in [deformation.md](requirements/deformation.md) and in `DEG-3`, and the inert
+deformer and the length-scale clamp were in neither. The gap is the same shape as the one over
+node origins, and for the same reason: this document is what an implementer reads as the
+specification, so an omission here reads as "nothing to do".
 
 **Resting rather than refusing**, because a load that has already succeeded cannot be undone
 mid-frame, and [I4](invariants.md) binds the load rather than the pose.
