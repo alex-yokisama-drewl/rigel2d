@@ -330,6 +330,29 @@ counter, and an order fixture whose **stored** layout is neither the tree's preo
 reverse — the existing `NEST-3` fixture stores its nodes in tree order, so a build summing in
 reversed stored order passes it.
 
+### 5b. `install_work` prices no node-origin pass — `todo`
+
+Task 4b made every node's origin take influence under each enclosing deformer.
+`rigel_format::install_work` still charges only nodes with `points_owned(node) > 0`, so a
+composite, a physics node and a chain deformer are charged nothing although each now has an
+origin derived under every deformer above it — and a node that does own points is charged for its
+points but not its origin.
+
+[evaluation.md](../evaluation.md)'s *Install derivation* states the rule this breaks:
+**over-charging is safe and under-charging is the hole the limit exists to close.** This is that
+hole, in the small.
+
+**The quantity is node-passes** — nodes times enclosing deformers — bounded transitively at
+`NodeCount` × `DeformerNestingDepth` ≈ 34,560 against an `install-work` figure of 2²⁴ ≈ 16.7
+million, and about 1.4 MB of memory against task 2b's ≈ 268 MB. **Nothing is unbounded and this
+does not move task 2b's arithmetic**, which is why task 4b left it rather than changing a load
+limit's figure mid-task.
+
+**Done when:** the charge prices node-origin passes, **or** the under-charge is accepted in
+writing with this figure and `evaluation.md`'s rule amended to permit it. Changing the charge
+moves the figure every existing just-over fixture is measured against, so it is a limits
+conversation: take it with task 2b, which is the other half.
+
 ### 6. Degenerate and non-finite: the fallback table — `todo`
 `evaluation.md`'s *Nothing non-finite reaches geometry*, and the composed-scale clamp decided
 above. Degenerate rest geometry never reaches a divisor.

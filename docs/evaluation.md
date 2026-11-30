@@ -486,6 +486,30 @@ deformer's effect cannot change according to what deformers inside it happened t
 the argument [stage 4](#4-composition-is-additive-and-the-order-of-every-sum-is-fixed-proposed)
 already makes for refusing matrix composition, and it lands the same way here.
 
+**A node's own origin is one of those points.** A deformer moves points, not only vertices
+([deformation.md](requirements/deformation.md)), and a descendant node's origin is a point in the
+deformer's space like any other: derived against the same rest geometry, taking one contribution
+per enclosing deformer at **its own** rest position. The contribution lands in that node's
+accumulated **translation**, after the tree transform has accumulated, and the **linear part is
+untouched** — which is what makes the node's own rotation happen about the displaced origin.
+
+**It does not cascade.** A displaced origin is not re-applied to that node's children; each
+descendant origin takes the map at its own rest position, like every other point. Displacing
+before the tree transform accumulates is the shape that suggests itself first and is wrong — a
+child's matrix is built from its parent's, so the child would take the map once for itself and
+again for every ancestor, which is a point carried through one deformer repeatedly and is exactly
+what *taken from rest coordinates* refuses.
+
+**A consequence worth stating, because it surprises:** a node's accumulated matrix no longer
+reproduces its geometry. A vertex takes the map at the vertex's rest position and the origin
+takes it at the origin's, and the two agree only where the map is constant between them. A
+consumer placing geometry reads the vertex output; the accumulated transform is what a physics
+anchor and a nested rotation's pivot need.
+
+**This section said none of that until a build had to evaluate one**, and the silence is why the
+gap survived several passes: every implementer reads this document as the specification, and it
+was complete-looking and wrong by omission. The claim lived only in the requirement.
+
 **What it costs:** an outer deformer does not follow art an inner one has moved far across it.
 Where the outer deformation varies little over the distance the inner one moves things, the two
 readings agree, and that is the case the model is for.
