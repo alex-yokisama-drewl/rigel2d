@@ -66,7 +66,7 @@ They are chosen in two different places, and that decides what changing one cost
 | Chosen in | What |
 |---|---|
 | `Dimensions::reference` and `Dimensions::stress` | `channel_mappings`, `physics_outputs`, `two_dimensional_parameters`, the texture count, and each animation's `seconds`. None of these is a row of `platform.md`. Changing one is an edit to a declaration |
-| `src/puppet.rs`, hard-coded for every declaration alike | The split between bilateral and unipolar axes, keypoints per parameter, the tree's branching, the physics chain length, the mix of interpolation modes within a track, the response-curve point count, and the channel names. Changing one is an edit to the **generator**, and it moves every workload at once |
+| `src/puppet.rs`, hard-coded for every declaration alike | The split between bilateral and unipolar axes, keypoints per parameter, the composite tree's branching, the physics chain length, the mix of interpolation modes within a track, the response-curve point count, the channel names, a cage's extent and the spacing between two joints. Changing one is an edit to the **generator**, and it moves every workload at once |
 
 Either way it moves the digests, so `scripts/workloads-check.sh` names the change rather than
 letting it pass.
@@ -89,6 +89,26 @@ where nearly all of that time and all of the disk goes. Bytes per file are in
 here. The cost is paid on every `scripts/workloads-check.sh`, which regenerates before it
 compares, and a machine short on disk will meet it in `target/` first. The cost of *loading*
 them in the acceptance suite is a different figure and is not recorded here.
+
+## The deformer rows are provisional, and the generator builds to them anyway
+
+`platform.md` marks its cage, chain-deformer, cage-resolution, joints-per-chain and nesting-depth
+rows provisional: nothing measured any of them, because the corpus counted deformers only inside
+the Nodes row and that row is not comparable across the two formats. The declaration carries them
+all the same, because a workload that did not reproduce a row would be worse than one declaring a
+placeholder — S5 and S6 measure against these files on the strength of the table.
+
+**Deformers are laid out as columns exactly as deep as the declared nesting**, each column
+hanging off a composite, with a chain deformer at the foot of as many columns as the declaration
+asks for and cages above. A four-way tree, which is how the composites are laid out, would make
+the nesting a consequence of the deformer count rather than a figure a declaration states — and
+nesting depth is what multiplies the install charge and the per-frame point-passes alike. The
+*Cages* row is the Nodes row's residue rather than a declared field, so the split between the two
+deformer kinds is the only thing chosen.
+
+What is **not** a dimension is a cage's extent and the spacing between two joints. Neither is a
+quantity of work; the format asks only that an extent be positive and a link be above the floor,
+and both are far above it.
 
 ## `long-animation` is a fixture rather than a budget
 

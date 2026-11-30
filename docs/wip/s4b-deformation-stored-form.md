@@ -15,7 +15,7 @@ new limit has its own rejected fixture; `joints` survives a canonical save in au
 
 ## Status
 
-**Current task:** 6 — regenerate the workloads and the corpus.
+**Current task:** 7 — review, route the handoff, move the plan on.
 **Blocked on:** nothing. **One answer is owed and does not block task 2:** the current version
 is **2.1**, and [format.md](../format.md) has been corrected to match. The minor is never zero:
 `VER-4` needs a fixture at an earlier version this build *upgrades*, a differing major is
@@ -30,8 +30,10 @@ closes it. Task 2 closed the cage half and task 3 the chain's: **the stored form
 2 throughout** — a cage, a chain deformer node, and a part that is a leaf. Task 4 added the
 `joint` binding, which was the last of the 1.x shape: **nothing is left of it**, and the
 deformation model's stored form is complete. Task 5 added the install-work limit and closed the
-opaque-identifier hole; **it changed no stored shape**, and what is left is task 6's generated
-workloads.
+opaque-identifier hole; **it changed no stored shape**. Task 6 made the generated workloads valid
+files at major 2 carrying both deformer kinds, and declared the deformer dimensions
+**provisionally** — nothing measured them, and every row names what would replace it. **Only
+review and landing are left.**
 
 ---
 
@@ -469,7 +471,7 @@ The figures, and the verbatim outcomes:
 `ChainJointCount` moves out of the completeness walk's `OWED` table, which it has sat in since the
 kind landed; the two new kinds go straight into `JUST_OVER`, so `OWED` gained nothing.
 
-### 6. Regenerate the workloads and the corpus — `todo`
+### 6. Regenerate the workloads and the corpus — `done`
 
 The generated workloads must be **valid files at major 2** and carry the new kinds, so that
 `workloads-check.sh` and `fixtures-check.sh` are clean and the digests move with the format.
@@ -492,6 +494,27 @@ matter to a stored form that only has to round-trip.
 and loads at major 2 carrying a cage and a chain deformer, the per-kind counter that shares no
 code with the generator agrees with the dimension table, and the provisional rows name what
 would replace them.
+
+**Done.** Every generated workload validates, loads and reproduces its declaration, deformer rows
+included; `TOOL-1`'s three rows pass. The figures declared, all **provisional** and all marked so
+in [platform.md](../requirements/platform.md) with what would replace each:
+
+| Row | Reference | Stress | What it rests on |
+|---|---|---|---|
+| Cages | 83 | 105 | the Nodes row's residue once the parts, composites and chain deformers are out of it — arithmetic, not a figure of its own |
+| Chain deformers | 11 | 15 | one deformer in eight, rounded down: a chain rigs one long thin thing while a cage covers a region, so chains are the minority kind. Nothing measured one |
+| Cage resolution | 4 × 4 | 8 × 8 | carried from the placeholder task 2 left in the generator, doubled for the stress column because no row of that column may fall back |
+| Joints per chain | 4 | 8 | the format's floor is 2; a hair strand bends in a few places. Doubled for stress on the same ground |
+| Deformer nesting depth | 3 | 4 | the arrangement `limits.rs` already describes in words — a cage over a region and a chain beneath it, *two or three*. Four times the stress figure is 16, which is what `DeformerNestingDepth` already is |
+
+The corpus did not move: nothing in `crates/rigel-fixtures` changed, so
+`scripts/fixtures-check.sh` regenerates the same bytes and `docs-check.sh`'s catalogue figure is
+where task 5 left it. The workload digests all moved, which a reshaped tree makes certain.
+
+Measured, for whoever sizes the next declaration: the install charge the stress workload now
+carries is **25,615 operations against `InstallWork`'s 16,777,216**, and the reference workload's
+is 8,462. `limits.rs` said *four orders of magnitude* and now says three — see *Contradicts
+docs*.
 
 ### 7. Review, route the handoff, move the plan on — `todo`
 
@@ -722,6 +745,43 @@ than deleting it.
   subject each (a node, a binding) and one rule each, so the corpus carries the data the reopened
   rules run on ([concerns/data.md](../concerns/data.md)).
 
+*(task 6)*
+
+- **Deformer rows in [platform.md](../requirements/platform.md)'s dimension table**, every one
+  of them marked **provisional** and each naming what would replace it: *Cages*, *Chain
+  deformers*, *Cage resolution*, *Joints per chain* and *Deformer nesting depth*. A paragraph
+  beneath the table states the one reason they share — the corpus counted deformers only inside
+  the Nodes row and that row is not comparable across the two formats — and what each placeholder
+  rests on instead.
+- **`Dimensions` carries them**: `chain_deformers`, `deformer_nesting`, `cage_rows`,
+  `cage_columns` and `joints_per_chain`. `Dimensions::deformers()` is the Nodes row's residue and
+  `cages()` is now that less the chain deformers, so **the measured Nodes row still fixes the
+  total** and only the split is declared.
+- **Every generated workload carries both deformer kinds and validates and loads at major 2.**
+  `probe`, `long-animation`, `reference` and `stress` each pass `rigel-validate` and
+  `rigel_format::load`.
+- **Deformers are laid out as columns exactly as deep as the declared nesting**, each column
+  hanging off a composite, with a chain deformer at the foot of as many columns as the declaration
+  asks for and cages above it. The composites keep the four-way tree they had. So the nesting
+  depth is **built to** rather than discovered, and a part or a physics chain hangs beneath
+  chains as well as cages.
+- **New `Problem` variants**, every one arithmetic over the declared rows before a byte is
+  written: a split leaving no cage, a nesting depth no arrangement reaches, a cage grid or a joint
+  count below the format's own floor, and an empty chain-deformer or nesting figure.
+- **The per-kind counter in
+  [`workload.rs`](../../crates/rigel-format/tests/acceptance/workload.rs) gained a row for each**,
+  computed over `rigel_format`'s loaded types: the chain-deformer count, the deepest deformer
+  nesting walked out of the parent links, and the **set** of resolutions and of joint counts, so
+  that a workload carrying two of either says which rather than merely disagreeing. It shares no
+  arithmetic with the generator, and `compare` still destructures `Dimensions` with no `..`, so
+  each new field had to be given a row to compile.
+- **Unit tests in the generator** for the cage shape, the chain shape with every link above the
+  floor, the nesting depth read back out of `puppet.json` as a stranger would, a chain beneath a
+  cage, and each new refusal. `every_reference_resolves_by_identifier` now walks `joints` too, so
+  a joint identifier is held to uniqueness and the high-water mark on this side as well.
+- **`digests.txt` regenerated**; `scripts/workloads-check.sh` and `scripts/fixtures-check.sh` are
+  both clean.
+
 **Decisions made:**
 
 - **2.1 rather than 2.0**, above in *Decisions*. Touches `[proposed]` — flagged.
@@ -900,6 +960,40 @@ than deleting it.
 - **`stored_identifiers()` is a second enumeration and not a flag on the first.** A predicate
   parameter would make every caller decide which question it is asking, and the one place it is
   easy to get wrong — the validator — is the one place a wrong answer is silent.
+
+*(task 6)*
+
+- **The deformer dimensions are declared in `platform.md`'s table, provisionally, rather than
+  left to the generator.** The alternative — keeping `CAGE_ROWS` and friends as generator
+  constants, as task 2 left them — was rejected because
+  [concerns/performance.md](../concerns/performance.md) asks that the workloads carry deformers
+  *at declared counts, nesting depth, cage resolution and joint counts*, **asserted by a counter
+  sharing no code with the generator**. A constant inside the generator is not a declaration and
+  nothing independent can disagree with it.
+- **The Nodes row still fixes the deformer total; only the split is declared.** `cages()` is the
+  residue, so a chain-deformer row that grew without the cage row shrinking is impossible rather
+  than merely wrong. The Nodes row is the one figure here with a measurement behind it and
+  nothing new may move it.
+- **The chain-deformer row is one deformer in eight, rounded down.** A placeholder, stated as
+  one. The fraction says the thing that is actually known — a chain rigs one long thin thing
+  while a cage covers a region, so chains are the minority kind — and nothing beyond that.
+  Equalling the *Physics nodes* row was tried first and rejected: see *Tried and rejected*.
+- **The stress column sits above the reference column on every new row**, because no row of that
+  column may fall back and `stress_is_above_reference_on_every_row` enforces it — **not** because
+  anything measured a larger rig. The table says so in the rows.
+- **The nesting depth is built to rather than discovered**, which is what made the container
+  layout change. Under the four-way tree the previous code used, nesting was whatever the
+  deformer count happened to produce, and a declared figure that the tree merely happened to
+  satisfy would stop being satisfied the next time a count moved.
+- **A cage's extent and the spacing between two joints stay generator constants.** Neither is a
+  quantity of work and neither has a row to satisfy; the format asks only that an extent be
+  positive and a link be above the floor, and both are far above it. Had they been declared,
+  every one would have been a figure with nothing behind it and nothing reading it.
+- **The limits whose notes said *the table has no cage row* keep their figures and basis.**
+  A provisional dimension is not a measurement, so there is still nothing to take four times
+  (`LIM-4`), and moving `ChainJointCount`, `CageRowCount`, `CageColumnCount` or
+  `DeformerNestingDepth` would move a just-over fixture and a `PROVISIONAL_*` constant with it.
+  What changed is the notes, which had become false — see *Contradicts docs*.
 
 **Contradicts docs:**
 
@@ -1142,6 +1236,46 @@ than deleting it.
   list the fixtures added since task 2**, now six more. Reported by tasks 3, 4 and 4b before this
   one; nothing checks it.
 
+*(task 6)*
+
+- **`crates/rigel-format/src/limits.rs` said *the table has no cage row* and *the table has no
+  chain-deformer row*, and after this task it does.** `ChainJointCount`, `CageRowCount`,
+  `CageColumnCount` and `DeformerNestingDepth` each carried a note opening *no dimension:*
+  followed by a claim about `platform.md` that adding the rows falsified. Every one now reads
+  *no dimension that is a measurement*, with what the provisional row is and why it does not
+  discharge `LIM-4`. The module header made the same claim twice — that a `Basis::Provisional`
+  figure is one the table has **no row for**, and that a chain's joints has no dimension — and
+  both are corrected. **Worked around by rewording, not by moving a figure**: see *Decisions*.
+- **`limits.rs`'s `InstallWork` note said *the stress workload charges some four orders of
+  magnitude less*, and it charges three.** Measured by generating the declaration and summing the
+  same terms over the emitted file: the stress workload charges 25,615 operations against a limit
+  of 16,777,216, a ratio of about 655. It was already an overstatement before this task — the
+  shallower nesting the old layout produced charged less still, so the gap was wider, not
+  narrower — and the deeper columns here have not come close to closing it. The note now says
+  three and says where the figure came from.
+- **[performance.md](../concerns/performance.md)'s entry asks for declared figures that no
+  measurement exists to declare.** *The generated reference and stress workloads contain
+  deformers at declared counts, nesting depth, cage resolution and joint counts* reads as though
+  the dimension table already carried them; it did not, and
+  [the corpus research](../research/2026-11-26-puppet-corpus.md) says plainly that nothing
+  measured could. The entry is satisfiable only with placeholders, which is what the narrowing of
+  this task recorded and what the table now says in the rows themselves. **The entry is not
+  wrong, but it reads as though the figures were available.**
+- **[platform.md](../requirements/platform.md)'s *the stress sits above the largest rig measured
+  on every dimension* is now vacuous for some of its rows.** Nothing measured a rig on the
+  deformer dimensions at all, so there is no largest to sit above. The sentence is left as it
+  stands — it is true of every row that was measured — and the new rows say in their own cells
+  that they are not.
+- **[puppet-acceptance.md](../requirements/puppet-acceptance.md)'s fixture catalogue is still
+  short of the fixtures added since task 2**, unchanged from what tasks 3, 4, 4b and 5 reported.
+  This task added none, so the `docs-check.sh` catalogue figure did not move in either direction.
+- **`docs/research/2026-11-26-puppet-corpus.md` still says *mesh groups*.** Task 2's *done when*
+  was that no occurrence survives in `crates/` or `docs/`, and one does, in *Where the comparison
+  is loose* — the paragraph this task's whole justification rests on. [vocabulary.md](../vocabulary.md)'s
+  rename rule says a rename takes every document. **Not fixed here**: a dated research record is
+  not this task's to edit and the routing is the main session's. It is one word, to `cages`, and
+  nothing reads the file mechanically. The paraphrase written into `platform.md` says *cages*.
+
 **Traps:**
 
 - **A fixture for a superseded shape derived from the current base fixture is a time bomb.** It
@@ -1272,6 +1406,33 @@ than deleting it.
   to the declared cap with every vertex beneath all of them* is the shape the criteria name, and it
   is nowhere near the expensive case.
 
+*(task 6)*
+
+- **The container layout decides the nesting depth, and nesting depth is what multiplies two
+  different costs.** Before this task the containers were one four-way tree, so the deformer
+  nesting a workload reached was a by-product of the deformer count and sat at two or three by
+  accident. Both the install charge and the per-frame point-passes are linear in it, so a change
+  to the container branching is a change to every figure measured against these files — and
+  nothing would have said so. The columns make it a declared input instead; a future change to
+  the layout has to keep reaching the declared depth or
+  `the_deformer_columns_reach_the_declared_nesting_depth` fails.
+- **The install charge rises with the nesting depth and nobody is watching it.** Deepening the
+  columns from an accidental two to a declared three and four roughly doubled the stress
+  workload's charge. It is still three orders of magnitude inside the limit, so nothing failed —
+  but a declaration raising the nesting row is the way a generated workload first stops loading,
+  and the failure would be a limit rejection in the acceptance suite with nothing pointing at the
+  dimension that caused it. The figures are in *Contradicts docs* so the next reader has a
+  baseline.
+- **A joint identifier is drawn from the same counter every other entity uses, and
+  `every_reference_resolves_by_identifier` was not walking `joints`.** The generator was
+  therefore emitting identifiers that only the validator was checking for uniqueness and the
+  high-water mark — the same hole task 5 closed on the reader's side, open here on the writer's.
+  Nothing was wrong with the output; what was missing was anything on this side that would have
+  noticed.
+- **A `debug_assert` and an unused binding will pass `cargo build` and fail `clippy`.** The
+  column arithmetic went through several shapes and left both behind; `cargo clippy --workspace
+  --all-targets` is what named them, not the compiler.
+
 **Assumptions:**
 
 - That section M's acceptance tests being implementer-written is acceptable for now, flagged
@@ -1324,6 +1485,21 @@ than deleting it.
 - *(task 5)* That `install-work-worst-case` and its `:over` sibling being **implementer-written**
   is acceptable, on the same terms as the assumptions above. `work_1` itself is design-blind and
   names both fixtures; what an implementer chose is what they contain.
+
+- *(task 6)* That **a provisional dimension row is still *no dimension* for `LIM-4`'s purposes**,
+  so the deformer limits keep `Basis::Provisional` and their figures. The alternative reading —
+  that a declared row is a row whatever its provenance — would make `DeformerNestingDepth`
+  exactly conformant at its current 16 (four times the provisional stress figure of 4) and would
+  require moving `ChainJointCount`, `CageRowCount` and `CageColumnCount` down by an order of
+  magnitude, each with its just-over fixture and `PROVISIONAL_*` constant. Reversible, and
+  nothing rests on it today.
+- *(task 6)* That the **placeholder figures themselves** are acceptable as placeholders. Not one
+  of them is a measurement and the table says so in every row; what a measurement would replace
+  is named per row. If any of them is thought to describe a real rig, it does not, and that is
+  the point of the marking rather than a defect in it.
+- *(task 6)* That **a chain deformer with no binding on any of its joints** is what a workload
+  should carry for now. The workloads' bindings are still `deformation` on parts and `transform`
+  on nodes; nothing reads a joint. See *Deferred*.
 
 **Deferred:**
 
@@ -1393,6 +1569,22 @@ than deleting it.
 - *(task 5)* **A workload dimension for deformer nesting depth.** Task 6's, and `WORK-9`'s. Until it
   lands, `DeformerNestingDepth` stays `Provisional` with that note.
 
+- *(task 6)* **The measurement itself.** A corpus pass counting deformers by kind, a cage's rows
+  and columns, a chain's joints and how deep a rig nests them. It is what every new row names as
+  its replacement, and it is **owed before the per-frame deformer counters commit a ceiling
+  against these files** — which is S6's. Nothing in a stored form needs it: a puppet only has to
+  round-trip.
+- *(task 6)* **`joint` bindings in the generated workloads.** The criteria for this task ask that
+  the workloads carry the new *node* kinds; a binding kind is a different row and apportioning
+  the *Bindings* row across three kinds instead of two is a dimension question of its own. A
+  chain whose joints nothing drives still exercises the stored shape, the limits and the install
+  charge, which is what this task is for.
+- *(task 6)* **A `deformation` binding on a cage in the generated workloads**, with the `grid`
+  task 2 added. Same reason: it moves what the *Bindings* row apportions. `rigged` carries one,
+  so the stored shape has a subject in the corpus.
+- *(task 6)* **Raising or lowering any load limit.** The deformer limits stay where tasks 2, 3
+  and 5 put them, for the reason in *Decisions*.
+
 **Tried and rejected:**
 
 - *(task 2)* **`rigged`'s cage binding on `head_turn`, and then on `mouth_open`.** Both are in
@@ -1428,3 +1620,18 @@ than deleting it.
 - *(task 5)* **Widening `Puppet::identifiers()` to include opaque material.** It is the function
   `EXT-7`'s *no reported entity* is about, and `ID-1` reads it too — one list cannot be both *what
   the build reports* and *what the file contains* without one of the two criteria losing.
+
+- *(task 6)* **Setting the chain-deformer row equal to the *Physics nodes* row.** A chain rigs
+  the same long thin things a physics node simulates, so it looked like a rationale rather than a
+  guess. It is not buildable: at 12 against reference's 94 deformers and 40 against stress's 120,
+  the **cage** row falls from 82 to 80 between the two columns, and no row of the stress column
+  may sit below the reference column's.
+- *(task 6)* **Carrying the same provisional figure in both columns**, with the reason *nothing
+  measured distinguishes them*. Honest, and it makes the stress workload fail to stress the one
+  dimension the row exists for; `stress_is_above_reference_on_every_row` refuses it, and that
+  test is right.
+- *(task 6)* **Leaving the four-way container tree and declaring whatever nesting it produced.**
+  The figure would then be a transcription of an accident, and the next change to the branching,
+  the composite count or the deformer count would silently move it. See *Traps*.
+- *(task 6)* **Declaring a cage's extent and the joint spacing as dimensions.** Neither is a
+  quantity of work and neither has a row to satisfy — see *Decisions*.

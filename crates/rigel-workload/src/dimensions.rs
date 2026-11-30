@@ -13,6 +13,7 @@
 //! | Row | Here |
 //! |---|---|
 //! | **Nodes** | [`Dimensions::nodes`], which excludes physics exactly as the row does. Tree entries in total are this plus [`Dimensions::physics_nodes`], and the generator emits that sum |
+//! | **Chain deformers** | [`Dimensions::chain_deformers`]. **Cages** is the residue — [`Dimensions::cages`] — because the Nodes row already fixes how many deformers there are and only the split between the two kinds is free |
 //! | **Masks and composites** | [`Dimensions::composites`] and [`Dimensions::mask_references`], **separately**. The row is measured as mask references, and the *Offscreen passes per frame* row that follows it is composites. One number cannot reproduce both, so the declaration apportions it |
 //! | **Keyframes per track** / **per animation** | [`KeyframeShape`], per animation. The two rows do not multiply and neither derives from the other, so a shape carries both ends |
 //! | **Shaded pixels per frame**, **Offscreen passes per frame** | absent. `platform.md` says of the first that it is *not derivable from a file*; both are runtime counters measured against a loaded puppet, not quantities a writer emits |
@@ -53,6 +54,31 @@ pub struct Dimensions {
     pub mask_references: usize,
     /// Physics nodes. Additional to [`Dimensions::nodes`].
     pub physics_nodes: usize,
+
+    /// Chain deformers. `platform.md`'s *Chain deformers* row, which is
+    /// **provisional**: nothing measured counts them. Part of
+    /// [`Dimensions::nodes`], and what is left of that row once the parts,
+    /// the composites and these are taken out is [`Dimensions::cages`].
+    pub chain_deformers: usize,
+    /// How many deformers stand on the longest root-to-node path.
+    /// `platform.md`'s *Deformer nesting depth* row, also provisional.
+    ///
+    /// The generator builds its deformers as columns this deep, so the figure
+    /// is reached exactly rather than approached.
+    pub deformer_nesting: usize,
+    /// The grid every generated cage carries. `platform.md`'s *Cage
+    /// resolution* row, provisional, stated there as `rows × columns`.
+    ///
+    /// Each is at least 2 — one cell — which `docs/format.md` requires of a
+    /// cage.
+    pub cage_rows: u64,
+    /// The other half of [`Dimensions::cage_rows`].
+    pub cage_columns: u64,
+    /// Joints on every generated chain deformer. `platform.md`'s *Joints per
+    /// chain* row, provisional.
+    ///
+    /// At least 2, which `docs/format.md` requires of a chain.
+    pub joints_per_chain: usize,
 
     /// Mesh vertices over the whole puppet.
     pub vertices: usize,
@@ -198,6 +224,22 @@ pub enum Problem {
         parts: usize,
         composites: usize,
     },
+    /// The nodes row leaves no room for a cage once the chain deformers are
+    /// taken out of it. **Every workload carries both deformer kinds**, so a
+    /// split leaving none of one is refused rather than emitted.
+    DeformersDoNotCover {
+        deformers: usize,
+        chain_deformers: usize,
+    },
+    /// Fewer deformers than the declared nesting depth, so the depth cannot be
+    /// reached by any arrangement of them.
+    DeformersBelowNesting { deformers: usize, nesting: usize },
+    /// A cage grid, or a chain, below the floor `docs/format.md` states for it.
+    BelowTheFormatsFloor {
+        what: &'static str,
+        declared: u64,
+        floor: u64,
+    },
     /// More mask references than there are parts to carry them, or to name.
     MasksExceedParts { masks: usize, parts: usize },
     /// Fewer vertices than the parts need to carry a mesh at all.
@@ -261,6 +303,29 @@ impl fmt::Display for Problem {
             } => write!(
                 f,
                 "{nodes} nodes do not cover {parts} parts and {composites} composites"
+            ),
+            Problem::DeformersDoNotCover {
+                deformers,
+                chain_deformers,
+            } => write!(
+                f,
+                "{deformers} deformers do not cover {chain_deformers} chain deformers and a \
+                 cage: the nodes row less the parts and composites is what there is to split, \
+                 and every workload carries both kinds"
+            ),
+            Problem::DeformersBelowNesting { deformers, nesting } => write!(
+                f,
+                "{deformers} deformers cannot nest {nesting} deep: a column of that depth needs \
+                 that many deformers on one path"
+            ),
+            Problem::BelowTheFormatsFloor {
+                what,
+                declared,
+                floor,
+            } => write!(
+                f,
+                "{what} is {declared}, below the {floor} docs/format.md requires: a workload \
+                 declaring it would not validate"
             ),
             Problem::MasksExceedParts { masks, parts } => write!(
                 f,
@@ -337,6 +402,15 @@ impl Dimensions {
             composites: 2,
             mask_references: 2,
             physics_nodes: 3,
+            // One chain among four deformers, nesting as shallowly as nesting
+            // can be seen at all: a chain beneath a cage. The grid and the
+            // joint count are the format's floors plus nothing, which is what
+            // *nothing large* means here.
+            chain_deformers: 1,
+            deformer_nesting: 2,
+            cage_rows: 4,
+            cage_columns: 4,
+            joints_per_chain: 2,
             vertices: 180,
             triangles: 260,
             parameters: 8,
@@ -387,6 +461,15 @@ impl Dimensions {
             // `Masks and composites`, which is measured as mask references.
             mask_references: 11,
             physics_nodes: 12,
+            // The four deformer rows, every one of them **provisional**: see
+            // `platform.md`, which states the reason in the rows themselves.
+            // Nothing measured counts a chain deformer, a cage's resolution or
+            // how deep deformers nest.
+            chain_deformers: 11,
+            deformer_nesting: 3,
+            cage_rows: 4,
+            cage_columns: 4,
+            joints_per_chain: 4,
             vertices: 3_200,
             triangles: 4_700,
             parameters: 42,
@@ -417,6 +500,15 @@ impl Dimensions {
             composites: 80,
             mask_references: 80,
             physics_nodes: 40,
+            // Provisional, as the reference column's four are, and each above
+            // its reference figure because no row of this column may fall back.
+            // `platform.md` carries what each one rests on; none of them rests
+            // on a measurement.
+            chain_deformers: 15,
+            deformer_nesting: 4,
+            cage_rows: 8,
+            cage_columns: 8,
+            joints_per_chain: 8,
             vertices: 9_600,
             triangles: 14_100,
             parameters: 150,
@@ -490,11 +582,19 @@ impl Dimensions {
         }
     }
 
-    /// Cages: the nodes row less the parts and composites it covers.
-    pub fn cages(&self) -> usize {
+    /// Deformers: the nodes row less the parts and composites it covers.
+    ///
+    /// The row fixes how many there are; what the declaration chooses is how
+    /// they split between the two kinds.
+    pub fn deformers(&self) -> usize {
         self.nodes
             .saturating_sub(self.parts)
             .saturating_sub(self.composites)
+    }
+
+    /// Cages: the deformers less the chain deformers declared.
+    pub fn cages(&self) -> usize {
+        self.deformers().saturating_sub(self.chain_deformers)
     }
 
     /// Tree entries in total — the nodes row **plus** the physics row, which is
@@ -533,6 +633,46 @@ impl Dimensions {
                 parts: self.parts,
                 composites: self.composites,
             });
+        } else {
+            let deformers = self.deformers();
+            if deformers <= self.chain_deformers {
+                found.push(Problem::DeformersDoNotCover {
+                    deformers,
+                    chain_deformers: self.chain_deformers,
+                });
+            }
+            if self.chain_deformers == 0 {
+                found.push(Problem::Empty {
+                    what: "chain deformers",
+                });
+            }
+            if deformers < self.deformer_nesting {
+                found.push(Problem::DeformersBelowNesting {
+                    deformers,
+                    nesting: self.deformer_nesting,
+                });
+            }
+        }
+        if self.deformer_nesting == 0 {
+            found.push(Problem::Empty {
+                what: "deformer nesting depth",
+            });
+        }
+        // The floors `docs/format.md` states for the two deformer kinds. A
+        // declaration below either emits a file the validator refuses, which is
+        // a problem with the declaration rather than with the writer.
+        for (what, declared, floor) in [
+            ("cage rows", self.cage_rows, 2),
+            ("cage columns", self.cage_columns, 2),
+            ("joints per chain", self.joints_per_chain as u64, 2),
+        ] {
+            if declared < floor {
+                found.push(Problem::BelowTheFormatsFloor {
+                    what,
+                    declared,
+                    floor,
+                });
+            }
         }
         if self.mask_references > 0 && (self.parts < 2 || self.mask_references > self.parts) {
             found.push(Problem::MasksExceedParts {

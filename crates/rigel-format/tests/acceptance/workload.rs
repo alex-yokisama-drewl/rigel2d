@@ -178,6 +178,11 @@ fn compare(declared: &Dimensions, loaded: &Puppet) {
         composites: declared_composites,
         mask_references: declared_mask_references,
         physics_nodes: declared_physics_nodes,
+        chain_deformers: declared_chain_deformers,
+        deformer_nesting: declared_deformer_nesting,
+        cage_rows: declared_cage_rows,
+        cage_columns: declared_cage_columns,
+        joints_per_chain: declared_joints_per_chain,
         vertices: declared_vertices,
         triangles: declared_triangles,
         parameters: declared_parameters,
@@ -203,6 +208,7 @@ fn compare(declared: &Dimensions, loaded: &Puppet) {
     let parts = *kinds.get("part").unwrap_or(&0);
     let composites = *kinds.get("composite").unwrap_or(&0);
     let cages = *kinds.get("cage").unwrap_or(&0);
+    let chain_deformers = *kinds.get("chain_deformer").unwrap_or(&0);
     let physics = *kinds.get("physics").unwrap_or(&0);
 
     row("parts", declared_parts, &parts);
@@ -213,7 +219,7 @@ fn compare(declared: &Dimensions, loaded: &Puppet) {
     row(
         "nodes (excluding physics)",
         declared_nodes,
-        &(parts + composites + cages),
+        &(parts + composites + cages + chain_deformers),
     );
     row(
         "tree entries (nodes + physics)",
@@ -222,7 +228,38 @@ fn compare(declared: &Dimensions, loaded: &Puppet) {
     );
     row("composites", declared_composites, &composites);
     row("cages", &declared.cages(), &cages);
+    row(
+        "chain deformers",
+        declared_chain_deformers,
+        &chain_deformers,
+    );
     row("physics nodes", declared_physics_nodes, &physics);
+
+    // **The deformer rows, read out of the loaded tree.** `platform.md` states
+    // all four provisionally — nothing has measured a cage's resolution, a
+    // chain's joints or how deep deformers nest — and a provisional figure a
+    // workload does not actually carry is worse than none, because S5 and S6
+    // measure against these files on the strength of the row.
+    //
+    // Each found side is computed here, over `rigel_format`'s loaded types.
+    // Nothing is read from `rigel_workload` but the declaration, which is the
+    // whole point of the comparison: a counter sharing the generator's own
+    // arithmetic would agree with it however either drifted.
+    row(
+        "deformer nesting depth",
+        declared_deformer_nesting,
+        &deepest_deformer_nesting(loaded),
+    );
+    row(
+        "cage resolution, over every cage",
+        &format!("{declared_cage_rows} x {declared_cage_columns}"),
+        &join(&resolutions(loaded)),
+    );
+    row(
+        "joints per chain, over every chain deformer",
+        declared_joints_per_chain,
+        &join(&joint_counts(loaded)),
+    );
 
     row(
         "mask references",
@@ -552,6 +589,73 @@ fn kind_counts(loaded: &Puppet) -> BTreeMap<&'static str, i128> {
         *counts.entry(kind).or_insert(0) += 1;
     }
     counts
+}
+
+/// Whether this node bends what sits beneath it: the two kinds
+/// `docs/vocabulary.md` names a **deformer**, and no third.
+///
+/// Spelled out here rather than reached for in `rigel_format`, so that the
+/// counter's idea of what a deformer is does not come from the code it is
+/// checking.
+fn is_deformer(node: &rigel_format::Node) -> bool {
+    matches!(node.body, NodeBody::Cage(_) | NodeBody::ChainDeformer(_))
+}
+
+/// The most deformers standing on any one root-to-node path, the node itself
+/// counted when it is a deformer.
+///
+/// Walked over the loaded tree's parent links. The walk is bounded by the node
+/// count, which is what makes it terminate on a tree that is not one — a cycle
+/// is the validator's to refuse, and this file's puppets have already passed
+/// it.
+fn deepest_deformer_nesting(loaded: &Puppet) -> i128 {
+    let mut deepest = 0i128;
+    for node in &loaded.nodes {
+        let mut found = 0i128;
+        let mut at = node.id;
+        for _ in 0..loaded.nodes.len() {
+            let Some(entry) = loaded.nodes.iter().find(|candidate| candidate.id == at) else {
+                break;
+            };
+            if is_deformer(entry) {
+                found += 1;
+            }
+            at = entry.parent;
+            if at == Id::NONE {
+                break;
+            }
+        }
+        deepest = deepest.max(found);
+    }
+    deepest
+}
+
+/// The distinct grids the loaded cages carry, as `rows x columns`.
+///
+/// A set rather than a count, for the reason the bytes-per-pixel row above uses
+/// one: the declaration states **one** resolution, so several is a finding and
+/// the row should say which ones rather than merely disagree.
+fn resolutions(loaded: &Puppet) -> BTreeSet<String> {
+    loaded
+        .nodes
+        .iter()
+        .filter_map(|node| match &node.body {
+            NodeBody::Cage(cage) => Some(format!("{} x {}", cage.rows, cage.columns)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The distinct joint counts the loaded chain deformers carry.
+fn joint_counts(loaded: &Puppet) -> BTreeSet<String> {
+    loaded
+        .nodes
+        .iter()
+        .filter_map(|node| match &node.body {
+            NodeBody::ChainDeformer(chain) => Some(chain.joints.len().to_string()),
+            _ => None,
+        })
+        .collect()
 }
 
 fn count_nodes(loaded: &Puppet, mut matching: impl FnMut(&NodeBody) -> bool) -> i128 {

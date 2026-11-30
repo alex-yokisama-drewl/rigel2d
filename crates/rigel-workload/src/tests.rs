@@ -197,6 +197,11 @@ fn the_declared_dimensions_are_what_is_emitted() {
     assert_eq!(kinds("part"), declared.parts, "parts");
     assert_eq!(kinds("composite"), declared.composites, "composites");
     assert_eq!(kinds("cage"), declared.cages(), "cages");
+    assert_eq!(
+        kinds("chain_deformer"),
+        declared.chain_deformers,
+        "chain deformers"
+    );
     assert_eq!(kinds("physics"), declared.physics_nodes, "physics nodes");
     // The trap: the Nodes row excludes physics, and the tree is the sum.
     assert_eq!(
@@ -287,7 +292,9 @@ fn every_reference_resolves_by_identifier() {
     for collection in ["nodes", "parameters", "bindings", "textures", "animations"] {
         for item in array(&puppet, collection) {
             collect(item);
-            for nested in ["keypoints", "tracks"] {
+            // `joints` among them: a joint carries an identifier of its own,
+            // and it is drawn from the same counter every other entity is.
+            for nested in ["joints", "keypoints", "tracks"] {
                 if let Some(items) = item.get(nested).and_then(Value::as_array) {
                     for inner in items {
                         collect(inner);
@@ -641,6 +648,151 @@ fn the_artwork_total_is_reproduced_exactly() {
     }
 }
 
+// ------------------------------------------------------------- deformers
+
+/// Every generated cage carries the declared grid, and nothing else that would
+/// make it a mesh: a cage's rest points are derived from `rows`, `columns` and
+/// `extent`, never stored.
+#[test]
+fn every_cage_carries_the_declared_resolution_and_no_points() {
+    let declared = Dimensions::reference();
+    let built = crate::build(&declared).expect("buildable");
+    let puppet = structure(&built.bytes);
+    let cages: Vec<&Value> = array(&puppet, "nodes")
+        .iter()
+        .filter(|node| node["kind"] == Value::String("cage".into()))
+        .collect();
+    assert_eq!(cages.len(), declared.cages());
+    for cage in cages {
+        assert_eq!(cage["rows"].as_u64(), Some(declared.cage_rows), "rows");
+        assert_eq!(
+            cage["columns"].as_u64(),
+            Some(declared.cage_columns),
+            "columns"
+        );
+        assert_eq!(array(cage, "extent").len(), 2, "an extent on both axes");
+        for key in ["mesh", "points", "vertices"] {
+            assert!(cage.get(key).is_none(), "a cage carries no `{key}`");
+        }
+    }
+}
+
+/// Every generated chain deformer carries the declared joints, each with an
+/// identifier and a rest position, and **nothing stores a length**: a joint's
+/// length is the rest length of the link that leaves it.
+#[test]
+fn every_chain_carries_the_declared_joints_and_no_length() {
+    let declared = Dimensions::reference();
+    let built = crate::build(&declared).expect("buildable");
+    let puppet = structure(&built.bytes);
+    let chains: Vec<&Value> = array(&puppet, "nodes")
+        .iter()
+        .filter(|node| node["kind"] == Value::String("chain_deformer".into()))
+        .collect();
+    assert_eq!(chains.len(), declared.chain_deformers);
+    for chain in chains {
+        let joints = array(chain, "joints");
+        assert_eq!(joints.len(), declared.joints_per_chain, "joints");
+        for joint in joints {
+            assert!(joint.get("id").and_then(Value::as_u64).is_some());
+            assert_eq!(array(joint, "position").len(), 2);
+            assert!(joint.get("length").is_none(), "a joint stores no length");
+        }
+        // Every link is above the floor `docs/format.md` states — far above,
+        // since the spacing is uniform and nothing here is degenerate.
+        for pair in joints.windows(2) {
+            let at = |joint: &Value| {
+                let p = array(joint, "position");
+                [
+                    p[0].as_f64().expect("a number"),
+                    p[1].as_f64().expect("a number"),
+                ]
+            };
+            let (a, b) = (at(&pair[0]), at(&pair[1]));
+            let length = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt();
+            assert!(
+                (length as f32).is_normal(),
+                "a link at {length} is degenerate"
+            );
+        }
+    }
+}
+
+/// **The declared nesting depth is reached exactly**, by the emitted tree's own
+/// parent links rather than by the layout's intention.
+///
+/// Walked here out of `puppet.json` as a stranger would, so that the figure the
+/// builder reports and the figure the file carries are two readings rather than
+/// one.
+#[test]
+fn the_deformer_columns_reach_the_declared_nesting_depth() {
+    for declared in [
+        Dimensions::probe(),
+        Dimensions::reference(),
+        Dimensions::stress(),
+    ] {
+        let built = crate::build(&declared).expect("buildable");
+        let puppet = structure(&built.bytes);
+        let nodes = array(&puppet, "nodes");
+        let kind_of = |id: u64| {
+            nodes
+                .iter()
+                .find(|node| node["id"].as_u64() == Some(id))
+                .map(|node| node["kind"].as_str().expect("a kind").to_string())
+        };
+        let mut deepest = 0usize;
+        for node in nodes {
+            let mut found = 0usize;
+            let mut at = node["id"].as_u64().expect("an identifier");
+            while let Some(kind) = kind_of(at) {
+                if kind == "cage" || kind == "chain_deformer" {
+                    found += 1;
+                }
+                at = nodes
+                    .iter()
+                    .find(|candidate| candidate["id"].as_u64() == Some(at))
+                    .and_then(|candidate| candidate["parent"].as_u64())
+                    .unwrap_or(0);
+                if at == 0 {
+                    break;
+                }
+            }
+            deepest = deepest.max(found);
+        }
+        assert_eq!(
+            deepest, declared.deformer_nesting,
+            "{} does not nest its deformers as declared",
+            declared.name
+        );
+        assert_eq!(
+            built.achieved.deformer_nesting, declared.deformer_nesting,
+            "{} reports a nesting depth it did not emit",
+            declared.name
+        );
+    }
+}
+
+/// A chain deformer hangs **beneath** a cage, which is the arrangement the
+/// format describes — a cage over a region and a chain for one long thin thing
+/// within it. The column layout is what produces it, by taking the feet first.
+#[test]
+fn a_chain_deformer_sits_beneath_a_cage() {
+    let built = crate::build(&Dimensions::reference()).expect("buildable");
+    let puppet = structure(&built.bytes);
+    let nodes = array(&puppet, "nodes");
+    let beneath_a_cage = nodes
+        .iter()
+        .filter(|node| node["kind"] == Value::String("chain_deformer".into()))
+        .filter(|chain| {
+            let parent = chain["parent"].as_u64().expect("a parent");
+            nodes
+                .iter()
+                .any(|node| node["id"].as_u64() == Some(parent) && node["kind"] == "cage")
+        })
+        .count();
+    assert!(beneath_a_cage > 0, "no chain deformer is under a cage");
+}
+
 // ------------------------------------------------- refusing a declaration
 
 /// **The arithmetic that cannot be satisfied is refused before anything is
@@ -681,6 +833,68 @@ fn a_triangle_row_no_mesh_can_carry_is_refused() {
             .iter()
             .any(|problem| matches!(problem, Problem::TooManyTriangles { .. }))
     );
+}
+
+/// **Every workload carries both deformer kinds.** A split leaving no cage is
+/// arithmetic over the declared rows, so it is refused rather than emitted.
+#[test]
+fn a_deformer_split_leaving_no_cage_is_refused() {
+    let declared = Dimensions {
+        chain_deformers: Dimensions::probe().deformers(),
+        ..Dimensions::probe()
+    };
+    assert!(
+        crate::build(&declared)
+            .err()
+            .expect("refused")
+            .iter()
+            .any(|problem| matches!(problem, Problem::DeformersDoNotCover { .. }))
+    );
+}
+
+/// A nesting depth deeper than there are deformers to stack cannot be reached
+/// by any arrangement of them.
+#[test]
+fn a_nesting_depth_no_arrangement_reaches_is_refused() {
+    let declared = Dimensions {
+        deformer_nesting: 99,
+        ..Dimensions::probe()
+    };
+    assert!(
+        crate::build(&declared)
+            .err()
+            .expect("refused")
+            .iter()
+            .any(|problem| matches!(problem, Problem::DeformersBelowNesting { .. }))
+    );
+}
+
+/// A grid or a chain below the floor `docs/format.md` states would emit a file
+/// the validator refuses, so the declaration is refused first.
+#[test]
+fn a_deformer_below_the_formats_floor_is_refused() {
+    for declared in [
+        Dimensions {
+            cage_rows: 1,
+            ..Dimensions::probe()
+        },
+        Dimensions {
+            cage_columns: 0,
+            ..Dimensions::probe()
+        },
+        Dimensions {
+            joints_per_chain: 1,
+            ..Dimensions::probe()
+        },
+    ] {
+        assert!(
+            crate::build(&declared)
+                .err()
+                .expect("refused")
+                .iter()
+                .any(|problem| matches!(problem, Problem::BelowTheFormatsFloor { .. }))
+        );
+    }
 }
 
 #[test]
@@ -788,6 +1002,16 @@ fn the_committed_declarations_hold_the_tables_own_relations() {
             declared.nodes + declared.physics_nodes,
             "{name} does not add the physics row to the nodes row"
         );
+
+        // The Nodes row is what the deformer rows come out of, so the parts,
+        // the composites and the two deformer kinds account for it exactly. A
+        // chain-deformer row that grew without the cage row shrinking would be
+        // a tree larger than the row the budgets are stated against.
+        assert_eq!(
+            declared.parts + declared.composites + declared.cages() + declared.chain_deformers,
+            declared.nodes,
+            "{name}'s kinds do not account for the Nodes row"
+        );
     }
 }
 
@@ -809,6 +1033,32 @@ fn stress_is_above_reference_on_every_row() {
             "physics nodes",
             reference.physics_nodes,
             stress.physics_nodes,
+        ),
+        ("cages", reference.cages(), stress.cages()),
+        (
+            "chain deformers",
+            reference.chain_deformers,
+            stress.chain_deformers,
+        ),
+        (
+            "deformer nesting depth",
+            reference.deformer_nesting,
+            stress.deformer_nesting,
+        ),
+        (
+            "cage rows",
+            reference.cage_rows as usize,
+            stress.cage_rows as usize,
+        ),
+        (
+            "cage columns",
+            reference.cage_columns as usize,
+            stress.cage_columns as usize,
+        ),
+        (
+            "joints per chain",
+            reference.joints_per_chain,
+            stress.joints_per_chain,
         ),
         ("vertices", reference.vertices, stress.vertices),
         ("triangles", reference.triangles, stress.triangles),

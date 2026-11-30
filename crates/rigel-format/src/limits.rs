@@ -36,16 +36,19 @@
 //!
 //! # What is provisional, and what that means
 //!
-//! A [`Basis::Provisional`] figure is one the table has **no row for**. It is a
-//! placeholder with a stated reason, not a measurement, and it is marked here
-//! and nowhere else, so that landing the real figure is an edit to this table
-//! rather than a hunt through the loader.
+//! A [`Basis::Provisional`] figure is one the table carries **no measured row
+//! for** — either no row at all, or a row declared provisionally, which is a
+//! placeholder itself and so nothing to take four times. It is a placeholder
+//! with a stated reason, not a measurement, and it is marked here and nowhere
+//! else, so that landing the real figure is an edit to this table rather than a
+//! hunt through the loader.
 //!
 //! `docs/wip/s2-format.md` named six such kinds. Walking [`LimitKind::ALL`]
-//! against the table turns up more — a keypoint count, a response curve, a
-//! chain's joints, an entry name, a texture dimension and extension data have no
-//! dimension either — and that gap is reported there rather than papered over
-//! by deriving a figure from a row that is about something else.
+//! against the table turns up more — a keypoint count, a response curve, an
+//! entry name, a texture dimension and extension data have no dimension at all,
+//! and the deformer rows have only provisional ones — and that gap is reported
+//! there rather than papered over by deriving a figure from a row that is about
+//! something else.
 
 /// One size or count the loader refuses to trust.
 ///
@@ -572,16 +575,21 @@ pub const FIGURES: &[Figure] = &[
         kind: LimitKind::ChainJointCount,
         limit: Some(256),
         basis: Basis::Provisional,
-        note: "no dimension: the table has no chain-deformer row. 256 joints along \
-               one strand is far past any rig",
+        note: "no dimension that is a measurement: the table's Joints per chain \
+               row was added provisionally and nothing has counted a chain's \
+               joints, so there is no measured figure to take four times. 256 \
+               joints along one strand is far past any rig",
     },
     Figure {
         kind: LimitKind::CageRowCount,
         limit: Some(256),
         basis: Basis::Provisional,
-        note: "no dimension: the table has no cage row. 256 rows across one \
-               region of art is far past any rig — a cage is a coarse frame over \
-               several parts, not a mesh. It must match PROVISIONAL_CAGE_ROWS in \
+        note: "no dimension that is a measurement: the table's Cage resolution \
+               row was added provisionally and nothing has measured what a \
+               rigger builds a region cage at, so there is no measured figure \
+               to take four times. 256 rows across one region of art is far \
+               past any rig — a cage is a coarse frame over several parts, not \
+               a mesh. It must match PROVISIONAL_CAGE_ROWS in \
                crates/rigel-fixtures, or rigged:cage-rows-over-limit is just over \
                nothing",
     },
@@ -589,9 +597,10 @@ pub const FIGURES: &[Figure] = &[
         kind: LimitKind::CageColumnCount,
         limit: Some(256),
         basis: Basis::Provisional,
-        note: "no dimension: the same figure as CageRowCount, and for the same \
-               reason — the two axes of a cage's grid are the same quantity and \
-               nothing distinguishes them. It must match \
+        note: "no dimension that is a measurement: the same figure as \
+               CageRowCount, and for the same reason — the two axes of a cage's \
+               grid are the same quantity and nothing distinguishes them. It \
+               must match \
                PROVISIONAL_CAGE_COLUMNS in crates/rigel-fixtures, or \
                rigged:cage-columns-over-limit is just over nothing",
     },
@@ -614,12 +623,16 @@ pub const FIGURES: &[Figure] = &[
         kind: LimitKind::DeformerNestingDepth,
         limit: Some(16),
         basis: Basis::Provisional,
-        note: "no dimension: the table counts tree entries and never how deep \
-               deformers nest. WORK-9 adds the row and LIM-4 then fixes this at \
-               four times it. A rig nests a cage over a region and a chain \
-               beneath it — two or three — so 16 is far past any authored rig \
-               and sixteen times below TreeDepth, which is what *well below* \
-               asks for. It must match PROVISIONAL_DEFORMER_NESTING in \
+        note: "no dimension that is a measurement: the table's Deformer nesting \
+               depth row was added provisionally and nothing has measured how \
+               deep a rig nests them, so there is no measured figure to take \
+               four times — WORK-9 is what lands one, and LIM-4 then fixes this \
+               at four times it. The provisional stress figure is 4, which this \
+               already is four times, so a measurement landing there moves \
+               nothing. A rig nests a cage over a region and a chain beneath it \
+               — two or three — so 16 is far past any authored rig and sixteen \
+               times below TreeDepth, which is what *well below* asks for. It \
+               must match PROVISIONAL_DEFORMER_NESTING in \
                crates/rigel-fixtures, or deformer-nesting-over-limit is just \
                over nothing",
     },
@@ -633,9 +646,10 @@ pub const FIGURES: &[Figure] = &[
                fill solve — each tens of nanoseconds, so the figure is well \
                under a second of work on the reference machine and far short of \
                the minutes docs/concerns/performance.md records. The stress \
-               workload charges some four orders of magnitude less, so this is \
-               generous against it the way LIM-4 asks, without being a multiple \
-               of it. It is exactly 256 cubed, so a parameter whose grid is 256 \
+               workload charges some three orders of magnitude less — measured \
+               by generating that declaration and summing the same terms over \
+               the file — so this is generous against it the way LIM-4 asks, \
+               without being a multiple of it. It is exactly 256 cubed, so a parameter whose grid is 256 \
                rows plus columns sits exactly on it and one coordinate more is \
                over — which is what makes a just-over fixture expressible at \
                all for a cubic quantity. It must match INSTALL_WORK_LIMIT in \
