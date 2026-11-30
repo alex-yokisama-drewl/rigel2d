@@ -18,7 +18,8 @@ that is a finding about the build and is reported, not fixed here.
 
 ## Status
 
-**Current task:** 3 — `rigged:sparse-grid-transform` and `…-authored`
+**Current task:** 4 — the documents catch up. Tasks 1 to 3 are done and every row of
+section S runs; `grid.rs` carries no `#[ignore]`.
 **Blocked on:** nothing
 
 ---
@@ -125,7 +126,7 @@ position. Commits the minimum-norm answer beside the `identity` and the `nearest
 
 **Done when:** `GRID-7` runs un-`#[ignore]`d and the suite is green. No user gate.
 
-### 3. `rigged:sparse-grid-transform` and `…-authored` — `todo`
+### 3. `rigged:sparse-grid-transform` and `…-authored` — `done`
 
 The same puppet twice, differing only in the fourth keypoint being authored at the separable
 value in the second. A **transform** binding, not a deformation one — the only place a zero in
@@ -160,6 +161,11 @@ The scale question stays **open**; only its justification changes.
 - `rigged:sparse-grid-diagonal` — a brow parameter with the resting position and both ends
   raised stored, and the two one-end-raised positions not, so the coordinates split into two
   connected components and every unstored position straddles them. `GRID-7` runs.
+- `rigged:sparse-grid-transform` and `rigged:sparse-grid-transform-authored` — a hair-flick
+  parameter read by a **transform** binding, three positions stored in the first and the
+  fourth authored at the separable value in the second. `GRID-6` runs.
+- `crates/rigel-runtime/tests/acceptance/grid.rs` carries no `#[ignore]` attribute. Every row
+  of section S runs, and all eight pass.
 
 **Decisions made:**
 
@@ -183,11 +189,34 @@ The scale question stays **open**; only its justification changes.
   At the centre the mean, the row-resolved answer and the column-resolved one coincide, because
   the two unstored corners carry equal weight and the two choices swap between them. A case
   taken there would pass for every build.
+- **The transform pair carries a real scale delta, `[2, 4]` on the lift edge**, rather than
+  keeping every stored scale at `1`. Both of the readings `GRID-6` must not decide between
+  still agree there — see *Contradicts docs* for the condition that actually secures that, and
+  why `1` everywhere does not. A fixture whose every stored scale is `1` also cannot tell a
+  build that fills the corner correctly from one that ignores the fill and returns the
+  identity, which is half of what the row asserts.
 - **The pull axis is bilateral and the openness axis unipolar**, one of each as `rigged`'s own
   two-dimensional parameter has. Polarity says what reversing an axis would *mean*; it places
   no constraint on the range, so a unipolar axis declared over `[-2, 2]` is well formed.
 
 **Contradicts docs:**
+
+- **[puppet-acceptance.md](../requirements/puppet-acceptance.md) `GRID-6`, and the catalogue
+  row for `rigged:sparse-grid-transform`, give a reason that does not establish what it
+  claims.** Both say the row does not distinguish additive from multiplicative extension of
+  scale *because* "every stored scale in the fixture at the origin position is `1`, where the
+  two readings agree". The scale at the origin position being `1` is not on its own enough.
+  Writing `s00`, `s01`, `s10` for the three stored scales, additive extension gives
+  `s10 + s01 − s00` and multiplicative gives `s10 · s01 / s00`, and those are equal exactly
+  when `(s10 − s00) (s01 − s00)` is zero — that is, when the scale is **constant along one of
+  the two edges leaving the origin position**. With `s00 = 1` and both others free the two
+  readings differ, and the pair would then be asserting the additive one, which is the thing
+  the row says it does not do. The fixture is built to the sufficient condition: `1` at the
+  origin position *and* along the sweep edge, which leaves the lift edge carrying a real
+  delta. The criterion's text needs the second half; no assertion changed.
+- **[evaluation.md](../evaluation.md) section 3's "no fixture carries a scale delta other than
+  `1.0`" is now false**, as task 4 already anticipates. Recorded here so the two halves of
+  that reword — the sentence and the criterion above — are routed together.
 
 **Traps:**
 
@@ -197,9 +226,24 @@ The scale question stays **open**; only its justification changes.
   the reason is worth keeping: the `f64` error is around `1e-16` relative, some nine orders
   below the `f32` ulp at these magnitudes, so the narrowing lands on the exact value. A fixture
   whose figures were compared in `f64` would not have that margin.
+- **The committed `identity` and `nearest` figures must not contain `-0.0`.** `[f32; 2]`
+  equality compares `-0.0` equal to `0.0`, so a zero written with a sign would make an
+  `assert_ne!` against it pass or fail for the wrong reason. Every committed zero is written
+  as a plain `[0, 0]` rather than produced by negating one.
 
 **Assumptions:**
 
+- **`extrapolated` means the holding cell's bilinear surface continued past its edge.** No
+  document says what a non-clamping build would do, and `GRID-5` only asserts inequality, so
+  nothing rests on the choice; it is stated in the fixture's doc comment so the figure is
+  re-derivable rather than arbitrary.
+- **`nearest` means the value the unstored position's own row implies.** `GRID-7` describes it
+  as "the nearer stored value", and on a diagonal there is no nearer one — both stored
+  positions are one step away. The row-resolved answer is what a build picking an axis
+  actually produces.
+
 **Deferred:**
+
+- **Task 4, the documentation catch-up**, which the owner holds.
 
 **Tried and rejected:**

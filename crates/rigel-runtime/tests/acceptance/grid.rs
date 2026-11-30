@@ -326,7 +326,6 @@ fn grid_5_outside_the_stored_coordinates_each_axis_holds() {
 /// the separable value — so any build that treats the unstored corner as
 /// anything else separates them.
 #[test]
-#[ignore = "needs rigged:sparse-grid-transform and …-authored — see section S"]
 fn grid_6_an_unstored_position_under_a_transform_binding_is_the_authored_one() {
     let unstored = support::puppet("rigged:sparse-grid-transform");
     let authored = support::puppet("rigged:sparse-grid-transform-authored");

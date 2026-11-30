@@ -613,6 +613,18 @@
       "note": "two stored positions on a diagonal, leaving the fit underdetermined, with the minimum-norm answer committed beside the identity and the row-resolved one"
     },
     {
+      "expect": "accepted",
+      "file": "rigged.sparse-grid-transform.rigel2d",
+      "name": "rigged:sparse-grid-transform",
+      "note": "a sparse grid read by a transform binding, which is the only place a literal zero in the scale slot can happen"
+    },
+    {
+      "expect": "accepted",
+      "file": "rigged.sparse-grid-transform-authored.rigel2d",
+      "name": "rigged:sparse-grid-transform-authored",
+      "note": "`rigged:sparse-grid-transform` with its unstored position authored at the separable value, and nothing else changed"
+    },
+    {
       "expect": "rejected",
       "file": "rigged.nan.rigel2d",
       "name": "rigged:nan",

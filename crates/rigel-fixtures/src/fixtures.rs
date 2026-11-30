@@ -2632,6 +2632,16 @@ const KD_NEUTRAL: u64 = 1401;
 const KD_BOTH_RAISED: u64 = 1402;
 const BD_BROW_SHAPE: u64 = 1403;
 
+/// `rigged:sparse-grid-transform` and `…-authored`: the parameter whose fourth
+/// grid position one of the pair stores and the other does not, and the
+/// **transform** binding that reads it.
+const PT_HAIR_FLICK: u64 = 1410;
+const KT_REST: u64 = 1411;
+const KT_SWEPT: u64 = 1412;
+const KT_LIFTED: u64 = 1413;
+const KT_BOTH: u64 = 1414;
+const BT_HAIR_FLICK: u64 = 1415;
+
 /// The large value, its negation and the small one, in the order the sum is
 /// specified to take them.
 ///
@@ -3291,6 +3301,145 @@ fn sparse_grid_diagonal(doc: &mut Doc) {
     );
 }
 
+/// One entry of a transform binding's `values`: a delta on each component.
+///
+/// A delta rather than an absolute transform, which is what lets the bindings
+/// on one node be summed — `docs/format.md`, *Those values are contributions,
+/// not absolutes*. The contribution that changes nothing is `0` for
+/// translation and rotation and `1` for scale, because scale multiplies where
+/// the others sum.
+fn transform_delta(tx: f64, ty: f64, rotation: f64, sx: f64, sy: f64) -> Value {
+    json!({"rotation": rotation, "scale": [sx, sy], "translation": [tx, ty]})
+}
+
+/// `rigged:sparse-grid-transform`: a sparse grid read by a **transform**
+/// binding, which is the only place a literal zero in the scale slot can
+/// happen.
+///
+/// Every other sparse grid in the corpus is read by a deformation binding,
+/// whose identity is zero in every component. A transform's is not: scale
+/// multiplies where translation and rotation sum, so its identity is `1`, and
+/// a build that implements *contributes nothing* as a zeroed value entry
+/// multiplies the node's scale by `1 − w` and **collapses it** the first time
+/// the parameter reaches the unstored corner.
+///
+/// The parameter is a hair flick: how far the hair lifts on one axis and how
+/// far it sweeps on the other. The rigger authored three positions of four.
+///
+/// | | sweep `0` | sweep `1` |
+/// |---|---|---|
+/// | lift `0` | `[2, −4]`, `0.25`, `[1, 1]` | `[6, 8]`, `0.75`, `[1, 1]` |
+/// | lift `1` | `[−10, 12]`, `0.5`, `[2, 4]` | **nothing is stored** |
+///
+/// # The separable value, by hand
+///
+/// Three stored positions on a two-by-two grid are fitted exactly, so the
+/// least-squares separable surface reproduces each of them and the unstored
+/// corner takes `f(1, 0) + f(0, 1) − f(0, 0)`, per component:
+///
+/// ```text
+/// translation = [−10 + 6 − 2, 12 + 8 + 4] = [−6, 24]
+/// rotation    =  0.5 + 0.75 − 0.25        =  1.0
+/// scale       = [2 + 1 − 1, 4 + 1 − 1]    = [2, 4]
+/// ```
+///
+/// Every figure is exactly representable in `f32`. `…-authored` is this
+/// puppet with that value stored at a fourth keypoint and nothing else
+/// changed, which is what `GRID-6` compares the two against — so the
+/// criterion carries no transform algebra of its own.
+///
+/// # Why the scale here settles nothing about scale
+///
+/// [evaluation.md](../../../docs/evaluation.md) section 3 extends scale
+/// **additively**, like every other component, and records a multiplicative
+/// reading as arguable rather than settling it. This fixture must not decide
+/// that question by accident, so its scales are chosen to make the two
+/// readings agree at the unstored corner.
+///
+/// They agree exactly when `(s(1,0) − s(0,0)) (s(0,1) − s(0,0))` is zero —
+/// `s(1,0) + s(0,1) − s(0,0)` equals `s(1,0) s(0,1) / s(0,0)` precisely then.
+/// So the scale is `1` at the origin position **and constant along the sweep
+/// edge leaving it**, which leaves the lift edge free: `[2, 4]` there is a
+/// real scale delta, and both readings give `[2, 4]` at the corner.
+///
+/// **A scale of `1` everywhere would have been the easier way to the same
+/// safety, and it is not enough.** `GRID-6`'s other half asserts the linear
+/// part has a non-zero determinant, and a fixture whose every stored scale is
+/// `1` cannot tell a build that fills the corner correctly from one that
+/// ignores the fill and returns the identity.
+fn sparse_grid_transform(doc: &mut Doc) {
+    push_parameter(
+        doc,
+        json!({
+            "axes": [
+                {"polarity": "unipolar", "range": [0.0, 1.0]},
+                {"polarity": "bilateral", "range": [-1.0, 1.0]},
+            ],
+            "id": PT_HAIR_FLICK,
+            "keypoints": [
+                {"id": KT_REST, "neutral": true, "position": [0.0, 0.0]},
+                {"id": KT_SWEPT, "position": [0.0, 1.0]},
+                {"id": KT_LIFTED, "position": [1.0, 0.0]},
+            ],
+            "name": "hair_flick",
+        }),
+    );
+    // On the hair part, which carries no other binding of either kind, so the
+    // accumulated transform a test reads there is the hair's authored
+    // transform with this binding's contribution composed onto it and nothing
+    // else. Its ancestors' transforms are the same in both of the pair and
+    // cancel out of the comparison.
+    push_binding(
+        doc,
+        json!({
+            "id": BT_HAIR_FLICK,
+            "kind": "transform",
+            "parameter": PT_HAIR_FLICK,
+            "target": N_HAIR,
+            "values": [
+                transform_delta(2.0, -4.0, 0.25, 1.0, 1.0),
+                transform_delta(6.0, 8.0, 0.75, 1.0, 1.0),
+                transform_delta(-10.0, 12.0, 0.5, 2.0, 4.0),
+            ],
+        }),
+    );
+
+    expect_evaluation(
+        doc,
+        json!({
+            "node": N_HAIR,
+            "parameter": PT_HAIR_FLICK,
+            "at": [1.0, 1.0],
+            // What `…-authored` stores at its fourth keypoint, so that the
+            // pair's one difference is readable without diffing two archives.
+            "separable": transform_delta(-6.0, 24.0, 1.0, 2.0, 4.0),
+        }),
+    );
+}
+
+/// `rigged:sparse-grid-transform-authored`: the same puppet, with the fourth
+/// grid position **authored** at the separable value.
+///
+/// The one difference between the pair, and the whole of `GRID-6`: what the
+/// first fixture's build has to derive, this one stores. The keypoint goes
+/// last in `keypoints`, which is where `[1, 1]` belongs under the canonical
+/// order — by position, first axis major — and the value goes last in
+/// `values`, because a binding's n-th value belongs to its parameter's n-th
+/// stored keypoint.
+fn sparse_grid_transform_authored(doc: &mut Doc) {
+    sparse_grid_transform(doc);
+    doc.parameter(PT_HAIR_FLICK)
+        .get_mut("keypoints")
+        .and_then(Value::as_array_mut)
+        .expect("the flick parameter has keypoints")
+        .push(json!({"id": KT_BOTH, "position": [1.0, 1.0]}));
+    doc.binding(BT_HAIR_FLICK)
+        .get_mut("values")
+        .and_then(Value::as_array_mut)
+        .expect("the flick binding has values")
+        .push(transform_delta(-6.0, 24.0, 1.0, 2.0, 4.0));
+}
+
 /// `rigged:off-centre-curve`: a response curve that maps a channel value of
 /// zero to something other than the parameter's neutral keypoint.
 ///
@@ -3669,5 +3818,19 @@ fn evaluation(c: &mut Catalogue) {
         "two stored positions on a diagonal, leaving the fit underdetermined, with the \
          minimum-norm answer committed beside the identity and the row-resolved one",
         sparse_grid_diagonal,
+    );
+    c.variant(
+        "rigged:sparse-grid-transform",
+        Expect::Accepted,
+        "a sparse grid read by a transform binding, which is the only place a literal zero in \
+         the scale slot can happen",
+        sparse_grid_transform,
+    );
+    c.variant(
+        "rigged:sparse-grid-transform-authored",
+        Expect::Accepted,
+        "`rigged:sparse-grid-transform` with its unstored position authored at the separable \
+         value, and nothing else changed",
+        sparse_grid_transform_authored,
     );
 }
