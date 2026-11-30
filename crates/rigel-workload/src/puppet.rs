@@ -13,13 +13,36 @@ use crate::mesh;
 use crate::rng::Rng;
 
 /// The format version this generator writes.
-const VERSION_MAJOR: u64 = 1;
+///
+/// It must be the current one: a workload declaring anything else would be
+/// opened under the rules for another version, and the budgets would be stated
+/// against a file no build writes.
+const VERSION_MAJOR: u64 = 2;
 const VERSION_MINOR: u64 = 1;
 
 /// The scene event the first animation waits for. One of the two
 /// `docs/format.md` names a use for, carried so that a generated workload
 /// exercises a trigger rather than leaving the field untested.
 const EVENT_ON_LOAD: &str = "on_load";
+
+/// The extent every generated cage carries, in its own node space.
+///
+/// **Fixed here rather than declared**, unlike the resolution beside it: an
+/// extent is where a cage sits rather than how much work it is, and
+/// `docs/requirements/platform.md` states no row that it would satisfy. Its
+/// resolution — [`Dimensions::cage_rows`](crate::Dimensions::cage_rows) and the
+/// column figure beside it — is a declared dimension, because a cage's grid
+/// points are what a deformation binding is sized against and what the install
+/// charge counts.
+const CAGE_EXTENT: [f64; 2] = [400.0, 400.0];
+
+/// How far apart two adjacent joints of a generated chain sit.
+///
+/// **Not a dimension either.** `docs/format.md` requires only that a link be
+/// above the floor — long enough that its length is a normal positive number
+/// in the evaluation precision — and 24 units is far above it. How many joints
+/// a chain carries *is* a dimension, and is declared.
+const JOINT_SPACING: f64 = 24.0;
 
 /// A built workload: the archive bytes, and what the declaration actually came
 /// to.
@@ -67,7 +90,13 @@ pub struct Achieved {
     /// Tree entries in total: the row above **plus** physics.
     pub tree_entries: usize,
     pub composites: usize,
-    pub mesh_groups: usize,
+    pub cages: usize,
+    pub chain_deformers: usize,
+    /// The most deformers standing on any one root-to-node path, the node
+    /// itself counted when it is a deformer. **Walked out of the emitted
+    /// tree's parent links**, not read off the declaration, so a layout that
+    /// did not reach the declared depth reports the depth it did reach.
+    pub deformer_nesting: usize,
     pub mask_references: usize,
     pub physics_nodes: usize,
     pub vertices: usize,
@@ -125,6 +154,35 @@ struct PlannedNode {
     children: Vec<usize>,
 }
 
+/// Whether this kind bends what sits beneath it.
+///
+/// The two kinds `docs/vocabulary.md` names a **deformer**, and no third.
+fn is_deformer(kind: &str) -> bool {
+    matches!(kind, "cage" | "chain_deformer")
+}
+
+/// The most deformers standing on any one root-to-node path, the node itself
+/// counted when it is a deformer.
+///
+/// Walked down the planned tree rather than derived from the declaration: the
+/// figure reported is the one the layout actually reached, so a layout that
+/// stopped short says so instead of repeating what it was asked for.
+fn deepest_deformer_nesting(planned: &[PlannedNode]) -> usize {
+    if planned.is_empty() {
+        return 0;
+    }
+    let mut deepest = 0usize;
+    let mut stack = vec![(0usize, 0usize)];
+    while let Some((slot, above)) = stack.pop() {
+        let here = above + usize::from(is_deformer(planned[slot].kind));
+        deepest = deepest.max(here);
+        for child in &planned[slot].children {
+            stack.push((*child, here));
+        }
+    }
+    deepest
+}
+
 /// The built node tree, and what the rest of the build reaches into it for.
 struct Tree {
     /// The nodes, in depth-first preorder with siblings in draw order.
@@ -144,7 +202,9 @@ struct Tree {
     /// equals itself, and would print unchanged through a regression in the
     /// mesh builder or the tree walk.
     composites: usize,
-    mesh_groups: usize,
+    cages: usize,
+    chain_deformers: usize,
+    deformer_nesting: usize,
     mask_references: usize,
     vertices: usize,
     triangles: usize,
@@ -221,7 +281,9 @@ impl<'a> Builder<'a> {
             nodes: tree.nodes.len() - tree.physics,
             tree_entries: tree.nodes.len(),
             composites: tree.composites,
-            mesh_groups: tree.mesh_groups,
+            cages: tree.cages,
+            chain_deformers: tree.chain_deformers,
+            deformer_nesting: tree.deformer_nesting,
             mask_references: tree.mask_references,
             physics_nodes: tree.physics,
             vertices: tree.vertices,
@@ -351,36 +413,81 @@ impl<'a> Builder<'a> {
     /// The node tree, in depth-first preorder with siblings in draw order.
     fn tree(&mut self, texture_ids: &[u64], sizes: &[[u32; 2]], plans: &[ParameterPlan]) -> Tree {
         let d = self.dimensions;
-        let mesh_groups = d.mesh_groups();
-        let container_count = d.composites + mesh_groups;
+        let deformers = d.deformers();
+        let container_count = d.composites + deformers;
 
-        // Containers first, as a four-way tree rather than one fan: a tree of
+        // Composites first, as a four-way tree rather than one fan: a tree of
         // real depth is what a rigger builds, and tree depth is a load limit of
-        // its own.
+        // its own. Slot zero is a composite, which is what the root has to be.
         let mut planned: Vec<PlannedNode> = Vec::new();
-        for index in 0..container_count {
-            // Composites first so that the root — index zero — is one, which
-            // `docs/format.md` requires of a kind that contains.
-            let kind = if index < d.composites {
-                "composite"
-            } else {
-                "mesh_group"
-            };
+        for index in 0..d.composites {
             let parent_slot = if index == 0 {
                 None
             } else {
                 Some((index - 1) / 4)
             };
-            let node = PlannedNode {
+            planned.push(PlannedNode {
                 id: 0,
-                kind,
+                kind: "composite",
                 parent: 0,
                 children: Vec::new(),
-            };
-            planned.push(node);
+            });
             if let Some(parent) = parent_slot {
                 planned[parent].children.push(index);
             }
+        }
+
+        // **Deformers are laid out as columns exactly as deep as the declared
+        // nesting**, each column hanging off a composite. A four-way tree would
+        // make the nesting a consequence of the deformer count rather than a
+        // figure a declaration states, and nesting depth is what multiplies the
+        // install charge and the per-frame point-passes alike — so it is
+        // declared and built to, not discovered afterwards.
+        //
+        // The last column is short where the deformers do not divide, which
+        // leaves the deepest column at the declared depth and no column past
+        // it.
+        let nesting = d.deformer_nesting.max(1);
+        let column_length = |column: usize| nesting.min(deformers.saturating_sub(column * nesting));
+        // Which of them are chain deformers: **the feet of the columns first**,
+        // then the next rank up. A chain rigs one long thin thing hanging off
+        // a region a cage covers, so a chain beneath a cage is the arrangement
+        // `docs/format.md`'s own *a cage over a region and a chain beneath it*
+        // describes, and taking the feet first is what produces it.
+        let mut by_distance_from_the_foot: Vec<(usize, usize, usize)> = (0..deformers)
+            .map(|index| {
+                let column = index / nesting;
+                let depth = index % nesting;
+                (column_length(column) - 1 - depth, column, index)
+            })
+            .collect();
+        by_distance_from_the_foot.sort_unstable();
+        let mut is_chain = vec![false; deformers];
+        for (_, _, index) in by_distance_from_the_foot
+            .iter()
+            .take(d.chain_deformers.min(deformers))
+        {
+            is_chain[*index] = true;
+        }
+
+        for (index, chain) in is_chain.iter().enumerate() {
+            let slot = planned.len();
+            let depth = index % nesting;
+            let parent = if depth == 0 {
+                // The column heads are spread over the composites, so that the
+                // composite tree carries them rather than one composite
+                // carrying every column.
+                (index / nesting) % d.composites
+            } else {
+                slot - 1
+            };
+            planned.push(PlannedNode {
+                id: 0,
+                kind: if *chain { "chain_deformer" } else { "cage" },
+                parent: 0,
+                children: Vec::new(),
+            });
+            planned[parent].children.push(slot);
         }
 
         // Parts, then physics chains, spread over the containers.
@@ -522,6 +629,28 @@ impl<'a> Builder<'a> {
                             json!(texture_ids[index % texture_ids.len()]),
                         );
                     }
+                    "cage" => {
+                        // A resolution and an extent, and **no rest points**:
+                        // they are regular by construction, derived from these
+                        // three numbers and the node's own transform.
+                        object.insert("rows".into(), json!(d.cage_rows));
+                        object.insert("columns".into(), json!(d.cage_columns));
+                        object.insert("extent".into(), json!(CAGE_EXTENT));
+                    }
+                    "chain_deformer" => {
+                        // `joints` and nothing else — a chain deformer stores
+                        // no length and no influence. The order is the
+                        // polyline, and it is written as authored.
+                        let joints: Vec<Value> = (0..d.joints_per_chain)
+                            .map(|along| {
+                                json!({
+                                    "id": self.ids.next(),
+                                    "position": [0.0, along as f64 * JOINT_SPACING],
+                                })
+                            })
+                            .collect();
+                        object.insert("joints".into(), Value::Array(joints));
+                    }
                     "physics" => {
                         object.insert("angle_damping".into(), json!(self.rng.real(0.2, 0.8)));
                         object.insert("frequency".into(), json!(self.rng.real(0.5, 3.0)));
@@ -546,7 +675,8 @@ impl<'a> Builder<'a> {
         // declaration, so that a tree which does not hold what was asked for
         // reports what it actually holds.
         let mut composites = 0usize;
-        let mut mesh_groups = 0usize;
+        let mut cages = 0usize;
+        let mut chain_deformers = 0usize;
         let mut physics = 0usize;
         let mut mask_references = 0usize;
         let mut vertices = 0usize;
@@ -554,7 +684,8 @@ impl<'a> Builder<'a> {
         for node in &nodes {
             match node.get("kind").and_then(Value::as_str) {
                 Some("composite") => composites += 1,
-                Some("mesh_group") => mesh_groups += 1,
+                Some("cage") => cages += 1,
+                Some("chain_deformer") => chain_deformers += 1,
                 Some("physics") => physics += 1,
                 _ => {}
             }
@@ -573,13 +704,17 @@ impl<'a> Builder<'a> {
             }
         }
 
+        let deformer_nesting = deepest_deformer_nesting(&planned);
+
         Tree {
             nodes,
             parts,
             containers,
             physics,
             composites,
-            mesh_groups,
+            cages,
+            chain_deformers,
+            deformer_nesting,
             mask_references,
             vertices,
             triangles,

@@ -407,10 +407,10 @@ fn chain_1_a_chain_deformer_survives_with_its_joints() {
         .nodes
         .iter()
         .find_map(|n| match &n.body {
-            NodeBody::Part(part) => part.chain_deformer.as_ref(),
+            NodeBody::ChainDeformer(chain) => Some(chain),
             _ => None,
         })
-        .expect("the base fixture carries a chain deformer on one part");
+        .expect("the base fixture carries a chain deformer node");
     assert!(chain.joints.len() > 1, "with joints");
     assert_eq!(
         chain
@@ -449,7 +449,7 @@ fn chain_2_moving_a_joint_and_back_returns_the_original_bytes() {
         .nodes
         .iter_mut()
         .find_map(|n| match &mut n.body {
-            NodeBody::Part(part) => part.chain_deformer.as_mut(),
+            NodeBody::ChainDeformer(chain) => Some(chain),
             _ => None,
         })
         .expect("a chain deformer")
@@ -463,7 +463,7 @@ fn chain_2_moving_a_joint_and_back_returns_the_original_bytes() {
     back.nodes
         .iter_mut()
         .find_map(|n| match &mut n.body {
-            NodeBody::Part(part) => part.chain_deformer.as_mut(),
+            NodeBody::ChainDeformer(chain) => Some(chain),
             _ => None,
         })
         .expect("a chain deformer")

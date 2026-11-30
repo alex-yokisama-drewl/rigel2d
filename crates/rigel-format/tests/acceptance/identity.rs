@@ -52,7 +52,7 @@ fn references(puppet: &Puppet) -> Vec<(&'static str, Id, Id)> {
                 out.push(("part.mask", node.id, part.mask));
             }
             NodeBody::Physics(physics) => out.push(("physics.output", node.id, physics.output)),
-            NodeBody::MeshGroup(_) | NodeBody::Composite => {}
+            NodeBody::Cage(_) | NodeBody::ChainDeformer(_) | NodeBody::Composite => {}
         }
     }
     for binding in &puppet.bindings {
@@ -153,6 +153,9 @@ fn id_3_reordering_moves_no_identifier_and_only_draw_order_follows() {
             match &mut binding.values {
                 BindingValues::Transform(values) => values.reverse(),
                 BindingValues::Deformation(values) => values.reverse(),
+                // Mechanical: the arm exists so the match stays exhaustive as
+                // binding kinds are added, and asserts nothing of its own.
+                BindingValues::Joint(values) => values.reverse(),
             }
         }
     }
@@ -271,9 +274,9 @@ fn id_4_a_deleted_identifier_is_never_reissued() {
 
         // Create a part and a parameter, and assert nothing retired came back.
         let texture = subject.textures.first().expect("a texture").id;
-        let fresh_node = subject.issue_identifier();
-        let fresh_parameter = subject.issue_identifier();
-        let fresh_keypoint = subject.issue_identifier();
+        let fresh_node = subject.issue_identifier().expect("the mark has room");
+        let fresh_parameter = subject.issue_identifier().expect("the mark has room");
+        let fresh_keypoint = subject.issue_identifier().expect("the mark has room");
         for issued in [fresh_node, fresh_parameter, fresh_keypoint] {
             assert!(
                 !retired.contains(&issued),
@@ -301,7 +304,6 @@ fn id_4_a_deleted_identifier_is_never_reissued() {
                 texture_flip: Default::default(),
                 mask: Id::NONE,
                 provenance: None,
-                chain_deformer: None,
             }),
             extensions: Default::default(),
         });
@@ -354,7 +356,7 @@ fn id_6_the_puppets_own_identifier_survives_being_edited() {
     let mut subject = puppet("rigged");
     let before = subject.id;
 
-    let fresh = subject.issue_identifier();
+    let fresh = subject.issue_identifier().expect("the mark has room");
     let template = subject
         .nodes
         .iter()
@@ -449,7 +451,7 @@ fn id_8_every_piece_of_a_puppet_survives_a_round_trip() {
     assert!(
         before.nodes.iter().any(|n| matches!(
             &n.body,
-            NodeBody::Part(part) if part.chain_deformer.as_ref().is_some_and(|c| !c.joints.is_empty())
+            NodeBody::ChainDeformer(chain) if !chain.joints.is_empty()
         )),
         "a chain deformer and its joints"
     );

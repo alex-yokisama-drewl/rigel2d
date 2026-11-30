@@ -141,6 +141,142 @@ fn future_minor_unknowns(doc: &mut Doc) {
         .insert("output_source".into(), json!(["torque"]));
 }
 
+// The unrecognised deformer node kind, and the three nodes beneath it.
+//
+// `UNK-5` needs **a part, a composite and a physics node** under the unknown
+// kind, so that the fixture tests *any kind* rather than *a part*: a build that
+// admitted one child kind and refused the others would pass a one-child fixture
+// and still make the subtree unloadable.
+const N_WARP: u64 = SPARE;
+const N_WARP_ART: u64 = SPARE + 1;
+const N_WARP_GROUP: u64 = SPARE + 2;
+const N_WARP_SWAY: u64 = SPARE + 3;
+
+/// A **recognised** sibling stored *after* the unrecognised kind, under the same
+/// parent.
+///
+/// `EXT-7` says unrecognised material changes no draw order, and *order among
+/// siblings is draw order* is the one thing order decides
+/// (`docs/format.md`, *Canonical serialisation*). The two collections a load
+/// splits the `nodes` array into — the entries this build reads and the ones it
+/// cannot — have to be merged back into the order the file stored them in, and
+/// a fixture whose opaque entry sits **last** among its parent's children is
+/// the one arrangement that round-trips whether or not anything records the
+/// interleaving. This node is what makes that arrangement not the only one.
+const N_WARP_AFTER: u64 = SPARE + 4;
+
+/// The unrecognised binding kind. Clear of `rigged`'s binding identifiers and
+/// above them, so the stored collection stays in ascending identifier order
+/// with it appended — which is what the canonical order for `bindings` is.
+const B_WARP: u64 = SPARE + 50;
+
+/// A binding of a kind this build **does** know, on the node of a kind it does
+/// not.
+///
+/// The most ordinary thing a later version writes for a node kind it added, and
+/// the one pairing no fixture carried: the unfamiliar *binding* kind reads a
+/// recognised node, and the unfamiliar *node* kind was read by nothing.
+const B_WARP_TARGET: u64 = SPARE + 51;
+
+/// An unknown **deformer node kind** inside the recognised cage, carrying a
+/// part, a composite and a physics node of its own.
+///
+/// It sits inside `rigged`'s cage rather than at the root, because `UNK-1`
+/// asserts that *the recognised cage enclosing it still acts on it*: a kind
+/// this build cannot read must not take the subtree out of the deformer above
+/// it. It carries a member of its own — the kind is unknown, so what it stores
+/// is unknown too — which is the material `UNK-3` requires back byte for byte.
+///
+/// It also carries the two things a build can get wrong about an entry it
+/// cannot read while still preserving the entry itself: a **recognised sibling
+/// stored after it** ([`N_WARP_AFTER`]), and a **recognised binding pointed at
+/// it** ([`B_WARP_TARGET`]).
+fn unknown_deformer_kind(doc: &mut Doc) {
+    let mut warp = puppet::leaf_node(N_WARP, "warp_deformer", "warp_field", N_BODY);
+    warp.as_object_mut()
+        .expect("a node is an object")
+        .insert("strength".into(), json!(0.75));
+    doc.push_node(warp);
+    doc.push_node(puppet::leaf_node(N_WARP_ART, "part", "warp_art", N_WARP));
+    doc.push_node(puppet::leaf_node(
+        N_WARP_GROUP,
+        "composite",
+        "warp_group",
+        N_WARP,
+    ));
+    doc.push_node(puppet::leaf_node(
+        N_WARP_SWAY,
+        "physics",
+        "warp_sway",
+        N_WARP,
+    ));
+    // A sibling of the unrecognised kind, stored after it and under the same
+    // cage — so the stored draw order is *warp field, then this*, and a writer
+    // that emits its typed children before its opaque ones hands back a file
+    // in which they have swapped.
+    doc.push_node(puppet::leaf_node(
+        N_WARP_AFTER,
+        "composite",
+        "warp_sibling",
+        N_BODY,
+    ));
+    // An ordinary `transform` binding on the node of the unrecognised kind,
+    // reading `body_lean` as the bindings on this same cage already do. A build
+    // resolving a binding's target against the nodes it can read refuses the
+    // **whole file** for naming an identifier the puppet does carry.
+    doc.obj()
+        .get_mut("bindings")
+        .and_then(Value::as_array_mut)
+        .expect("rigged carries bindings")
+        .push(json!({
+            "id": B_WARP_TARGET,
+            "kind": "transform",
+            "parameter": P_BODY_LEAN,
+            "target": N_WARP,
+            "values": [
+                puppet::delta(-3.0, 0.0, -0.05),
+                puppet::delta(-3.0, -1.0, -0.05),
+                puppet::delta(0.0, 0.0, 0.0),
+                puppet::delta(0.0, -1.0, 0.0),
+                puppet::delta(3.0, 0.0, 0.05),
+                puppet::delta(3.0, -1.0, 0.05),
+            ],
+        }));
+}
+
+/// An unknown **binding kind** on a recognised deformer.
+///
+/// The kind is what selects the shape of `values` (`docs/format.md`, *A
+/// binding*), so a build that has never heard of the kind cannot read the
+/// entries either — which is the whole of *contributes nothing, with no default
+/// and no guess*. It carries one entry per keypoint of the parameter it reads,
+/// as every binding does, in a shape no rule here defines.
+///
+/// It reads `body_lean` for the reason the cage's deformation binding does, and
+/// targets the same cage: every other parameter is entangled with a variant or
+/// with the physics-anchor predicate.
+fn unknown_binding_kind(doc: &mut Doc) {
+    let binding = json!({
+        "id": B_WARP,
+        "kind": "warp",
+        "parameter": P_BODY_LEAN,
+        "target": N_BODY,
+        "values": [
+            {"swirl": -0.4, "turns": 2},
+            {"swirl": -0.2, "turns": 2},
+            {"swirl": 0.0, "turns": 1},
+            {"swirl": 0.1, "turns": 1},
+            {"swirl": 0.4, "turns": 3},
+            {"swirl": 0.6, "turns": 3},
+        ],
+    });
+    doc.obj()
+        .get_mut("bindings")
+        .and_then(Value::as_array_mut)
+        .expect("rigged carries bindings")
+        .push(binding);
+}
+
 /// The containment pairs the format's table forbids, each as one added leaf.
 const FORBIDDEN_CONTAINMENT: &[(&str, u64, &str, &str)] = &[
     (
@@ -150,10 +286,10 @@ const FORBIDDEN_CONTAINMENT: &[(&str, u64, &str, &str)] = &[
         "a part contains a part",
     ),
     (
-        "rigged:part-contains-mesh-group",
+        "rigged:part-contains-cage",
         N_FACE,
-        "mesh_group",
-        "a part contains a mesh group",
+        "cage",
+        "a part contains a cage",
     ),
     (
         "rigged:part-contains-composite",
@@ -168,16 +304,28 @@ const FORBIDDEN_CONTAINMENT: &[(&str, u64, &str, &str)] = &[
         "a part contains a physics node",
     ),
     (
+        "rigged:part-contains-chain-deformer",
+        N_FACE,
+        "chain_deformer",
+        "a part contains a chain deformer",
+    ),
+    (
         "rigged:physics-contains-part",
         N_PHYSICS_TIP,
         "part",
         "a physics node contains a part",
     ),
     (
-        "rigged:physics-contains-mesh-group",
+        "rigged:physics-contains-chain-deformer",
         N_PHYSICS_TIP,
-        "mesh_group",
-        "a physics node contains a mesh group",
+        "chain_deformer",
+        "a physics node contains a chain deformer",
+    ),
+    (
+        "rigged:physics-contains-cage",
+        N_PHYSICS_TIP,
+        "cage",
+        "a physics node contains a cage",
     ),
     (
         "rigged:physics-contains-composite",
@@ -247,8 +395,636 @@ pub fn all() -> Vec<Fixture> {
     identifiers(&mut c);
     physics(&mut c);
     textures(&mut c);
+    cages(&mut c);
+    chains(&mut c);
+    joint_bindings(&mut c);
+    install_work(&mut c);
     containers(&mut c);
     c.0
+}
+
+// ------------------------------------------------------------------ the cage
+
+/// One cage carrying one defect, added beside `rigged`'s own.
+///
+/// **Added rather than imposed on `rigged`'s cage**, because `rigged` carries a
+/// deformation binding on that cage: changing its resolution would make the
+/// binding's stored grid disagree with it as well, and the fixture would carry
+/// two defects where the catalogue allows one. The same shape the forbidden
+/// containment pairs use.
+fn degenerate_cage(rows: u64, columns: u64, extent: [f64; 2]) -> impl FnOnce(&mut Doc) {
+    move |doc: &mut Doc| {
+        doc.push_node(puppet::cage_node(
+            SPARE,
+            "degenerate_cage",
+            N_ROOT,
+            rows,
+            columns,
+            extent,
+        ));
+    }
+}
+
+/// A cage's rest geometry, and the limits on its resolution.
+///
+/// `DEG-1`'s cage rows, one defect per fixture, plus the three load limits the
+/// resolution needs — the two factors and **their product**, which is a check
+/// of its own because two checked factors do not bound a multiplication.
+fn cages(c: &mut Catalogue) {
+    c.variant(
+        "rigged:cage-rows-below-two",
+        Expect::Rejected,
+        "a cage of one row, which is no cell at all on that axis",
+        degenerate_cage(1, CAGE_COLUMNS, CAGE_EXTENT),
+    );
+    c.variant(
+        "rigged:cage-columns-below-two",
+        Expect::Rejected,
+        "a cage of one column",
+        degenerate_cage(CAGE_ROWS, 1, CAGE_EXTENT),
+    );
+    // Non-finite and non-positive are **different defects naming different
+    // rules**: the first is the finiteness walk's, the second the cage's own.
+    // `1e400` is strict JSON that overflows on parse, which is how the other
+    // infinity fixtures express one — serde_json has no literal for it.
+    c.variant(
+        "rigged:cage-extent-nonfinite",
+        Expect::Rejected,
+        "a cage whose extent is not finite on one axis",
+        |doc| {
+            degenerate_cage(CAGE_ROWS, CAGE_COLUMNS, CAGE_EXTENT)(doc);
+            let placeholder = doc.raws.add("1e400");
+            doc.node(SPARE)
+                .get_mut("extent")
+                .and_then(Value::as_array_mut)
+                .expect("the cage's extent")[0] = placeholder;
+        },
+    );
+    c.variant(
+        "rigged:cage-extent-nonpositive",
+        Expect::Rejected,
+        "a cage whose extent is zero on one axis, so the cell size is zero",
+        degenerate_cage(CAGE_ROWS, CAGE_COLUMNS, [CAGE_EXTENT[0], 0.0]),
+    );
+    // **The same defect in the spelling a sign check misses.** `1e-300` is a
+    // strictly positive double and the whole derived grid is one `f32` point,
+    // so the cell the install derivation divides by is zero. The floor is on
+    // the **cell size**, which is what install divides by, and it is measured
+    // at the precision that divides.
+    c.variant(
+        "rigged:cage-extent-below-floor",
+        Expect::Rejected,
+        "a cage whose extent is 1e-300 on one axis — strictly positive, and a grid \
+         that collapses to a single point at the precision evaluation uses",
+        degenerate_cage(CAGE_ROWS, CAGE_COLUMNS, [1e-300, CAGE_EXTENT[1]]),
+    );
+    // The converse, and what keeps the rule from drifting into the rig-sanity
+    // threshold that is Studio's: a cage whose cells sit **at** the floor is
+    // accepted, because the reciprocal is still finite there.
+    c.variant(
+        "rigged:cage-extent-at-the-floor",
+        Expect::Accepted,
+        "a cage whose cells are exactly the smallest normal number of the evaluation \
+         precision across, which is the last resolution that still divides",
+        degenerate_cage(
+            CAGE_ROWS,
+            CAGE_COLUMNS,
+            [
+                f32::MIN_POSITIVE as f64 * (CAGE_COLUMNS - 1) as f64,
+                f32::MIN_POSITIVE as f64 * (CAGE_ROWS - 1) as f64,
+            ],
+        ),
+    );
+
+    // The three just-over fixtures. Each clears every neighbouring limit, or
+    // it would be refused by whichever fired first and would assert nothing
+    // about the limit it names.
+    c.variant(
+        "rigged:cage-rows-over-limit",
+        Expect::Rejected,
+        "a cage one row past the provisional cage-row load limit",
+        degenerate_cage(PROVISIONAL_CAGE_ROWS + 1, 2, CAGE_EXTENT),
+    );
+    c.variant(
+        "rigged:cage-columns-over-limit",
+        Expect::Rejected,
+        "a cage one column past the provisional cage-column load limit",
+        degenerate_cage(2, PROVISIONAL_CAGE_COLUMNS + 1, CAGE_EXTENT),
+    );
+    // **The fixture the product check exists for.** Both factors are inside
+    // their own limits and the product is not, so a build checking only the
+    // two accepts it.
+    c.variant(
+        "rigged:cage-grid-over-limit",
+        Expect::Rejected,
+        "a cage inside both resolution limits whose rows times columns is past the \
+         grid-point limit",
+        degenerate_cage(
+            OVER_GRID_ROWS,
+            PROVISIONAL_CAGE_GRID_POINTS / OVER_GRID_ROWS + 1,
+            CAGE_EXTENT,
+        ),
+    );
+
+    // A cage deformation binding whose stored grid is a **different
+    // factorisation of the same point count** — twelve points either way, with
+    // no operation behind it. Stale, not malformed: a count-derived rule is
+    // silent on exactly this.
+    c.variant(
+        "rigged:cage-regrid",
+        Expect::Accepted,
+        "the cage binding's stored grid transposed, preserving its point count, and \
+         marked stale",
+        |doc| {
+            let binding = doc.binding(B_BODY_DEFORMATION);
+            binding.insert("grid".into(), json!([CAGE_COLUMNS, CAGE_ROWS]));
+            binding.insert("stale".into(), json!(true));
+        },
+    );
+
+    // The other half of `CAGE-6`: a value count disagreeing with the binding's
+    // **own** grid. A file contradicting itself, which is malformed rather
+    // than a rig whose subject moved.
+    c.variant(
+        "rigged:cage-binding-count",
+        Expect::Rejected,
+        "the cage binding one offset short of the grid it itself declares",
+        |doc| {
+            let binding = doc.binding(B_BODY_DEFORMATION);
+            let values = binding
+                .get_mut("values")
+                .and_then(Value::as_array_mut)
+                .expect("the binding's values");
+            values[0]
+                .as_array_mut()
+                .expect("one keypoint's offsets")
+                .pop();
+        },
+    );
+
+    // The other direction. The stored `grid` still agrees with the cage's rows
+    // and columns, so the staleness rule cannot fire first and the one defect is
+    // the count against the binding's own grid.
+    c.variant(
+        "rigged:cage-binding-count-surplus",
+        Expect::Rejected,
+        "the cage binding one offset past the grid it itself declares",
+        |doc| {
+            let binding = doc.binding(B_BODY_DEFORMATION);
+            let values = binding
+                .get_mut("values")
+                .and_then(Value::as_array_mut)
+                .expect("the binding's values");
+            let offsets = values[0].as_array_mut().expect("one keypoint's offsets");
+            let last = offsets.last().cloned().expect("at least one offset");
+            offsets.push(last);
+        },
+    );
+}
+
+// ---------------------------------------------------------- the chain deformer
+
+/// One chain deformer carrying one defect, added beside `rigged`'s own.
+///
+/// **Added rather than imposed on `rigged`'s chain**, for the reason the cage
+/// fixtures are: `rigged`'s chain holds the strand and its highlight, so a
+/// chain cut down to one joint there would still be the parent of two parts and
+/// the fixture would read as being about containment. The added chain holds
+/// nothing, so its one defect is its joints.
+fn degenerate_chain(joints: &'static [(u64, [f64; 2])]) -> impl FnOnce(&mut Doc) {
+    move |doc: &mut Doc| {
+        doc.push_node(puppet::chain_node(
+            SPARE,
+            "degenerate_chain",
+            N_ROOT,
+            joints,
+        ));
+    }
+}
+
+/// A chain deformer's rest geometry.
+///
+/// `DEG-1`'s chain rows, one defect per fixture. Two of them are the **link
+/// floor**, which replaced *coincident*: adjacent joints must lie far enough
+/// apart that the link length is a normal positive number at the precision
+/// evaluation uses, which is what keeps the reciprocal the arc-length
+/// parameterisation takes finite. Exact coincidence is the limiting case and
+/// `rigged:chain-link-below-floor` is the one that tells the floor apart from a
+/// rule written as equality.
+fn chains(c: &mut Catalogue) {
+    c.variant(
+        "rigged:chain-joints-below-two",
+        Expect::Rejected,
+        "a chain of one joint, which bounds no link at all",
+        degenerate_chain(&[(SPARE + 1, [0.0, 0.0])]),
+    );
+    c.variant(
+        "rigged:chain-joints-coincident",
+        Expect::Rejected,
+        "a chain whose second and third joints sit at one rest position, so the \
+         link between them has no length",
+        degenerate_chain(&[
+            (SPARE + 1, [0.0, 0.0]),
+            (SPARE + 2, [0.0, 24.0]),
+            (SPARE + 3, [0.0, 24.0]),
+        ]),
+    );
+    // **The fixture the floor exists for, and the one exact equality misses.**
+    // `1e-300` is finite, strictly positive and not coincident, and it is zero
+    // at the precision that divides by it.
+    c.variant(
+        "rigged:chain-link-below-floor",
+        Expect::Rejected,
+        "a chain whose first link is 1e-300 long — not coincident, and below the \
+         floor its reciprocal stays finite above",
+        degenerate_chain(&[
+            (SPARE + 1, [0.0, 0.0]),
+            (SPARE + 2, [1e-300, 0.0]),
+            (SPARE + 3, [0.0, 24.0]),
+        ]),
+    );
+    // **The fixture the floor's own arithmetic exists for.** Every other check
+    // of this rule — the `1e-300` fixture above, the unit tests, the
+    // design-blind row — sits at or beside the origin, where narrowing the
+    // difference and differencing the narrowed coordinates agree. They cannot
+    // disagree there, so none of them can tell the two readings apart. These
+    // two joints are a double's `1e-5` apart and are **one point** in the
+    // precision that divides by the link: a stranger's writer reaches the same
+    // zero divisor by choosing an origin rather than by choosing a value.
+    c.variant(
+        "rigged:chain-link-below-floor-off-origin",
+        Expect::Rejected,
+        "a chain rigged a thousand units out, whose first link is 1e-5 long to \
+         a double and nothing at all at the precision evaluation uses",
+        degenerate_chain(&[
+            (SPARE + 1, [1000.0, 0.0]),
+            (SPARE + 2, [1000.00001, 0.0]),
+            (SPARE + 3, [1000.0, 24.0]),
+        ]),
+    );
+    // Non-finite is the finiteness walk's, as a cage's extent already is: the
+    // two rules stay apart so one fixture carries one defect. `1e400` is strict
+    // JSON that overflows on parse, which `serde_json` cannot hold in a value.
+    c.variant(
+        "rigged:chain-joint-position-nonfinite",
+        Expect::Rejected,
+        "a chain one of whose joint positions is not finite on one axis",
+        |doc| {
+            degenerate_chain(&[
+                (SPARE + 1, [0.0, 0.0]),
+                (SPARE + 2, [0.0, 24.0]),
+                (SPARE + 3, [0.0, 48.0]),
+            ])(doc);
+            let placeholder = doc.raws.add("1e400");
+            doc.node(SPARE)
+                .get_mut("joints")
+                .and_then(Value::as_array_mut)
+                .expect("the chain's joints")[1]
+                .as_object_mut()
+                .expect("a joint")
+                .get_mut("position")
+                .and_then(Value::as_array_mut)
+                .expect("a joint's position")[0] = placeholder;
+        },
+    );
+
+    // A joint inserted mid-chain, carrying the highest identifier in its chain,
+    // so a build that sorted `joints` would move it to the end (`CHN-1`).
+    c.variant(
+        "rigged:chain-insert",
+        Expect::Accepted,
+        "a joint inserted mid-chain, carrying the highest identifier of its chain",
+        |doc| {
+            doc.node(N_CHAIN)
+                .get_mut("joints")
+                .and_then(Value::as_array_mut)
+                .expect("the chain's joints")
+                .insert(2, json!({"id": SPARE, "position": [24.0, 9.0]}));
+        },
+    );
+
+    // **A chain deformer may not be the root.** One change: the root node's
+    // kind. A chain contains any kind, so every child below stays permitted and
+    // the only thing wrong with the file is what it is rooted at.
+    c.variant(
+        "rigged:chain-root",
+        Expect::Rejected,
+        "the root is a chain deformer, which bends everything by a rule nobody \
+         can mean",
+        |doc| {
+            let root = doc.node(N_ROOT);
+            root.insert("kind".into(), json!("chain_deformer"));
+            root.insert(
+                "joints".into(),
+                json!([
+                    {"id": SPARE, "position": [0.0, 0.0]},
+                    {"id": SPARE + 1, "position": [0.0, 64.0]},
+                ]),
+            );
+        },
+    );
+
+    // **The just-over fixture `ChainJointCount` has owed since the kind
+    // landed.** `rigged`'s own chain, extended rather than replaced, so the two
+    // `joint` bindings on it keep resolving and the file carries one defect.
+    // Every added joint is a whole link clear of the one before it, so the link
+    // floor cannot fire first, and the joints are appended after the last, so
+    // the one a length binding drives is still not the chain's last (`JNT-9`).
+    c.variant(
+        "rigged:joints-over-limit",
+        Expect::Rejected,
+        "a chain one joint past the provisional chain-joint load limit",
+        |doc| {
+            let joints = doc
+                .node(N_CHAIN)
+                .get_mut("joints")
+                .and_then(Value::as_array_mut)
+                .expect("the chain's joints");
+            let mut y = 12.0;
+            let mut id = OVER_JOINTS_FIRST_ID;
+            while (joints.len() as u64) < PROVISIONAL_CHAIN_JOINTS + 1 {
+                y += 6.0;
+                joints.push(json!({"id": id, "position": [24.0, y]}));
+                id += 1;
+            }
+        },
+    );
+}
+
+/// Where `rigged:joints-over-limit`'s added joints start numbering.
+///
+/// Clear of every identifier `rigged` carries and of the `SPARE` block the
+/// variants allocate from, and far below the high-water mark — an identifier
+/// above that is a defect of its own and this fixture carries one already.
+const OVER_JOINTS_FIRST_ID: u64 = 2000;
+
+// ----------------------------------------------------------- the joint binding
+
+/// The first `length` of `rigged`'s length-driving joint binding, rewritten.
+///
+/// **`rigged`'s own binding, not an added one.** The degenerate cages and
+/// chains are added beside `rigged`'s because changing `rigged`'s would carry a
+/// second defect with it — a cage's resolution is read by the binding on it, a
+/// chain's joints by the parts beneath. A length scale is read by nothing
+/// stored, so rewriting one is exactly one defect and an added binding would
+/// only be a second copy of the same shape.
+fn length_at(at: Where, replacement: Value) -> impl FnOnce(&mut Doc) {
+    move |doc: &mut Doc| {
+        let binding = doc.binding(B_JOINT_LENGTH);
+        let values = binding
+            .get_mut("values")
+            .and_then(Value::as_array_mut)
+            .expect("the joint binding's values");
+        let at = match at {
+            Where::First => 0,
+            Where::Last => values.len() - 1,
+        };
+        values[at]
+            .as_object_mut()
+            .expect("one keypoint's drive")
+            .insert("length".into(), replacement);
+    }
+}
+
+/// Which keypoint of a joint binding carries the defect.
+///
+/// `DEG-1` and `JNT-4` each ask for a fixture per defect and their two lists
+/// overlap — a scale that is *not positive* and a scale that is *zero* are the
+/// same defect under two names. Rather than commit the same bytes twice, the
+/// second of each pair carries its defect at the **last** keypoint, so the two
+/// files differ and the pair also shows that the check walks every entry
+/// rather than only the first.
+#[derive(Clone, Copy)]
+enum Where {
+    First,
+    Last,
+}
+
+/// What a `joint` binding may store, and what it may name.
+///
+/// `DEG-1`'s joint rows — a length scale that is **not finite**, and separately
+/// one that is **not positive**, which are two defects and two fixtures as the
+/// cage's extent already is — plus `JNT-9`'s last joint and the two halves of
+/// *a binding's target resolving to something its kind admits*.
+fn joint_bindings(c: &mut Catalogue) {
+    // Non-finite is the finiteness walk's and non-positive is the joint's own,
+    // exactly as a cage extent's two are. `1e400` is strict JSON that
+    // overflows on parse, which is how every infinity fixture here spells one
+    // — `serde_json` has no value that holds it.
+    c.variant(
+        "rigged:joint-length-nonfinite",
+        Expect::Rejected,
+        "a joint binding whose length scale is not finite at one keypoint",
+        |doc| {
+            let placeholder = doc.raws.add("1e400");
+            length_at(Where::First, placeholder)(doc);
+        },
+    );
+    c.variant(
+        "rigged:joint-length-nonpositive",
+        Expect::Rejected,
+        "a joint binding whose length scale is zero at one keypoint, which collapses \
+         the link rather than scaling it",
+        length_at(Where::First, json!(0.0)),
+    );
+
+    // `JNT-4`'s four, which split each of the two defects above into the pair
+    // of spellings a writer that is not ours produces. The *rule* each names
+    // is the one its `DEG-1` sibling names — that is what `JNT-4` asserts —
+    // and each file is distinct, carrying its defect at the other end of the
+    // binding's values.
+    // **The same defect in the spelling a sign check misses**, as the cage's
+    // extent above: a scale a double calls positive, and zero to the thing
+    // that multiplies the rest length by it.
+    c.variant(
+        "rigged:joint-length-below-floor",
+        Expect::Rejected,
+        "a joint binding whose length scale is 1e-300 at one keypoint — strictly \
+         positive, and a collapsed link at the precision evaluation uses",
+        length_at(Where::First, json!(1e-300)),
+    );
+    c.variant(
+        "rigged:joint-length-at-the-floor",
+        Expect::Accepted,
+        "a joint binding whose length scale is exactly the smallest normal number of \
+         the evaluation precision, which is the last scale that still divides",
+        length_at(Where::First, json!(f32::MIN_POSITIVE as f64)),
+    );
+    c.variant(
+        "rigged:joint-length-zero",
+        Expect::Rejected,
+        "a joint binding whose length scale is zero at its last keypoint",
+        length_at(Where::Last, json!(0.0)),
+    );
+    c.variant(
+        "rigged:joint-length-negative",
+        Expect::Rejected,
+        "a joint binding whose length scale is negative, which reverses the link \
+         rather than scaling it",
+        length_at(Where::First, json!(-1.0)),
+    );
+    c.variant(
+        "rigged:joint-length-infinite",
+        Expect::Rejected,
+        "a joint binding whose length scale overflows to positive infinity at its \
+         last keypoint",
+        |doc| {
+            let placeholder = doc.raws.add("1e400");
+            length_at(Where::Last, placeholder)(doc);
+        },
+    );
+    // JSON has no literal for a quiet NaN, and `rigged:nan` already records
+    // that a writer that is not ours emits the bare token.
+    c.variant(
+        "rigged:joint-length-nan",
+        Expect::Rejected,
+        "a joint binding whose length scale is not a number",
+        |doc| {
+            let placeholder = doc.raws.add("NaN");
+            length_at(Where::First, placeholder)(doc);
+        },
+    );
+    c.variant(
+        "rigged:joint-angle-nonfinite",
+        Expect::Rejected,
+        "a joint binding whose stored angle is not finite at one keypoint",
+        |doc| {
+            let placeholder = doc.raws.add("1e400");
+            let binding = doc.binding(B_JOINT_ANGLE);
+            let values = binding
+                .get_mut("values")
+                .and_then(Value::as_array_mut)
+                .expect("the joint binding's values");
+            values[0]
+                .as_object_mut()
+                .expect("one keypoint's drive")
+                .insert("angle".into(), placeholder);
+        },
+    );
+
+    // **The last joint has no link leaving it**, so a length on it scales
+    // nothing. One change: which joint the length-driving binding names. The
+    // angle on that joint stays legal, which is what makes the rule about the
+    // length rather than about the joint.
+    c.variant(
+        "rigged:last-joint-length",
+        Expect::Rejected,
+        "a joint binding driving a length on the last joint of its chain, which has \
+         no link leaving it for the scale to apply to",
+        |doc| {
+            doc.binding(B_JOINT_LENGTH)
+                .insert("target".into(), json!(CHAIN_JOINT_TIP));
+        },
+    );
+
+    // **A binding's target resolving to something its kind admits**, in both
+    // halves of `docs/format.md`'s sentence. Each target *resolves* — the
+    // entity is there — so `reference-resolves` is silent and the one defect
+    // is the kind.
+    //
+    // The deformation half repoints the binding on the **face**, which carries
+    // no `grid`: repointing the cage's would leave a grid on a binding that no
+    // longer deforms a cage, and the fixture would carry two defects.
+    c.variant(
+        "rigged:deformation-binding-on-a-chain",
+        Expect::Rejected,
+        "a deformation binding whose target is a chain deformer, which owns no points \
+         for the offsets to apply to",
+        |doc| {
+            doc.binding(B_FACE_DEFORMATION)
+                .insert("target".into(), json!(N_CHAIN));
+        },
+    );
+    c.variant(
+        "rigged:joint-binding-on-a-node",
+        Expect::Rejected,
+        "a joint binding whose target is a node rather than a joint, which has no link \
+         to bend",
+        |doc| {
+            doc.binding(B_JOINT_ANGLE)
+                .insert("target".into(), json!(N_CHAIN));
+        },
+    );
+}
+
+/// The row count `rigged:cage-grid-over-limit` uses, chosen so that both
+/// factors sit under their own limits while the product does not.
+///
+/// 128 by 129 is 16512 grid points against a limit of 16384, with each factor
+/// half of its own limit.
+const OVER_GRID_ROWS: u64 = 128;
+
+// ----------------------------------------------------------- install work
+
+/// The two limits that are about **how long a load takes** rather than what it
+/// holds: install work, and the deformer nesting depth limited alongside it.
+///
+/// `docs/format.md` *Load limits*: a file can be inside every memory figure and
+/// still take minutes to install, because deriving influence allocates almost
+/// nothing. Nothing above these can see such a file, and a load that never
+/// finishes is neither a load that failed nor one that succeeded — so
+/// [I4](../../../docs/invariants.md) does not bite either.
+///
+/// **The pair that makes the install-work limit testable differs by one
+/// keypoint.** The charge is dominated by a cubic term, so it moves in jumps;
+/// `INSTALL_WORK_LIMIT` is exactly 256 cubed so that a diagonal of 127 keypoints
+/// sits under it and one of 128 sits over.
+fn install_work(c: &mut Catalogue) {
+    let worst_case = puppet::install_work_worst_case(
+        PROVISIONAL_DEFORMER_NESTING,
+        INSTALL_WORK_DIAGONAL_KEYPOINTS,
+    );
+    c.push(
+        "install-work-worst-case",
+        Expect::Accepted,
+        "deformers nested to the declared cap with every vertex beneath all of them, \
+         and a sparse two-dimensional parameter one keypoint short of the install-work \
+         limit — inside every memory limit, and it loads",
+        archive_of(
+            &worst_case,
+            VERSION_MAJOR,
+            VERSION_MINOR,
+            &[puppet::texture_payloads()[0].clone()],
+        ),
+    );
+
+    // One keypoint more on the same diagonal. Every other count is unchanged,
+    // so the only limit this is over is the install-work one — which is what a
+    // just-over fixture has to be able to say.
+    let over = puppet::install_work_worst_case(
+        PROVISIONAL_DEFORMER_NESTING,
+        INSTALL_WORK_DIAGONAL_KEYPOINTS + 1,
+    );
+    c.push(
+        "install-work-worst-case:over",
+        Expect::Rejected,
+        "the same puppet with one more keypoint on the diagonal, which puts the fill \
+         solve one step past the install-work limit",
+        archive_of(
+            &over,
+            VERSION_MAJOR,
+            VERSION_MINOR,
+            &[puppet::texture_payloads()[0].clone()],
+        ),
+    );
+
+    // Deformers one past their own cap, with no parameter at all: the nesting
+    // limit fires in the reader's tree walk, before any install charge is
+    // computed, so this fixture cannot be refused by the install-work limit
+    // standing behind it.
+    let nested = puppet::install_work_worst_case(PROVISIONAL_DEFORMER_NESTING + 1, 0);
+    c.push(
+        "deformer-nesting-over-limit",
+        Expect::Rejected,
+        "one more nested cage than the deformer nesting cap admits, carrying no \
+         parameter, so nothing but that cap is exceeded",
+        archive_of(
+            &nested,
+            VERSION_MAJOR,
+            VERSION_MINOR,
+            &[puppet::texture_payloads()[0].clone()],
+        ),
+    );
 }
 
 // ------------------------------------------------------------------ the base
@@ -274,6 +1050,50 @@ fn base(c: &mut Catalogue) {
         "the smallest valid puppet: a root that contains, one part, one texture",
         archive_of(
             &one_part,
+            VERSION_MAJOR,
+            VERSION_MINOR,
+            &[puppet::texture_payloads()[0].clone()],
+        ),
+    );
+
+    // The smallest puppet rooted at a **deformer**. A cage may be the root,
+    // because an undeformed cage is the plain container art sits in under a
+    // shared transform — which is `DEF-4`'s acceptance half, against the chain
+    // deformer's rejection.
+    let mut one_cage_root = puppet::one_part();
+    one_cage_root
+        .obj()
+        .insert("name".into(), json!("one-cage-root"));
+    {
+        let root = one_cage_root.node(N_ROOT);
+        root.insert("kind".into(), json!("cage"));
+        root.insert("name".into(), json!("body"));
+        root.insert("rows".into(), json!(CAGE_ROWS));
+        root.insert("columns".into(), json!(CAGE_COLUMNS));
+        root.insert("extent".into(), json!(CAGE_EXTENT));
+    }
+    c.push(
+        "one-cage-root",
+        Expect::Accepted,
+        "the smallest puppet rooted at a deformer: a cage, one part, one texture",
+        archive_of(
+            &one_cage_root,
+            VERSION_MAJOR,
+            VERSION_MINOR,
+            &[puppet::texture_payloads()[0].clone()],
+        ),
+    );
+
+    // A chain doubling back, so that two **non-adjacent** joints coincide.
+    // Valid: arc length stays monotone and no link has zero length.
+    let folded = puppet::chain_folded();
+    c.push(
+        "chain-folded",
+        Expect::Accepted,
+        "a chain whose polyline doubles back so its first and last joints share a \
+         rest position, every adjacent pair a whole link apart",
+        archive_of(
+            &folded,
             VERSION_MAJOR,
             VERSION_MINOR,
             &[puppet::texture_payloads()[0].clone()],
@@ -306,14 +1126,14 @@ fn base(c: &mut Catalogue) {
         ),
     );
 
-    // A mesh group nested inside the first, carrying a part of its own which
-    // carries a binding.
+    // A cage nested inside the first, carrying a part of its own which carries
+    // a binding.
     c.variant(
         "rigged:deep",
         Expect::Accepted,
-        "a second mesh group inside the first, with a part and a binding of its own",
+        "a second cage inside the first, with a part and a binding of its own",
         |doc| {
-            doc.push_node(puppet::leaf_node(SPARE, "mesh_group", "inner_body", N_BODY));
+            doc.push_node(puppet::leaf_node(SPARE, "cage", "inner_body", N_BODY));
             doc.push_node(puppet::leaf_node(SPARE + 1, "part", "inner_part", SPARE));
             let binding = json!({
                 "id": SPARE + 2,
@@ -411,7 +1231,7 @@ fn base(c: &mut Catalogue) {
                 let id = 1000 + index as u64;
                 doc.push_node(puppet::leaf_node(
                     id,
-                    "mesh_group",
+                    "cage",
                     &format!("filler_{index:03}"),
                     N_ROOT,
                 ));
@@ -464,6 +1284,29 @@ fn versions(c: &mut Catalogue) {
         unfamiliar_polarity,
     );
 
+    // Section L's two fixtures: one unfamiliar inhabitant each for the two
+    // enumerated **kind** fields the format defines. Both declare the later
+    // minor, which is what licenses them — the gate is the declared version and
+    // never recognisability (`EXT-8`).
+    c.variant_at(
+        "rigged:future-minor-deformer-kind",
+        Expect::Accepted,
+        "a deformer node kind the format does not define, inside a recognised cage, \
+         carrying a part, a composite and a physics node of its own",
+        VERSION_MAJOR,
+        VERSION_MINOR + 1,
+        unknown_deformer_kind,
+    );
+
+    c.variant_at(
+        "rigged:future-minor-binding-kind",
+        Expect::Accepted,
+        "a binding kind the format does not define, on a recognised deformer",
+        VERSION_MAJOR,
+        VERSION_MINOR + 1,
+        unknown_binding_kind,
+    );
+
     c.variant_at(
         "rigged:old-version",
         Expect::Accepted,
@@ -480,6 +1323,22 @@ fn versions(c: &mut Catalogue) {
         VERSION_MAJOR + 1,
         0,
         |_| {},
+    );
+
+    // The break the other way: a file at the major this model superseded,
+    // carrying the stored shape that major admitted. Refused on the version
+    // alone, before `puppet.json` is read — which is the whole of `BRK-1`, and
+    // why `BRK-2` has no migration to forbid in any particular place.
+    c.push(
+        "superseded-part-deformer",
+        Expect::Rejected,
+        "the superseded major, carrying a part that owns its chain deformer",
+        archive_of(
+            &puppet::superseded_part_deformer(),
+            SUPERSEDED_MAJOR,
+            SUPERSEDED_MINOR,
+            &[puppet::texture_payloads()[0].clone()],
+        ),
     );
 }
 
@@ -740,19 +1599,14 @@ fn tree(c: &mut Catalogue) {
 
     // Every pair the containment table permits, in one file. The permit half of
     // the same table-driven criterion the fixtures above drive the refuse half
-    // of. `rigged` already carries composite→mesh group, composite→part, mesh
-    // group→part, mesh group→physics and physics→physics.
+    // of. `rigged` already carries composite→cage, composite→part, cage→part,
+    // cage→physics and physics→physics.
     c.variant(
         "rigged:containment-permitted",
         Expect::Accepted,
         "every container-and-child pair the containment table permits, in one file",
         |doc| {
-            doc.push_node(puppet::leaf_node(
-                SPARE,
-                "mesh_group",
-                "nested_group",
-                N_BODY,
-            ));
+            doc.push_node(puppet::leaf_node(SPARE, "cage", "nested_cage", N_BODY));
             doc.push_node(puppet::leaf_node(
                 SPARE + 1,
                 "composite",
@@ -770,6 +1624,39 @@ fn tree(c: &mut Catalogue) {
                 "physics",
                 "composite_physics",
                 SPARE + 1,
+            ));
+            // The chain deformer's pairs. `rigged` itself carries cage-contains-
+            // chain and chain-contains-part, so what is left is a chain under a
+            // composite and each remaining kind under a chain.
+            doc.push_node(puppet::leaf_node(
+                SPARE + 4,
+                "chain_deformer",
+                "composite_chain",
+                N_ROOT,
+            ));
+            doc.push_node(puppet::leaf_node(
+                SPARE + 5,
+                "cage",
+                "chain_cage",
+                SPARE + 4,
+            ));
+            doc.push_node(puppet::leaf_node(
+                SPARE + 6,
+                "chain_deformer",
+                "chain_chain",
+                SPARE + 4,
+            ));
+            doc.push_node(puppet::leaf_node(
+                SPARE + 7,
+                "composite",
+                "chain_composite",
+                SPARE + 4,
+            ));
+            doc.push_node(puppet::leaf_node(
+                SPARE + 8,
+                "physics",
+                "chain_physics",
+                SPARE + 4,
             ));
         },
     );
@@ -914,6 +1801,17 @@ fn parameters_and_tracks(c: &mut Catalogue) {
         unfamiliar_polarity,
     );
 
+    // The other side of section L's gate. `rigged:future-minor-binding-kind`
+    // carries byte-for-byte the same binding at a later minor and is accepted,
+    // so the pair is the differential assertion `EXT-8` asks for: the gate is
+    // the **declared version** and nothing else.
+    c.variant(
+        "rigged:binding-kind-unfamiliar",
+        Expect::Rejected,
+        "a binding kind the format does not define, at the current version",
+        unknown_binding_kind,
+    );
+
     c.variant(
         "rigged:unknown-enum-unmarked",
         Expect::Rejected,
@@ -929,6 +1827,19 @@ fn parameters_and_tracks(c: &mut Catalogue) {
         Expect::Rejected,
         "a deformation binding whose value count no longer matches its mesh, unmarked",
         drop_one_deformation_offset,
+    );
+
+    // The **surplus** mirror of the fixture above, which drops one. A build
+    // comparing with `<` rather than `!=`, or one trusting a count it has
+    // already allocated against, accepts this and is refused by nothing in the
+    // corpus without it. A surplus is also the shape an out-of-bounds read is
+    // driven by, which is why `concerns/security.md` is on this row.
+    c.variant(
+        "rigged:binding-count-surplus-unmarked",
+        Expect::Rejected,
+        "a deformation binding carrying one offset more than its mesh has \
+         vertices, unmarked",
+        add_one_deformation_offset,
     );
 
     c.variant(
@@ -2065,6 +2976,23 @@ fn unfamiliar_end_behaviour(doc: &mut Doc) {
 
 /// Shorten every keypoint's offset list by one vertex, so the deformation no
 /// longer matches the mesh it applies to.
+/// One offset **more** than the mesh has vertices, at every keypoint.
+///
+/// The last offset repeated rather than a new value: the fixture is about the
+/// count and nothing else.
+fn add_one_deformation_offset(doc: &mut Doc) {
+    let values = doc
+        .binding(B_FACE_DEFORMATION)
+        .get_mut("values")
+        .and_then(Value::as_array_mut)
+        .unwrap();
+    for per_keypoint in values.iter_mut() {
+        let offsets = per_keypoint.as_array_mut().unwrap();
+        let last = offsets.last().cloned().expect("at least one offset");
+        offsets.push(last);
+    }
+}
+
 fn drop_one_deformation_offset(doc: &mut Doc) {
     let values = doc
         .binding(B_FACE_DEFORMATION)
@@ -2148,10 +3076,7 @@ fn identifiers(c: &mut Catalogue) {
         "an identifier above the high-water mark the puppet records",
         |doc| {
             let joints = doc
-                .node(N_HAIR)
-                .get_mut("chain_deformer")
-                .and_then(Value::as_object_mut)
-                .unwrap()
+                .node(N_CHAIN)
                 .get_mut("joints")
                 .and_then(Value::as_array_mut)
                 .unwrap();
@@ -2163,16 +3088,68 @@ fn identifiers(c: &mut Catalogue) {
         },
     );
 
+    // **The identity rules reach an entry of a kind this build cannot read.**
+    // `EXT-7` governs what the API *reports*, and an opaque entry is no reported
+    // entity; uniqueness and the high-water mark are **file-integrity** rules,
+    // which report nothing and read no field but `id`. Without these two the
+    // next identifier this build issues collides with an opaque one, and a
+    // future build that understands that kind sees two entities sharing it —
+    // written by us, out of a file we accepted.
+    //
+    // Both declare the later minor, which is what licenses an unfamiliar kind
+    // at all. One defect each, and two different rules.
+    c.variant_at(
+        "rigged:future-minor-kind-dup-id",
+        Expect::Rejected,
+        "a node of a kind this build does not know, sharing a texture's identifier, \
+         in a later-version file",
+        VERSION_MAJOR,
+        VERSION_MINOR + 1,
+        |doc| {
+            // Childless, so nothing beneath it is orphaned by the collision and
+            // the file carries exactly one defect.
+            doc.push_node(puppet::leaf_node(
+                T_FACE,
+                "warp_deformer",
+                "warp_field",
+                N_BODY,
+            ));
+        },
+    );
+
+    c.variant_at(
+        "rigged:future-minor-binding-kind-above-mark",
+        Expect::Rejected,
+        "a binding of a kind this build does not know, carrying an identifier above \
+         the high-water mark, in a later-version file",
+        VERSION_MAJOR,
+        VERSION_MINOR + 1,
+        |doc| {
+            let binding = json!({
+                "id": HIGH_WATER_MARK + 1,
+                "kind": "warp",
+                "parameter": P_BODY_LEAN,
+                "target": N_BODY,
+                "values": [
+                    {"swirl": -0.4}, {"swirl": -0.2}, {"swirl": 0.0},
+                    {"swirl": 0.1}, {"swirl": 0.4}, {"swirl": 0.6},
+                ],
+            });
+            doc.obj()
+                .get_mut("bindings")
+                .and_then(Value::as_array_mut)
+                .expect("rigged carries bindings")
+                .push(binding);
+        },
+    );
+
     c.variant(
         "rigged:id-zero",
         Expect::Rejected,
         "an entity carrying the reserved identifier zero",
         |doc| {
             let joints = doc
-                .node(N_HAIR)
-                .get_mut("chain_deformer")
-                .and_then(Value::as_object_mut)
-                .unwrap()
+                .node(N_CHAIN)
                 .get_mut("joints")
                 .and_then(Value::as_array_mut)
                 .unwrap();

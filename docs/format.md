@@ -54,12 +54,16 @@ set is wider than the writer's output, so the two are tested separately.
 
 `rigel2d.json` exists so that deciding whether to refuse a file costs one small bounded read,
 before any load limit is at risk and before the manifest is parsed. It carries a major and a
-minor number and nothing a reader needs to interpret. The current format version is **2.0**.
+minor number and nothing a reader needs to interpret. The current format version is **2.1**.
+**The minor is never zero**: `VER-4` needs a fixture at *an earlier version this build
+upgrades*, a differing major is refused rather than upgraded, so the upgradeable earlier
+version must share the current major — which the first minor of a major has none of. The
+same rule held at 1.1.
 
 **The major went from 1 to 2 for the deformation model**, which reshaped the node tree: a mesh
 group became a [cage](#a-cage-proposed), a [chain deformer](#a-chain-deformer-proposed) became a
 node kind of its own, a part lost the chain deformer it used to carry, and a binding gained a
-target kind. A file written at 1.x carries shapes no rule at 2.0 admits, so it is refused by the
+target kind. A file written at 1.x carries shapes no rule at major 2 admits, so it is refused by the
 major rule below rather than migrated — **no puppet exists outside this repository's generated
 fixtures**, which is what made a clean break available and what it costs when it stops being
 true ([requirements/deformation.md](requirements/deformation.md#the-format-breaks-cleanly-decided)).
@@ -104,6 +108,8 @@ field with a timeline:
 |---|---|
 | Interpolation mode | The **track** contributes nothing — not the segment alone. A track that contributes across part of its timeline and vanishes across the rest pops at the boundary, which looks like a bug rather than a missing feature |
 | End behaviour | The animation **never starts**. Treating it as loop, hold or release is the guess the rule forbids |
+| A node's `kind` | The node and its subtree are **kept and drawn at rest**, not dropped — on a stream, hair that is stiff beats hair that is missing, and the requirement makes that trade explicitly. The node deforms nothing, a recognised deformer enclosing it still acts on it, and **it may contain any kind** while never being the root. The whole entry round-trips untouched |
+| A binding's `kind` | The binding **contributes nothing, with no default and no guess** — the kind selects the shape of `values`, so there is no typed binding to build and the entry is carried whole. Substituting the nearest known kind would move geometry by a rule the file never asked for |
 
 A trigger's event is not in this table because it is not an enumerated field: it names a scene
 event outward, the set of names is open at every version, and a name nothing raises is a normal
@@ -123,8 +129,8 @@ version**, never on recognisability. What differs is only that the core format n
 When a build opens a file declaring a lower minor and saves it, it writes the file at the current
 version and preserves the bytes it read as a sibling file in the same directory, named by
 appending `.bak-<major>.<minor>` to the original file name. The suffix is the version the backup
-*holds*, not the version written: `hero.rigel2d` upgraded from 1.0 becomes `hero.rigel2d` at 1.1
-beside `hero.rigel2d.bak-1.0`.
+*holds*, not the version written: `hero.rigel2d` upgraded from 2.0 becomes `hero.rigel2d` at 2.1
+beside `hero.rigel2d.bak-2.0`.
 
 **Because** an upgrade is the one save that cannot be undone by saving again — the previous build
 can no longer open what replaced it — and [I7](invariants.md) makes losing the puppet worse than
@@ -146,6 +152,11 @@ if it is moved. [decisions.md](decisions.md) carries what was rejected and the c
 Every entity carries an unsigned 64-bit integer, unique within the puppet. The puppet records a
 high-water mark that never decreases, which is what makes an identifier never reused after a
 deletion. Identifier zero is reserved and means *no reference*.
+
+**A mark with nothing left to issue refuses the save**, rather than wrapping or panicking. The
+mark comes from the file, not from a count of what this build issued, so a stranger's puppet may
+declare it at the maximum — and a tool that treated the mark as its own tally would crash on the
+first identifier it tried to issue, on a file it had just accepted.
 
 **Because** the governing requirement is that tools which are not ours can write a valid
 puppet. Emitting `1, 2, 3` needs nothing; emitting UUIDs needs a library in every tool that
@@ -290,13 +301,23 @@ each draws and what each may contain.
 **What a kind may contain is a property of the kind, declared in one table**, and the validator
 reads that table rather than carrying rules that name kinds.
 
-| Kind | Draws | May contain | Deforms what is beneath it |
-|---|---|---|---|
-| Part | A mesh with a texture | Nothing — a part is a leaf | No |
-| Cage | Nothing of its own | Any kind | With a grid of points |
-| Chain deformer | Nothing of its own | Any kind | Along a sequence of joints |
-| Composite | Its children, to an offscreen buffer | Any kind | No |
-| Physics | Nothing | Physics only | No |
+| Kind | Stored `kind` | Draws | May contain | Deforms what is beneath it |
+|---|---|---|---|---|
+| Part | `part` | A mesh with a texture | Nothing — a part is a leaf | No |
+| Cage | `cage` | Nothing of its own | Any kind | With a grid of points |
+| Chain deformer | `chain_deformer` | Nothing of its own | Any kind, but **never the root** | Along a sequence of joints |
+| Composite | `composite` | Its children, to an offscreen buffer | Any kind | No |
+| Physics | `physics` | Nothing | Physics only | No |
+| *Unfamiliar* | anything else | Nothing of its own | Any kind, but **never the root** | No — it is inert |
+
+**The unfamiliar inhabitant is a declared row, not a default.** `UNK-5` requires the answer to
+be stated: a build that leaves it to a fallback passes by accident and the next reader cannot
+tell which it did. It may contain any kind so that its subtree stays loadable, and it may not be
+the root because a file whose whole tree this build cannot interpret has nothing to draw.
+
+**The stored token is part of the wire contract**, unlike a rejection's rule name, which is
+local output and never travels in a file. A third-party writer has to spell these exactly, so
+they are stated here rather than left to be read off this repository's fixtures.
 
 **The deformer kinds are two rows, not one row with a mode.** The tree a rigger reads shows two
 things, and a validator and a deletion cascade that reason over kind would otherwise need an
@@ -331,7 +352,7 @@ can sit beneath a physics node, no cascade that reaches one can reach a part thr
 
 ### A part's mesh **[proposed]**
 
-A part carries no deformer of its own. The field that used to hold one is gone at 2.0, and the
+A part carries no deformer of its own. The field that used to hold one is gone at major 2, and the
 art a chain used to bend sits beneath a chain deformer node instead — which is what lets a
 strand drawn as two parts share one chain.
 
@@ -380,8 +401,14 @@ identifier, because that is what a binding names it by.
 **Nothing stores per-point influence**, for the reason a cage stores no mapping. A point's
 position along the chain in rest arc length is derived at install.
 
-A chain carries at least 2 joints, every `position` is finite, and no two adjacent joints are
-coincident — a zero-length link is a division by zero in the arc-length parameterisation.
+A chain carries at least 2 joints, every `position` is finite, and **every link is above the
+floor**: adjacent joints lie far enough apart that the link length is a *normal* positive
+number in the evaluation precision, which is what keeps its reciprocal finite — arc-length
+parameterisation divides by it. **Not an equality against zero**: a link of `1e-300` is
+finite, positive and not coincident, and its reciprocal overflows, so a rule written as
+coincidence is evadable in a different spelling by a stranger's writer. A link too short to
+have been *meant* is Studio's warning, not the validator's — the split this format already
+makes for the physics frontier.
 
 ## A physics node **[proposed]**
 
@@ -698,7 +725,7 @@ holds:
 |---|---|---|
 | `transform` | A node | A translation, a rotation and a scale |
 | `deformation` | A node that owns points — a part, or a cage | One offset per point the target owns |
-| `joint` | A **joint** of a chain deformer | An angle, and a `length` scale when the author drives one |
+| `joint` | A **joint** of a chain deformer | `angle`, always written; and `length`, a scale on the link, written **only when the author drives one** — its absence *is* the stored form of *not driven*, and there is no flag beside it |
 
 **A `joint` binding names one joint, not a chain.** A binding over a whole chain would carry a
 value per joint per keypoint and could match them to joints only by position in a list, which is
@@ -815,12 +842,20 @@ rules it cannot:
   reference is, because a binding pointing at the wrong sort of thing has no reading;
 - **a cage binding's stored `grid` agreeing with its own value count**, and agreeing with the
   cage's rows and columns or marked stale — see [a binding](#a-binding-proposed);
-- **a cage's `rows` and `columns` at least 2, and its `extent` finite and strictly positive on
+- **a cage's `rows` and `columns` at least 2, and its **cell size** — `extent` divided by one
+  less than the points on that axis — above the floor**: a *normal* positive number in the
+  evaluation precision, which is what the derivation divides by. Strict positivity is not the
+  property this needs, for the reason the link floor gives: an extent of `1e-300` is finite and
+  positive and its cell size is zero. The old wording said `extent` finite and strictly positive on
   both axes.** Below either, the cell size the derivation divides by is zero;
-- **a chain deformer carrying at least 2 joints, every joint position finite, and no two
-  adjacent joints coincident.** A zero-length link divides by zero in the arc-length
-  parameterisation;
-- **every `length` scale finite and strictly positive**, and every stored joint angle finite;
+- **a chain deformer carrying at least 2 joints, every joint position finite, and every link
+  above the floor** — a *normal* positive length in the evaluation precision, so that the
+  reciprocal the arc-length parameterisation takes stays finite. Stated as a floor rather
+  than as coincidence because `1e-300` is not coincident and still overflows;
+- **every `length` scale above the floor** — normal and positive in the evaluation precision,
+  not merely finite and strictly positive, because the scale multiplies a link that is then
+  divided by, and `1e-300` survives the weaker test and narrows to zero — and every stored
+  joint angle finite;
 - **no `joint` binding driving a length on a chain's last joint.** That joint has no link leaving
   it, so the value scales nothing; a third-party writer will produce one, and accepting it
   silently makes the file mean less than it appears to;
@@ -843,7 +878,7 @@ rules it cannot:
   — see [an unfamiliar value in a field this build knows](#an-unfamiliar-value-in-a-field-this-build-knows-proposed).
 
 **Nothing has shipped, so a change to what a track means needs no migration.** The format is at
-1.1 and no file exists outside this repository's own fixtures, which are regenerated. That is
+2.1 and no file exists outside this repository's own fixtures, which are regenerated. That is
 the reason this round could change how tracks compose at all, and it expires at the first
 release.
 
@@ -949,14 +984,22 @@ The ordinary shape first: a cage's `rows` and `columns` are each limited, **and 
 product**, with its own check. Two checked factors do not bound a multiplication, and the product
 is what gets allocated — an unchecked `rows * columns` in a sizing expression is the defect
 `scripts/allocation-bounded.sh` is being extended to catch. Joints per chain is limited the same
-way, as is the puppet-wide total of stored deformer binding values, which is on a `Memory` basis
-rather than a workload multiple because per-item limits multiply: joints times keypoints times
-bindings reaches past the parse tree long before any per-item figure looks unreasonable.
+way. **The puppet-wide total of stored deformer binding values is owed and not declared** — no
+`LimitKind` carries it, and `WORK-7` names it as a just-over row that cannot be built until one
+does. When it lands it is on a `Memory` basis rather than a workload multiple, because per-item
+limits multiply: joints times keypoints times bindings reaches past the parse tree long before
+any per-item figure looks unreasonable. Stated as owed rather than as settled, because a
+third-party implementer reading it as settled would build a limit this build does not enforce.
 
 **The second shape has no precedent here: a file can be inside every memory limit and still
 take minutes to install.** Deformers nest, and the work of deriving influence is the sum over
 deformers of the points beneath each — so a file nesting deformers to `TreeDepth` with every
-vertex beneath all of them is of the order of ten billion operations while allocating almost
+vertex beneath all of them is of the order of ten billion operations were the tree unbounded — but `VertexCount` and
+`TreeDepth` already hold point-passes near ten million, and `DeformerNestingDepth` well below
+that, so **nesting is not the shape that trips this limit**. The fill solve is
+([evaluation.md](evaluation.md#install-derivation-proposed)): cubic in a sparse
+two-dimensional parameter's rows plus columns, which nothing else bounds. Nesting motivated the
+limit; the solve is what it catches while allocating almost
 nothing. No limit above can see it. A load that never finishes is also neither a load that
 failed nor one that succeeded, so [I4](invariants.md) does not bite: nothing replaces what is
 displayed, and nothing reports a failure either.
@@ -964,10 +1007,18 @@ displayed, and nothing reports a failure either.
 So **install work is itself a declared limit**, computed as a closed-form function of stored
 counts before any derivation runs, and a file over it is refused as a clean load rejection.
 [Install derivation](evaluation.md#install-derivation-proposed) states the function; the deformer nesting
-depth is limited alongside it, well below `TreeDepth`. **The basis is `[open]`** — the existing
-bases are workload multiples and memory, and this is neither. What would settle it is choosing
-whether to add a basis for bounded work or to state the figure in charged units the way the
-parse tree is; nothing may assume either.
+depth is limited alongside it, well below `TreeDepth`. **The basis is `Work`** — settled
+2026-11-30 by adding one, rather than by stating the figure in charged units the way the parse
+tree is. A byte figure standing for an operation count is a fiction the next reader has to
+decode, and a workload multiple would be the wrong quantity outright: the dominant term is cubic
+in a **derived** figure, a sparse grid's rows plus columns, which no `stress` dimension carries.
+`Memory` exists for the same kind of reason and `Work` mirrors it — nothing is missing and no
+measurement would replace it.
+
+**The figure is a cube, and that is load-bearing rather than tidy.** A cubic charge moves in
+jumps, so a limit set between two cubes has no file sitting *just* over it, and the just-over
+fixture every limit owes becomes unbuildable. The figure answers *how long a load may take*
+rather than *what it holds*, which is what separates it from every `Memory` row beside it.
 
 **Whether a puppet may exceed a deformation *budget*, as against this *limit*, is `[open]`** and
 belongs to [platform.md](requirements/platform.md)'s question about behaviour over budget. The

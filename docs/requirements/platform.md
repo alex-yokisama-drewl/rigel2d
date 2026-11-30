@@ -106,6 +106,11 @@ the corpus median; the stress sits above the largest rig measured on every dimen
 |---|---|---|---|
 | Parts | 85 | 300 | Drawn parts. **The comparable figure across formats** |
 | Nodes | 190 | 500 | Tree entries of every kind **except physics**. The figure was derived from Cubism as parts, deformers and art meshes, which excludes physics because Cubism keeps physics outside the model — so **tree entries in total are this row plus the physics row below**, and a generator reading this row alone emits too small a tree |
+| Cages | 83 | 105 | **Provisional**, below. What the Nodes row has left once the parts, the composites and the chain deformers are taken out of it — arithmetic over the rows above rather than a figure of its own |
+| Chain deformers | 11 | 15 | **Provisional**, below. One deformer in eight, rounded down. Replaced by a corpus pass that counts deformers by kind |
+| Cage resolution | 4 × 4 | 8 × 8 | **Provisional**, below. Rows × columns on every cage. Replaced by a measurement of what a rigger actually builds a region cage at |
+| Joints per chain | 4 | 8 | **Provisional**, below. The format's floor is 2. Replaced by a measurement of a hair or tail chain in a real rig |
+| Deformer nesting depth | 3 | 4 | **Provisional**, below. Deformers on the longest root-to-node path. Replaced by a measurement of how deep a rig actually nests them |
 | Vertices | 3,200 | 9,600 | |
 | Triangles | 4,700 | 14,100 | |
 | Parameters | 42 | 150 | |
@@ -126,6 +131,34 @@ the corpus median; the stress sits above the largest rig measured on every dimen
 hierarchies of deformers that draw nothing; inochi2d does comparable work with per-part
 bindings. Node counts are not comparable across formats, so *parts* is the row to reason with
 and *nodes* is a figure for our own tree.
+
+**The deformer rows are provisional, and not one of them is a measurement.** They are marked in
+the table and stated here together, because they share one reason. The corpus counted deformers
+only inside the Nodes row, and that pass says plainly that node counts are **not comparable
+across the two formats**: Cubism rigs almost everything through hierarchies of warp and rotation
+deformers, while the inochi2d rigs measured do the same work with per-part deformation bindings
+and carry almost no cages at all
+([2026-11-26-puppet-corpus.md](../research/2026-11-26-puppet-corpus.md), *Where the comparison is
+loose*). So nothing measured says how many deformers are cages and how many are chains, what
+resolution a cage is built at, how many joints a chain carries, or how deep deformers nest.
+Declaring these as though they were measurements is the defect the Tracks per animation row
+records, one table revision later; declaring them provisionally, with the replacement named in
+each row, is what keeps a generator able to emit a complete puppet in the meantime.
+
+**What each row rests on instead** is a placeholder with a reason. Only the Nodes row constrains
+them: it fixes how many deformers there are, so the cage row is what is left after the chain
+deformers are taken out, and the split is the one thing chosen. A chain deformer rigs one long
+thin thing — hair, a tail — while a cage covers a region, so chains are the minority kind, and
+one deformer in eight is the fraction chosen to say so. The nesting depth is the arrangement
+[format.md](../format.md)'s load limits already describe in words, a cage over a region with a
+chain beneath it. The stress column is above the reference column on every one of them, because
+no row of that column may fall back — not because anything measured a larger rig.
+
+**These rows matter to the counters and not to the format.** A stored puppet only has to
+round-trip, and these figures do not bound what one may contain — the limits do, and
+[format.md](../format.md) sets those from memory and from how long a load may take rather than
+from here. What reads these is the per-frame deformer counter work, point-passes above all, and
+the measurement is owed before that work commits a ceiling against these files.
 
 **Bindings are understated.** One Cubism keyform set carries deformation, opacity and draw
 order together where inochi2d counts three bindings, so the corpus measurement undercounts the

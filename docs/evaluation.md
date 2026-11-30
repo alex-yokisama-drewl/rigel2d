@@ -544,12 +544,42 @@ resolution changing, a joint's rest position moving, or a part being reparented 
 deformer. Posing, scrubbing a parameter and editing deformation offsets change nothing it depends
 on, and a single rest-vertex drag re-derives that point rather than its subtree.
 
-**The work is bounded before any of it runs.** It is the sum over deformers of the points beneath
-each, so nesting multiplies it, and it allocates almost nothing — meaning no memory limit sees a
-file that takes minutes to install. The bound is a closed-form function of stored counts,
-computed from those counts with no projection performed, and a file exceeding it is refused as a
-clean load rejection. [format.md](format.md#load-limits-proposed) carries the limit and the
-`[open]` on its basis.
+**The work is bounded before any of it runs**, and the bound has **three** terms, not one. For
+most of this document's life it named only the first, and a build written from that alone
+declares a bound the worst case walks straight past:
+
+- **Point-passes** — the sum over deformers of the points beneath each, so nesting multiplies it.
+  This is the term influence derivation pays.
+- **The fill factorisation**, per two-dimensional parameter, **cubic in its derived grid's rows
+  plus columns**. This is the term that dominates: *deformers nested to the cap with every
+  vertex beneath all of them* — the shape the criteria name — costs hundreds of operations,
+  while a parameter whose keypoints lie on a diagonal costs millions, because every coordinate
+  on both axes is then distinct and the grid is maximally sparse. A complete grid skips the
+  solve entirely, which is why no ordinary rig approaches it and why no fixture did until one
+  was built for it.
+- **One quadratic back-substitution per binding** reading such a parameter, **charged per
+  stored component** — the fit is of `a(u) + b(v)` per component, and a deformation binding
+  carries two per point.
+
+**These terms are units of work, not units of content**, and the difference is where a bound
+built from this list goes wrong. A point beneath a **chain** does not cost one operation: its
+arc-length position is found by *searching* the polyline, so the cost is its chain's joint count.
+Charging a point-pass as one operation under-charges such a file by up to that factor. Where a
+term's unit is not constant, the charge multiplies by what makes it vary — over-charging is
+safe and under-charging is the hole the limit exists to close.
+
+It allocates almost nothing, so **no memory limit sees a file that takes minutes to install** —
+which is the whole reason the work needs a limit of its own. The bound is a closed-form function
+of stored counts, computed from those counts with no projection performed, and a file exceeding
+it is refused as a clean load rejection, **at load rather than at install**: install cannot fail
+([I4](invariants.md)), so it has no refusal path once it starts.
+
+**A cubic term constrains the figure itself.** The charge moves in jumps, so a limit set between
+two cubes has no file sitting *just* over it and the just-over fixture every limit owes becomes
+unbuildable. The figure is therefore chosen to be a cube.
+[format.md](format.md#load-limits-proposed) carries the limit, its basis and why the figure is
+a cube; the **figure itself lives in `limits.rs` with every other limit**, which is the one
+place this project keeps them so that landing a measurement is an edit to one table.
 
 **Install never runs on the frame thread of a puppet already being displayed.** Loading a second
 puppet into a running scene is additive ([I4](invariants.md)), and a hostile one must not be able

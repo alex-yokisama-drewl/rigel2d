@@ -42,6 +42,7 @@ fn declares_another_version(name: &str) -> bool {
     name.contains("future-minor")
         || name.contains("old-version")
         || name.contains("breaking-version")
+        || name.contains("superseded")
 }
 
 /// The corpus, built once for the whole test binary. Building it is not cheap —
@@ -306,14 +307,28 @@ fn rigged_carries_everything_the_catalogue_row_names() {
     assert_eq!(node_by_id(puppet, N_ROOT)["kind"], "composite");
     assert_eq!(node_by_id(puppet, N_ROOT)["parent"].as_u64(), Some(0));
 
-    // "a mesh group with two part children"
-    assert_eq!(node_by_id(puppet, N_BODY)["kind"], "mesh_group");
+    // "a cage with two part children"
+    let cage = node_by_id(puppet, N_BODY);
+    assert_eq!(cage["kind"], "cage");
+    assert_eq!(cage["rows"].as_u64(), Some(CAGE_ROWS));
+    assert_eq!(cage["columns"].as_u64(), Some(CAGE_COLUMNS));
+    assert_eq!(cage["extent"], serde_json::json!(CAGE_EXTENT));
+    assert!(
+        cage.get("mesh").is_none(),
+        "a cage holds no mesh and groups nothing"
+    );
+    for key in ["rest_points", "grid_points", "points", "vertices"] {
+        assert!(
+            cage.get(key).is_none(),
+            "a cage's rest points are regular by construction and are not stored"
+        );
+    }
     let part_children: Vec<u64> = array(puppet, "nodes")
         .iter()
         .filter(|n| n["parent"].as_u64() == Some(N_BODY) && n["kind"] == "part")
         .map(|n| n["id"].as_u64().unwrap())
         .collect();
-    assert_eq!(part_children, vec![N_FACE, N_HAIR]);
+    assert_eq!(part_children, vec![N_FACE]);
 
     // "a third part at root referencing the same texture as one of those two"
     assert_eq!(
@@ -420,12 +435,86 @@ fn rigged_carries_everything_the_catalogue_row_names() {
     }
     assert!(deformation.get("stale").is_none());
 
-    // "a chain deformer on one part"
-    let chain = &node_by_id(puppet, N_HAIR)["chain_deformer"];
-    assert_eq!(chain["id"].as_u64(), Some(CHAIN));
-    assert_eq!(chain["joints"].as_array().unwrap().len(), 3);
+    // "a deformation binding on the cage carrying its `grid`, so that a cage
+    // binding's staleness has a subject"
+    let on_cage = array(puppet, "bindings")
+        .iter()
+        .find(|b| b["id"].as_u64() == Some(B_BODY_DEFORMATION))
+        .expect("the cage's deformation binding");
+    assert_eq!(on_cage["kind"], "deformation");
+    assert_eq!(on_cage["target"].as_u64(), Some(N_BODY));
+    // The rows and columns, **not their product**: a re-grid preserving the
+    // point count is the case the grid exists for.
+    assert_eq!(
+        on_cage["grid"],
+        serde_json::json!([CAGE_ROWS, CAGE_COLUMNS])
+    );
+    for per_keypoint in on_cage["values"].as_array().unwrap() {
+        assert_eq!(
+            per_keypoint.as_array().unwrap().len(),
+            CAGE_POINTS,
+            "one offset per grid point"
+        );
+    }
+    assert!(on_cage.get("stale").is_none());
 
-    // "a physics subtree — a physics node anchored under the mesh group, offset
+    // "a chain deformer node with joints, holding two sibling parts of its own
+    // — a strand and its highlight — and with its joints stored in an authored
+    // order that differs from their identifier order"
+    let chain = node_by_id(puppet, N_CHAIN);
+    assert_eq!(chain["kind"], "chain_deformer");
+    assert_eq!(chain["parent"].as_u64(), Some(N_BODY));
+    assert!(
+        chain.get("mesh").is_none() && chain.get("texture").is_none(),
+        "a chain deformer draws nothing of its own"
+    );
+    let joint_ids: Vec<u64> = chain["joints"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|j| j["id"].as_u64().unwrap())
+        .collect();
+    assert_eq!(
+        joint_ids,
+        vec![CHAIN_JOINT_ROOT, CHAIN_JOINT_MID, CHAIN_JOINT_TIP]
+    );
+    assert!(
+        joint_ids.windows(2).any(|pair| pair[0] > pair[1]),
+        "the authored order must differ from the identifier order, or a build \
+         that sorted `joints` would pass CHN-1 unchanged: {joint_ids:?}"
+    );
+    for joint in chain["joints"].as_array().unwrap() {
+        assert!(
+            joint.get("length").is_none(),
+            "nothing stores a joint's length: it is the rest length of the link \
+             leaving it"
+        );
+    }
+    let beneath: Vec<u64> = array(puppet, "nodes")
+        .iter()
+        .filter(|n| n["parent"].as_u64() == Some(N_CHAIN))
+        .map(|n| n["id"].as_u64().unwrap())
+        .collect();
+    assert_eq!(
+        beneath,
+        vec![N_HAIR, N_HAIR_HIGHLIGHT],
+        "a strand and its highlight share one chain"
+    );
+
+    // "a part is a leaf and carries no deformer of its own"
+    for node in array(puppet, "nodes") {
+        if node["kind"] != "part" {
+            continue;
+        }
+        for key in ["chain_deformer", "joints", "rows", "columns", "extent"] {
+            assert!(
+                node.get(key).is_none(),
+                "a part carries {key}, and a part is a leaf"
+            );
+        }
+    }
+
+    // "a physics subtree — a physics node anchored under the cage, offset
     // from its anchor and driving one parameter that nothing else drives,
     // containing a second physics node that drives nothing — each carrying its
     // own gravity multiplier"
@@ -568,6 +657,11 @@ fn the_unmarked_material_is_byte_identical_across_the_version_gate() {
             "rigged:end-behaviour-value-unfamiliar",
             "rigged:future-minor-end-behaviour-unfamiliar",
             "\"end_behaviour\":\"ping_pong\"",
+        ),
+        (
+            "rigged:binding-kind-unfamiliar",
+            "rigged:future-minor-binding-kind",
+            "\"kind\":\"warp\"",
         ),
     ] {
         let pick = |name: &str| {
@@ -1018,6 +1112,97 @@ fn the_ordered_parameters_fixture_presents_unlike_identifier_order() {
         hidden
             .iter()
             .any(|id| mapped.contains(id) && animated.contains(id))
+    );
+}
+
+/// The cage whose defect a fixture was built for: the one `rigged` does not
+/// already carry.
+fn added_cage(name: &str) -> Value {
+    let puppet = parsed(name);
+    array(&puppet, "nodes")
+        .iter()
+        .find(|n| n["kind"] == "cage" && n["id"].as_u64() != Some(N_BODY))
+        .cloned()
+        .unwrap_or_else(|| panic!("{name} carries a cage beside rigged's own"))
+}
+
+/// Each cage resolution fixture is **just** over the figure it names, and
+/// clears the other two — a file over two limits is refused by whichever fires
+/// first and asserts nothing about the one in its name.
+#[test]
+fn the_cage_limit_fixtures_are_each_one_over_their_own_figure() {
+    let rows = added_cage("rigged:cage-rows-over-limit");
+    assert_eq!(rows["rows"].as_u64(), Some(PROVISIONAL_CAGE_ROWS + 1));
+    assert!(rows["columns"].as_u64().unwrap() <= PROVISIONAL_CAGE_COLUMNS);
+
+    let columns = added_cage("rigged:cage-columns-over-limit");
+    assert_eq!(
+        columns["columns"].as_u64(),
+        Some(PROVISIONAL_CAGE_COLUMNS + 1)
+    );
+    assert!(columns["rows"].as_u64().unwrap() <= PROVISIONAL_CAGE_ROWS);
+
+    // The one the product check exists for: both factors inside their own
+    // limits, and only their product over.
+    let grid = added_cage("rigged:cage-grid-over-limit");
+    let (r, c) = (
+        grid["rows"].as_u64().unwrap(),
+        grid["columns"].as_u64().unwrap(),
+    );
+    assert!(
+        r <= PROVISIONAL_CAGE_ROWS && c <= PROVISIONAL_CAGE_COLUMNS,
+        "a build with two independent checks and no product one must accept \
+         both factors, or this fixture tests a factor limit instead"
+    );
+    assert!(
+        r * c > PROVISIONAL_CAGE_GRID_POINTS,
+        "the just-over fixture is not just over"
+    );
+}
+
+/// Each degenerate-cage fixture carries **one** defect, and the two extent
+/// fixtures are different defects rather than one written twice.
+#[test]
+fn the_degenerate_cage_fixtures_carry_one_defect_each() {
+    assert_eq!(
+        added_cage("rigged:cage-rows-below-two")["rows"].as_u64(),
+        Some(1)
+    );
+    assert_eq!(
+        added_cage("rigged:cage-columns-below-two")["columns"].as_u64(),
+        Some(1)
+    );
+
+    // Non-finite is the finiteness walk's rule; non-positive is the cage's
+    // own. Read out of the bytes rather than a parsed tree, because the
+    // overflowing literal has no `as_f64` to read it back with — the same
+    // reason `rigged:positive-infinity` is asserted this way.
+    let bytes = entry(
+        &fixture("rigged:cage-extent-nonfinite").bytes,
+        "puppet.json",
+    )
+    .expect("the fixture carries a puppet.json");
+    let text = String::from_utf8(bytes).expect("UTF-8");
+    assert!(
+        text.contains("\"extent\":[1e400,"),
+        "the extent's first axis must carry a literal that overflows on parse"
+    );
+
+    let nonpositive = added_cage("rigged:cage-extent-nonpositive")["extent"].clone();
+    let axes: Vec<f64> = nonpositive
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_f64().unwrap())
+        .collect();
+    assert!(
+        axes.iter().all(|a| a.is_finite()),
+        "this fixture's defect is the sign, not finiteness"
+    );
+    assert_eq!(
+        axes.iter().filter(|a| **a <= 0.0).count(),
+        1,
+        "one axis, so one defect"
     );
 }
 

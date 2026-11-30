@@ -13,12 +13,13 @@ instrument has been discarded as the plan said it would be;
 [research/2026-11-27-transparency-spike.md](research/2026-11-27-transparency-spike.md) says
 where in git to recover it from.
 
-**The deformation model was agreed on 2026-11-29 and the format moved to 2.0 because of it.**
+**The deformation model was agreed on 2026-11-29 and the format's major moved to 2 because of it.**
 It reaches [requirements/deformation.md](requirements/deformation.md),
 [format.md](format.md) and [evaluation.md](evaluation.md), and it retired *mesh group* in favour
-of **cage** — in the documents only. `crates/rigel-format` still carries the 1.x shape, and that
-gap is deliberate: the rename rides with the reshape as one change. [wip/plan.md](wip/plan.md)
-says which subsystem owns it.
+of **cage** — and **S4b has since carried it into the code**, which now reads, validates and
+writes at major 2: a cage, a chain deformer and a `joint` binding. What is still not built is
+deformer *evaluation*; a deformer loads and does nothing. [wip/plan.md](wip/plan.md) says which
+subsystem owns that.
 
 What is settled is in [decisions.md](decisions.md), which is the list to read rather than one
 restated here — it supersedes its own entries in place, so a summary elsewhere goes stale.
