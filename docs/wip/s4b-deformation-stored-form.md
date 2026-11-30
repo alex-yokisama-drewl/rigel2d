@@ -267,7 +267,26 @@ The one `mesh_group` left in `crates/` is in
 in a 1.x file**. It is not a name for anything this build has, and rewriting it would make the
 fixture a 1.x file carrying a 2.x kind — a shape nobody ever wrote. The function says so.
 
+### 2b. Commission `DEG-1`'s tests, design-blind — `todo`
+
+**A sequencing mistake by the dispatching session, fixed the same way as task 1b.** `DEG-1` was
+brought into scope *after* 1b commissioned the tests, so 1b's module excludes it — and task 2
+has since implemented `DEG-1`'s cage rules covered only by tests their own implementer wrote.
+That is exactly what 1b existed to prevent, and tasks 3 and 5 would hit it again.
+
+`acceptance-planner` writes `DEG-1` in full and `DEG-5`'s validation half, blind. The cage rows
+**re-derive something that already passes**, which is the check the mistake cost us: a derived
+cage row that fails the current build is the most valuable thing it can return.
+
+**Done when:** the rows are merged into `crates/rigel-format/tests/acceptance/deformation.rs`,
+every new red test is assigned to task 3, 4 or 5, and any cage row that fails the current build
+is either a defect fixed here or a finding recorded with its reason.
+
 ### 3. A chain deformer becomes a node kind — `todo`
+
+**Also fix on the way:** [puppet-acceptance.md](../requirements/puppet-acceptance.md)'s `VAL-16`
+used to enumerate the containing kinds and has been made declaration-driven instead, so adding
+the chain deformer does not falsify it. Check no sibling phrasing survives elsewhere.
 
 `NodeKind::ChainDeformer` carrying its `joints`. A part becomes a leaf and loses the chain
 deformer it used to own. Containment: a chain deformer may not be the root, a cage may.
