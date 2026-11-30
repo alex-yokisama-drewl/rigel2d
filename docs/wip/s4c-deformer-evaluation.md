@@ -130,6 +130,14 @@ From [deformation-acceptance.md](../requirements/deformation-acceptance.md): sec
   obviously a placeholder rather than a measurement. **The `[open]` stays open** — this is a
   guard against collapse, not an answer to the question, and the section is not promoted.
 
+- **A point's arc-length position is the nearest point on the rest polyline, ties to the earlier
+  link.** `evaluation.md`'s *A chain deformer* never stated a projection rule — a point beneath a
+  chain is in the plane, not on the polyline — so task 2 inferred it from `CHN-6`, which requires
+  vertices sharing an arc-length position to blend identically whatever their perpendicular
+  distance. That is the only reading satisfying it, so the rule is now **stated** in
+  `evaluation.md` rather than left as an implementer's assumption. Touches a `[proposed]`
+  section; nothing was promoted.
+
 ## Tried and rejected
 
 ## Caught at gate

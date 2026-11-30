@@ -511,6 +511,16 @@ not an absolute direction, so a straight chain is all zeros whichever way it poi
 point** — recomputing the prefix for each point is the obvious implementation and makes the cost
 the product of joints and points.
 
+**A point's arc-length position is the nearest point on the rest polyline**, which this document
+did not state until something had to derive one — a point beneath a chain is somewhere in the
+plane, not on the polyline, and without a projection rule there is nothing to bracket. Nearest is
+the only reading that satisfies
+[`CHN-6`](requirements/deformation-acceptance.md#c-a-chain-deformer-is-parameterised-by-arc-length-proposed):
+vertices sharing an arc-length position must take the same blend whatever their perpendicular
+distance from the centre line, so the perpendicular distance locates the point and then leaves
+the arithmetic. **An exact tie between two links goes to the earlier one**, so the result is the
+data's rather than a traversal order's.
+
 A point's contribution comes from **the two joints bracketing its arc-length position and no
 others**, blended by the cubic smoothstep `3t² − 2t³` of the within-link parameter — named,
 because quintic members of the family also have vanishing end derivatives and differ everywhere
