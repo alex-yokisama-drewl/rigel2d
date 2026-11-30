@@ -490,6 +490,27 @@ carries two members and adding or dropping one would differ in a length as well 
 Both are refused by the one rule every binding's count takes, standalone and through the loader,
 and the acceptance test's `assert_eq!` on the rules named is what says so.
 
+### 8b. A physics node's own origin displacement reaches its anchor — `todo`
+
+Task 8 measured this rather than inferring it: **a physics node whose parent *is* a deformer
+never gets its own origin displacement into the anchor.** `physics::anchors` rebuilds the anchor
+from the **parent's** transform, so on `rigged` — whose `hair_physics` is a direct child of the
+cage — driving the cage's deformation binding alone leaves that node completely still, while
+`hair_physics_tip` one level down does move. The visible failure is hair hanging straight off a
+bent cage, which is `DEF-7`'s own wrong build one level down.
+
+**The rule is now settled** in [evaluation.md](../evaluation.md), *Physics reads backwards,
+once*: `undisplaced` means undisplaced by **that node's own simulation** and nothing else. The
+word was doing two jobs until stage 6 existed, and only one is justified by the reason the
+section gives — self-reference. A deformer's displacement of the node's origin is not that node's
+output, so reading it cannot run away, and it belongs in the anchor.
+
+**Done when:** the anchor is the ancestors' accumulated transform composed with the node's own
+composed transform **including** any deformer displacement of its origin and **excluding** its
+own physics displacement; a test over a shape with **one physics node directly beneath a
+deformer** fails against the current build (`rigged` hides the gap, because its two physics nodes
+sit one under the other); and the physics pass still never iterates.
+
 ### 10. The documents catch up, and the plan moves on — `todo`
 Including two items carried into this branch rather than left in a session: the **CI concurrency
 defect** (below) and anything the handoff turns up.

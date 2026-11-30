@@ -194,7 +194,16 @@ pub struct OpaqueNode {
     /// in the canonical order, and to resolve a reference *to* the entry as
     /// far as *the puppet carries this* — never to interpret it.
     pub id: Id,
-    /// The parent the entry names, read for the same reason and no other.
+    /// The parent the entry names, read for the reason above and for **one
+    /// more**: to walk *through* the entry.
+    ///
+    /// An unfamiliar entry is **transparent to parentage** — a node whose
+    /// parent is one hangs from whatever encloses the entry, so a recognised
+    /// deformer above an unfamiliar one still acts on the subtree beneath it
+    /// (`UNK-1`, `docs/evaluation.md`). `install_work`'s tree walk and the
+    /// runtime's parent resolution both rely on this. It is still never
+    /// interpreted: *where is this in the tree* is answered, *what does this
+    /// kind do* is not.
     pub parent: Id,
     /// The stored `kind` token, verbatim.
     ///

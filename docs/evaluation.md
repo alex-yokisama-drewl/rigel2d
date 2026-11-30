@@ -215,7 +215,18 @@ with the node's own *undisplaced* composed transform, as [vocabulary.md](vocabul
 it — which is what makes hair follow a head turn. That is the one backward read, it is a frame
 old deliberately, and it is why the pass never iterates. **The anchor is not the node's own
 accumulated transform**: that carries the node's own displacement, so reading it would be
-self-referential and the simulation would feed on its output and run away. A physics node reads
+self-referential and the simulation would feed on its output and run away.
+
+**`Undisplaced` means undisplaced by that node's own simulation, and nothing else.** The word was
+doing two jobs until stage 6 existed, and only one of them is justified by the reason just given.
+A **deformer's** displacement of the node's own origin is not the node's output, so reading it
+cannot run away — and it **belongs in the anchor**: a physics node directly beneath a bent cage
+whose anchor excluded it would hang straight off the bend while the art around it moved, which is
+[`DEF-7`](requirements/deformation-acceptance.md)'s own wrong build one level down. The anchor is
+the ancestors' accumulated transform composed with the node's own composed transform **including
+any deformer displacement of its origin and excluding its own physics displacement**.
+
+A physics node reads
 no node by reference — the ancestors' transform is where the tree puts it, not something stored
 — so physics adds no reference kind and leaves a deletion nothing to dangle.
 
@@ -469,6 +480,20 @@ the result.
 
 Nesting is evaluated outermost-last, and the order among siblings is the tree's own — stable,
 stored, and part of what canonical serialisation pins.
+
+**An entry of a kind this build does not recognise is transparent to parentage and opaque to
+everything else.** A node whose parent is such an entry hangs from whatever encloses *it*, so a
+recognised deformer above an unfamiliar one still acts on the subtree beneath it — an unreadable
+kind must not take a subtree out of the deformer above it. Everything else about the entry stays
+unanswerable: a binding's target and a part's mask resolve against the nodes this build can read
+and come back absent, because passing those through would be a guess about what the kind is
+*for*. *Where is this in the tree* is answered by the identifier the entry carries; *what does
+this kind do* has no answer at all, and `UNK-1` and `UNK-4` are where that is accepted.
+
+**This was stated only as an assertion in `UNK-1` until a build read it the other way.** An
+implementer working from this document alone arrives at *an unfamiliar parent means no parent*,
+which detaches the subtree — and a detached subtree looks like a stiff one, so `UNK-1`'s first
+clause passes either way.
 
 ### A deformer contributes a displacement taken from rest coordinates **[proposed]**
 
