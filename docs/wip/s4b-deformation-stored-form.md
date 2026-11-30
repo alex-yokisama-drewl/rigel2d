@@ -3,7 +3,7 @@
 **Branch:** `feature/s4b-deformation-stored-form`
 **Phase subsystem:** S4b in [plan.md](plan.md)
 
-Format **2.0**. A puppet carrying a cage, a chain deformer and `joint` bindings reads, validates
+Format **major 2** (current version **2.1**). A puppet carrying a cage, a chain deformer and `joint` bindings reads, validates
 and writes byte-identically; a 1.x file is refused by name; every new validation rule and every
 new limit has its own rejected fixture; `joints` survives a canonical save in authored order.
 **Nothing evaluates a deformer** — that is S4c.
@@ -15,13 +15,16 @@ new limit has its own rejected fixture; `joints` survives a canonical save in au
 
 ## Status
 
-**Current task:** 2 — a cage replaces the mesh group.
+**Current task:** 1b — commission the acceptance tests, design-blind.
 **Blocked on:** nothing. **One answer is owed and does not block task 2:** the current version
-is **2.1**, not the 2.0 [format.md](../format.md) names — see *Contradicts docs*. Reverting to
-2.0 is a constant and a regeneration, but it cannot be done without retiring `VER-4`.
+is **2.1**, and [format.md](../format.md) has been corrected to match. The minor is never zero:
+`VER-4` needs a fixture at an earlier version this build *upgrades*, a differing major is
+refused rather than upgraded, so that fixture must share the current major — which a `.0` has
+no earlier minor of. The same rule held at 1.1. **The major is 2 either way**, and nothing
+about the break turns on the minor.
 
 **Starting state:** master at `e290d0f`, 486 tests passing, `docs-check` clean. S4 merged as
-PR #17. The documents describe format 2.0 and **the code still carries the 1.x shape** —
+PR #17. The documents describe format major 2 and **the code still carries the 1.x shape** —
 `NodeKind::MeshGroup` and a part that owns its chain deformer. That gap is deliberate and this
 subsystem is what closes it.
 
@@ -31,7 +34,7 @@ subsystem is what closes it.
 
 ### Goal
 
-Make `rigel-format` read, validate and write the deformation model's stored form at format 2.0,
+Make `rigel-format` read, validate and write the deformation model's stored form at format major 2,
 with the `mesh group` → `cage` rename riding along as one change.
 
 ### Out of scope
@@ -106,7 +109,7 @@ carry has a fixture that carries it.
 
 ### Already ruled out
 
-- **Migration code.** `BRK-2` forbids any path converting 1.x into 2.0. A partial migration
+- **Migration code.** `BRK-2` forbids any path converting 1.x into major 2. A partial migration
   produces a file nobody authored and which cannot be told apart from one somebody did. The
   refusal is the feature.
 - **Renaming `MeshGroup` without reshaping it.** That was refused across S2, S2b, S3 and S4 as
@@ -148,7 +151,7 @@ there immediately.
   earlier *minor* at the current major, so the first usable minor of any major is 1 — the rule
   that made format 1 current at 1.1, recorded in `crates/rigel-fixtures/src/puppet.rs` with its
   reason. The major bump did not retire `VER-4`, so the rule applies again.
-  **[format.md](../format.md) says 2.0 and is wrong**, which is a `[proposed]` section and the
+  **[format.md](../format.md) said 2.0 and was wrong; corrected by the main session**, which is a `[proposed]` section and the
   owner's to confirm; the alternative is retiring `VER-4` and `VER-5`, which is a criteria change
   and not an implementer's. Taken as the only option leaving every existing criterion
   satisfiable. The major — which is what the break is about — is 2 either way.
@@ -171,7 +174,7 @@ One commit each. Status: `todo` / `awaiting approval` / `done`.
 
 ### 1. The version break and the refusal — `done`
 
-Format goes to **2.0**. A file at the superseded major is refused by name, saying which version
+Format goes to **major 2**, current version 2.1. A file at the superseded major is refused by name, saying which version
 wrote it and which this build understands; nothing opens partially. No migration path exists.
 The `superseded-part-deformer` fixture is added.
 
@@ -191,6 +194,27 @@ rejected: version.major-differs — the file declares version 1.1, and this buil
 The stored shape is unchanged, as this task intended: a 2.1 file is a 1.x file that declares
 2.1. `NodeKind::MeshGroup` and the part-owned chain deformer are still there for task 2 and
 task 3.
+
+### 1b. Commission the acceptance tests, design-blind — `todo`
+
+**Added after task 1, which found the gap.** `docs/requirements/deformation-acceptance.md` has
+**no test suite at all**, so task 1 wrote section M's tests itself — the implementer testing
+their own work, which [testing.md](../testing.md) forbids and which produced a real defect the
+last time it happened: `VAL-30`'s fixtures could not catch the clause `VAL-30` names. Every
+remaining task hits the same thing, so it is fixed once, here, rather than five times.
+
+`acceptance-planner` writes the stored halves of sections A, B, C, D, E, G, L and M, from the
+criteria text, **without sight of any implementation** — including task 1's own tests, which it
+re-derives rather than reads. Tests needing fixtures that do not exist are `#[ignore]`d naming
+the fixture, which is the pattern `rigel-runtime`'s `grid.rs` already uses.
+
+**This turns the suite red, deliberately**, and it stays red until task 5. Every red test must
+belong to a named task before this one commits — the S4 task-2 discipline, for the same reason.
+
+**Done when:** the module is in `crates/rigel-format/tests/acceptance/deformation.rs`, it
+compiles, every red test is assigned to a task here, and task 1's implementer-written tests are
+replaced by re-derived ones — with any difference between the two reported, because a difference
+is a finding about the criteria.
 
 ### 2. A cage replaces the mesh group — `todo`
 

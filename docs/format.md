@@ -54,12 +54,16 @@ set is wider than the writer's output, so the two are tested separately.
 
 `rigel2d.json` exists so that deciding whether to refuse a file costs one small bounded read,
 before any load limit is at risk and before the manifest is parsed. It carries a major and a
-minor number and nothing a reader needs to interpret. The current format version is **2.0**.
+minor number and nothing a reader needs to interpret. The current format version is **2.1**.
+**The minor is never zero**: `VER-4` needs a fixture at *an earlier version this build
+upgrades*, a differing major is refused rather than upgraded, so the upgradeable earlier
+version must share the current major — which the first minor of a major has none of. The
+same rule held at 1.1.
 
 **The major went from 1 to 2 for the deformation model**, which reshaped the node tree: a mesh
 group became a [cage](#a-cage-proposed), a [chain deformer](#a-chain-deformer-proposed) became a
 node kind of its own, a part lost the chain deformer it used to carry, and a binding gained a
-target kind. A file written at 1.x carries shapes no rule at 2.0 admits, so it is refused by the
+target kind. A file written at 1.x carries shapes no rule at major 2 admits, so it is refused by the
 major rule below rather than migrated — **no puppet exists outside this repository's generated
 fixtures**, which is what made a clean break available and what it costs when it stops being
 true ([requirements/deformation.md](requirements/deformation.md#the-format-breaks-cleanly-decided)).
@@ -331,7 +335,7 @@ can sit beneath a physics node, no cascade that reaches one can reach a part thr
 
 ### A part's mesh **[proposed]**
 
-A part carries no deformer of its own. The field that used to hold one is gone at 2.0, and the
+A part carries no deformer of its own. The field that used to hold one is gone at major 2, and the
 art a chain used to bend sits beneath a chain deformer node instead — which is what lets a
 strand drawn as two parts share one chain.
 
