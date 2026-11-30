@@ -456,14 +456,23 @@ impl Runtime {
     ///
     /// **A stop takes effect at once, and does not ramp.** `END-2` asks that
     /// a stopped animation contribute nothing *once any blend it declares has
-    /// completed*, which a stop taking effect immediately satisfies; and
-    /// `docs/format.md`'s `blend_duration` is defined for one thing only —
-    /// what a **release** blends out over at its last keyframe, which is
-    /// `driving::blend_weight` and `END-3`. Blending a stop would need a
-    /// clock counting from the stop, where the release ramp is a function of
-    /// the playhead and of nothing else, and no document says which the field
-    /// means here. Reported rather than guessed: see
-    /// `docs/wip/s4-evaluation-pass.md`, task 8b.
+    /// completed*, which a stop taking effect immediately satisfies.
+    ///
+    /// **A stop is not a release**, which is why it does not use
+    /// `blend_duration`. `docs/format.md`, *How an animation ends*, settles
+    /// that the duration is measured from the moment a track leaves the sum,
+    /// and names the two things that release a track: the playhead reaching
+    /// the last keyframe under the `release` end behaviour, and a **clearing
+    /// event**. Stopping is neither — it is what a person does, and
+    /// `requirements/performing.md` has it as the recovery path that never
+    /// decides what plays next.
+    ///
+    /// The clearing-event release is **not built**: it needs a scene raising
+    /// events, which this phase does not reach. When it arrives it carries
+    /// its own clock, because its release begins at a playhead position
+    /// nothing else records; `driving::blend_weight` reads the ramp off
+    /// `playhead - length` only because that *is* the elapsed time in the one
+    /// case where the end behaviour started the release.
     pub fn stop(&mut self, animation: AnimationHandle) {
         self.playback[animation.0].playing = false;
     }

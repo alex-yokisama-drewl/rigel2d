@@ -261,8 +261,8 @@ name another animation cannot sequence one, so a state machine is inexpressible 
 forbidden by a sentence someone later reads as advice.
 
 **Stopping is a rule, not a trigger.** An animation started by an event that can clear is
-released when it clears, blending out over each track's own blend duration — **`[open]`:** what
-that duration is measured from, since the format defines it only for a release at the end
+released when it clears, blending out over each track's own blend duration, **measured from the
+clear** — one clock, started by whichever thing released the track
 ([format.md](../format.md#how-an-animation-ends-proposed)). *Source regained* therefore
 needs no trigger of its own, and a tracker that recovers never leaves an idle layered over live
 tracking. *On load* does not clear, so what it starts runs to its end behaviour.
