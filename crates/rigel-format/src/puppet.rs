@@ -630,13 +630,47 @@ pub struct Binding {
     pub grid: Option<[u64; 2]>,
 }
 
-/// Which of the two things a binding drives.
+/// Which thing a binding drives.
+///
+/// The kind says what [`Binding::target`] names and what one entry of
+/// [`Binding::values`] holds, so the two are one conditional rather than two
+/// members (`docs/format.md`, *A binding*).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum BindingKind {
     /// Moves a whole node.
     Transform,
     /// Per-vertex offsets on a mesh.
     Deformation,
+    /// Drives **one joint** of a chain deformer, by angle and optionally by a
+    /// scale on the length of the link leaving it.
+    ///
+    /// **One joint, never a chain.** A binding over a whole chain would carry a
+    /// value per joint per keypoint and could match them to joints only by
+    /// position in a list, which is a stored reference by position and is what
+    /// [I3](../../../docs/invariants.md) forbids. Several driven joints on one
+    /// chain are several bindings (`JNT-1`).
+    Joint,
+}
+
+impl BindingKind {
+    /// Every kind the format defines, so a check driven over the binding kinds
+    /// covers one added here without a new test — [`crate::NodeKind::ALL`]'s
+    /// shape, for the same reason.
+    pub const ALL: &'static [BindingKind] = &[
+        BindingKind::Transform,
+        BindingKind::Deformation,
+        BindingKind::Joint,
+    ];
+
+    /// The stored token, which is also how a rejection names the kind. One
+    /// place, so the reader, the writer and the validator cannot disagree.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            BindingKind::Transform => "transform",
+            BindingKind::Deformation => "deformation",
+            BindingKind::Joint => "joint",
+        }
+    }
 }
 
 /// A binding's stored values, one entry per keypoint.
@@ -646,6 +680,31 @@ pub enum BindingValues {
     Transform(Vec<Transform>),
     /// Per keypoint, one offset per vertex of the target's mesh.
     Deformation(Vec<Vec<[f64; 2]>>),
+    /// Per keypoint, what the parameter does to the joint at that keypoint.
+    Joint(Vec<JointDrive>),
+}
+
+/// One entry of a `joint` binding's values: what one keypoint drives.
+///
+/// **There is no stored flag for whether the length is drivable.** It is
+/// drivable when a binding drives it, which gives the state exactly one stored
+/// form; a flag and a binding together would admit two states that contradict
+/// each other (`JNT-3`, `docs/format.md`, *A binding*).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct JointDrive {
+    /// The bend at this joint, **relative to the previous link**. Composes by
+    /// addition, so a contribution that changes nothing is `0` — which is
+    /// written rather than left absent, because an angle is what a `joint`
+    /// binding is for.
+    pub angle: f64,
+    /// A scale on the rest length of the link leaving this joint, finite and
+    /// strictly positive. Composes by multiplication, so the contribution that
+    /// changes nothing is `1`.
+    ///
+    /// `None` is **not driven**, the default state and the only stored form of
+    /// it. The last joint of a chain has no link leaving it, so a length on it
+    /// scales nothing and is invalid rather than inert (`JNT-9`).
+    pub length: Option<f64>,
 }
 
 impl BindingValues {
@@ -655,6 +714,7 @@ impl BindingValues {
         match self {
             BindingValues::Transform(values) => values.len(),
             BindingValues::Deformation(values) => values.len(),
+            BindingValues::Joint(values) => values.len(),
         }
     }
 

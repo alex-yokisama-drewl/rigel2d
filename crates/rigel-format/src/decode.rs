@@ -35,9 +35,9 @@ use crate::load::{ExtensionNotice, Rejection};
 use crate::puppet::{
     Animation, Axis, AxisPolarity, Binding, BindingKind, BindingValues, Cage, ChainDeformer,
     ChannelMapping, CompositionMode, ControlPoint, EndBehaviour, ExtensionEntry, Extensions, Id,
-    Interpolation, Joint, Keyframe, Keypoint, Mesh, Node, NodeBody, OpaqueNode, OutputSource,
-    Parameter, Part, Preserved, PreservedMembers, Provenance, Puppet, ResponseCurve, TextureFlip,
-    TextureRecord, Track, Transform, Trigger,
+    Interpolation, Joint, JointDrive, Keyframe, Keypoint, Mesh, Node, NodeBody, OpaqueNode,
+    OutputSource, Parameter, Part, Preserved, PreservedMembers, Provenance, Puppet, ResponseCurve,
+    TextureFlip, TextureRecord, Track, Transform, Trigger,
 };
 use crate::validate::{Rule, Violation};
 
@@ -179,6 +179,10 @@ pub(crate) const BINDING_KEYS: &[&str] = &[
     "stale",
     "grid",
 ];
+/// What one entry of a `joint` binding's `values` carries. `length` is the
+/// conditional one: absent is **not driven**, which is the state's one stored
+/// form (`JNT-3`).
+pub(crate) const JOINT_DRIVE_KEYS: &[&str] = &["angle", "length"];
 pub(crate) const ANIMATION_KEYS: &[&str] = &["id", "name", "tracks", "end_behaviour", "triggers"];
 /// A trigger carries **one thing**: the name of the scene event it waits for.
 /// Anything beside it is unmarked data, which is what keeps a trigger from
@@ -1223,6 +1227,7 @@ impl Decoder {
             let kind = match token.as_str() {
                 "transform" => BindingKind::Transform,
                 "deformation" => BindingKind::Deformation,
+                "joint" => BindingKind::Joint,
                 other => {
                     self.violate(
                         Rule::EnumeratedValueKnown,
@@ -1350,6 +1355,32 @@ impl Decoder {
                     out.push(row);
                 }
                 Ok(BindingValues::Deformation(out))
+            }
+            // An angle, and a `length` scale **when the author drives one**.
+            // The absence is the whole stored form of *not driven*, so it is
+            // read as one rather than defaulted to the identity scale — a
+            // length written at `1` and no length at all are different files
+            // and the writer must put back what it read (`JNT-3`).
+            BindingKind::Joint => {
+                let mut out = Vec::with_capacity(items.len());
+                for (n, item) in items.iter().enumerate() {
+                    let step = n.to_string();
+                    let path = ["values", step.as_str()];
+                    let drive = self.object(item, "a binding value")?;
+                    self.extensions_preserved(owner, &path, drive)?;
+                    self.sweep(owner, &path, drive, JOINT_DRIVE_KEYS);
+                    out.push(JointDrive {
+                        angle: self.number(
+                            self.required(drive, "angle", "a joint binding's value")?,
+                            "a joint binding's angle",
+                        )?,
+                        length: match self.optional(drive, "length") {
+                            Some(value) => Some(self.number(value, "a joint length scale")?),
+                            None => None,
+                        },
+                    });
+                }
+                Ok(BindingValues::Joint(out))
             }
         }
     }

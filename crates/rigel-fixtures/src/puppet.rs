@@ -80,6 +80,17 @@ pub const B_BACK_TRANSFORM: u64 = 53;
 /// authored against. Without it a cage binding's staleness has no subject and
 /// `CAGE-6` asserts nothing.
 pub const B_BODY_DEFORMATION: u64 = 54;
+/// A `joint` binding driving one joint's **angle alone**, which is the default
+/// state of a length: not driven, with no stored flag saying so.
+pub const B_JOINT_ANGLE: u64 = 55;
+/// A `joint` binding driving one joint's angle **and a scale on its length**.
+///
+/// The pair is what `JNT-3` reads: a joint whose length a binding drives and a
+/// joint whose length nothing drives, in one puppet, so that *drivable* can be
+/// shown to have exactly one stored form. It targets a joint that is **not the
+/// chain's last**, which has no link leaving it for a scale to apply to
+/// (`JNT-9`).
+pub const B_JOINT_LENGTH: u64 = 56;
 
 pub const A_IDLE: u64 = 60;
 pub const TR_HEAD: u64 = 61;
@@ -788,6 +799,54 @@ fn bindings() -> Vec<Value> {
                 cage_offsets(0.5),
                 cage_offsets(2.0),
                 cage_offsets(3.0),
+            ],
+        }),
+        // **Two `joint` bindings, on two joints of the one chain.** Several
+        // driven joints are several bindings — one binding over a whole chain
+        // could match its values to joints only by position, which is the
+        // stored reference by position I3 forbids (`JNT-1`).
+        //
+        // Each names its joint by **identifier**, and neither identifier is
+        // that joint's index in `joints`: the chain is authored 81, 83, 82, so
+        // a build resolving a target by position reaches a different joint —
+        // or none — rather than passing unchanged.
+        //
+        // **This one drives an angle and nothing else**, which is what *not
+        // driven* looks like for a length: an absence, with no flag beside it
+        // (`JNT-3`). The angle is written at every keypoint, including the one
+        // where it changes nothing, because `0` is the contribution that
+        // changes nothing for a quantity that composes by addition.
+        json!({
+            "id": B_JOINT_ANGLE,
+            "kind": "joint",
+            "parameter": P_BODY_LEAN,
+            "target": CHAIN_JOINT_MID,
+            "values": [
+                {"angle": -0.25},
+                {"angle": -0.2},
+                {"angle": 0.0},
+                {"angle": 0.05},
+                {"angle": 0.25},
+                {"angle": 0.3},
+            ],
+        }),
+        // **And this one drives a length as well**, on a joint that is not the
+        // chain's last — the last has no link leaving it, so a scale there
+        // applies to nothing (`JNT-9`). A length is a *scale on the rest
+        // length*, finite and strictly positive, and the contribution that
+        // changes nothing is `1` because scales multiply.
+        json!({
+            "id": B_JOINT_LENGTH,
+            "kind": "joint",
+            "parameter": P_BODY_LEAN,
+            "target": CHAIN_JOINT_ROOT,
+            "values": [
+                {"angle": 0.1, "length": 0.8},
+                {"angle": 0.12, "length": 0.9},
+                {"angle": 0.0, "length": 1.0},
+                {"angle": -0.02, "length": 1.05},
+                {"angle": -0.1, "length": 1.2},
+                {"angle": -0.12, "length": 1.25},
             ],
         }),
     ]

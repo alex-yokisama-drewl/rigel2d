@@ -15,7 +15,7 @@ new limit has its own rejected fixture; `joints` survives a canonical save in au
 
 ## Status
 
-**Current task:** 4 — the `joint` binding kind.
+**Current task:** 5 — the install-work limit.
 **Blocked on:** nothing. **One answer is owed and does not block task 2:** the current version
 is **2.1**, and [format.md](../format.md) has been corrected to match. The minor is never zero:
 `VER-4` needs a fixture at an earlier version this build *upgrades*, a differing major is
@@ -27,8 +27,10 @@ about the break turns on the minor.
 described format major 2 and **the code still carried the 1.x shape** — `NodeKind::MeshGroup`
 and a part that owns its chain deformer. That gap is deliberate and this subsystem is what
 closes it. Task 2 closed the cage half and task 3 the chain's: **the stored form is now at major
-2 throughout** — a cage, a chain deformer node, and a part that is a leaf. What is left of the
-1.x shape is the `joint` binding, which has no stored form at all yet and is task 4's.
+2 throughout** — a cage, a chain deformer node, and a part that is a leaf. Task 4 added the
+`joint` binding, which was the last of the 1.x shape: **nothing is left of it**, and the
+deformation model's stored form is complete. What tasks 5 and 6 add is the install-work limit
+and the generated workloads, neither of which changes the shape.
 
 ---
 
@@ -339,7 +341,7 @@ The refusals, verbatim, for the fixtures this task owed:
 [format.md](../format.md)'s *The root is a cage or a composite*, which names the chain deformer's
 exclusion in its own next sentence and is still true.
 
-### 4. The `joint` binding kind — `todo`
+### 4. The `joint` binding kind — `done`
 
 **Fixtures owed here:** `rigged:joint-length-nonfinite`, `rigged:joint-length-nonpositive` —
 **two defects, two fixtures, two rules**, as the cage's extent already is — and
@@ -350,6 +352,32 @@ arity rule against the joint it names, and its rejected fixtures.
 
 **Done when:** section D's stored criteria pass, and a `joint` binding naming a joint that does
 not resolve is a stale binding rather than a load failure — the existing rule, not a new one.
+
+**Done.** `jnt_1` and `jnt_3` pass, and so does every `#[ignore]`d row whose fixtures this task
+owed. **The workspace is green**: nothing is red anywhere, and the acceptance suite's remaining
+ignored rows are all named for tasks 5 and later, or are the one row below that contradicts its
+own criterion.
+
+The refusals, verbatim, for the fixtures this task owed and the three it added:
+
+| Fixture | Refused by |
+|---|---|
+| `rigged:joint-length-nonfinite` | `numbers-finite` |
+| `rigged:joint-length-nonpositive` | `joint-length-positive` |
+| `rigged:joint-angle-nonfinite` | `numbers-finite` |
+| `rigged:joint-length-zero`, `rigged:joint-length-negative` | `joint-length-positive` |
+| `rigged:joint-length-infinite` | `numbers-finite` |
+| `rigged:joint-length-nan` | `malformed-json`, as `rigged:nan` is |
+| `rigged:last-joint-length` | `joint-length-not-on-a-last-joint` |
+| `rigged:deformation-binding-on-a-chain` | `binding-target-kind-admits` |
+| `rigged:joint-binding-on-a-node` | `binding-target-kind-admits` |
+
+**The second claim of the *done when* was not built, and is a contradiction rather than an
+omission** — see the first entry under *Contradicts docs* for task 4. `docs/format.md` says a
+joint binding does **not** go stale and that every stored reference resolves; a joint target
+naming nothing is refused by `reference-resolves`, which is indeed the rule that already exists
+rather than a new one. **No new rule was written for it and no fixture carries it.** Reversing
+this is one `if` in `Checks::references`.
 
 ### 5. The install-work limit — `todo`
 
@@ -488,6 +516,41 @@ than deleting it.
   contributes no node span and no rest positions. **Nothing derives influence and nothing is
   displaced** — that stays S4c's.
 
+*(task 4)*
+
+- **`BindingKind::Joint` and `BindingValues::Joint(Vec<JointDrive>)`**, stored as
+  `kind: "joint"`. A `JointDrive` is an `angle` and an `Option<f64>` `length`: the absence **is**
+  the stored form of *not driven*, and there is no flag anywhere beside it. `angle` is required
+  and always written; `length` is written only when driven.
+- **A joint is resolvable.** `Checks` now carries a map from joint identifier to the chain that
+  holds it and whether it is that chain's **last in authored order**, built once. Nothing
+  resolves a joint by its position in `joints` ([I3](../invariants.md)).
+- **Three new validation rules**, each with a row in `schema/README.md`'s boundary table, unit
+  tests, and at least one rejected fixture verified through `rigel-validate`:
+  - **`binding-target-kind-admits`** — *a binding's target resolving to something its kind
+    admits*, **both halves of `format.md`'s sentence at once**, which closes the pre-existing
+    defect task 3 found. A `deformation` binding on a composite, a physics node or a chain
+    deformer is now refused; so is a `joint` binding on a node. Driven over
+    `BindingKind::ALL` × every target kind in a unit test, so a kind added later arrives needing
+    an answer.
+  - **`joint-length-positive`** — `DEG-1`'s non-positive row. Written so `NaN` and the
+    infinities fall to the finiteness walk alone, the split task 2 made for a cage extent.
+  - **`joint-length-not-on-a-last-joint`** — `JNT-9`. An *angle* on a last joint stays legal,
+    which is what makes the rule about the length.
+- **`Checks::references` now asks only whether a binding's target names something the puppet
+  carries**, a node or a joint. Whether it is the right sort of thing is the new kind rule's, so
+  one defect names one rule.
+- **The finiteness walk reaches a joint binding's `angle` and its `length`**, the two numbers
+  the kind adds.
+- **`rigged` carries two joint bindings on two joints of its one chain** — one driving an angle
+  alone, one driving an angle and a length — on `body_lean`, the parameter the cage's bindings
+  already read. Neither target's identifier equals its index in `joints`.
+- **`BindingKind::ALL` and `BindingKind::as_str`**, mirroring `NodeKind::ALL`: one place for the
+  stored token, and a basis for a check driven over the kinds. A new unit test holds the
+  committed schema's binding-kind enum and its per-kind `values` branches against it.
+- **The schema gained a `joint_drive` definition** and is now held against the reader's key set
+  the way every other definition is.
+
 **Decisions made:**
 
 - **2.1 rather than 2.0**, above in *Decisions*. Touches `[proposed]` — flagged.
@@ -564,6 +627,41 @@ than deleting it.
 - **The non-finite joint position is `numbers-finite`, not the floor.** The link check skips any
   pair with a non-finite endpoint, so one defect names one rule — the split task 2 made between
   `numbers-finite` and `cage-extent-positive`, for the same reason.
+
+*(task 4)*
+
+- **`length` is `Option<f64>` per keypoint, not per binding, and a binding may drive one at some
+  keypoints and not others.** `format.md` says *a `length` scale when the author drives one*,
+  which reads as a property of the binding — so an all-or-none rule was considered and
+  **rejected**: no criterion asks for it, nothing in `format.md` states it, and an absent length
+  already has a defined meaning (the identity, `1`). The cost is that a file can spell a
+  partially-driven length, which means the same as a fully-driven one carrying `1` where the
+  absences are. Recorded under *Deferred* so it is a choice rather than an oversight.
+- **`binding-target-kind-admits` is its own rule rather than `reference-resolves`.**
+  `format.md` says a kind mismatch is *refused as a dangling reference is*, which settles the
+  verdict and not the attribution. Two rules, because the two failures send a rigger to
+  different places — *the thing you named is gone* against *the thing you named is not that sort
+  of thing* — and because `VAL-12` asks a rejection to name the rule that fired.
+- **What a `deformation` binding may target is read from `points_of`**, the one function that
+  says which kinds own points, rather than from a second list of kinds. The kind rule and the
+  count rule then cannot disagree about what a deformation binding drives.
+- **`JNT-4`'s four fixtures were built as well as `DEG-1`'s two**, although only `DEG-1`'s were
+  owed. `JNT-4` is a section-D stored criterion and task 4 is *done when section D's stored
+  criteria pass*, and leaving its row `#[ignore]`d would have left a red-equivalent row with no
+  task owning it. The two lists overlap — see *Contradicts docs* — so each `JNT-4` fixture
+  carries its defect at the **other end** of the binding's values, making the files distinct and
+  showing the check walks every entry rather than only the first.
+- **The degenerate joint fixtures are `rigged`'s own binding, not an added one.** The degenerate
+  cages and chains are added beside `rigged`'s because changing `rigged`'s carries a second
+  defect with it; a length scale is read by nothing stored, so rewriting one is exactly one
+  defect and an added binding would only be a second copy of the same shape.
+- **`rigged`'s joint bindings read `body_lean`**, for the reason task 2's cage binding does:
+  every other parameter is entangled with a variant or with the physics-anchor predicate, and
+  `body_lean` already answers that predicate the same way through `B_BODY_TRANSFORM`.
+- **Nothing in the runtime evaluates a joint binding.** It resolves to no node handle, so no
+  node's binding list carries it; it gets no separable-extension fill, because a fill is derived
+  for values a stage reads and stage 3 skips it. Both sites carry an arm saying so. Posing a
+  chain is S4c's.
 
 **Contradicts docs:**
 
@@ -654,6 +752,62 @@ than deleting it.
   sanctioned term, which is the rule `crates/rigel-fixtures/README.md` states for keys and not
   for kind values.
 
+*(task 4)*
+
+- **The assignment's *done when* contradicts [format.md](../format.md), and format.md was
+  followed.** Task 4 was briefed as *a `joint` binding naming a joint that does not resolve is a
+  stale binding rather than a load failure*, with *treating an unresolved joint reference as a
+  load failure* listed as already ruled out. [format.md](../format.md) says the opposite twice:
+  *every reference resolves, or is the reserved zero*, and, under *Stale bindings are a state*,
+  **"A joint binding does not go stale."** The brief is also self-contradictory — it asserts
+  both halves in the same paragraph — and [I3](../invariants.md) binds every stored reference to
+  something the file contains. **The build refuses an unresolved joint target, under the
+  existing `reference-resolves` rule and with no new rule and no fixture**, which is the
+  reading that leaves every document and every criterion satisfied. Nothing in
+  `tests/acceptance/` asserts either way, so this is a choice the owner can still reverse: it is
+  one `if` in `Checks::references`.
+- **[deformation-acceptance.md](../requirements/deformation-acceptance.md), `DEG-1` and `JNT-4`
+  name different fixture sets for the same two defects.** `DEG-1` asks for *not finite* and
+  *not positive*, two fixtures; `JNT-4` asks for zero, negative, non-finite and NaN, four. The
+  corpus now carries six files for two rules. Neither criterion is wrong on its own and the
+  overlap is unremarked in both.
+- **[deformation-acceptance.md](../requirements/deformation-acceptance.md), `DEG-5` says a
+  `joint` binding is *not in scope here* — and the design-blind module commissioned for `DEG-5`
+  carries a row for one.** `deformation_degenerate.rs`'s
+  `deg_5_a_joint_binding_value_count_is_refused_in_both_directions` names
+  `rigged:joint-binding-count-surplus` and `…-deficit`, which `DEG-5`'s own text rules out as a
+  duplicate of the generic rule. The row is left `#[ignore]`d and **no fixture was built for
+  it**; an acceptance test is not an implementer's to edit. The behaviour it would assert does
+  hold — a joint binding's count is judged against its parameter's keypoints by the existing
+  rule, pinned by a unit test — so what is owed is a decision about the row, not code.
+- **[puppet-acceptance.md](../requirements/puppet-acceptance.md)'s `rigged` catalogue row says
+  "a `joint` **binding** driving one of those joints", singular.** `JNT-3` needs two — a joint
+  whose length a binding drives and a joint whose length nothing does, in one puppet — so
+  `rigged` now carries two, and the row wants widening. The same row still does not list any of
+  the fixtures added since task 2, which task 3 already reported.
+- **[format.md](../format.md), *A binding*, does not name the stored key for a joint binding's
+  angle.** It spells `length` in backticks and writes *an angle* in prose. Read here as `angle`,
+  the `snake_case` of the term — the same gap, and the same reading, as task 3's
+  `chain_deformer` kind token. Changing it later is a format break.
+- **[format.md](../format.md), *Validation*, still says "The format is at 1.1 and no file exists
+  outside this repository's own fixtures".** Task 1 moved the build to 2.1 and did not carry
+  that sentence. Harmless — the claim it supports, that no migration is owed, is still true —
+  but it is the third place in that document carrying a superseded number.
+- **`crates/rigel-format/schema/` still describes itself as format 1.1**, while describing
+  format 2's cage, chain deformer and now `joint` binding. Every site is found by
+  `grep -n '1\.1' crates/rigel-format/schema/`, plus `README.md`'s *a node's `kind` is one of
+  four*, which the chain deformer falsified at task 3. **Not fixed here**,
+  deliberately: the correct number depends on the 2.1-against-2.0 question that is
+  still the owner's, and baking a `[proposed]` decision into the artifact a third party runs is
+  worse than leaving it visibly stale. It is the schema's half of the same gap the first
+  *Contradicts docs* entry records.
+- **Section L's fixtures belong to no task.** `deformation.rs`'s `unk_1`–`unk_5` wait on
+  `rigged:future-minor-deformer-kind` and `rigged:future-minor-binding-kind`, and no task in
+  this file owes them, although **L is in the assignment's acceptance criteria**. `unk_4` would
+  also fail against the current reader, which refuses an unfamiliar binding kind *at every
+  declared version* — `decode.rs` says so and points at `docs/wip/s2-format.md` — so it is a
+  format question and not only a missing fixture.
+
 **Traps:**
 
 - **A fixture for a superseded shape derived from the current base fixture is a time bomb.** It
@@ -709,6 +863,30 @@ than deleting it.
   is unchanged. Task 4 adds a `joint` binding and should check this again before assuming it is
   safe. **The predicate becomes correct in S4c** — do not fix it before then.
 
+*(task 4)*
+
+- **The physics-anchor predicate did not fire, and the reason is worth keeping.**
+  `crates/rigel-runtime/tests/acceptance/animation.rs`'s `moves_a_physics_anchor` walks the tree
+  from each physics node and compares each ancestor's identifier with `binding.target`. A
+  `joint` binding's target is a **joint** identifier, which is never a node identifier, so the
+  predicate is false for one whatever parameter it reads — and `body_lean` already answers it
+  *true* through the cage's transform binding, so no answer moved. Task 5 and S4c should check
+  it again rather than assume: **the predicate becomes correct in S4c**, and must not be
+  "fixed" before then.
+- **A new binding kind is nine obligations, not one**, the way `VAL-23` makes a node kind
+  twenty-five. The kind rule's unit test is driven over `BindingKind::ALL` × every target kind,
+  and `BindingValues` is matched exhaustively in the runtime and in three acceptance files —
+  where the arm is mechanical and the assertion is not, which is task 3's precedent.
+- **`json!(f64::INFINITY)` is `null`, silently**, and a bare `NaN` is not JSON at all. Both
+  non-finite joint fixtures go through `Doc::raws` and a literal. The `NaN` one is refused as
+  `malformed-json` rather than `numbers-finite`, exactly as `rigged:nan` is — `JNT-4` asks only
+  that it be refused, so this is fine, but a reader expecting a rule name will not find one.
+- **A joint binding's target had to be let past `reference-resolves` before anything else could
+  work.** `Checks::bindings` resolved its target in `self.nodes` and `continue`d when it was not
+  there, so every joint-binding rule would have been silently skipped and every joint target
+  would have been reported as a dangling reference. Both sites now ask about nodes **and**
+  joints.
+
 **Assumptions:**
 
 - That section M's acceptance tests being implementer-written is acceptable for now, flagged
@@ -725,6 +903,16 @@ than deleting it.
   design-blind row against the floor's own wording would close it.
 - *(task 3)* That the `chain_deformer` kind token is right, per *Contradicts docs*. Nothing in
   `format.md` states it, and changing it later is a format break.
+
+- *(task 4)* That **refusing an unresolved joint target** is right and the assignment's *done
+  when* is wrong, per the first *Contradicts docs* entry for task 4. Reversible in one `if`, and
+  no fixture or criterion rests on either answer.
+- *(task 4)* That the stored key for a joint binding's angle is **`angle`**, per *Contradicts
+  docs*. Nothing in `format.md` states it, and changing it later is a format break — the same
+  assumption task 3 left for the `chain_deformer` kind token.
+- *(task 4)* That `length` being per keypoint rather than per binding is acceptable, so that a
+  partially-driven length is expressible and means the same as a fully-driven one carrying `1`
+  where the absences are. See *Decisions* and *Deferred*.
 
 **Deferred:**
 
@@ -749,6 +937,20 @@ than deleting it.
   covers the shape at the version that wrote it. Noted so it is a choice rather than an omission.
 - *(task 3)* **`LimitKind::ChainJointCount`'s just-over fixture.** Still in the completeness
   walk's `OWED` table with its reason, unchanged by this task.
+
+- *(task 4)* **A rule that a joint binding drives a length at every keypoint or at none.** The
+  conditional member `format.md` names is *a `length` scale when the author drives one*, and
+  driving is a property of the binding — so a mixed one is arguably ambiguous. No criterion
+  asks for the rule, an absent length already means the identity, and the rule would need a
+  fixture and a name of its own. Reported above so it is a choice.
+- *(task 4)* **`rigged:joint-binding-count-surplus` and `…-deficit`.** The `DEG-5` row naming
+  them contradicts `DEG-5`'s own text, which puts a joint binding out of that criterion's scope.
+  The row stays `#[ignore]`d and the decision is the owner's or the reviewer's.
+- *(task 4)* **Correcting the schema's *format version 1.1*.** Reported above with the reason:
+  the right number is a `[proposed]` decision still with the owner.
+- *(task 4)* **Section L's `rigged:future-minor-deformer-kind` and
+  `rigged:future-minor-binding-kind`.** No task owes them, `unk_4` needs a format answer as well
+  as a fixture, and building them would have been a task of its own. Reported above.
 
 **Tried and rejected:**
 

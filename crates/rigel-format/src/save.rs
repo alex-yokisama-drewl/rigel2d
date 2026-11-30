@@ -472,6 +472,9 @@ fn permute(values: &BindingValues, order: &[usize]) -> BindingValues {
         BindingValues::Deformation(held) => {
             BindingValues::Deformation(order.iter().map(|from| held[*from].clone()).collect())
         }
+        BindingValues::Joint(held) => {
+            BindingValues::Joint(order.iter().map(|from| held[*from]).collect())
+        }
     }
 }
 
@@ -1246,13 +1249,7 @@ impl Writer<'_> {
     fn binding(&self, binding: &Binding) -> Json {
         let mut out = Object::new();
         out.integer("id", binding.id.0);
-        out.text(
-            "kind",
-            match binding.kind {
-                crate::puppet::BindingKind::Transform => "transform",
-                crate::puppet::BindingKind::Deformation => "deformation",
-            },
-        );
+        out.text("kind", binding.kind.as_str());
         out.integer("parameter", binding.parameter.0);
         out.integer("target", binding.target.0);
         out.put(
@@ -1271,6 +1268,16 @@ impl Writer<'_> {
                 BindingValues::Deformation(values) => {
                     Json::Array(values.iter().map(|offsets| pairs(offsets)).collect())
                 }
+                BindingValues::Joint(values) => Json::Array(
+                    values
+                        .iter()
+                        .enumerate()
+                        .map(|(at, held)| {
+                            let step = at.to_string();
+                            self.joint_drive(binding.id, &["values", step.as_str()], held)
+                        })
+                        .collect(),
+                ),
             },
         );
         // Written only when set (`docs/format.md`, *Stale bindings are a state*).
@@ -1291,6 +1298,24 @@ impl Writer<'_> {
             );
         }
         self.preserve(&mut out, binding.id, &[]);
+        out.into_json()
+    }
+
+    /// One entry of a `joint` binding's values.
+    ///
+    /// **`angle` is always written and `length` only when it is driven.** The
+    /// absence of a length *is* the stored form of *not driven*, so writing a
+    /// scale of `1` in its place would invent the second spelling `JNT-3`
+    /// exists to forbid; and an angle of `0` is a contribution that changes
+    /// nothing rather than an absent member, so it is written as the number it
+    /// is.
+    fn joint_drive(&self, owner: Id, path: &[&str], drive: &crate::puppet::JointDrive) -> Json {
+        let mut out = Object::new();
+        out.number("angle", drive.angle);
+        if let Some(length) = drive.length {
+            out.number("length", length);
+        }
+        self.preserve(&mut out, owner, path);
         out.into_json()
     }
 
@@ -1858,6 +1883,48 @@ mod tests {
         };
         assert!(at(81) < at(83), "the authored order survives the writer");
         assert!(at(83) < at(82), "and the out-of-order pair with it");
+    }
+
+    /// **A joint binding's `angle` is always written and its `length` only
+    /// when it is driven** (`JNT-3`, `docs/format.md`, *A binding*).
+    ///
+    /// *Drivable* has exactly one stored form, and that form is the presence
+    /// of the member. A writer putting a scale of `1` where the author drives
+    /// no length invents the second spelling; one dropping an angle of `0`
+    /// drops the contribution that changes nothing, which an angle composing
+    /// by addition is entitled to carry.
+    #[test]
+    fn a_joint_binding_writes_its_angle_always_and_its_length_only_when_driven() {
+        let mut subject = subject();
+        subject.bindings.push(Binding {
+            id: Id(31),
+            kind: crate::puppet::BindingKind::Joint,
+            parameter: Id(20),
+            target: Id(81),
+            values: BindingValues::Joint(vec![
+                crate::puppet::JointDrive {
+                    angle: 0.0,
+                    length: None,
+                },
+                crate::puppet::JointDrive {
+                    angle: 0.5,
+                    length: Some(1.0),
+                },
+            ]),
+            stale: false,
+            grid: None,
+        });
+        let canonical = canonicalise(&subject);
+        let text = String::from_utf8(
+            Writer { puppet: &canonical }
+                .document()
+                .to_canonical_bytes(),
+        )
+        .expect("UTF-8");
+        assert!(
+            text.contains(r#""values":[{"angle":0.0},{"angle":0.5,"length":1.0}]"#),
+            "the angle is written at both keypoints and the length at one: {text}"
+        );
     }
 
     /// An animation's triggers are put in event-name order **by the writer**,

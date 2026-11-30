@@ -866,6 +866,66 @@
     },
     {
       "expect": "rejected",
+      "file": "rigged.joint-length-nonfinite.rigel2d",
+      "name": "rigged:joint-length-nonfinite",
+      "note": "a joint binding whose length scale is not finite at one keypoint"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.joint-length-nonpositive.rigel2d",
+      "name": "rigged:joint-length-nonpositive",
+      "note": "a joint binding whose length scale is zero at one keypoint, which collapses the link rather than scaling it"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.joint-length-zero.rigel2d",
+      "name": "rigged:joint-length-zero",
+      "note": "a joint binding whose length scale is zero at its last keypoint"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.joint-length-negative.rigel2d",
+      "name": "rigged:joint-length-negative",
+      "note": "a joint binding whose length scale is negative, which reverses the link rather than scaling it"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.joint-length-infinite.rigel2d",
+      "name": "rigged:joint-length-infinite",
+      "note": "a joint binding whose length scale overflows to positive infinity at its last keypoint"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.joint-length-nan.rigel2d",
+      "name": "rigged:joint-length-nan",
+      "note": "a joint binding whose length scale is not a number"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.joint-angle-nonfinite.rigel2d",
+      "name": "rigged:joint-angle-nonfinite",
+      "note": "a joint binding whose stored angle is not finite at one keypoint"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.last-joint-length.rigel2d",
+      "name": "rigged:last-joint-length",
+      "note": "a joint binding driving a length on the last joint of its chain, which has no link leaving it for the scale to apply to"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.deformation-binding-on-a-chain.rigel2d",
+      "name": "rigged:deformation-binding-on-a-chain",
+      "note": "a deformation binding whose target is a chain deformer, which owns no points for the offsets to apply to"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.joint-binding-on-a-node.rigel2d",
+      "name": "rigged:joint-binding-on-a-node",
+      "note": "a joint binding whose target is a node rather than a joint, which has no link to bend"
+    },
+    {
+      "expect": "rejected",
       "file": "rigged.decompression-bomb.rigel2d",
       "name": "rigged:decompression-bomb",
       "note": "an entry declaring 1 KiB and expanding to 256 MiB"

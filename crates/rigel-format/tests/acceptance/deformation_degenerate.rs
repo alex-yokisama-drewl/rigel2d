@@ -451,7 +451,6 @@ fn deg_1_a_non_finite_joint_position_is_refused() {
 /// cannot tell them apart tells the rigger to look for the wrong thing. A
 /// negative scale reverses a link; a zero one collapses it.
 #[test]
-#[ignore = "needs rigged:joint-length-nonfinite and rigged:joint-length-nonpositive — see DEG-1"]
 fn deg_1_a_length_scale_that_is_not_finite_and_positive_is_refused() {
     let non_finite = refused_fixture("rigged:joint-length-nonfinite");
     let non_positive = refused_fixture("rigged:joint-length-nonpositive");
@@ -464,7 +463,6 @@ fn deg_1_a_length_scale_that_is_not_finite_and_positive_is_refused() {
 
 /// DEG-1 — a non-finite stored angle.
 #[test]
-#[ignore = "needs rigged:joint-angle-nonfinite — see DEG-1"]
 fn deg_1_a_non_finite_stored_angle_is_refused() {
     refused_fixture("rigged:joint-angle-nonfinite");
 }
@@ -475,7 +473,6 @@ fn deg_1_a_non_finite_stored_angle_is_refused() {
 /// rule for *something about a deformer is wrong* satisfies every row above
 /// on its own and fails this one.
 #[test]
-#[ignore = "needs the chain and joint fixtures — see DEG-1"]
 fn deg_1_a_degenerate_chain_is_not_refused_as_a_degenerate_cage() {
     let cage: Vec<Rule> = [
         "rigged:cage-rows-below-two",
@@ -503,7 +500,6 @@ fn deg_1_a_degenerate_chain_is_not_refused_as_a_degenerate_cage() {
 /// The completeness half. Without it a row can be satisfied by a test that
 /// never runs, and the corpus can lose a fixture without anything noticing.
 #[test]
-#[ignore = "needs the chain and joint fixtures — see DEG-1"]
 fn deg_1_every_row_of_the_table_has_its_own_rejected_fixture() {
     for name in [
         "rigged:cage-rows-below-two",

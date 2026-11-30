@@ -197,6 +197,25 @@
       },
       "additionalProperties": false
     },
+    "joint_drive": {
+      "description": "One entry of a `joint` binding's `values`: the bend at that joint, and a scale on the length of the link leaving it when the author drives one. `length` is absent when it is not driven, which is that state's only stored form \u2014 there is no flag beside it. Whether a `length` belongs here at all also depends on the joint being any but its chain's last, which this schema cannot follow.",
+      "type": "object",
+      "required": [
+        "angle"
+      ],
+      "properties": {
+        "angle": {
+          "$ref": "#/$defs/finite"
+        },
+        "length": {
+          "$ref": "#/$defs/above_zero"
+        },
+        "x": {
+          "$ref": "#/$defs/extensions"
+        }
+      },
+      "additionalProperties": false
+    },
     "chain_deformer": {
       "description": "A chain deformer's joints, in authored order. The array is never sorted: the order is the polyline, so a canonical sort by identifier would rewire the chain into a different shape with every value in the file unchanged. The deformer carries no identifier of its own \u2014 it is a node, and the node's identifier is the chain's.",
       "type": "object",
@@ -520,7 +539,8 @@
         "kind": {
           "enum": [
             "transform",
-            "deformation"
+            "deformation",
+            "joint"
           ]
         },
         "parameter": {
@@ -592,6 +612,28 @@
                   "items": {
                     "$ref": "#/$defs/point"
                   }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "joint"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "values": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/joint_drive"
                 }
               }
             }

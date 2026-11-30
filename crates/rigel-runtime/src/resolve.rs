@@ -636,10 +636,17 @@ impl Resolved {
             let Some(plan) = plan else {
                 continue;
             };
-            binding.fill = plan.apply(match &puppet.bindings[binding.stored].values {
+            let values = match &puppet.bindings[binding.stored].values {
                 BindingValues::Transform(values) => Values::Transform(values),
                 BindingValues::Deformation(values) => Values::Deformation(values),
-            });
+                // **A `joint` binding gets no fill, because nothing poses a
+                // chain yet.** The separable extension is derived for the
+                // values a stage reads, and stage 3 skips a joint binding
+                // entirely until S4c gives it something to drive. A plan built
+                // here would be a derivation nothing consults.
+                BindingValues::Joint(_) => continue,
+            };
+            binding.fill = plan.apply(values);
         }
 
         let animations: Vec<ResolvedAnimation> = puppet

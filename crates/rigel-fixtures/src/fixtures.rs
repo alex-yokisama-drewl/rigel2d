@@ -261,6 +261,7 @@ pub fn all() -> Vec<Fixture> {
     textures(&mut c);
     cages(&mut c);
     chains(&mut c);
+    joint_bindings(&mut c);
     containers(&mut c);
     c.0
 }
@@ -535,6 +536,178 @@ fn chains(c: &mut Catalogue) {
                     {"id": SPARE + 1, "position": [0.0, 64.0]},
                 ]),
             );
+        },
+    );
+}
+
+// ----------------------------------------------------------- the joint binding
+
+/// The first `length` of `rigged`'s length-driving joint binding, rewritten.
+///
+/// **`rigged`'s own binding, not an added one.** The degenerate cages and
+/// chains are added beside `rigged`'s because changing `rigged`'s would carry a
+/// second defect with it — a cage's resolution is read by the binding on it, a
+/// chain's joints by the parts beneath. A length scale is read by nothing
+/// stored, so rewriting one is exactly one defect and an added binding would
+/// only be a second copy of the same shape.
+fn length_at(at: Where, replacement: Value) -> impl FnOnce(&mut Doc) {
+    move |doc: &mut Doc| {
+        let binding = doc.binding(B_JOINT_LENGTH);
+        let values = binding
+            .get_mut("values")
+            .and_then(Value::as_array_mut)
+            .expect("the joint binding's values");
+        let at = match at {
+            Where::First => 0,
+            Where::Last => values.len() - 1,
+        };
+        values[at]
+            .as_object_mut()
+            .expect("one keypoint's drive")
+            .insert("length".into(), replacement);
+    }
+}
+
+/// Which keypoint of a joint binding carries the defect.
+///
+/// `DEG-1` and `JNT-4` each ask for a fixture per defect and their two lists
+/// overlap — a scale that is *not positive* and a scale that is *zero* are the
+/// same defect under two names. Rather than commit the same bytes twice, the
+/// second of each pair carries its defect at the **last** keypoint, so the two
+/// files differ and the pair also shows that the check walks every entry
+/// rather than only the first.
+#[derive(Clone, Copy)]
+enum Where {
+    First,
+    Last,
+}
+
+/// What a `joint` binding may store, and what it may name.
+///
+/// `DEG-1`'s joint rows — a length scale that is **not finite**, and separately
+/// one that is **not positive**, which are two defects and two fixtures as the
+/// cage's extent already is — plus `JNT-9`'s last joint and the two halves of
+/// *a binding's target resolving to something its kind admits*.
+fn joint_bindings(c: &mut Catalogue) {
+    // Non-finite is the finiteness walk's and non-positive is the joint's own,
+    // exactly as a cage extent's two are. `1e400` is strict JSON that
+    // overflows on parse, which is how every infinity fixture here spells one
+    // — `serde_json` has no value that holds it.
+    c.variant(
+        "rigged:joint-length-nonfinite",
+        Expect::Rejected,
+        "a joint binding whose length scale is not finite at one keypoint",
+        |doc| {
+            let placeholder = doc.raws.add("1e400");
+            length_at(Where::First, placeholder)(doc);
+        },
+    );
+    c.variant(
+        "rigged:joint-length-nonpositive",
+        Expect::Rejected,
+        "a joint binding whose length scale is zero at one keypoint, which collapses \
+         the link rather than scaling it",
+        length_at(Where::First, json!(0.0)),
+    );
+
+    // `JNT-4`'s four, which split each of the two defects above into the pair
+    // of spellings a writer that is not ours produces. The *rule* each names
+    // is the one its `DEG-1` sibling names — that is what `JNT-4` asserts —
+    // and each file is distinct, carrying its defect at the other end of the
+    // binding's values.
+    c.variant(
+        "rigged:joint-length-zero",
+        Expect::Rejected,
+        "a joint binding whose length scale is zero at its last keypoint",
+        length_at(Where::Last, json!(0.0)),
+    );
+    c.variant(
+        "rigged:joint-length-negative",
+        Expect::Rejected,
+        "a joint binding whose length scale is negative, which reverses the link \
+         rather than scaling it",
+        length_at(Where::First, json!(-1.0)),
+    );
+    c.variant(
+        "rigged:joint-length-infinite",
+        Expect::Rejected,
+        "a joint binding whose length scale overflows to positive infinity at its \
+         last keypoint",
+        |doc| {
+            let placeholder = doc.raws.add("1e400");
+            length_at(Where::Last, placeholder)(doc);
+        },
+    );
+    // JSON has no literal for a quiet NaN, and `rigged:nan` already records
+    // that a writer that is not ours emits the bare token.
+    c.variant(
+        "rigged:joint-length-nan",
+        Expect::Rejected,
+        "a joint binding whose length scale is not a number",
+        |doc| {
+            let placeholder = doc.raws.add("NaN");
+            length_at(Where::First, placeholder)(doc);
+        },
+    );
+    c.variant(
+        "rigged:joint-angle-nonfinite",
+        Expect::Rejected,
+        "a joint binding whose stored angle is not finite at one keypoint",
+        |doc| {
+            let placeholder = doc.raws.add("1e400");
+            let binding = doc.binding(B_JOINT_ANGLE);
+            let values = binding
+                .get_mut("values")
+                .and_then(Value::as_array_mut)
+                .expect("the joint binding's values");
+            values[0]
+                .as_object_mut()
+                .expect("one keypoint's drive")
+                .insert("angle".into(), placeholder);
+        },
+    );
+
+    // **The last joint has no link leaving it**, so a length on it scales
+    // nothing. One change: which joint the length-driving binding names. The
+    // angle on that joint stays legal, which is what makes the rule about the
+    // length rather than about the joint.
+    c.variant(
+        "rigged:last-joint-length",
+        Expect::Rejected,
+        "a joint binding driving a length on the last joint of its chain, which has \
+         no link leaving it for the scale to apply to",
+        |doc| {
+            doc.binding(B_JOINT_LENGTH)
+                .insert("target".into(), json!(CHAIN_JOINT_TIP));
+        },
+    );
+
+    // **A binding's target resolving to something its kind admits**, in both
+    // halves of `docs/format.md`'s sentence. Each target *resolves* — the
+    // entity is there — so `reference-resolves` is silent and the one defect
+    // is the kind.
+    //
+    // The deformation half repoints the binding on the **face**, which carries
+    // no `grid`: repointing the cage's would leave a grid on a binding that no
+    // longer deforms a cage, and the fixture would carry two defects.
+    c.variant(
+        "rigged:deformation-binding-on-a-chain",
+        Expect::Rejected,
+        "a deformation binding whose target is a chain deformer, which owns no points \
+         for the offsets to apply to",
+        |doc| {
+            doc.binding(B_FACE_DEFORMATION)
+                .insert("target".into(), json!(N_CHAIN));
+        },
+    );
+    c.variant(
+        "rigged:joint-binding-on-a-node",
+        Expect::Rejected,
+        "a joint binding whose target is a node rather than a joint, which has no link \
+         to bend",
+        |doc| {
+            doc.binding(B_JOINT_ANGLE)
+                .insert("target".into(), json!(N_CHAIN));
         },
     );
 }

@@ -261,6 +261,37 @@ pub enum Rule {
     /// joints coincide is valid: arc length stays monotone along the polyline
     /// and no divisor is zero.
     ChainLinkAboveFloor,
+    /// A binding's `target` resolves to something **its kind admits**: a
+    /// `transform` binding to a node, a `deformation` binding to a part or a
+    /// cage, a `joint` binding to a joint (`docs/format.md`, *Validation*).
+    ///
+    /// Refused as a dangling reference is, because a binding pointing at the
+    /// wrong sort of thing has no reading — a `deformation` binding on a
+    /// composite has no points to carry offsets for, and a `joint` binding on
+    /// a node has no link to bend.
+    ///
+    /// **Its own rule rather than [`Rule::ReferenceResolves`]'s.** The two
+    /// failures send a rigger to different places: one says *the thing you
+    /// named is gone*, the other says *the thing you named is still there and
+    /// is not that sort of thing*.
+    BindingTargetKindAdmits,
+    /// A `joint` binding's stored `length` is a **finite, strictly positive**
+    /// scale on the rest length (`DEG-1`, `JNT-4`, `docs/format.md`).
+    ///
+    /// Its *finite* half is [`Rule::NumbersFinite`]'s, exactly as a cage
+    /// extent's is, so that one fixture carries one defect: a negative scale
+    /// reverses a link and a zero one collapses it, and neither is a number
+    /// this format refuses everywhere it appears.
+    JointLengthPositive,
+    /// No `joint` binding drives a `length` on a chain's **last joint**
+    /// (`JNT-9`, `docs/format.md`, *Validation*).
+    ///
+    /// That joint has no link leaving it, so the value scales nothing. A
+    /// third-party writer will produce one, and accepting it silently makes
+    /// the file mean less than it appears to — the rigger's length never takes
+    /// effect with nothing saying why. The *angle* on a last joint is ordinary
+    /// and is untouched by this rule.
+    JointLengthNotOnALastJoint,
 }
 
 impl Rule {
@@ -313,6 +344,9 @@ impl Rule {
             Rule::CageBindingValuesMatchItsOwnGrid => "cage-binding-values-match-its-own-grid",
             Rule::ChainAtLeastTwoJoints => "chain-at-least-two-joints",
             Rule::ChainLinkAboveFloor => "chain-link-above-floor",
+            Rule::BindingTargetKindAdmits => "binding-target-kind-admits",
+            Rule::JointLengthPositive => "joint-length-positive",
+            Rule::JointLengthNotOnALastJoint => "joint-length-not-on-a-last-joint",
         }
     }
 }
@@ -553,11 +587,42 @@ struct Checks<'a> {
     nodes: BTreeMap<Id, &'a Node>,
     parameters: BTreeMap<Id, &'a Parameter>,
     textures: BTreeSet<Id>,
+    /// Every joint of every chain, by the identifier a `joint` binding names it
+    /// by — and **never by its position in `joints`**, which is the whole of
+    /// [I3](../../../docs/invariants.md) here.
+    joints: BTreeMap<Id, JointSite>,
     found: Vec<Violation>,
+}
+
+/// Where one joint sits: which chain holds it, and whether it is that chain's
+/// last.
+///
+/// The second is what [`Rule::JointLengthNotOnALastJoint`] is decided on. It is
+/// *last in the authored order*, which is the polyline — not highest
+/// identifier, which the order deliberately disagrees with.
+#[derive(Clone, Copy)]
+struct JointSite {
+    chain: Id,
+    last: bool,
 }
 
 impl<'a> Checks<'a> {
     fn new(puppet: &'a Puppet) -> Self {
+        let mut joints = BTreeMap::new();
+        for node in &puppet.nodes {
+            let NodeBody::ChainDeformer(chain) = &node.body else {
+                continue;
+            };
+            let count = chain.joints.len();
+            for (at, joint) in chain.joints.iter().enumerate() {
+                // A duplicate identifier is `identifiers` to report; the first
+                // of the pair is kept so that one defect names one rule.
+                joints.entry(joint.id).or_insert(JointSite {
+                    chain: node.id,
+                    last: at + 1 == count,
+                });
+            }
+        }
         Checks {
             puppet,
             nodes: puppet.nodes.iter().map(|node| (node.id, node)).collect(),
@@ -567,6 +632,7 @@ impl<'a> Checks<'a> {
                 .map(|parameter| (parameter.id, parameter))
                 .collect(),
             textures: puppet.textures.iter().map(|texture| texture.id).collect(),
+            joints,
             found: Vec::new(),
         }
     }
@@ -877,13 +943,21 @@ impl<'a> Checks<'a> {
                     format!("names parameter {names}, which the puppet does not carry"),
                 );
             }
-            if !self.nodes.contains_key(&binding.target) {
+            // **Resolving and resolving to the right sort of thing are two
+            // rules**, so this one asks only whether the puppet carries the
+            // entity at all. A `joint` binding names a joint, which is not a
+            // node; whether the kind and the entity agree is
+            // [`Rule::BindingTargetKindAdmits`]'s, and splitting them is what
+            // lets one fixture carry one defect.
+            if !self.nodes.contains_key(&binding.target)
+                && !self.joints.contains_key(&binding.target)
+            {
                 let names = binding.target.0;
                 self.violate(
                     Rule::ReferenceResolves,
                     vec![binding.id],
                     Some("target"),
-                    format!("names node {names}, which the puppet does not carry"),
+                    format!("names {names}, which the puppet does not carry"),
                 );
             }
         }
@@ -992,22 +1066,30 @@ impl<'a> Checks<'a> {
     /// second half a file can claim a staleness that is not there, and retained
     /// work and a corrupt file look identical.
     fn bindings(&mut self) {
+        self.binding_targets();
+        self.joint_bindings();
         for binding in &self.puppet.bindings {
-            let (Some(parameter), Some(target)) = (
-                self.parameters.get(&binding.parameter).copied(),
-                self.nodes.get(&binding.target).copied(),
-            ) else {
+            let Some(parameter) = self.parameters.get(&binding.parameter).copied() else {
                 // A reference that does not resolve is `references`'s to report,
                 // and there is nothing to compare the counts against.
                 continue;
             };
+            let node = self.nodes.get(&binding.target).copied();
+            if node.is_none() && !self.joints.contains_key(&binding.target) {
+                // Likewise: a target naming nothing has no count to be wrong
+                // against.
+                continue;
+            }
 
-            let cage = cage_of(target);
+            let cage = node.and_then(cage_of);
+            // Where the rules below want the node, a joint binding has none and
+            // the puppet stands in as the offender it names beside the binding.
+            let target = node.map(|node| node.id).unwrap_or(binding.target);
             let on_a_cage = cage.is_some() && binding.kind == BindingKind::Deformation;
             match (on_a_cage, binding.grid) {
                 (true, None) => self.violate(
                     Rule::CageBindingDeclaresItsGrid,
-                    vec![binding.id, target.id],
+                    vec![binding.id, target],
                     Some("grid"),
                     String::from(
                         "deforms a cage and declares no grid, so nothing says which \
@@ -1016,7 +1098,7 @@ impl<'a> Checks<'a> {
                 ),
                 (false, Some(_)) => self.violate(
                     Rule::CageBindingDeclaresItsGrid,
-                    vec![binding.id, target.id],
+                    vec![binding.id, target],
                     Some("grid"),
                     String::from(
                         "carries a grid and does not deform a cage, and a vertex \
@@ -1046,7 +1128,7 @@ impl<'a> Checks<'a> {
                         // not a rig whose subject moved.
                         self.violate(
                             Rule::CageBindingValuesMatchItsOwnGrid,
-                            vec![binding.id, target.id],
+                            vec![binding.id, target],
                             Some("values"),
                             format!(
                                 "offsets against the {rows} by {columns} grid this \
@@ -1061,7 +1143,7 @@ impl<'a> Checks<'a> {
                         );
                         agrees = false;
                     }
-                } else if let Some(points) = points_of(target) {
+                } else if let Some(points) = node.and_then(points_of) {
                     let matched = values.iter().all(|offsets| offsets.len() == points);
                     if !matched {
                         detail = format!("per-point offsets against a target of {points} points");
@@ -1073,17 +1155,117 @@ impl<'a> Checks<'a> {
             match (agrees, binding.stale) {
                 (false, false) => self.violate(
                     Rule::BindingValueCountAgreesWithStaleMark,
-                    vec![binding.id, target.id],
+                    vec![binding.id, target],
                     Some("values"),
                     format!("{detail}, and the binding is not marked stale"),
                 ),
                 (true, true) => self.violate(
                     Rule::BindingValueCountAgreesWithStaleMark,
-                    vec![binding.id, target.id],
+                    vec![binding.id, target],
                     Some("stale"),
                     String::from("marked stale, and its values match what they apply to"),
                 ),
                 _ => {}
+            }
+        }
+    }
+
+    /// A binding's `target` resolves to something **its kind admits**
+    /// (`docs/format.md`, *Validation*).
+    ///
+    /// The kinds and what each admits are the table in *A binding*: a
+    /// `transform` binding drives a node, a `deformation` binding a node that
+    /// owns points — a part or a cage — and a `joint` binding one joint of a
+    /// chain deformer.
+    ///
+    /// **A target naming nothing is skipped**, because that is
+    /// [`Rule::ReferenceResolves`]'s and a rejection names one rule per defect.
+    fn binding_targets(&mut self) {
+        for binding in &self.puppet.bindings {
+            let node = self.nodes.get(&binding.target).copied();
+            let joint = self.joints.get(&binding.target).copied();
+            let (admits, wanted) = match binding.kind {
+                BindingKind::Transform => (node.is_some(), "a node"),
+                // `points_of` is the one place that says which kinds own
+                // points, so the rule and the count check cannot disagree
+                // about what a `deformation` binding may drive.
+                BindingKind::Deformation => {
+                    (node.and_then(points_of).is_some(), "a part or a cage")
+                }
+                BindingKind::Joint => (joint.is_some(), "a joint of a chain deformer"),
+            };
+            if admits || (node.is_none() && joint.is_none()) {
+                continue;
+            }
+            let found = match (node, joint) {
+                (Some(node), _) => format!("{:?}", node.body.kind()),
+                (None, Some(_)) => String::from("a joint"),
+                (None, None) => unreachable!("a target naming nothing is skipped above"),
+            };
+            let names = binding.target.0;
+            self.violate(
+                Rule::BindingTargetKindAdmits,
+                vec![binding.id, binding.target],
+                Some("target"),
+                format!(
+                    "a {} binding naming {names}, which is {found}; this kind drives {wanted}",
+                    binding.kind.as_str()
+                ),
+            );
+        }
+    }
+
+    /// What a `joint` binding may store: a finite, strictly positive length
+    /// scale, and no length at all on a chain's last joint (`DEG-1`, `JNT-4`,
+    /// `JNT-9`).
+    ///
+    /// **Finiteness is not here**, as it is not in [`Checks::cages`]: a
+    /// non-finite scale is [`Rule::NumbersFinite`]'s, reached by the walk over
+    /// every stored number. `NaN > 0.0` is false, so the positive check below
+    /// is written to measure only a finite scale and one defect names one rule.
+    ///
+    /// **The angle is unchecked here on purpose.** Every finite angle is legal
+    /// — a chain is posed by walking it, so no angle is out of range — and a
+    /// non-finite one is the finiteness walk's.
+    fn joint_bindings(&mut self) {
+        for binding in &self.puppet.bindings {
+            let BindingValues::Joint(values) = &binding.values else {
+                continue;
+            };
+            let site = self.joints.get(&binding.target).copied();
+            let mut drives_a_length = false;
+            for drive in values {
+                let Some(length) = drive.length else {
+                    continue;
+                };
+                drives_a_length = true;
+                if length.is_finite() && length <= 0.0 {
+                    self.violate(
+                        Rule::JointLengthPositive,
+                        vec![binding.id, binding.target],
+                        Some("length"),
+                        format!(
+                            "a length scale of {length}; a scale on a rest length is \
+                             strictly positive, because a negative one reverses the \
+                             link and a zero one collapses it"
+                        ),
+                    );
+                }
+            }
+            if let Some(site) = site
+                && site.last
+                && drives_a_length
+            {
+                let names = binding.target.0;
+                self.violate(
+                    Rule::JointLengthNotOnALastJoint,
+                    vec![binding.id, binding.target, site.chain],
+                    Some("length"),
+                    format!(
+                        "drives a length on joint {names}, which is the last of its \
+                         chain and has no link leaving it for the scale to apply to"
+                    ),
+                );
             }
         }
     }
@@ -1717,6 +1899,17 @@ impl<'a> Checks<'a> {
                         }
                     }
                 }
+                // Both numbers a joint binding stores, and the length only
+                // where one is driven: the walk covers every stored number,
+                // and an absent length is not one.
+                BindingValues::Joint(values) => {
+                    for drive in values {
+                        self.number(binding.id, "angle", drive.angle);
+                        if let Some(length) = drive.length {
+                            self.number(binding.id, "length", length);
+                        }
+                    }
+                }
             }
         }
 
@@ -1932,8 +2125,9 @@ mod tests {
     use crate::containment::NodeKind;
     use crate::puppet::{
         Animation, Axis, AxisPolarity, Binding, Cage, ChainDeformer, ChannelMapping,
-        CompositionMode, Extensions, Joint, Keyframe, Keypoint, Mesh, Node, OutputSource,
-        Parameter, Part, PhysicsNode, Preserved, ResponseCurve, TextureFlip, TextureRecord, Track,
+        CompositionMode, Extensions, Joint, JointDrive, Keyframe, Keypoint, Mesh, Node,
+        OutputSource, Parameter, Part, PhysicsNode, Preserved, ResponseCurve, TextureFlip,
+        TextureRecord, Track,
     };
 
     /// The cage every test subject here carries: a three-by-four grid, which
@@ -2402,13 +2596,11 @@ mod tests {
     /// is never judged against a count: a chain is driven through its joints
     /// and never by offsets on points it does not have.
     ///
-    /// What `docs/format.md` asks for and this build does **not** yet do is
-    /// refuse such a binding as a kind mismatch. That rule — *a binding's
-    /// target resolving to something its kind admits* — is unimplemented for
-    /// every kind that owns no points, a composite and a physics node included,
-    /// and it lands with the `joint` binding kind. This test pins the half that
-    /// holds, so that a build which started comparing against zero points would
-    /// fail here rather than silently refuse a valid count.
+    /// Such a binding **is** refused, by
+    /// [`Rule::BindingTargetKindAdmits`] — and the point of this test is that
+    /// it is refused by *that* rule and not by a count rule. A build which
+    /// started comparing a chain against zero points would fail here rather
+    /// than silently refusing a valid count under the wrong name.
     #[test]
     fn a_chain_deformer_owns_no_points() {
         assert_eq!(
@@ -2427,6 +2619,212 @@ mod tests {
             !rules(&puppet).contains(&Rule::BindingValueCountAgreesWithStaleMark),
             "a chain owns no points, so there is no count for a binding to disagree with"
         );
+    }
+
+    // ------------------------------------------------- the joint binding
+
+    /// A subject whose node 3 is a chain deformer with three joints, and whose
+    /// one binding drives the **middle** one by angle and length.
+    ///
+    /// The middle joint deliberately: the first and the last are the two ends
+    /// the length rule is about, and a test for one of them should have to say
+    /// so.
+    fn with_a_joint_binding() -> Puppet {
+        let mut puppet = with_a_chain();
+        let NodeBody::ChainDeformer(held) = &mut puppet.nodes[1].body else {
+            panic!("node 3 is a chain deformer")
+        };
+        held.joints.push(Joint {
+            id: Id(82),
+            position: [0.0, 48.0],
+        });
+        puppet.bindings.push(Binding {
+            id: Id(30),
+            kind: BindingKind::Joint,
+            parameter: Id(20),
+            target: Id(81),
+            values: BindingValues::Joint(
+                [-0.2, 0.0, 0.2]
+                    .into_iter()
+                    .map(|angle| JointDrive {
+                        angle,
+                        length: Some(1.0),
+                    })
+                    .collect(),
+            ),
+            stale: false,
+            grid: None,
+        });
+        puppet
+    }
+
+    #[test]
+    fn a_well_formed_joint_binding_is_valid() {
+        assert_eq!(rules(&with_a_joint_binding()), Vec::new());
+    }
+
+    /// **Not driven is the default, and it is an absence.** A binding that
+    /// stores no length at all is as valid as one that stores a scale at every
+    /// keypoint, and there is nothing else anywhere saying which it is.
+    #[test]
+    fn a_joint_binding_driving_an_angle_alone_is_valid() {
+        let mut puppet = with_a_joint_binding();
+        let BindingValues::Joint(values) = &mut puppet.bindings[0].values else {
+            panic!("the binding drives a joint")
+        };
+        for drive in values {
+            drive.length = None;
+        }
+        assert_eq!(rules(&puppet), Vec::new());
+    }
+
+    /// A joint binding names its joint **by identifier**, and the joint it
+    /// names here sits at a different index in `joints` than its identifier —
+    /// so a build resolving by position reaches nothing and this fails.
+    #[test]
+    fn a_joint_binding_resolves_by_identifier_and_not_by_position() {
+        let mut puppet = with_a_joint_binding();
+        let NodeBody::ChainDeformer(held) = &mut puppet.nodes[1].body else {
+            panic!("node 3 is a chain deformer")
+        };
+        held.joints.swap(0, 2);
+        assert_eq!(
+            rules(&puppet),
+            Vec::new(),
+            "reordering joints leaves every joint binding resolving to the same joint"
+        );
+    }
+
+    /// Zero and negative are both refused, and **finiteness is a different
+    /// rule** — the split the cage's extent already makes, for the reason one
+    /// fixture names one rule.
+    #[test]
+    fn a_joint_length_scale_is_strictly_positive() {
+        for scale in [0.0, -1.0, -0.5] {
+            let mut puppet = with_a_joint_binding();
+            let BindingValues::Joint(values) = &mut puppet.bindings[0].values else {
+                panic!("the binding drives a joint")
+            };
+            values[1].length = Some(scale);
+            assert_names(&puppet, Rule::JointLengthPositive);
+        }
+    }
+
+    #[test]
+    fn a_non_finite_length_scale_is_the_finiteness_rule_and_not_the_sign_one() {
+        for scale in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+            let mut puppet = with_a_joint_binding();
+            let BindingValues::Joint(values) = &mut puppet.bindings[0].values else {
+                panic!("the binding drives a joint")
+            };
+            values[1].length = Some(scale);
+            let named = rules(&puppet);
+            assert!(named.contains(&Rule::NumbersFinite), "{scale}: {named:?}");
+            assert!(
+                !named.contains(&Rule::JointLengthPositive),
+                "{scale} is not a number this format admits anywhere, so the sign \
+                 rule must stay silent: {named:?}"
+            );
+        }
+    }
+
+    /// **The last joint has no link leaving it**, so a length on it scales
+    /// nothing — and the rule is about the length rather than about the joint,
+    /// which the second half asserts by driving that same joint's angle.
+    #[test]
+    fn a_length_on_a_chains_last_joint_is_refused_and_an_angle_is_not() {
+        let mut puppet = with_a_joint_binding();
+        puppet.bindings[0].target = Id(82);
+        assert_names(&puppet, Rule::JointLengthNotOnALastJoint);
+
+        let BindingValues::Joint(values) = &mut puppet.bindings[0].values else {
+            panic!("the binding drives a joint")
+        };
+        for drive in values {
+            drive.length = None;
+        }
+        assert_eq!(
+            rules(&puppet),
+            Vec::new(),
+            "an angle on a last joint is ordinary: the chain still bends there"
+        );
+    }
+
+    /// *Last* is last in the **authored order**, which is the polyline — not
+    /// the highest identifier, which the order deliberately disagrees with.
+    #[test]
+    fn the_last_joint_is_the_last_in_authored_order() {
+        let mut puppet = with_a_joint_binding();
+        // 80, 81, 82 authored becomes 80, 82, 81: the highest identifier is
+        // now in the middle and the last joint is 81.
+        let NodeBody::ChainDeformer(held) = &mut puppet.nodes[1].body else {
+            panic!("node 3 is a chain deformer")
+        };
+        held.joints.swap(1, 2);
+        assert_names(&puppet, Rule::JointLengthNotOnALastJoint);
+    }
+
+    /// Every kind drives what its row in `docs/format.md`'s table says, and
+    /// nothing else. Table-driven over [`BindingKind::ALL`], so a kind added
+    /// to the format arrives here needing an answer.
+    #[test]
+    fn a_bindings_target_resolves_to_something_its_kind_admits() {
+        // Node 2 is a composite, node 3 a chain deformer, node 4 physics, and
+        // 80, 81, 82 are the chain's joints.
+        let admitted: &[(BindingKind, &[u64])] = &[
+            (BindingKind::Transform, &[2, 3, 4]),
+            (BindingKind::Deformation, &[]),
+            (BindingKind::Joint, &[80, 81, 82]),
+        ];
+        assert_eq!(admitted.len(), BindingKind::ALL.len());
+
+        for (kind, targets) in admitted {
+            for target in [2, 3, 4, 80, 81, 82] {
+                let mut puppet = with_a_joint_binding();
+                puppet.bindings[0].kind = *kind;
+                puppet.bindings[0].target = Id(target);
+                puppet.bindings[0].values = match kind {
+                    BindingKind::Transform => {
+                        BindingValues::Transform(vec![transform(), transform(), transform()])
+                    }
+                    BindingKind::Deformation => {
+                        BindingValues::Deformation(vec![vec![[0.0, 0.0]; 3]; 3])
+                    }
+                    BindingKind::Joint => puppet.bindings[0].values.clone(),
+                };
+                let named = rules(&puppet);
+                assert_eq!(
+                    !named.contains(&Rule::BindingTargetKindAdmits),
+                    targets.contains(&target),
+                    "a {} binding on {target}: {named:?}",
+                    kind.as_str()
+                );
+            }
+        }
+    }
+
+    /// A target naming **nothing at all** is the dangling-reference rule's and
+    /// not the kind rule's, so that one defect names one rule.
+    #[test]
+    fn a_target_naming_nothing_is_a_dangling_reference_and_not_a_kind_mismatch() {
+        let mut puppet = with_a_joint_binding();
+        puppet.bindings[0].target = Id(99);
+        let named = rules(&puppet);
+        assert!(named.contains(&Rule::ReferenceResolves), "{named:?}");
+        assert!(!named.contains(&Rule::BindingTargetKindAdmits), "{named:?}");
+    }
+
+    /// A joint binding's value count is judged against its parameter's
+    /// keypoints — **the ordinary rule**, which is what `VAL-5` says staleness
+    /// is derived from for any binding that is not on a cage.
+    #[test]
+    fn a_joint_bindings_count_is_against_its_parameters_keypoints() {
+        let mut puppet = with_a_joint_binding();
+        let BindingValues::Joint(values) = &mut puppet.bindings[0].values else {
+            panic!("the binding drives a joint")
+        };
+        values.pop();
+        assert_names(&puppet, Rule::BindingValueCountAgreesWithStaleMark);
     }
 
     // --------------------------------------------------------- identity
@@ -3529,9 +3927,9 @@ mod tests {
     fn the_schema_lists_the_members_the_reader_knows() {
         use crate::decode::{
             ANIMATION_KEYS, AXIS_KEYS, BINDING_KEYS, CHAIN_KEYS, CONTROL_POINT_KEYS, CURVE_KEYS,
-            EXTENSION_KEYS, FLIP_KEYS, JOINT_KEYS, KEYFRAME_KEYS, KEYPOINT_KEYS, MAPPING_KEYS,
-            MESH_KEYS, NODE_KEYS, PARAMETER_KEYS, PROVENANCE_KEYS, PUPPET_KEYS, TEXTURE_KEYS,
-            TRACK_KEYS, TRANSFORM_KEYS, TRIGGER_KEYS,
+            EXTENSION_KEYS, FLIP_KEYS, JOINT_DRIVE_KEYS, JOINT_KEYS, KEYFRAME_KEYS, KEYPOINT_KEYS,
+            MAPPING_KEYS, MESH_KEYS, NODE_KEYS, PARAMETER_KEYS, PROVENANCE_KEYS, PUPPET_KEYS,
+            TEXTURE_KEYS, TRACK_KEYS, TRANSFORM_KEYS, TRIGGER_KEYS,
         };
 
         let schema = schema();
@@ -3544,6 +3942,7 @@ mod tests {
             ("provenance", PROVENANCE_KEYS),
             ("chain_deformer", CHAIN_KEYS),
             ("joint", JOINT_KEYS),
+            ("joint_drive", JOINT_DRIVE_KEYS),
             ("parameter", PARAMETER_KEYS),
             ("axis", AXIS_KEYS),
             ("keypoint", KEYPOINT_KEYS),
@@ -3578,6 +3977,63 @@ mod tests {
             .collect();
         entry.sort();
         assert_eq!(entry, expected(EXTENSION_KEYS));
+    }
+
+    /// **The schema and the reader name the same binding kinds**, and the
+    /// schema shapes `values` for each.
+    ///
+    /// A kind's token selects the shape of its values, so a kind listed in the
+    /// enum with no branch beneath it is a kind the schema admits and says
+    /// nothing about — the drift this test exists to catch. The node kinds'
+    /// equivalent is below.
+    #[test]
+    fn the_schemas_binding_branches_match_the_kinds_the_reader_knows() {
+        let schema = schema();
+        let binding = schema
+            .get("$defs")
+            .and_then(|defs| defs.get("binding"))
+            .expect("the schema defines a binding");
+
+        let mut kinds: Vec<String> = binding
+            .get("properties")
+            .and_then(|properties| properties.get("kind"))
+            .and_then(|kind| kind.get("enum"))
+            .and_then(crate::json::Json::as_array)
+            .expect("the kind enum")
+            .iter()
+            .filter_map(|value| value.as_str().map(str::to_owned))
+            .collect();
+        kinds.sort();
+        assert_eq!(
+            kinds,
+            expected(
+                &BindingKind::ALL
+                    .iter()
+                    .map(BindingKind::as_str)
+                    .collect::<Vec<_>>()
+            ),
+            "the schema's binding kinds and the reader's disagree"
+        );
+
+        let branches = binding
+            .get("allOf")
+            .and_then(crate::json::Json::as_array)
+            .expect("one branch per kind");
+        for kind in BindingKind::ALL {
+            assert!(
+                branches.iter().any(|branch| {
+                    branch
+                        .get("if")
+                        .and_then(|guard| guard.get("properties"))
+                        .and_then(|properties| properties.get("kind"))
+                        .and_then(|held| held.get("const"))
+                        .and_then(crate::json::Json::as_str)
+                        == Some(kind.as_str())
+                }),
+                "the schema shapes no `values` for a {} binding",
+                kind.as_str()
+            );
+        }
     }
 
     /// A node's members depend on its kind, so the schema states them as
@@ -3709,6 +4165,9 @@ mod tests {
         Rule::CageBindingValuesMatchItsOwnGrid,
         Rule::ChainAtLeastTwoJoints,
         Rule::ChainLinkAboveFloor,
+        Rule::BindingTargetKindAdmits,
+        Rule::JointLengthPositive,
+        Rule::JointLengthNotOnALastJoint,
     ];
 
     /// [`EVERY_RULE`] really is every rule: the `match` is exhaustive, so a
@@ -3758,6 +4217,9 @@ mod tests {
                 Rule::CageBindingValuesMatchItsOwnGrid => "",
                 Rule::ChainAtLeastTwoJoints => "",
                 Rule::ChainLinkAboveFloor => "",
+                Rule::BindingTargetKindAdmits => "",
+                Rule::JointLengthPositive => "",
+                Rule::JointLengthNotOnALastJoint => "",
             };
         }
         let mut names: Vec<&str> = EVERY_RULE.iter().map(|rule| rule.as_str()).collect();

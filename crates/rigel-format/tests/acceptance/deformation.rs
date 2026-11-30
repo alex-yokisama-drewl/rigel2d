@@ -1184,9 +1184,6 @@ fn jnt_3_length_is_drivable_with_exactly_one_stored_form() {
 /// rule wearing a different hat — asserted by the two naming a rule that
 /// `rigged:positive-infinity` does not.
 #[test]
-#[ignore = "needs rigged:joint-length-zero, rigged:joint-length-negative, \
-            rigged:joint-length-infinite and rigged:joint-length-nan — rigged with \
-            exactly one stored length scale replaced. See JNT-4"]
 fn jnt_4_a_length_scale_is_finite_and_strictly_positive() {
     let positive: BTreeSet<String> = ["rigged:joint-length-zero", "rigged:joint-length-negative"]
         .into_iter()
@@ -1223,8 +1220,6 @@ fn jnt_4_a_length_scale_is_finite_and_strictly_positive() {
 /// than it appears to and the rigger's length never takes effect with nothing
 /// saying why. A third-party writer will produce this file.
 #[test]
-#[ignore = "needs rigged:last-joint-length — a length binding targeting a chain's \
-            last joint, every other value of rigged unchanged. See JNT-9"]
 fn jnt_9_a_length_binding_on_the_last_joint_is_refused() {
     let rule = the_rule_named("rigged:last-joint-length");
     assert!(!rule.is_empty(), "refused naming one rule: {rule}");

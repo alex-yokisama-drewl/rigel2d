@@ -550,7 +550,9 @@ fn png_dimensions(payload: &[u8]) -> Option<[u32; 2]> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::puppet::{AxisPolarity, NodeBody, OutputSource, TextureFlip};
+    use crate::puppet::{
+        AxisPolarity, BindingKind, BindingValues, NodeBody, OutputSource, TextureFlip,
+    };
     use crate::validate::Rule;
     use std::path::PathBuf;
 
@@ -757,7 +759,7 @@ mod tests {
 
         assert_eq!(
             puppet.bindings.iter().map(|b| b.id.0).collect::<Vec<_>>(),
-            vec![50, 51, 52, 53, 54]
+            vec![50, 51, 52, 53, 54, 55, 56]
         );
         assert!(puppet.bindings.iter().all(|b| !b.stale));
         // `grid` is a conditional member: the cage's deformation binding
@@ -777,6 +779,44 @@ mod tests {
             Some([cage.rows, cage.columns]),
             "the rows and columns the binding was authored against, not their product"
         );
+
+        // The two `joint` bindings, each naming **one joint** by identifier —
+        // and neither identifier is that joint's index in `joints`, which is
+        // authored 81, 83, 82.
+        let joint_bindings: Vec<(u64, u64)> = puppet
+            .bindings
+            .iter()
+            .filter(|b| b.kind == BindingKind::Joint)
+            .map(|b| (b.id.0, b.target.0))
+            .collect();
+        assert_eq!(joint_bindings, vec![(55, 83), (56, 81)]);
+        // `length` is the conditional one: one binding drives it at every
+        // keypoint and one drives none at all, which is the whole stored form
+        // of *drivable* — there is no flag beside it.
+        let lengths = |id: u64| -> Vec<Option<f64>> {
+            let binding = puppet
+                .bindings
+                .iter()
+                .find(|b| b.id == Id(id))
+                .expect("a joint binding");
+            let BindingValues::Joint(values) = &binding.values else {
+                panic!("binding {id} drives a joint")
+            };
+            values.iter().map(|drive| drive.length).collect()
+        };
+        assert!(lengths(55).iter().all(Option::is_none));
+        assert_eq!(
+            lengths(56),
+            vec![
+                Some(0.8),
+                Some(0.9),
+                Some(1.0),
+                Some(1.05),
+                Some(1.2),
+                Some(1.25)
+            ]
+        );
+
         assert_eq!(puppet.animations.len(), 1);
         assert_eq!(puppet.animations[0].tracks.len(), 2);
         assert_eq!(puppet.channel_mappings.len(), 1);

@@ -954,6 +954,9 @@ fn a_bindings_values_are_one_per_keypoint_of_its_parameter() {
         let stored = match &binding.values {
             BindingValues::Transform(values) => values.len(),
             BindingValues::Deformation(values) => values.len(),
+            // Mechanical, as above: a kind added to the format arrives here
+            // needing an arm, and this one asserts nothing of its own.
+            BindingValues::Joint(values) => values.len(),
         };
         assert_eq!(
             stored,
