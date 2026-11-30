@@ -267,7 +267,7 @@ The one `mesh_group` left in `crates/` is in
 in a 1.x file**. It is not a name for anything this build has, and rewriting it would make the
 fixture a 1.x file carrying a 2.x kind — a shape nobody ever wrote. The function says so.
 
-### 2b. Commission `DEG-1`'s tests, design-blind — `todo`
+### 2b. Commission `DEG-1`'s tests, design-blind — `done`
 
 **A sequencing mistake by the dispatching session, fixed the same way as task 1b.** `DEG-1` was
 brought into scope *after* 1b commissioned the tests, so 1b's module excludes it — and task 2
@@ -278,11 +278,28 @@ That is exactly what 1b existed to prevent, and tasks 3 and 5 would hit it again
 **re-derive something that already passes**, which is the check the mistake cost us: a derived
 cage row that fails the current build is the most valuable thing it can return.
 
-**Done when:** the rows are merged into `crates/rigel-format/tests/acceptance/deformation.rs`,
-every new red test is assigned to task 3, 4 or 5, and any cage row that fails the current build
-is either a defect fixed here or a finding recorded with its reason.
+**Result: no derived cage row fails.** Task 2's implementation holds up to an independent
+reading, including cases the corpus does not carry — a non-finite extent on the **second** axis,
+a non-positive one on the **first**, a **negative** extent on either, and a surplus offset
+against both a mesh and a cage's own grid. Rejections are attributable too: each derived case is
+refused by the same rule as its committed sibling, names the offending cage, and non-finite and
+non-positive name **different** rules.
+
+**What the sequencing mistake did leave is a corpus gap.** Those axes and that direction pass
+today with nothing committed standing guard, and a derived case leaves nothing for `VAL-12`'s
+and `VAL-13`'s sweeps over the catalogue to find. **`rigged:binding-count-surplus-unmarked` and
+`rigged:cage-binding-count-surplus` are owed** — task 3 picks them up, being adjacent work.
+
+The module landed as its own file, `tests/acceptance/deformation_degenerate.rs`: 9 passing, 9
+`#[ignore]`d naming the chain and joint fixtures they wait on.
 
 ### 3. A chain deformer becomes a node kind — `todo`
+
+**Fixtures owed here**, from task 2b's commission, each specified in its write-up:
+`rigged:chain-joints-below-two`, `rigged:chain-joint-position-nonfinite`, a fixture for **two
+adjacent joints below the link floor**, and the accepted `chain-folded`. Plus the two carried
+from task 2b's corpus gap: `rigged:binding-count-surplus-unmarked` and
+`rigged:cage-binding-count-surplus`. Un-`#[ignore]` each row as its fixture lands.
 
 **Also fix on the way:** [puppet-acceptance.md](../requirements/puppet-acceptance.md)'s `VAL-16`
 used to enumerate the containing kinds and has been made declaration-driven instead, so adding
@@ -297,6 +314,10 @@ deformer it used to own. Containment: a chain deformer may not be the root, a ca
 `joints` in authored order.
 
 ### 4. The `joint` binding kind — `todo`
+
+**Fixtures owed here:** `rigged:joint-length-nonfinite`, `rigged:joint-length-nonpositive` —
+**two defects, two fixtures, two rules**, as the cage's extent already is — and
+`rigged:joint-angle-nonfinite`.
 
 A binding that drives one joint's angle and optionally its length. Its stored values, its
 arity rule against the joint it names, and its rejected fixtures.
