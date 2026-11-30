@@ -16,8 +16,8 @@ rest coordinates, outermost-last; and nothing degenerate or non-finite reaches g
 
 ## Status
 
-**Current task:** 2b and 5b — the two halves of the limits conversation — then 8 and 9
-(tasks 4b, 5, 6 and 7 are done; 8 is unblocked)
+**Current task:** 2b and 5b — the two halves of the limits conversation — then 9
+(tasks 4b, 5, 6, 7 and 8 are done)
 **Blocked on:** nothing
 
 ---
@@ -452,7 +452,7 @@ may be interpreted ([I1](../invariants.md)).
 The corollary the assumption drew — that the install-work charge over-charges such a file — is
 false with it. The charge was already right; the runtime was the half that was wrong.
 
-### 8. `moves_a_physics_anchor` becomes correct — `todo`
+### 8. `moves_a_physics_anchor` becomes correct — `done`
 [plan.md](plan.md) records it as **knowingly wrong until S4c**: it reads *a binding on a node at
 or above a physics node* as *a binding that moves that node's anchor*, which a deformation
 binding does not. It becomes correct when a deformer displaces descendant origins, which is this
@@ -460,6 +460,22 @@ subsystem. **Four S4b tasks each checked it and left it deliberately — do not 
 stray.**
 **Done when:** it reflects what actually moves an anchor, with a test that fails against the old
 reading.
+
+**What was wrong turned out to be the `joint` row, not the `deformation` one.** Task 4b made a
+deformation binding on a cage above a physics node move that node's anchor, so the old reading
+became right about the kind it had been wrong about. What it was still wrong about is a `joint`
+binding: its target is a **joint identifier**, which a walk up the node tree can never match
+against a node's, so every driven chain read as reaching nothing. The predicate now has a row
+per binding kind, and `the_physics_anchor_predicate_agrees_with_the_pass` checks each against
+what driving the parameter actually does to the simulation — the joint row is the one that fails
+against the old reading.
+
+**And it found a gap in `physics::anchors`** — see *Contradicts docs*. A deformer that is a
+physics node's **direct parent** displaces that node's own origin and leaves its anchor where it
+was, because `anchors` rebuilds the anchor from the **parent's** accumulated transform. The
+predicate states what the pass does rather than what the model says, because a wrong oracle here
+would redden `TRACK-2` for something that is not `TRACK-2`'s. Left as a finding: it is a change
+to the physics pass, not to this predicate.
 
 ### 9. `DEG-5`'s two fixtures — `todo`
 `rigged:joint-binding-count-surplus` and `…-deficit`. The one remaining `#[ignore]` in the
@@ -542,6 +558,11 @@ branch or blocks every merge. It belongs in task 10 or its own branch once S4c i
   surface.
 - **The unit-test puppets in `deforming.rs` are files a loader accepts**, which they were not:
   they carried the puppet's identifier on a node as well and named a texture nothing held.
+- **`moves_a_physics_anchor` has a row per binding kind** and no longer reads a `joint`
+  binding's target as a node identifier. `the_physics_anchor_predicate_agrees_with_the_pass`,
+  beside it, checks the predicate against the pass over four shapes — one binding kind on
+  `body_lean` at a time, with a physics subtree moved under the chain for the row the old
+  reading fails.
 - **Unfamiliar kinds evaluate inertly** (`UNK-1`, `UNK-4`): `Resolved::of` resolves a parent
   through any run of opaque entries, so a subtree beneath a kind this build cannot read stays
   inside the deformers above it and takes nothing from the entry.
@@ -555,6 +576,21 @@ branch or blocks every merge. It belongs in task 10 or its own branch once S4c i
 
 **Contradicts docs:**
 
+- **`docs/evaluation.md` now says two things about a physics anchor that stopped agreeing when
+  stage 6 landed, and `physics::anchors` implements the older one.** *Physics reads backwards,
+  once* defines the anchor as *the ancestors' accumulated transform composed with the node's own
+  undisplaced composed transform*, which is what `anchors` builds; the stage-6 section task 4b
+  added says *the accumulated transform is what a physics anchor and a nested rotation's pivot
+  need*, and that transform is the one stage 6 **displaced**. The two disagree for a physics
+  node whose parent is a deformer: `anchors` rebuilds from the parent, so the node's own origin
+  displacement — the thing `DEF-7` exists for, and which `Pose::transform` does carry — never
+  reaches the arm. `rigged` is exactly that shape, with `hair_physics` a direct child of the
+  cage: drive the cage's deformation binding alone and `hair_physics` does not move while
+  `hair_physics_tip`, one level further down, does. The visible failure is the hair hanging
+  straight off a bent cage, which is `DEF-7`'s own wrong-build clause one level down.
+  **Not fixed here**: it is a change to the physics pass and to what stage 6 has to hand it,
+  which is a task, not a predicate. Which of the two sentences is the rule is a question for
+  whoever takes it.
 - **`rigel_format::OpaqueNode::parent` says it is read *"to place the entry back in the canonical
   order, and to resolve a reference to the entry … never to interpret it"*, and that list is
   already short by one.** `rigel_format::install_work::Tree` reads it to walk *through* the
@@ -739,6 +775,13 @@ branch or blocks every merge. It belongs in task 10 or its own branch once S4c i
   which is a file from a writer that is not ours. The second fixture stores
   `MIDDLE, UNDER, OUTER, INNER` precisely so that neither stored order nor its reverse gives
   the specified result.
+- **A physics node's anchor is not `Pose::transform` of that node**, and the gap is invisible
+  on the obvious fixture. `rigged` carries two physics nodes, one under the other, and the
+  deeper one's anchor *does* move when a cage above them bends — so a test asserting *a
+  deformer above a physics node moves its anchor* over the puppet as a whole passes while the
+  node directly beneath the cage sits still. Only a shape with **one** physics node directly
+  beneath the deformer tells the two apart.
+
 - **A detached subtree looks like a stiff one, and `UNK-1`'s first clause passes either way.**
   *The part beneath the unknown kind draws* holds whether the subtree hangs from the cage or
   from nothing at all — a detached part still has its own vertices and its own transform, and
@@ -759,6 +802,9 @@ branch or blocks every merge. It belongs in task 10 or its own branch once S4c i
 
 **Deferred:**
 
+- **Carrying the physics node's own stage-6 origin displacement into its anchor** — see
+  *Contradicts docs*. It needs stage 6 to hand `anchors` what it applied, and it needs
+  `docs/evaluation.md` to say which of its two sentences is the rule.
 - **Section L's rows in `rigel-runtime`'s acceptance suite.** `UNK-1` and `UNK-4`'s evaluated
   halves are asserted in `crates/rigel-runtime/tests/unfamiliar_kinds.rs`, which is the
   implementer's own check and deliberately not in `tests/acceptance/` — the position
