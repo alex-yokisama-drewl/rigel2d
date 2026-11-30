@@ -618,6 +618,31 @@ readings apart — `rigged` with its second physics node hung from the root, so 
 beneath the cage is the cage's direct child. That row fails against the parent-based reading,
 which was checked by putting it back.
 
+### 5c. A cage's grid points are materialised and charged by nothing — `todo`
+
+Found by task 2b while building the derived-influence limit, and **not closed there** because it
+is a third limit rather than a correction to that one.
+
+`rigel_runtime::resolve::rest_vertices` materialises every cage's grid points into the rest
+buffer, and the pose keeps a second copy. A **composite may be root and may contain cages**, so a
+composite root with `NodeCount − 1` flat cages at `CageGridPointCount` each is `2159 × 16_384` ≈
+**35.4M points — about 283 MB per buffer and 566 MB across the two**, against
+[platform.md](../requirements/platform.md)'s 700 MB player budget.
+
+**It charges zero under both new limits**, because `install-work` and `derived-influence-bytes`
+are charges over *passes* and a flat tree has none. It charges nothing under any payload or
+parse-tree figure either: a cage's grid points are derived from `rows × columns` rather than
+stored, so the file is **a few kilobytes**. That amplification is the decompression bomb's shape
+in a quantity nothing currently measures.
+
+**S4c created it** — before stage 6 a cage loaded and did nothing, so nothing materialised its
+grid.
+
+**Done when:** a puppet-wide aggregate of cage grid points is a load limit with its own just-over
+fixture, checked at **load** (`I4`) as a closed form over stored counts. It is the same shape
+[format.md](../format.md) already records as owed for deformer binding values, and `WORK-7` is
+where the criterion row goes.
+
 ### 10. The documents catch up, and the plan moves on — `todo`
 Including two items carried into this branch rather than left in a session: the **CI concurrency
 defect** (below) and anything the handoff turns up.
