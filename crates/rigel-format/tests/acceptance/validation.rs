@@ -668,7 +668,7 @@ fn val_27_two_tracks_for_one_parameter_are_rejected() {
         "the rejection names the animation the duplicate is in"
     );
     assert!(
-        offenders.len() >= 2,
+        offenders.difference(&animations).next().is_some(),
         "and the parameter or the tracks that collide, so it can be acted on"
     );
 }
@@ -717,6 +717,16 @@ fn val_30_a_coordinate_list_carries_one_coordinate_per_axis() {
             "control_points",
             &animations,
         ),
+        // **The clause the other two cannot establish.** `VAL-30` requires
+        // that on a control point the rule is *not gated on the segment's
+        // mode*; both fixtures above install a well-formed Bézier segment, so
+        // a validator that gated the check on the mode would still pass every
+        // assertion they make. This one carries no `interpolation` member.
+        (
+            "rigged:control-point-coordinates-without-bezier",
+            "control_points",
+            &animations,
+        ),
     ] {
         assert_rejected_naming(name, Rule::OneCoordinatePerAxis);
 
@@ -734,8 +744,12 @@ fn val_30_a_coordinate_list_carries_one_coordinate_per_axis() {
             offenders.intersection(owners).next().is_some(),
             "{name}'s rejection names the entity the defect is reached through"
         );
+        // **The inner entity, not merely a second identifier.** `len() >= 2`
+        // is satisfied by two owners, which would not establish the clause:
+        // the criterion asks that the rejection name the keypoint, the track
+        // or the mapping *as well as* the entity it is reached through.
         assert!(
-            offenders.len() >= 2,
+            offenders.difference(owners).next().is_some(),
             "{name}'s rejection also names the keypoint or the track, so it can be acted on"
         );
     }
@@ -781,7 +795,7 @@ fn val_31_a_channel_mapping_carries_one_entry_per_axis() {
             "{name}'s rejection names the parameter the count is wrong against"
         );
         assert!(
-            offenders.len() >= 2,
+            offenders.difference(&parameters).next().is_some(),
             "and the mapping itself, so it can be acted on"
         );
     }

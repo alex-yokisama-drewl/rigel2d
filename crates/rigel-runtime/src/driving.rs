@@ -154,6 +154,14 @@ pub(crate) fn blend_weight(animation: &ResolvedAnimation, playhead: f64, blend: 
     if blend <= 0.0 {
         // A track declaring no blend cuts off at the last keyframe, which is
         // what its file asks for.
+        //
+        // **Unreachable while [`advance_playheads`] stops a release at
+        // `length + release_tail`**, which for a zero blend is the last
+        // keyframe itself — so the animation has already stopped playing and
+        // nothing asks this function for a weight. Kept because the two
+        // readings of *what happens at the last keyframe* live in different
+        // functions, and the one that is currently dead is the one that
+        // would silently disagree if the stop ever moved.
         return 0.0;
     }
     let t = (past / blend).clamp(0.0, 1.0);

@@ -637,8 +637,21 @@ fn map_6_a_curve_holds_its_end_values_outside_its_stored_domain() {
                 .any(|(value, [low, high])| value < low || value > high)
         })
         .collect();
+    // **One below and one above**, counted separately. `outside.len() >= 2`
+    // is satisfied by two cases below the domain, which would leave the
+    // holding rule untested at the far end — and `MAP-6` asks for both.
+    let below = cases.iter().filter(|(_, sent, _)| {
+        sent.iter()
+            .zip(&domains)
+            .any(|(value, [low, _])| value < low)
+    });
+    let above = cases.iter().filter(|(_, sent, _)| {
+        sent.iter()
+            .zip(&domains)
+            .any(|(value, [_, high])| value > high)
+    });
     assert!(
-        outside.len() >= 2,
+        below.count() >= 1 && above.count() >= 1,
         "the fixture must commit a case below a stored domain and one above it, \
          or nothing here distinguishes holding from extrapolating"
     );

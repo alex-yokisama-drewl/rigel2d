@@ -145,10 +145,20 @@ fn concern_physics_cannot_produce_a_non_finite_or_out_of_range_value() {
         "the swept constants must stay inside what a file may declare, or this tests nothing"
     );
 
-    let ranges: Vec<(Id, [f64; 2])> = puppet
+    // **Per axis.** Each axis declares its own range, so reading axis zero's
+    // and comparing every axis against it would pass a value that left the
+    // range its own axis declares — `body_lean` declares `[-1, 1]` on one
+    // axis and `[0, 1]` on the other, and the concern entry says *inside its
+    // declared range*.
+    let ranges: Vec<(Id, Vec<[f64; 2]>)> = puppet
         .parameters
         .iter()
-        .map(|parameter| (parameter.id, parameter.axes[0].range))
+        .map(|parameter| {
+            (
+                parameter.id,
+                parameter.axes.iter().map(|axis| axis.range).collect(),
+            )
+        })
         .collect();
     let mut runtime = Runtime::install(puppet);
 
@@ -160,7 +170,7 @@ fn concern_physics_cannot_produce_a_non_finite_or_out_of_range_value() {
         } else {
             support::frame()
         });
-        for node in runtime.nodes() {
+        for &node in runtime.nodes() {
             // The accumulated transform is an affine matrix: its components
             // are the two linear columns and the translation one, and every
             // one of them must be finite.
@@ -181,11 +191,12 @@ fn concern_physics_cannot_produce_a_non_finite_or_out_of_range_value() {
                 );
             }
         }
-        for (parameter, [low, high]) in &ranges {
+        for (parameter, per_axis) in &ranges {
             let handle = support::parameter_handle(&runtime, *parameter);
             for (axis, value) in runtime.pose().parameter(handle).iter().enumerate() {
+                let [low, high] = per_axis[axis];
                 assert!(
-                    value.is_finite() && (*low as f32..=*high as f32).contains(value),
+                    value.is_finite() && (low as f32..=high as f32).contains(value),
                     "frame {frame}: {parameter:?} axis {axis} left its declared range at {value}"
                 );
             }
@@ -213,7 +224,7 @@ fn concern_animation_evaluation_is_finite_for_every_finite_file() {
     }
     for _ in 0..60 {
         runtime.advance(support::frame());
-        for node in runtime.nodes() {
+        for &node in runtime.nodes() {
             for vertex in runtime.pose().vertices(node) {
                 assert!(
                     vertex[0].is_finite() && vertex[1].is_finite(),
@@ -244,7 +255,7 @@ fn concern_animation_evaluation_is_finite_for_every_finite_file() {
     }
     for _ in 0..120 {
         runtime.advance(support::frame());
-        for node in runtime.nodes() {
+        for &node in runtime.nodes() {
             for vertex in runtime.pose().vertices(node) {
                 assert!(
                     vertex[0].is_finite() && vertex[1].is_finite(),

@@ -73,8 +73,8 @@
 //! too: the sum that overflows to infinity in `rigged:float-range` is finite in
 //! `f64`.
 //!
-//! **No document states the figure**, which is reported as a gap in
-//! `docs/wip/s4-evaluation-pass.md`.
+//! The figure is stated in `docs/evaluation.md`, under *The order* — every
+//! stage evaluates in 32-bit floating point.
 
 pub mod clamp;
 mod composing;

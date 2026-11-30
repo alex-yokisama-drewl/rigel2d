@@ -12,12 +12,13 @@
 //!
 //! # What these tests do not assert about scale
 //!
-//! Translation and rotation only. `docs/evaluation.md` says transforms sum
-//! **componentwise**, and a transform binding's values are **deltas** — but
-//! the identity element of a scale delta is stated nowhere, and `rigged`'s own
-//! binding values write `1.0` in the slot that means *no change*, which summed
-//! over three bindings would treble a node. Reported as a finding. Nothing
-//! here depends on the answer.
+//! Translation and rotation only, and by choice rather than because the
+//! question is open. `docs/evaluation.md` section 4 settles it: translation
+//! and rotation **sum** onto the authored transform and scale **multiplies**
+//! into it, which `composing.rs` implements — so `1.0` in a transform
+//! binding's scale slot is the identity it reads as, and three such bindings
+//! leave a node where it was. Nothing here depends on it; the physics
+//! displacement these tests read is a translation and a rotation.
 
 use rigel_format::{Id, NodeBody, Puppet, Transform};
 use rigel_runtime::{Pose, Runtime};
@@ -463,7 +464,7 @@ fn phys_9_a_physics_node_driving_its_own_ancestors_binding_evaluates() {
     );
 
     let runtime = settled(support::puppet("rigged:physics-drives-ancestor"));
-    for node in runtime.nodes() {
+    for &node in runtime.nodes() {
         for vertex in runtime.pose().vertices(node) {
             assert!(
                 vertex[0].is_finite() && vertex[1].is_finite(),

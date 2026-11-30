@@ -201,7 +201,10 @@ whitespace, a fixed number format, UTF-8.
 siblings is draw order — the one thing order is allowed to decide. Every other collection is
 ordered by identifier, with these exceptions: keypoints by position along their axis, keyframes
 by time, an animation's triggers by event name, because a trigger has no identifier, and **a
-chain deformer's `joints`, which are not sorted at all**.
+chain deformer's `joints`, which are not sorted at all**. **A per-axis list is positional**
+and is never sorted either: its entries are matched to the parameter's axes by position, so a
+sort would change which axis an entry belongs to. A channel mapping's channels and response
+curves and a physics node's `output_source` and `output_scale` are such lists.
 
 **`joints` is the second collection whose order is its meaning rather than a sort.** The order is
 the polyline, so a canonical sort by identifier would rewire the chain into a different shape
@@ -436,7 +439,6 @@ Two outputs, and the first is what makes a chain work with no chain mechanism in
   naming the source per axis covers every ordering, covers a one-dimensional parameter without a
   special case, and does not grow when a fifth quantity is wanted.
 
-
 **Lower bounds are declared; no constant carries an upper one.** The validator requires `length`
 and `frequency` above zero, `gravity` and both dampings at or above zero, and every value finite,
 and nothing above that. Settled 2026-11-30 by the integrator-stability sweep this section had
@@ -447,9 +449,10 @@ belongs to the runtime rather than to the file.
 resting place has a closed form — gravity over the spring's stiffness, which is the square of
 `2π·frequency`. Twenty seconds of frames at a sixtieth of a second each, with the settled stretch
 compared against that closed form; frequency, damping, length and gravity swept in turn, each
-across the representable range. The sweep is two tests in
-`crates/rigel-runtime/src/physics.rs` — `a_pendulum_settles_where_its_closed_form_says_below_the_frontier`
-and `past_the_frontier_the_simulation_stays_bounded_and_repeatable` — so the figures below are
+across the representable range. The sweep is
+`a_pendulum_settles_where_its_closed_form_says_below_the_frontier` and
+`past_the_frontier_the_simulation_stays_bounded_and_repeatable`, both in
+`crates/rigel-runtime/src/physics.rs`, so the figures below are
 re-derived on every run rather than recorded once here.
 
 | Swept | Where the simulation stops tracking the closed form |
@@ -469,8 +472,8 @@ the next. What a frontier is good for is a **warning in Studio**, where the rigg
 knob they are turning.
 
 **Past the frontier the simulation is bounded, finite and repeatable rather than right**, which
-is what makes declining an upper bound safe and is asserted to the float limit by the second of
-those two tests. The runtime bounds the simulation itself rather than trusting the constants:
+is what makes declining an upper bound safe and is asserted to the float limit by
+`past_the_frontier_the_simulation_stays_bounded_and_repeatable`. The runtime bounds the simulation itself rather than trusting the constants:
 see [evaluation.md](evaluation.md#physics-cannot-run-away-proposed). A constant outside any range
 we would have set produces an ugly rig, not a crash — which is what the open question turned out
 to have been about.
@@ -538,6 +541,16 @@ type field**: looping is not a different kind of animation, it is one of the ans
 question of what happens at the end, and that is the thing that actually differs between a
 breathing idle, a one-off emote and a state a puppet moves into and stays in.
 
+**`[open]`: what `blend_duration` is measured from.** Here it is the
+ramp of the release end behaviour, which is a function of the playhead.
+[performing.md](requirements/performing.md#an-animation-is-started-by-a-trigger-and-triggers-are-puppet-data-proposed)
+says an animation released by a **clearing event** blends out over each track's own blend
+duration too — and that can happen at any playhead position, so it needs a clock counting from
+the stop. One field cannot serve both clocks without a statement of which. Nothing may
+assume either reading, and `END-2` in [puppet-acceptance.md](requirements/puppet-acceptance.md)
+inherits the question. Waiting on the owner; listed in
+[open-questions.md](wip/open-questions.md).
+
 ### A trigger **[proposed]**
 
 **An animation carries a list of triggers, and a trigger carries one thing: the name of the scene
@@ -568,6 +581,14 @@ ordered by event name — established by the writer, like every other ordered co
 puppet assembled in memory saves canonically rather than depending on how it was read — and **one animation naming one event twice is invalid**: the second says
 nothing the first did not, and this format refuses meaningless duplication wherever a reader
 would have to decide what it meant.
+
+**A trigger only starts; stopping is a rule outside the format.** An animation started by an
+event that can clear is **released when it clears**, so *source regained* needs no trigger of its
+own and a fallback idle never outlives the loss it answers. *On load* does not clear, so what it
+starts runs to its end behaviour. No field stores any of this: the rule belongs to the event, not
+to the trigger, and
+[performing.md](requirements/performing.md#an-animation-is-started-by-a-trigger-and-triggers-are-puppet-data-proposed)
+carries the argument.
 
 **A scene event carries no payload**, so a puppet file cannot learn which trackers or ports a person
 has. That is a property of the event the scene raises rather than of anything stored.

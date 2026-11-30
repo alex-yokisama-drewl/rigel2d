@@ -124,8 +124,13 @@ cancel. Demanding exactness would mean special-casing a lone track, which is mac
 guarantee nothing needs. A track at neutral contributing exactly zero is the claim that does
 have to hold, and it does, because the subtraction is exact when the operands are equal.
 
-A track blends in and out over its declared
-blend duration, which keeps every transition into and out of a fallback behaviour continuous
+**A track's blend factor scales its contribution and never moves the curve.** Before its first
+keyframe a track contributes that keyframe's value, which is a fact about the curve; the factor
+applies to what the curve yields, after it. The factor is keyed to **the moment a track enters or
+leaves the sum** and never to the playhead, so **a loop does not re-blend** — a wrap does not
+re-enter the sum. **Absent is zero**: a track that declares no blend enters and leaves at full
+strength, and nothing blends in unless asked. This is what lets an author keep every transition
+into and out of a fallback behaviour continuous
 ([performing.md](requirements/performing.md#what-the-puppet-does-when-its-source-drops-is-a-scene-setting-decided)).
 
 **This is the price: an animation can push a parameter but never force it to a value.** *Head
@@ -166,9 +171,13 @@ one: that bounds a mapped channel, this bounds the total.
 
 **A non-finite sum rests the parameter at its neutral keypoint**, not at a range edge. Every
 contribution is finite and inside range, but a range may reach the float limit, so a sum can
-overflow to infinity and `inf - inf` is NaN. A NaN passes straight through the obvious clamp —
-Rust's `f32::clamp` propagates it — and would reach geometry, which [I2](invariants.md)
-forbids on every failure path. An edge is a value somebody might have meant; neutral is the
+overflow to infinity. **Summed strictly in the order above, an infinity is the only non-finite
+value a conforming build can reach**: once a partial sum has overflowed, no finite contribution
+cancels it. `inf - inf` is NaN, and reaching it needs a build that **regroups** the sum, so that
+two contributions overflow separately, to opposite signs, before they meet. `CLAMP-3` is the
+catch for such a build, not a case a correct one visits. A NaN passes straight through the
+obvious clamp — Rust's `f32::clamp` propagates it — and would reach geometry, which
+[I2](invariants.md) forbids on every failure path. An edge is a value somebody might have meant; neutral is the
 one value every parameter declares as rest.
 
 **The clamp is derived and never stored.** **Reporting it is edge-triggered and coalesced** —
@@ -201,10 +210,14 @@ the curve a function of time.
 
 ### Physics reads backwards, once **[proposed]**
 
-Physics reads the previous frame's accumulated transform **of its own node**, which is what
-makes hair follow a head turn. That is the one backward read, it is a frame old deliberately,
-and it is why the pass never iterates. A physics node reads no node but its own, so physics adds
-no reference kind and leaves a deletion nothing to dangle.
+Physics reads the previous frame's **anchor** — its ancestors' accumulated transform composed
+with the node's own *undisplaced* composed transform, as [vocabulary.md](vocabulary.md) defines
+it — which is what makes hair follow a head turn. That is the one backward read, it is a frame
+old deliberately, and it is why the pass never iterates. **The anchor is not the node's own
+accumulated transform**: that carries the node's own displacement, so reading it would be
+self-referential and the simulation would feed on its output and run away. A physics node reads
+no node by reference — the ancestors' transform is where the tree puts it, not something stored
+— so physics adds no reference kind and leaves a deletion nothing to dangle.
 
 **A physics node's simulation also displaces its own node's transform**, and that displacement
 joins the componentwise sum at stage 4 like any other contribution. This is what makes a chain
@@ -245,8 +258,9 @@ equivalent, because a child never influences its parent — a chain is a cascade
 **What these bounds buy is the severity of a bad rig, not its absence.** A node whose constants
 are unstable at the fixed step still buzzes against its clamp. It does not produce a non-finite
 transform, it never reaches the render surface ([I2](invariants.md)), and it cannot cost
-unbounded time. That is why the upper bounds on the constants themselves can stay `[open]` in
-[format.md](format.md) without holding anything up.
+unbounded time. That is why the constants carry no upper bound in the file:
+[format.md](format.md#what-the-simulation-drives-proposed) settled on none, the frontier being a
+property of this fixed step and not of the file.
 
 **The pattern this forces, named because it is what riggers will reach for.** Inertia on a
 tracked value — a head turn that overshoots and settles — is not physics modulating the tracked
@@ -257,9 +271,14 @@ origin.
 
 ## 3. Binding evaluation **[proposed]**
 
-A binding stores values at its parameter's keypoints. Evaluating it means finding the keypoints
+A binding stores values at its parameter's keypoints. **A binding's n-th value belongs to its
+parameter's n-th stored keypoint.** A keypoint carries an identifier and a binding's entries
+name none, so positional correspondence is the only reading there is, and everything in this
+stage rests on it. Evaluating a binding means finding the keypoints
 bracketing the parameter's current value and interpolating — two on a one-dimensional axis, four
-bilinearly on a two-dimensional one. Linear is the only mode the format defines between
+bilinearly on a two-dimensional one. **Outside a parameter's stored coordinates the behaviour
+holds the first and last value**, the rule a track's keyframes and a response curve already
+follow; nothing extrapolates. Linear is the only mode the format defines between
 keypoints; another is a format addition and does not change anything in this document. That
 is a different question from how a track interpolates between keyframes, which is per segment
 and answered under [driving](#a-tracks-value-at-a-time-proposed).
@@ -386,6 +405,25 @@ one — the tree states it. Composing components down the tree instead would be 
 merely different, because a child's local translation has to be rotated and scaled by its parent
 before it means anything, and adding the two would leave a rotated parent failing to carry its
 child around with it.
+
+**The matrix convention, which the render stage needs as much as this one does.** A node's
+accumulated transform is an affine matrix: a **column-major** linear part and a translation. A
+child's is `above * own` — the ancestor's accumulated matrix applied to the node's own — and a
+root's accumulated matrix is its own. Stated here because the stage that consumes it is in a
+different crate, and a renderer that assumes the other handedness or the other multiplication
+order produces a puppet that is subtly wrong everywhere rather than obviously wrong anywhere.
+
+An unrotated node's matrix carries **`-0.0`** where a hand-written identity carries `0.0`, because
+the entry is computed as `scale × -sin`. The two compare equal under `==` and differ under a
+bit-wise comparison, which is a trap for a test that digests a matrix against a literal rather
+than against the same code path.
+
+**The axis convention.** Puppet space has **`+y` downward**, and a gravity multiplier of one
+means `980` puppet pixels per second squared. Both are read off the reference puppet's own
+geometry rather than declared anywhere in a file, and both bind the whole runtime — if the
+first is wrong, gravity pulls every rig's hair upward, and the fix is one constant.
+[runtime.md](runtime.md)'s *The frame has one convention* is about colour and alpha and is a
+different rule.
 
 Both deformer kinds then act on everything beneath them, after the composition stage — so a node
 beneath a deformer has finished composing its own deformations before the deformer is applied to

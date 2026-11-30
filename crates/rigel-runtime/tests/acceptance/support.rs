@@ -269,7 +269,7 @@ pub fn digest(runtime: &Runtime, pose: &Pose) -> u64 {
             hash = hash.wrapping_mul(0x1000_0000_01b3);
         }
     };
-    for node in runtime.nodes() {
+    for &node in runtime.nodes() {
         // The accumulated transform is an affine matrix, so its components
         // are the two linear columns and the translation one. Hashing a
         // matrix is the same claim as hashing the triple it replaced — every
@@ -302,7 +302,8 @@ pub fn digest(runtime: &Runtime, pose: &Pose) -> u64 {
 pub fn all_vertices(runtime: &Runtime, pose: &Pose) -> Vec<(Id, Vec<[f32; 2]>)> {
     runtime
         .nodes()
-        .into_iter()
+        .iter()
+        .copied()
         .map(|node| (runtime.node_id(node), pose.vertices(node).to_vec()))
         .collect()
 }
@@ -427,7 +428,7 @@ pub fn trace(
                 .collect::<Vec<_>>(),
         );
         geometry.push(digest(runtime, pose));
-        finite.push(runtime.nodes().into_iter().all(|node| {
+        finite.push(runtime.nodes().iter().copied().all(|node| {
             pose.vertices(node)
                 .iter()
                 .all(|vertex| vertex[0].is_finite() && vertex[1].is_finite())

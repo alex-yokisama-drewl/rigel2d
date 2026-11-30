@@ -299,6 +299,19 @@ impl Pose {
     /// node's own transform became — *differs from its authored transform by
     /// the bob's offset* — which the accumulated form cannot answer without
     /// the caller undoing its ancestors.
+    /// **This value is not guarded, and [`Pose::transform`] is.** Stage 5
+    /// substitutes the node's rest transform for a non-finite composition,
+    /// and the geometry stage drops a non-finite offset — both at the point
+    /// where the fallback is knowable, which is why neither guard can move
+    /// to this accessor: the rest transform lives in the resolved puppet and
+    /// not in the pose.
+    ///
+    /// So a consumer that feeds the render surface reads [`Pose::transform`]
+    /// and [`Pose::vertices`], never this. Reading this one and placing
+    /// geometry with it would walk around
+    /// [I2](../../../docs/invariants.md), which binds **every** failure path.
+    /// `docs/concerns/security.md` carries the entry that checks it once
+    /// there is a consumer to check.
     pub fn composed_transform(&self, node: NodeHandle) -> PosedTransform {
         self.composed[node.0]
     }
@@ -366,6 +379,10 @@ impl Pose {
     /// criterion is about the composition order and a vertex position would
     /// carry the node's transform as well — which is not what was derived by
     /// hand.
+    /// **Not guarded**, for the reason [`Pose::composed_transform`] gives: a
+    /// non-finite offset is dropped where it is applied, by the geometry
+    /// stage, so what is stored here is what stage 4 summed. A consumer
+    /// placing geometry reads [`Pose::vertices`].
     pub fn deformation(&self, node: NodeHandle) -> &[[f32; 2]] {
         &self.deformation[self.node_spans[node.0]..self.node_spans[node.0 + 1]]
     }

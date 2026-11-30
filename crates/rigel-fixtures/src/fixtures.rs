@@ -1856,6 +1856,39 @@ fn animation_shape(c: &mut Catalogue) {
         },
     );
 
+    c.variant(
+        "rigged:control-point-coordinates-without-bezier",
+        Expect::Rejected,
+        "a Bézier control point carrying two values where the parameter its track drives \
+         declares one axis, on a keyframe that declares no Bézier segment",
+        |doc| {
+            // **The arity half of `rigged:control-value-nonfinite-without-bezier`,
+            // and the only fixture that can catch a mode-gated arity check.**
+            // Both control-point arity fixtures above install a well-formed
+            // Bézier segment, so wrapping the check in `if interpolation ==
+            // Bezier` leaves every one of their assertions passing — and
+            // `VAL-30` names the ungating as a requirement: *on a control
+            // point the rule is **not** gated on the segment's mode*.
+            //
+            // No `interpolation` member, so the segment is linear — the
+            // absent form. The values are finite and the times sit inside the
+            // segment, so this fixture breaks the arity rule and nothing
+            // else.
+            let keyframes = doc
+                .track(A_IDLE, TR_HEAD)
+                .get_mut("keyframes")
+                .and_then(Value::as_array_mut)
+                .expect("the track has keyframes");
+            keyframes[1].as_object_mut().unwrap().insert(
+                "control_points".into(),
+                json!([
+                    puppet::keyframe(0.625, 0.5),
+                    {"time": 0.875, "value": [0.5, 0.25]},
+                ]),
+            );
+        },
+    );
+
     // ------------------------------------------------------ just over a limit
 
     c.variant(

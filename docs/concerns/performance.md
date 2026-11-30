@@ -71,6 +71,18 @@ Universal entries reference them.
 - **A looping playhead is wrapped, not accumulated, and the soak asserts it** — `test`
   *Catches:* float drift that grows with elapsed time and appears only hours into a stream.
   Seeded at the animation planning sweep, 2026-11-28.
+- **Every per-frame loop is over the playing set, not over all content** — `test`
+  Count loop **iterations**, not evaluations, over a puppet with many idle animations against one with few, and assert the counts are equal. *Catches:* `advance_playheads` and the driving loop walking every animation and every track to skip the idle ones — which the entry above does not catch, because evaluations are already correctly confined to playing tracks and only the iteration is not.
+  Caught at review, 2026-11-30, on the S4 evaluation-pass review.
+- **The frame loop allocates nothing over a fixture exercising every stage at once** — `test`
+  One fixture with a Bézier track, a released animation mid-blend, a chain of physics nodes, a mapped channel and an active clamp, advanced for a few hundred frames under the counting allocator. *Catches:* a stage that allocates only on a path the per-stage allocation tests do not combine. The existing assertions each cover one path, and a release blend, a Bézier segment and a physics node driving a parameter have never run together.
+  Caught at review, 2026-11-30, on the S4 evaluation-pass review.
+- **The runtime is advanced over the reference and the stress workloads, under the counting allocator** — `test`
+  *Catches:* the claim that behaviour at realistic scale is known being made with no evidence at those sizes. No test installs either workload into a runtime today — only `probe` and `long-animation` — and the generator and the allocator both already exist, so this needs nothing that is not built.
+  Caught at review, 2026-11-30, on the S4 evaluation-pass review.
+- **Event matching is a lookup, not a scan** — `test`
+  Assert that raising a scene event costs the same on a puppet with many animations as on one with few. *Catches:* the trigger scan being linear in animations times triggers, run at the moment a source drops — the one moment the entry above measures allocation at, but not time.
+  Caught at review, 2026-11-30, on the S4 evaluation-pass review.
 - **No first-use work after the first presented frame** — `judgment`
   → `test`: resource creations and pipeline preparation after frame one are zero, for every blend, mask and composite combination the puppet uses.
   Seeded at planning, 2026-11-26.
@@ -123,8 +135,8 @@ Universal entries reference them.
 
 ### Physics timing, and counting a tree that has four kinds
 
-- **Physics responds exactly one frame after its input — counted in frames, at any output rate** — `judgment`
-  → `test` with an injected clock and a step input: assert the first response is frame N+1, not N and not N+2. Include the first frame after a load, after a replacement, and after a missed deadline. Nothing may evaluate the pass twice in one frame to catch up.
+- **Physics responds exactly one frame after its input — counted in frames, at any output rate up to the fixed step's own** — `judgment`
+  → `test` with an injected clock and a step input: assert the first response is frame N+1, not N and not N+2. Include the first frame after a load, after a replacement, and after a missed deadline. Nothing may evaluate the pass twice in one frame to catch up. **Above the fixed step's rate** (240 frames a second) some frames take no simulation step, so the response arrives a frame late there; `physics.rs` records the gap, and the test runs below that rate.
   Seeded at planning, 2026-11-27, on the physics-and-track revision.
 - **A chain of physics nodes lags by one frame whatever its depth** — `judgment`
   → `test`: assert a chain of many nodes and a chain of one respond on the same frame. Each node reads a previous frame that already carried its parent's displacement, so the delay must not accumulate — the obvious implementation mistake makes it accumulate and looks correct on a single pendulum.
@@ -135,8 +147,8 @@ Universal entries reference them.
 - **Every load limit admits the stress workload's totals, physics nodes included** — `judgment`
   → `test`: load the generated stress puppet against the committed limits and assert none is within its stated margin of refusing it. Limits derived from the `Nodes` row alone would be too tight by the physics count.
   Seeded at planning, 2026-11-27, on the physics-and-track revision.
-- **Previous-frame transform storage is allocated at install, swapped rather than copied, and read in constant time per physics node** — `judgment`
-  → `test`: assert heap allocations and bytes copied per frame are zero from the first presented frame, and that per-node read cost is independent of tree depth, using a deep-chain fixture. A store created lazily on frame one is first-use work and fails [I5](../invariants.md).
+- **Previous-frame transform storage is allocated at install, written once and read once per frame, and read in constant time per physics node** — `judgment`
+  → `test`: assert heap allocations per frame are zero from the first presented frame, and that per-node read cost is independent of tree depth, using a deep-chain fixture. A store created lazily on frame one is first-use work and fails [I5](../invariants.md).
   Seeded at planning, 2026-11-27, on the physics-and-track revision.
 - **Track evaluations per frame equal the playing tracks, independent of total tracks and of keyframes per track** — `judgment`
   → `test`: assert a puppet with many long non-playing animations yields the same counters as one with few short ones. The track-level form of the rule that animation lookup seeks rather than scans.
@@ -155,3 +167,6 @@ Universal entries reference them.
 - **The generated reference and stress workloads contain deformers at declared counts, nesting depth, cage resolution and joint counts** — `test`
   Asserted by a counter sharing no code with the generator, as the existing per-kind node-count entry is.
   Seeded at planning, deformation model, 2026-11-29.
+- **Install-time derivation is bounded by a function of stored counts, and the bound is checked at load** — `test`
+  The worst case is a **sparse two-dimensional parameter**: the fill solve is cubic in `rows + columns`, and a parameter whose keypoints lie on a diagonal makes every coordinate on both axes distinct, so the grid is maximally sparse and the solve maximal. Repeated across the parameter count, an install takes minutes. Assert the counted work stays within the declared bound, and that a file one past it is **refused at load**. *Catches:* resource exhaustion on a file from a stranger, at a moment the streamer is waiting. **The check belongs at load and not at install**, because install cannot fail ([I4](../invariants.md)) and so has no refusal path once it starts. A complete grid skips the solve entirely, which is why no ordinary rig reaches this and no existing fixture does either.
+  Caught at review, 2026-11-30, on the S4 evaluation-pass review.

@@ -191,8 +191,14 @@ impl Runtime {
 
     /// Every node, in the tree's own preorder — which is draw order, the one
     /// thing order is allowed to decide (`docs/format.md`).
-    pub fn nodes(&self) -> Vec<NodeHandle> {
-        self.resolved.preorder.clone()
+    ///
+    /// Borrowed rather than cloned: draw order is what the render stage walks
+    /// **every frame**, and returning an owned vector would put one allocation
+    /// per frame against a budget that is zero
+    /// (`docs/concerns/performance.md`). `concern_the_frame_loop_allocates_nothing`
+    /// measures [`Runtime::advance`] alone, so it would not have caught it.
+    pub fn nodes(&self) -> &[NodeHandle] {
+        &self.resolved.preorder
     }
 
     /// Every parameter, in **identifier** order.
@@ -283,13 +289,31 @@ impl Runtime {
         if !value.is_finite() {
             return Err(InputRefused::NotFinite);
         }
-        match self.channels.get_mut(channel.0) {
-            Some(slot) => {
-                *slot = Some(value);
-                Ok(())
-            }
-            None => Err(InputRefused::NoSuchChannel),
+        if self.channels.get(channel.0).is_none() {
+            return Err(InputRefused::NoSuchChannel);
         }
+        // **The base-driver slot is held by whoever claimed it first**, and
+        // the other claimant is told. Without this, which driver wins is
+        // decided by call order: driving first and then sending would take
+        // the `driven` branch in stage 1 and discard this value in silence,
+        // while sending first and then driving is refused by
+        // [`Runtime::drive_parameter`]. Deciding by call order is precedence,
+        // which `docs/evaluation.md` *2. Driving* says this project does not
+        // use.
+        //
+        // A channel reaches its parameter through the mappings resolved at
+        // install, so this is an indexed read and no name resolution.
+        for mapping in &self.resolved.channels[channel.0].mappings {
+            if let Some(parameter) = self.resolved.mappings[*mapping].parameter
+                && self.driven[parameter.0]
+            {
+                return Err(InputRefused::AlreadyDriven {
+                    parameter: self.resolved.parameters[parameter.0].id,
+                });
+            }
+        }
+        self.channels[channel.0] = Some(value);
+        Ok(())
     }
 
     /// Every channel has no data from the next frame on.
@@ -341,7 +365,19 @@ impl Runtime {
         // The finite check, which is stage 1's first step and applies to a
         // value arriving from an application exactly as to one arriving from
         // a source.
-        if value.iter().any(|coordinate| !coordinate.is_finite()) {
+        //
+        // **Judged after narrowing to `f32`**, which is the precision the
+        // pass evaluates in (`docs/evaluation.md`), and which subsumes the
+        // check on the `f64` that arrived. A finite `f64` of 1e300 narrows
+        // to infinity, and stage 2's clamp would then park the parameter on
+        // a **range edge** — where `CLAMP-3` requires a non-finite value to
+        // rest at the **neutral** keypoint, because an edge is a value
+        // somebody might have meant and neutral is the one value every
+        // parameter declares as rest.
+        if value
+            .iter()
+            .any(|coordinate| !(*coordinate as f32).is_finite())
+        {
             return Err(InputRefused::NotFinite);
         }
         // Studio's drive takes the **whole** parameter's base-driver slot, so
@@ -885,7 +921,8 @@ mod tests {
             .collect();
         let still: Vec<NodeHandle> = runtime
             .nodes()
-            .into_iter()
+            .iter()
+            .copied()
             .filter(|node| !simulated.contains(node))
             .collect();
         assert!(
@@ -1642,8 +1679,17 @@ mod tests {
             assert!(runtime.clamp_reports().is_empty());
         }
 
+        /// **The base-driver slot is held by whoever claimed it first, in
+        /// either order**, and the other claimant is told.
+        ///
+        /// Asserting only one order is what let the two disagree: driving and
+        /// then sending used to return `Ok` from both calls and discard the
+        /// channel value in silence, while sending and then driving was
+        /// refused. Which driver won was decided by call order, and deciding
+        /// by call order is precedence — which `docs/evaluation.md`
+        /// *2. Driving* says this project does not use.
         #[test]
-        fn studios_drive_takes_the_base_slot_and_is_refused_where_it_has_data() {
+        fn studios_drive_and_a_sending_channel_each_refuse_the_other_in_either_order() {
             let mut runtime = playing(&[]);
             let physics = runtime.parameter(PHYSICS_DRIVEN).expect("the parameter");
             assert_eq!(
@@ -1654,6 +1700,19 @@ mod tests {
                 "a second base driver on a parameter a physics node drives"
             );
 
+            // Sending first: the drive is refused.
+            let base = runtime.parameter(BASE).expect("the parameter");
+            let channel = runtime.connect_channel("in").expect("the channel");
+            assert_eq!(runtime.set_channel(channel, 0.5), Ok(()));
+            assert_eq!(
+                runtime.drive_parameter(base, &[0.5]),
+                Err(InputRefused::AlreadyDriven { parameter: BASE }),
+                "a drive was accepted onto a parameter whose channel is sending"
+            );
+
+            // Driving first: the channel is refused, rather than being
+            // accepted at the boundary and discarded by stage 1.
+            let mut runtime = playing(&[]);
             let base = runtime.parameter(BASE).expect("the parameter");
             assert_eq!(
                 runtime.drive_parameter(base, &[0.5]),
@@ -1661,12 +1720,16 @@ mod tests {
                 "a mapped parameter whose channel is not sending has no data in its slot"
             );
             let channel = runtime.connect_channel("in").expect("the channel");
-            runtime.set_channel(channel, 0.5).expect("accepted");
             assert_eq!(
-                runtime.drive_parameter(base, &[0.5]),
+                runtime.set_channel(channel, 0.5),
                 Err(InputRefused::AlreadyDriven { parameter: BASE }),
-                "a drive was accepted onto a parameter whose channel is sending"
+                "a channel value was accepted onto a parameter Studio is driving, \
+                 and stage 1 would have discarded it in silence"
             );
+
+            // Releasing the drive hands the slot back.
+            runtime.release_parameter(base);
+            assert_eq!(runtime.set_channel(channel, 0.5), Ok(()));
         }
 
         #[test]
