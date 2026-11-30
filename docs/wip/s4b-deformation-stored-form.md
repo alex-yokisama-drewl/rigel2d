@@ -471,12 +471,27 @@ kind landed; the two new kinds go straight into `JUST_OVER`, so `OWED` gained no
 
 ### 6. Regenerate the workloads and the corpus — `todo`
 
-`reference`, `stress`, `long-animation` and `probe` carry deformers at the declared counts,
-nesting depth, cage resolution and joint counts. Digests and the hand-authored corpus move with
-them.
+The generated workloads must be **valid files at major 2** and carry the new kinds, so that
+`workloads-check.sh` and `fixtures-check.sh` are clean and the digests move with the format.
 
-**Done when:** `scripts/workloads-check.sh` and `scripts/fixtures-check.sh` are both clean, and
-the per-kind counter that shares no code with the generator agrees with the dimension table.
+**Scope narrowed 2026-11-30: the realistic deformer figures are not this subsystem's.** The
+concern entry asks that the workloads carry deformers *at declared counts, nesting depth, cage
+resolution and joint counts* — and **no measurement exists to declare them from**.
+[research/2026-11-26-puppet-corpus.md](../research/2026-11-26-puppet-corpus.md) counted
+deformers only inside `nodes = parts + deformers + art_meshes`, and says plainly that node
+counts are **not comparable across the two formats** because Cubism rigs almost everything
+through deformer hierarchies while the corpus's inochi2d rigs do the same work with per-part
+deformation bindings. Inventing figures here would put a number in a specification table with
+nothing behind it, which is the defect the dimension table was corrected for at S3.
+
+So: declare the deformer dimensions **provisionally, with that reason stated**, and record the
+measurement as owed. The figures matter to S5 and S6, which measure against them; they do not
+matter to a stored form that only has to round-trip.
+
+**Done when:** `workloads-check.sh` and `fixtures-check.sh` are clean, every workload validates
+and loads at major 2 carrying a cage and a chain deformer, the per-kind counter that shares no
+code with the generator agrees with the dimension table, and the provisional rows name what
+would replace them.
 
 ### 7. Review, route the handoff, move the plan on — `todo`
 
