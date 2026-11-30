@@ -640,7 +640,10 @@ pub const FIGURES: &[Figure] = &[
         kind: LimitKind::InstallWork,
         limit: Some(16_777_216),
         basis: Basis::Work,
-        note: "set from how long an install may take and not from what it holds. \
+        note: "set from how long an install may take and not from what it holds -- \
+               though deriving once means keeping the result, so this figure also \
+               bounds the derived influence store transitively, at one entry per \
+               point-pass. See docs/evaluation.md, *Install derivation*. \
                2^24 operations, where an operation is one point's influence \
                derived under one deformer, one link projection of a chain's \
                per-point arc search, or one step of a sparse parameter's fill \

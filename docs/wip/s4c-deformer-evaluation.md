@@ -152,6 +152,28 @@ searching the polyline — which is why the install charge multiplies a point-pa
 joint count.
 **Done when:** as above, including points past either end of the chain.
 
+### 2b. The derived influence store gets a ceiling anyone has chosen — `todo`
+
+Tasks 1 and 2 created an allocation that did not exist before: the derivation is kept, so the
+store is one entry per point-pass. A cage's entry is 16 bytes, and the `install-work` figure is
+`2^24` point-passes, so a puppet wholly beneath cages reaches **about 268 MB of derived
+influence** — against [platform.md](../requirements/platform.md)'s **700 MB resident budget for
+the player**, on a machine where RAM and GPU memory are one pool. Chains store 8 bytes and are
+charged per joint, so cages are the worst case.
+
+It is **bounded** — `install-work` caps it transitively — but the figure was chosen from how long
+an install may take, and its own note said so: *"and not from what it holds"*. Nobody has chosen
+a figure for what it holds, and this is the first work that makes it hold anything.
+
+`evaluation.md` and `limits.rs` both claimed the derivation *"allocates almost nothing"*. Both are
+corrected; this task is the other half.
+
+**Done when:** either a `Basis::Memory` limit on derived influence bytes exists, checked at
+**load** like `install-work` because install cannot fail ([I4](../invariants.md)) and computed as
+a closed form over stored counts; **or** the ceiling is measured against the budget and
+deliberately accepted, with the figure and the reasoning recorded. Picking the second is a real
+answer and must be written down as one, not reached by not doing the first.
+
 ### 3. Stage 6: a cage deforms what is beneath it — `todo`
 The cage's own grid points move by the deformation bindings on it; each point beneath is
 reconstructed from its cell's four deformed corners by the derived bilinear coordinates, and the
