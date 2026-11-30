@@ -13,6 +13,18 @@
       "note": "the smallest valid puppet: a root that contains, one part, one texture"
     },
     {
+      "expect": "accepted",
+      "file": "one-cage-root.rigel2d",
+      "name": "one-cage-root",
+      "note": "the smallest puppet rooted at a deformer: a cage, one part, one texture"
+    },
+    {
+      "expect": "accepted",
+      "file": "chain-folded.rigel2d",
+      "name": "chain-folded",
+      "note": "a chain whose polyline doubles back so its first and last joints share a rest position, every adjacent pair a whole link apart"
+    },
+    {
       "expect": "rejected",
       "file": "root-is-part.rigel2d",
       "name": "root-is-part",
@@ -22,7 +34,7 @@
       "expect": "accepted",
       "file": "rigged.deep.rigel2d",
       "name": "rigged:deep",
-      "note": "a second mesh group inside the first, with a part and a binding of its own"
+      "note": "a second cage inside the first, with a part and a binding of its own"
     },
     {
       "expect": "accepted",
@@ -74,6 +86,18 @@
     },
     {
       "expect": "accepted",
+      "file": "rigged.future-minor-deformer-kind.rigel2d",
+      "name": "rigged:future-minor-deformer-kind",
+      "note": "a deformer node kind the format does not define, inside a recognised cage, carrying a part, a composite and a physics node of its own"
+    },
+    {
+      "expect": "accepted",
+      "file": "rigged.future-minor-binding-kind.rigel2d",
+      "name": "rigged:future-minor-binding-kind",
+      "note": "a binding kind the format does not define, on a recognised deformer"
+    },
+    {
+      "expect": "accepted",
       "file": "rigged.old-version.rigel2d",
       "name": "rigged:old-version",
       "note": "an earlier minor version, which this build upgrades on save"
@@ -83,6 +107,12 @@
       "file": "rigged.breaking-version.rigel2d",
       "name": "rigged:breaking-version",
       "note": "a later major version, which is a declared break in compatibility"
+    },
+    {
+      "expect": "rejected",
+      "file": "superseded-part-deformer.rigel2d",
+      "name": "superseded-part-deformer",
+      "note": "the superseded major, carrying a part that owns its chain deformer"
     },
     {
       "expect": "rejected",
@@ -182,9 +212,9 @@
     },
     {
       "expect": "rejected",
-      "file": "rigged.part-contains-mesh-group.rigel2d",
-      "name": "rigged:part-contains-mesh-group",
-      "note": "a part contains a mesh group"
+      "file": "rigged.part-contains-cage.rigel2d",
+      "name": "rigged:part-contains-cage",
+      "note": "a part contains a cage"
     },
     {
       "expect": "rejected",
@@ -200,15 +230,27 @@
     },
     {
       "expect": "rejected",
+      "file": "rigged.part-contains-chain-deformer.rigel2d",
+      "name": "rigged:part-contains-chain-deformer",
+      "note": "a part contains a chain deformer"
+    },
+    {
+      "expect": "rejected",
       "file": "rigged.physics-contains-part.rigel2d",
       "name": "rigged:physics-contains-part",
       "note": "a physics node contains a part"
     },
     {
       "expect": "rejected",
-      "file": "rigged.physics-contains-mesh-group.rigel2d",
-      "name": "rigged:physics-contains-mesh-group",
-      "note": "a physics node contains a mesh group"
+      "file": "rigged.physics-contains-chain-deformer.rigel2d",
+      "name": "rigged:physics-contains-chain-deformer",
+      "note": "a physics node contains a chain deformer"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.physics-contains-cage.rigel2d",
+      "name": "rigged:physics-contains-cage",
+      "note": "a physics node contains a cage"
     },
     {
       "expect": "rejected",
@@ -284,6 +326,12 @@
     },
     {
       "expect": "rejected",
+      "file": "rigged.binding-kind-unfamiliar.rigel2d",
+      "name": "rigged:binding-kind-unfamiliar",
+      "note": "a binding kind the format does not define, at the current version"
+    },
+    {
+      "expect": "rejected",
       "file": "rigged.unknown-enum-unmarked.rigel2d",
       "name": "rigged:unknown-enum-unmarked",
       "note": "an unfamiliar value in a known enumerated field, at the current version"
@@ -293,6 +341,12 @@
       "file": "rigged.binding-count-mismatch-unmarked.rigel2d",
       "name": "rigged:binding-count-mismatch-unmarked",
       "note": "a deformation binding whose value count no longer matches its mesh, unmarked"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.binding-count-surplus-unmarked.rigel2d",
+      "name": "rigged:binding-count-surplus-unmarked",
+      "note": "a deformation binding carrying one offset more than its mesh has vertices, unmarked"
     },
     {
       "expect": "accepted",
@@ -644,6 +698,18 @@
     },
     {
       "expect": "rejected",
+      "file": "rigged.future-minor-kind-dup-id.rigel2d",
+      "name": "rigged:future-minor-kind-dup-id",
+      "note": "a node of a kind this build does not know, sharing a texture's identifier, in a later-version file"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.future-minor-binding-kind-above-mark.rigel2d",
+      "name": "rigged:future-minor-binding-kind-above-mark",
+      "note": "a binding of a kind this build does not know, carrying an identifier above the high-water mark, in a later-version file"
+    },
+    {
+      "expect": "rejected",
       "file": "rigged.id-zero.rigel2d",
       "name": "rigged:id-zero",
       "note": "an entity carrying the reserved identifier zero"
@@ -734,6 +800,216 @@
     },
     {
       "expect": "rejected",
+      "file": "rigged.cage-rows-below-two.rigel2d",
+      "name": "rigged:cage-rows-below-two",
+      "note": "a cage of one row, which is no cell at all on that axis"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.cage-columns-below-two.rigel2d",
+      "name": "rigged:cage-columns-below-two",
+      "note": "a cage of one column"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.cage-extent-nonfinite.rigel2d",
+      "name": "rigged:cage-extent-nonfinite",
+      "note": "a cage whose extent is not finite on one axis"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.cage-extent-nonpositive.rigel2d",
+      "name": "rigged:cage-extent-nonpositive",
+      "note": "a cage whose extent is zero on one axis, so the cell size is zero"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.cage-extent-below-floor.rigel2d",
+      "name": "rigged:cage-extent-below-floor",
+      "note": "a cage whose extent is 1e-300 on one axis — strictly positive, and a grid that collapses to a single point at the precision evaluation uses"
+    },
+    {
+      "expect": "accepted",
+      "file": "rigged.cage-extent-at-the-floor.rigel2d",
+      "name": "rigged:cage-extent-at-the-floor",
+      "note": "a cage whose cells are exactly the smallest normal number of the evaluation precision across, which is the last resolution that still divides"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.cage-rows-over-limit.rigel2d",
+      "name": "rigged:cage-rows-over-limit",
+      "note": "a cage one row past the provisional cage-row load limit"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.cage-columns-over-limit.rigel2d",
+      "name": "rigged:cage-columns-over-limit",
+      "note": "a cage one column past the provisional cage-column load limit"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.cage-grid-over-limit.rigel2d",
+      "name": "rigged:cage-grid-over-limit",
+      "note": "a cage inside both resolution limits whose rows times columns is past the grid-point limit"
+    },
+    {
+      "expect": "accepted",
+      "file": "rigged.cage-regrid.rigel2d",
+      "name": "rigged:cage-regrid",
+      "note": "the cage binding's stored grid transposed, preserving its point count, and marked stale"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.cage-binding-count.rigel2d",
+      "name": "rigged:cage-binding-count",
+      "note": "the cage binding one offset short of the grid it itself declares"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.cage-binding-count-surplus.rigel2d",
+      "name": "rigged:cage-binding-count-surplus",
+      "note": "the cage binding one offset past the grid it itself declares"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.chain-joints-below-two.rigel2d",
+      "name": "rigged:chain-joints-below-two",
+      "note": "a chain of one joint, which bounds no link at all"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.chain-joints-coincident.rigel2d",
+      "name": "rigged:chain-joints-coincident",
+      "note": "a chain whose second and third joints sit at one rest position, so the link between them has no length"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.chain-link-below-floor.rigel2d",
+      "name": "rigged:chain-link-below-floor",
+      "note": "a chain whose first link is 1e-300 long — not coincident, and below the floor its reciprocal stays finite above"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.chain-link-below-floor-off-origin.rigel2d",
+      "name": "rigged:chain-link-below-floor-off-origin",
+      "note": "a chain rigged a thousand units out, whose first link is 1e-5 long to a double and nothing at all at the precision evaluation uses"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.chain-joint-position-nonfinite.rigel2d",
+      "name": "rigged:chain-joint-position-nonfinite",
+      "note": "a chain one of whose joint positions is not finite on one axis"
+    },
+    {
+      "expect": "accepted",
+      "file": "rigged.chain-insert.rigel2d",
+      "name": "rigged:chain-insert",
+      "note": "a joint inserted mid-chain, carrying the highest identifier of its chain"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.chain-root.rigel2d",
+      "name": "rigged:chain-root",
+      "note": "the root is a chain deformer, which bends everything by a rule nobody can mean"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.joints-over-limit.rigel2d",
+      "name": "rigged:joints-over-limit",
+      "note": "a chain one joint past the provisional chain-joint load limit"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.joint-length-nonfinite.rigel2d",
+      "name": "rigged:joint-length-nonfinite",
+      "note": "a joint binding whose length scale is not finite at one keypoint"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.joint-length-nonpositive.rigel2d",
+      "name": "rigged:joint-length-nonpositive",
+      "note": "a joint binding whose length scale is zero at one keypoint, which collapses the link rather than scaling it"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.joint-length-below-floor.rigel2d",
+      "name": "rigged:joint-length-below-floor",
+      "note": "a joint binding whose length scale is 1e-300 at one keypoint — strictly positive, and a collapsed link at the precision evaluation uses"
+    },
+    {
+      "expect": "accepted",
+      "file": "rigged.joint-length-at-the-floor.rigel2d",
+      "name": "rigged:joint-length-at-the-floor",
+      "note": "a joint binding whose length scale is exactly the smallest normal number of the evaluation precision, which is the last scale that still divides"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.joint-length-zero.rigel2d",
+      "name": "rigged:joint-length-zero",
+      "note": "a joint binding whose length scale is zero at its last keypoint"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.joint-length-negative.rigel2d",
+      "name": "rigged:joint-length-negative",
+      "note": "a joint binding whose length scale is negative, which reverses the link rather than scaling it"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.joint-length-infinite.rigel2d",
+      "name": "rigged:joint-length-infinite",
+      "note": "a joint binding whose length scale overflows to positive infinity at its last keypoint"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.joint-length-nan.rigel2d",
+      "name": "rigged:joint-length-nan",
+      "note": "a joint binding whose length scale is not a number"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.joint-angle-nonfinite.rigel2d",
+      "name": "rigged:joint-angle-nonfinite",
+      "note": "a joint binding whose stored angle is not finite at one keypoint"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.last-joint-length.rigel2d",
+      "name": "rigged:last-joint-length",
+      "note": "a joint binding driving a length on the last joint of its chain, which has no link leaving it for the scale to apply to"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.deformation-binding-on-a-chain.rigel2d",
+      "name": "rigged:deformation-binding-on-a-chain",
+      "note": "a deformation binding whose target is a chain deformer, which owns no points for the offsets to apply to"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.joint-binding-on-a-node.rigel2d",
+      "name": "rigged:joint-binding-on-a-node",
+      "note": "a joint binding whose target is a node rather than a joint, which has no link to bend"
+    },
+    {
+      "expect": "accepted",
+      "file": "install-work-worst-case.rigel2d",
+      "name": "install-work-worst-case",
+      "note": "deformers nested to the declared cap with every vertex beneath all of them, and a sparse two-dimensional parameter one keypoint short of the install-work limit — inside every memory limit, and it loads"
+    },
+    {
+      "expect": "rejected",
+      "file": "install-work-worst-case.over.rigel2d",
+      "name": "install-work-worst-case:over",
+      "note": "the same puppet with one more keypoint on the diagonal, which puts the fill solve one step past the install-work limit"
+    },
+    {
+      "expect": "rejected",
+      "file": "deformer-nesting-over-limit.rigel2d",
+      "name": "deformer-nesting-over-limit",
+      "note": "one more nested cage than the deformer nesting cap admits, carrying no parameter, so nothing but that cap is exceeded"
+    },
+    {
+      "expect": "rejected",
       "file": "rigged.decompression-bomb.rigel2d",
       "name": "rigged:decompression-bomb",
       "note": "an entry declaring 1 KiB and expanding to 256 MiB"
@@ -794,7 +1070,7 @@
     }
   ],
   "version": {
-    "major": 1,
+    "major": 2,
     "minor": 1
   }
 }

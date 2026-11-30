@@ -10,7 +10,7 @@ so that a third party who runs the schema knows exactly what they have and have 
 | `rigel2d.schema.json` | the `rigel2d.json` archive entry |
 | `puppet.schema.json` | the `puppet.json` archive entry |
 
-Both are JSON Schema draft 2020-12, and both describe **format version 1.1**. Neither describes
+Both are JSON Schema draft 2020-12, and both describe **format version 2.1**. Neither describes
 the archive around them — entry names, compression, ordering and the load limits are the
 container's rules and are in `docs/format.md`.
 
@@ -28,13 +28,22 @@ Each rule the validator names, and which side of the line it falls on. The rule 
 |---|---|---|
 | `identifier-zero-reserved` | yes | `entity_identifier` has a minimum of one; the reserved zero is admitted only where a *reference* may be empty |
 | `axis-polarity-declared` | yes | the member is required, which is the whole rule: an absence is not the value `unknown` |
-| `enumerated-value-known` | partly | every enumerated field carries its list. What a schema cannot express is the **version gate** — an unfamiliar value is legal in a file declaring a later minor, and a schema pinned to 1.1 has no way to say so |
+| `enumerated-value-known` | partly | every enumerated field carries its list. What a schema cannot express is the **version gate** — an unfamiliar value is legal in a file declaring a later minor, and a schema pinned to 2.1 has no way to say so |
 | `unmarked-data` | yes | `additionalProperties: false`, and `unevaluatedProperties: false` on a node, whose members depend on its kind. The same gate applies: a later minor licenses the material |
 | `extension-declares-version`, `extension-declares-name` | yes | both are required members of an `x` entry |
 | `numbers-finite` | yes | every interpreted number is bounded at the single-precision limits, which is the rule stated rather than approximated: finiteness is judged at the precision evaluation uses, so a value finite as a double and infinite as a single is out of range here too |
 | `blend-duration-non-negative` | yes | a minimum of zero |
 | `response-curve-at-least-two-points` | yes | `minItems: 2` on a curve's `points`, which is the whole rule: fewer is not a function over a domain |
-| `physics-constant-within-range` | lower bounds | `length` and `frequency` above zero, `gravity` and the dampings at or above it. Upper bounds are `[open]` in `docs/format.md` pending the integrator-stability sweep, so neither the schema nor the validator states one |
+| `cage-resolution-at-least-two` | yes | `rows` and `columns` each carry a minimum of two, which is the whole rule: below it the cell size the install derivation divides by is zero |
+| `cage-extent-positive` | partly | `exclusiveMinimum: 0` on both members of a cage's `extent` catches a zero and a negative one. What it cannot catch is the **floor**: the quantity install divides by is the cell size, `extent / (rows − 1)`, measured in single precision — so an extent of `1e-300` is a perfectly positive number whose whole derived grid collapses onto one point. That is an arithmetic relation between the extent and the resolution, which is outside a schema whatever the bound. Its *finite* half is `numbers-finite`'s, above, and the three stay apart because a non-finite extent, a zero one and one that collapses the cells are different defects |
+| `chain-at-least-two-joints` | yes | `minItems: 2` on a chain deformer's `joints`, which is the whole rule: one joint bounds no link, so there is nothing to parameterise by arc length |
+| `chain-link-above-floor` | no | the distance between two **adjacent** entries of an array, against a floor in single precision. Non-adjacent joints may coincide, so it is not a uniqueness constraint either |
+| `joint-length-positive` | partly | a `joint` binding's `length` is `above_zero`, which is exclusive at zero and catches a zero and a negative scale. What it cannot catch is the **floor**: the scale multiplies a rest length the arc-length parameterisation then divides by, so a scale that is positive as a double and zero in single precision collapses the link — and a schema has no bound that says *normal in another precision*. Its *finite* half is `numbers-finite`'s, above, for the reason a cage extent's is: a negative scale and a non-finite one are different defects |
+| `joint-length-not-on-a-last-joint` | no | reads the **position** of the joint `target` names within the `joints` of the chain that holds it — a reference followed into another array, and then an index compared against that array's length |
+| `binding-target-kind-admits` | no | compares a binding's `kind` with the kind of the entity its `target` names, which is a reference the schema cannot follow. The same wall `cage-binding-declares-its-grid` meets, below |
+| `cage-binding-declares-its-grid` | no | whether `grid` belongs on a binding depends on the **kind of the node its `target` names**, which is a reference the schema cannot follow |
+| `cage-binding-values-match-its-own-grid` | no | compares the length of each entry of `values` against the product of the two numbers in `grid` — an arithmetic relation between two members |
+| `physics-constant-within-range` | lower bounds | `length` and `frequency` above zero, `gravity` and the dampings at or above it. There are no upper bounds — settled 2026-11-30: the stability frontier is a property of the runtime's fixed step, not of the file, so a figure here would pin a rig's validity to a constant invisible from the file. See `docs/format.md`. Pending the integrator-stability sweep, so neither the schema nor the validator states one |
 | `identifiers-unique` | no | identifiers are unique across every kind of entity at once, which is a relation over the whole document |
 | `identifier-within-high-water-mark` | no | compares each identifier against a value stored elsewhere in the file |
 | `tree-acyclic` | no | the tree is a flat array with parent references, so acyclicity is a walk |
@@ -70,17 +79,22 @@ checks would be the drift this project keeps scripts to prevent.
 
 ## Three places the schema is stricter than this build's reader
 
-Each is a question for `docs/format.md` rather than a decision taken here, and each is recorded
-in `docs/wip/s2-format.md`.
+Each is a question for `docs/format.md` rather than a decision taken here. They were recorded in
+`docs/wip/s2-format.md`, which was deleted when S2 merged — a working document does not outlive
+its branch, so `docs/format.md` is the only standing record.
 
 - **`composition_mode` is required.** `docs/format.md` says it is always written, and every
   fixture writes it. The reader defaults it to `sum` when it is absent, which is the lenient
   reading and which no fixture exercises.
 - **An `x` entry requires `data`.** `EXT-3` names `version` and `name`; the document names no
   third required member, and the reader requires `data` as well.
-- **A node's `kind` is one of four.** That is the rule at version 1.1. A file declaring a later
-  minor may carry a kind this build has never heard of, which loads and is preserved opaquely —
-  so running this schema over such a file reports material the format expects it to carry.
+- **A node's `kind` is one of the kinds the table in `docs/format.md` declares, and a binding's
+  `kind` one of the three *A binding* declares.** That is the rule at version 2.1. A file
+  declaring a later minor may carry a kind this build has never heard of in either field, which
+  loads and is preserved opaquely (`UNK-1`, `UNK-4`) — so running this schema over such a file
+  reports material the format expects it to carry. It is the version gate the row for
+  `enumerated-value-known` above already names, reaching the two **kind** fields as much as the
+  value fields.
 
 The schema is **not** stricter about extension `data`: its contents are deliberately
 unconstrained. *Structured values only, never a string that is executed, resolved or interpreted

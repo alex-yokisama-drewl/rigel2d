@@ -14,22 +14,39 @@ use crate::json::Doc;
 ///
 /// The minor is 1 rather than 0 because `rigged:old-version` has to declare "an
 /// earlier version this build upgrades" (VER-4), and an earlier *minor* only
-/// exists if the current one is not the first. README.md carries the note.
-pub const VERSION_MAJOR: u64 = 1;
+/// exists if the current one is not the first. README.md carries the note. That
+/// held at 1.1 and it holds again at 2.1: the major bump for the deformation
+/// model does not retire VER-4, so the first *usable* minor of a major is 1.
+pub const VERSION_MAJOR: u64 = 2;
 pub const VERSION_MINOR: u64 = 1;
+
+/// The superseded major: the one the deformation model broke away from, and the
+/// one `superseded-part-deformer` declares.
+///
+/// Stated here rather than written as `VERSION_MAJOR - 1` so that the next major
+/// bump does not silently move it — the fixture is for *that* stored shape, not
+/// for whatever the previous number happens to be.
+pub const SUPERSEDED_MAJOR: u64 = 1;
+pub const SUPERSEDED_MINOR: u64 = 1;
 
 pub const PUPPET: u64 = 1;
 
 // The node tree. Depth-first preorder is the canonical order of `nodes`, and
 // order among siblings is draw order — the one thing order is allowed to decide.
 pub const N_ROOT: u64 = 10; // composite, the root
-pub const N_BODY: u64 = 11; // mesh group
-pub const N_FACE: u64 = 12; // part, under the mesh group
-pub const N_HAIR: u64 = 13; // part, under the mesh group
-pub const N_PHYSICS: u64 = 14; // physics, under the mesh group
+pub const N_BODY: u64 = 11; // cage
+pub const N_FACE: u64 = 12; // part, under the cage
+pub const N_HAIR: u64 = 13; // part, under the chain deformer — the strand
+pub const N_PHYSICS: u64 = 14; // physics, under the cage
 pub const N_PHYSICS_TIP: u64 = 15; // physics, under the physics node
 pub const N_HAIR_BACK: u64 = 16; // part at root, sharing the hair texture
 pub const N_FACE_MASK: u64 = 17; // part at root, masking the hair
+/// The strand's **highlight**: the second part beneath the chain deformer.
+///
+/// `DEF-3`'s whole case, and the one a per-part deformer could not express — a
+/// strand drawn as two parts sharing one chain. Without it `rigged` cannot
+/// carry the clause the move off the part was made for.
+pub const N_HAIR_HIGHLIGHT: u64 = 18; // part, under the chain deformer
 
 pub const T_FACE: u64 = 20; // content inside transparent padding
 pub const T_HAIR: u64 = 21; // shared by two parts
@@ -59,6 +76,21 @@ pub const B_FACE_TRANSFORM: u64 = 50;
 pub const B_FACE_DEFORMATION: u64 = 51;
 pub const B_BODY_TRANSFORM: u64 = 52;
 pub const B_BACK_TRANSFORM: u64 = 53;
+/// The deformation binding on the **cage**, carrying the `grid` it was
+/// authored against. Without it a cage binding's staleness has no subject and
+/// `CAGE-6` asserts nothing.
+pub const B_BODY_DEFORMATION: u64 = 54;
+/// A `joint` binding driving one joint's **angle alone**, which is the default
+/// state of a length: not driven, with no stored flag saying so.
+pub const B_JOINT_ANGLE: u64 = 55;
+/// A `joint` binding driving one joint's angle **and a scale on its length**.
+///
+/// The pair is what `JNT-3` reads: a joint whose length a binding drives and a
+/// joint whose length nothing drives, in one puppet, so that *drivable* can be
+/// shown to have exactly one stored form. It targets a joint that is **not the
+/// chain's last**, which has no link leaving it for a scale to apply to
+/// (`JNT-9`).
+pub const B_JOINT_LENGTH: u64 = 56;
 
 pub const A_IDLE: u64 = 60;
 pub const TR_HEAD: u64 = 61;
@@ -66,8 +98,18 @@ pub const TR_LEAN: u64 = 62;
 
 pub const CM_MOUTH: u64 = 70;
 
-pub const CHAIN: u64 = 80;
-pub const CHAIN_JOINT_TIP: u64 = 83;
+/// The chain deformer, which is a **node** at format major 2. Its identifier is
+/// the node's, and the joints below carry their own.
+pub const N_CHAIN: u64 = 80; // chain deformer, under the cage
+
+// The joints, in **authored** order root to tip — and deliberately not in
+// identifier order. The mid joint carries the highest identifier of the three,
+// as a joint inserted mid-chain after the first two were authored does, so that
+// a build which sorted `joints` is caught by `CHN-1` rather than passing it
+// unchanged. Ascending identifiers would make the two builds indistinguishable.
+pub const CHAIN_JOINT_ROOT: u64 = 81;
+pub const CHAIN_JOINT_TIP: u64 = 82;
+pub const CHAIN_JOINT_MID: u64 = 83;
 
 pub const HIGH_WATER_MARK: u64 = 10000;
 
@@ -75,8 +117,8 @@ pub const HIGH_WATER_MARK: u64 = 10000;
 /// colliding with anything `rigged` carries. Still under the high-water mark.
 pub const SPARE: u64 = 900;
 
-/// The second extension namespace, carried beside the wiggle one on the mesh
-/// group so that `rigged:ext-moved` has a pair to present in the other order.
+/// The second extension namespace, carried beside the wiggle one on the cage
+/// so that `rigged:ext-moved` has a pair to present in the other order.
 pub fn notes_extension() -> Value {
     extension(
         "0.4",
@@ -120,6 +162,118 @@ pub const PROVISIONAL_TRIGGERS_PER_ANIMATION: usize = 64;
 /// `crates/rigel-format/src/limits.rs` must match this one**, or
 /// `rigged:coordinates-over-limit` stops being just over anything.
 pub const PROVISIONAL_COORDINATE_COUNT: usize = 1024;
+
+/// `rigged`'s cage, which every criterion about a cage reads.
+///
+/// **Three by four, deliberately asymmetric.** A square grid has no second
+/// factorisation of its point count that is a different shape, so a square
+/// cage could not carry `rigged:cage-regrid` — the fixture for a re-grid
+/// preserving the product, which is the case a count-only staleness rule is
+/// silent on (`CAGE-6`). Three by four becomes four by three with twelve
+/// points either way.
+pub const CAGE_ROWS: u64 = 3;
+pub const CAGE_COLUMNS: u64 = 4;
+/// The cage's width and height in its own node space. Finite and strictly
+/// positive on both axes, and different on the two so that a build swapping
+/// them is visible.
+pub const CAGE_EXTENT: [f64; 2] = [128.0, 96.0];
+
+/// How many grid points `rigged`'s cage owns — row-major, and what the
+/// deformation binding on it stores one offset per.
+pub const CAGE_POINTS: usize = (CAGE_ROWS * CAGE_COLUMNS) as usize;
+
+/// The provisional limit on a cage's `rows`, and the same figure on its
+/// `columns`.
+///
+/// No `stress` dimension counts a cage's resolution, so this is a
+/// `Provisional` figure in `limits.rs`'s sense: far past any rig and far below
+/// anything that costs memory. **The figures in
+/// `crates/rigel-format/src/limits.rs` must match these**, or
+/// `rigged:cage-rows-over-limit` and `rigged:cage-columns-over-limit` stop
+/// being just over anything.
+pub const PROVISIONAL_CAGE_ROWS: u64 = 256;
+pub const PROVISIONAL_CAGE_COLUMNS: u64 = 256;
+
+/// The limit on a cage's grid points — **the product of its rows and its
+/// columns**, which is a check of its own rather than a consequence of the two
+/// above (`docs/concerns/security.md`).
+///
+/// `rigged:cage-grid-over-limit` is the fixture that tells the product check
+/// apart from the two factor checks: it sits over this figure while clearing
+/// both of them, so a build with two independent checks and no product one
+/// accepts it. **The figure in `crates/rigel-format/src/limits.rs` must match
+/// this one.**
+pub const PROVISIONAL_CAGE_GRID_POINTS: u64 = 16_384;
+
+/// The limit on one chain deformer's `joints`.
+///
+/// No `stress` dimension counts a chain's joints, so this is a `Provisional`
+/// figure in `limits.rs`'s sense. **The figure in
+/// `crates/rigel-format/src/limits.rs` must match this one**, or
+/// `rigged:joints-over-limit` stops being just over anything.
+pub const PROVISIONAL_CHAIN_JOINTS: u64 = 256;
+
+/// The limit on how deep **deformers** may nest over one node, well below the
+/// tree-depth limit (`docs/format.md`, *Load limits*).
+///
+/// Provisional: `WORK-9` adds a nesting-depth row to the workload dimension
+/// table and `LIM-4` then fixes this at four times it. **The figure in
+/// `crates/rigel-format/src/limits.rs` must match this one**, or
+/// `deformer-nesting-over-limit` stops being just over anything.
+pub const PROVISIONAL_DEFORMER_NESTING: u64 = 16;
+
+/// The limit on **install work**, in operations — the one limit that is about
+/// how long a load takes rather than what it holds (`docs/format.md`, *Load
+/// limits*; `docs/evaluation.md`, *Install derivation*).
+///
+/// Exactly 256 cubed, which is what makes a just-over fixture expressible: the
+/// dominant term is cubic in a parameter grid's rows plus columns, so the charge
+/// moves in jumps and a figure between two cubes has no file sitting just over
+/// it. **The figure in `crates/rigel-format/src/limits.rs` must match this
+/// one**, or `install-work-worst-case:over` stops being just over anything.
+pub const INSTALL_WORK_LIMIT: u64 = 16_777_216;
+
+/// Keypoints on `install-work-worst-case`'s diagonal parameter.
+///
+/// The worst case `docs/concerns/performance.md` records: a **sparse
+/// two-dimensional parameter** whose keypoints lie on a diagonal, so every
+/// coordinate on both axes is distinct and the derived grid is maximally sparse.
+/// A diagonal of `n` keypoints has a grid span of `2n`, and the fill solve is
+/// cubic in it — so this count and the next one straddle [`INSTALL_WORK_LIMIT`]:
+/// `2 * 127` cubed is under it and `2 * 128` cubed is over, and the two fixtures
+/// differ by **one keypoint**.
+///
+/// A complete grid of the same keypoint count has a span of about `2 * sqrt(n)`
+/// and costs nothing, which is why no ordinary rig reaches this limit and why no
+/// fixture did before these two.
+pub const INSTALL_WORK_DIAGONAL_KEYPOINTS: u64 = 127;
+
+/// The install-work pair straddles the limit — **at compile time**, because
+/// neither half is visible in the files and both can be lost by an edit
+/// elsewhere.
+///
+/// The charge is dominated by a cubic term, so it moves in jumps: the pair can
+/// differ by one keypoint only while the limit sits between the right two cubes.
+/// And the nesting term — one two-by-two cage per level charged against the
+/// deformers above it, then one quad beneath all of them — is what makes the
+/// fixture *the worst case* rather than merely a large parameter, and it pushes
+/// the under-case up. Raising the nesting cap far enough carries that fixture
+/// over the limit, and it would then be a just-over fixture for the wrong side
+/// of its own pair.
+const _: () = {
+    let nesting = 2 * PROVISIONAL_DEFORMER_NESTING * (PROVISIONAL_DEFORMER_NESTING - 1)
+        + 4 * PROVISIONAL_DEFORMER_NESTING;
+    let under = 2 * INSTALL_WORK_DIAGONAL_KEYPOINTS;
+    assert!(
+        nesting + under * under * under <= INSTALL_WORK_LIMIT,
+        "install-work-worst-case must load"
+    );
+    let over = under + 2;
+    assert!(
+        nesting + over * over * over > INSTALL_WORK_LIMIT,
+        "install-work-worst-case:over must be refused"
+    );
+};
 
 /// The most keyframes one track may carry, from `docs/format.md` *Load limits*.
 ///
@@ -264,9 +418,66 @@ fn node(id: u64, kind: &str, name: &str, parent: u64, local: Value) -> Value {
     json!({"id": id, "kind": kind, "name": name, "parent": parent, "transform": local})
 }
 
+/// A cage node: a resolution and an extent, and **no rest points**. They are
+/// regular by construction and derived from these three numbers.
+pub fn cage_node(
+    id: u64,
+    name: &str,
+    parent: u64,
+    rows: u64,
+    columns: u64,
+    extent: [f64; 2],
+) -> Value {
+    let mut value = node(id, "cage", name, parent, identity());
+    {
+        let object = value.as_object_mut().expect("node is an object");
+        object.insert("rows".into(), json!(rows));
+        object.insert("columns".into(), json!(columns));
+        object.insert("extent".into(), json!(extent));
+    }
+    value
+}
+
+/// A chain deformer node: its `joints`, in **authored** order, and nothing else.
+///
+/// The order is the polyline and is written as it stands. Nothing stores a
+/// joint's length — that is the rest length of the link leaving it — and
+/// nothing stores per-point influence.
+pub fn chain_node(id: u64, name: &str, parent: u64, joints: &[(u64, [f64; 2])]) -> Value {
+    let mut value = node(id, "chain_deformer", name, parent, identity());
+    {
+        let object = value.as_object_mut().expect("node is an object");
+        object.insert(
+            "joints".into(),
+            Value::Array(
+                joints
+                    .iter()
+                    .map(|(id, position)| json!({"id": id, "position": position}))
+                    .collect(),
+            ),
+        );
+    }
+    value
+}
+
 /// A leaf node of a given kind, for the containment fixtures. A part needs a
-/// texture and a mesh to be a part at all; the other kinds are complete empty.
+/// texture and a mesh to be a part at all, and a cage needs its resolution and
+/// extent; a composite and a physics node are complete empty.
 pub fn leaf_node(id: u64, kind: &str, name: &str, parent: u64) -> Value {
+    if kind == "cage" {
+        return cage_node(id, name, parent, CAGE_ROWS, CAGE_COLUMNS, CAGE_EXTENT);
+    }
+    if kind == "chain_deformer" {
+        // The shortest well-formed chain: two joints, one link, far clear of
+        // the link floor. A containment fixture must carry one defect, so the
+        // chain it adds has to be valid in itself.
+        return chain_node(
+            id,
+            name,
+            parent,
+            &[(id * 10, [0.0, 0.0]), (id * 10 + 1, [0.0, 24.0])],
+        );
+    }
     let mut value = node(id, kind, name, parent, identity());
     if kind == "part" {
         let object = value.as_object_mut().expect("node is an object");
@@ -287,16 +498,10 @@ fn nodes() -> Vec<Value> {
     // The root is a composite, which is a kind that contains.
     let root = node(N_ROOT, "composite", "root", 0, identity());
 
-    // A mesh group with two part children, and the physics subtree under it.
-    let mut body = node(N_BODY, "mesh_group", "body", N_ROOT, identity());
-    body.as_object_mut().unwrap().insert(
-        "mesh".into(),
-        json!({
-            "triangles": [[0, 1, 2], [0, 2, 3]],
-            "uvs": [[0.0, 0.0], [128.0, 0.0], [128.0, 128.0], [0.0, 128.0]],
-            "vertices": [[-64.0, -64.0], [64.0, -64.0], [64.0, 64.0], [-64.0, 64.0]],
-        }),
-    );
+    // A cage with two part children, and the physics subtree under it. Its
+    // rest points are not stored: they are regular by construction, evenly
+    // spaced across the extent and centred on the node's origin.
+    let mut body = cage_node(N_BODY, "body", N_ROOT, CAGE_ROWS, CAGE_COLUMNS, CAGE_EXTENT);
     // Extension data, site one of two: two namespaces, so `rigged:ext-moved` has
     // a pair to present in the other order.
     body.as_object_mut().unwrap().insert(
@@ -332,11 +537,25 @@ fn nodes() -> Vec<Value> {
         );
     }
 
+    // A chain deformer, a permanent part of the rig rather than a bulk edit, and
+    // a **node** of its own: it holds the strand and its highlight, which is the
+    // case a deformer owned by a part could not express (`DEF-3`).
+    let chain = chain_node(
+        N_CHAIN,
+        "hair_chain",
+        N_BODY,
+        &[
+            (CHAIN_JOINT_ROOT, [24.0, 0.0]),
+            (CHAIN_JOINT_MID, [24.0, 6.0]),
+            (CHAIN_JOINT_TIP, [24.0, 12.0]),
+        ],
+    );
+
     let mut hair = node(
         N_HAIR,
         "part",
         "hair",
-        N_BODY,
+        N_CHAIN,
         transform(0.0, -40.0, 0.0, 1.0, 1.0),
     );
     {
@@ -346,18 +565,6 @@ fn nodes() -> Vec<Value> {
         // One part acting as a mask for another: the reference is held by the
         // part that is masked, so deleting the mask leaves this one unmasked.
         object.insert("mask".into(), json!(N_FACE_MASK));
-        // A chain deformer, a permanent part of the rig rather than a bulk edit.
-        object.insert(
-            "chain_deformer".into(),
-            json!({
-                "id": CHAIN,
-                "joints": [
-                    {"id": 81, "position": [24.0, 0.0]},
-                    {"id": 82, "position": [24.0, 6.0]},
-                    {"id": CHAIN_JOINT_TIP, "position": [24.0, 12.0]},
-                ],
-            }),
-        );
         object.insert(
             "provenance".into(),
             provenance(
@@ -367,7 +574,29 @@ fn nodes() -> Vec<Value> {
         );
     }
 
-    // A physics node anchored under the mesh group, offset from its anchor,
+    // The strand's highlight: the **second** part beneath that one chain. A
+    // per-part deformer would need its own duplicate of the strand's chain here.
+    let mut highlight = node(
+        N_HAIR_HIGHLIGHT,
+        "part",
+        "hair_highlight",
+        N_CHAIN,
+        transform(0.0, -40.0, 0.0, 1.0, 1.0),
+    );
+    {
+        let object = highlight.as_object_mut().unwrap();
+        object.insert("texture".into(), json!(T_HAIR));
+        object.insert("mesh".into(), quad(48.0, 16.0));
+        object.insert(
+            "provenance".into(),
+            provenance(
+                "layer-hair-highlight",
+                "5e7f9b0d2f4a6c8e0b1d3f5a7c9e0b2d4f6a8c0e1b3d5f7a9c0e2b4d6f8a0c2e",
+            ),
+        );
+    }
+
+    // A physics node anchored under the cage, offset from its anchor,
     // driving one parameter nothing else drives, containing a second physics
     // node that drives nothing. Each carries its own gravity multiplier. Every
     // field at its default is absent, which is the stored-form rule.
@@ -452,7 +681,9 @@ fn nodes() -> Vec<Value> {
         root,
         body,
         face,
+        chain,
         hair,
+        highlight,
         physics,
         physics_tip,
         hair_back,
@@ -543,8 +774,26 @@ fn parameters() -> Vec<Value> {
     ]
 }
 
-fn delta(tx: f64, ty: f64, rotation: f64) -> Value {
+/// One keypoint's worth of a transform binding: a translation and a rotation,
+/// at unit scale.
+pub fn delta(tx: f64, ty: f64, rotation: f64) -> Value {
     transform(tx, ty, rotation, 1.0, 1.0)
+}
+
+/// One keypoint's worth of offsets on the cage's grid: one per grid point,
+/// row-major, which is the index a cage binding stores values against.
+///
+/// Each offset is a small multiple of the point's row and column, so that a
+/// build which re-ordered or re-permuted them produces different numbers
+/// rather than the same ones in a different place (`CAGE-8`).
+pub fn cage_offsets(scale: f64) -> Value {
+    let mut offsets = Vec::with_capacity(CAGE_POINTS);
+    for row in 0..CAGE_ROWS {
+        for column in 0..CAGE_COLUMNS {
+            offsets.push(json!([scale * column as f64, scale * row as f64,]));
+        }
+    }
+    Value::Array(offsets)
 }
 
 /// Against one node — the face part — both a transform binding and a
@@ -593,6 +842,84 @@ fn bindings() -> Vec<Value> {
             "parameter": P_HAIR_SWAY,
             "target": N_HAIR_BACK,
             "values": [delta(0.0, 0.0, 0.0)],
+        }),
+        // A deformation binding on the **cage**, carrying the `grid` it was
+        // authored against — the rows and columns, never their product. One
+        // offset per grid point, which is what a cage owns; nothing here grows
+        // with the art beneath it. Last, because `bindings` is in identifier
+        // order and this one's is the highest.
+        //
+        // **It reads `body_lean`, the parameter the transform binding on this
+        // same cage already reads**, and that is deliberate rather than
+        // arbitrary. The other three are each entangled with something:
+        // `head_turn` and `mouth_open` are read by variants that change what
+        // they carry, and `rigged`'s cage is an ancestor of its physics node,
+        // which `crates/rigel-runtime/tests/acceptance/animation.rs` reads as
+        // *this parameter moves that node's anchor*. `body_lean` already
+        // satisfies that reading through `B_BODY_TRANSFORM`, so adding this
+        // binding changes no answer anywhere.
+        json!({
+            "grid": [CAGE_ROWS, CAGE_COLUMNS],
+            "id": B_BODY_DEFORMATION,
+            "kind": "deformation",
+            "parameter": P_BODY_LEAN,
+            "target": N_BODY,
+            "values": [
+                cage_offsets(-2.0),
+                cage_offsets(-1.0),
+                cage_offsets(0.0),
+                cage_offsets(0.5),
+                cage_offsets(2.0),
+                cage_offsets(3.0),
+            ],
+        }),
+        // **Two `joint` bindings, on two joints of the one chain.** Several
+        // driven joints are several bindings — one binding over a whole chain
+        // could match its values to joints only by position, which is the
+        // stored reference by position I3 forbids (`JNT-1`).
+        //
+        // Each names its joint by **identifier**, and neither identifier is
+        // that joint's index in `joints`: the chain is authored 81, 83, 82, so
+        // a build resolving a target by position reaches a different joint —
+        // or none — rather than passing unchanged.
+        //
+        // **This one drives an angle and nothing else**, which is what *not
+        // driven* looks like for a length: an absence, with no flag beside it
+        // (`JNT-3`). The angle is written at every keypoint, including the one
+        // where it changes nothing, because `0` is the contribution that
+        // changes nothing for a quantity that composes by addition.
+        json!({
+            "id": B_JOINT_ANGLE,
+            "kind": "joint",
+            "parameter": P_BODY_LEAN,
+            "target": CHAIN_JOINT_MID,
+            "values": [
+                {"angle": -0.25},
+                {"angle": -0.2},
+                {"angle": 0.0},
+                {"angle": 0.05},
+                {"angle": 0.25},
+                {"angle": 0.3},
+            ],
+        }),
+        // **And this one drives a length as well**, on a joint that is not the
+        // chain's last — the last has no link leaving it, so a scale there
+        // applies to nothing (`JNT-9`). A length is a *scale on the rest
+        // length*, finite and strictly positive, and the contribution that
+        // changes nothing is `1` because scales multiply.
+        json!({
+            "id": B_JOINT_LENGTH,
+            "kind": "joint",
+            "parameter": P_BODY_LEAN,
+            "target": CHAIN_JOINT_ROOT,
+            "values": [
+                {"angle": 0.1, "length": 0.8},
+                {"angle": 0.12, "length": 0.9},
+                {"angle": 0.0, "length": 1.0},
+                {"angle": -0.02, "length": 1.05},
+                {"angle": -0.1, "length": 1.2},
+                {"angle": -0.12, "length": 1.25},
+            ],
         }),
     ]
 }
@@ -703,6 +1030,260 @@ pub fn one_part() -> Doc {
     root.insert(
         "nodes".into(),
         json!([node(N_ROOT, "composite", "root", 0, identity()), part]),
+    );
+    root.insert("root".into(), json!(N_ROOT));
+    root.insert(
+        "textures".into(),
+        json!([{
+            "authored_size": [64, 64],
+            "crop": [16, 12, 24, 20],
+            "id": T_FACE,
+            "name": "face",
+        }]),
+    );
+    Doc::new(Value::Object(root))
+}
+
+/// `chain-folded`: a chain doubling back so two **non-adjacent** joints
+/// coincide, with art beneath it. **Valid, and the converse `DEG-1` names.**
+///
+/// Arc length stays monotone along the polyline and no link has zero length, so
+/// nothing a derivation divides by is zero. A build that refused every
+/// coincident pair rather than every coincident *adjacent* pair turns this legal
+/// folded strand into an unopenable file.
+pub fn chain_folded() -> Doc {
+    let mut part = node(N_FACE, "part", "strand", N_CHAIN, identity());
+    {
+        let object = part.as_object_mut().unwrap();
+        object.insert("texture".into(), json!(T_FACE));
+        object.insert("mesh".into(), quad(64.0, 64.0));
+    }
+    // Out and back: the first and the last joint share a rest position, and
+    // every adjacent pair is a whole link apart.
+    let chain = chain_node(
+        N_CHAIN,
+        "folded",
+        N_ROOT,
+        &[
+            (CHAIN_JOINT_ROOT, [0.0, 0.0]),
+            (CHAIN_JOINT_TIP, [0.0, 32.0]),
+            (CHAIN_JOINT_MID, [24.0, 16.0]),
+            (CHAIN_JOINT_MID + 1, [0.0, 0.0]),
+        ],
+    );
+
+    let mut root = Map::new();
+    root.insert("composition_mode".into(), json!("sum"));
+    root.insert("high_water_mark".into(), json!(HIGH_WATER_MARK));
+    root.insert("id".into(), json!(4));
+    root.insert("name".into(), json!("chain-folded"));
+    root.insert(
+        "nodes".into(),
+        json!([
+            node(N_ROOT, "composite", "root", 0, identity()),
+            chain,
+            part,
+        ]),
+    );
+    root.insert("root".into(), json!(N_ROOT));
+    root.insert(
+        "textures".into(),
+        json!([{
+            "authored_size": [64, 64],
+            "crop": [16, 12, 24, 20],
+            "id": T_FACE,
+            "name": "face",
+        }]),
+    );
+    Doc::new(Value::Object(root))
+}
+
+/// The puppet the install-work limit is built against: deformers nested to a
+/// stated depth with art beneath all of them, and a **sparse two-dimensional
+/// parameter** whose keypoints lie on a diagonal.
+///
+/// The two terms of the install charge, one fixture:
+///
+/// - `levels` nested cages, each a two-by-two grid, with one part beneath all of
+///   them — *deformers nested to the declared cap with every vertex beneath all
+///   of them*, which is `docs/concerns/security.md`'s worst-case legal file;
+/// - `diagonal_keypoints` keypoints at `(i, i)`, which makes every coordinate on
+///   both axes distinct and the derived grid maximally sparse. The fill solve is
+///   cubic in rows plus columns, and this is where the charge actually lives: the
+///   nesting term is in the hundreds and this one in the millions.
+///
+/// **No binding reads the diagonal parameter**, so the fixture carries the
+/// factorisation term and not the per-binding one. A binding would have to carry
+/// one entry per keypoint, which is a second large collection in the file for no
+/// extra assertion.
+///
+/// Nothing here is a variant of [`rigged`]: the shape is a deep stack of
+/// deformers and a parameter with more keypoints than `rigged` has nodes, and
+/// imposing it on `rigged` would reshape the puppet every other fixture is a
+/// variant of.
+pub fn install_work_worst_case(levels: u64, diagonal_keypoints: u64) -> Doc {
+    assert!(levels >= 1, "the root is a cage, so there is always one");
+    // Numbered clear of `rigged`'s blocks, and clear of the textures in
+    // particular: a cage sharing a texture's identifier is a duplicate, and the
+    // fixture would be refused for that rather than for its install cost.
+    const FIRST: u64 = 100;
+    let mut nodes = Vec::new();
+    for level in 0..levels {
+        let id = FIRST + level;
+        let parent = if level == 0 { 0 } else { id - 1 };
+        nodes.push(cage_node(
+            id,
+            &format!("cage_{level}"),
+            parent,
+            2,
+            2,
+            CAGE_EXTENT,
+        ));
+    }
+    let mut part = node(
+        FIRST + levels,
+        "part",
+        "art",
+        FIRST + levels - 1,
+        identity(),
+    );
+    {
+        let object = part.as_object_mut().expect("a node is an object");
+        object.insert("texture".into(), json!(T_FACE));
+        object.insert("mesh".into(), quad(64.0, 64.0));
+    }
+    nodes.push(part);
+
+    let mut parameters = Vec::new();
+    if diagonal_keypoints > 0 {
+        let last = (diagonal_keypoints - 1) as f64;
+        let keypoints: Vec<Value> = (0..diagonal_keypoints)
+            .map(|step| {
+                let at = step as f64;
+                let mut keypoint = json!({"id": 1000 + step, "position": [at, at]});
+                if step == 0 {
+                    keypoint
+                        .as_object_mut()
+                        .expect("a keypoint is an object")
+                        .insert("neutral".into(), json!(true));
+                }
+                keypoint
+            })
+            .collect();
+        parameters.push(json!({
+            "axes": [
+                {"polarity": "unipolar", "range": [0.0, last]},
+                {"polarity": "unipolar", "range": [0.0, last]},
+            ],
+            "id": P_HEAD_TURN,
+            "keypoints": keypoints,
+            "name": "diagonal",
+        }));
+    }
+
+    let mut root = Map::new();
+    root.insert("composition_mode".into(), json!("sum"));
+    root.insert("high_water_mark".into(), json!(HIGH_WATER_MARK));
+    root.insert("id".into(), json!(5));
+    root.insert("name".into(), json!("install-work-worst-case"));
+    root.insert("nodes".into(), Value::Array(nodes));
+    if !parameters.is_empty() {
+        root.insert("parameters".into(), Value::Array(parameters));
+    }
+    root.insert("root".into(), json!(FIRST));
+    root.insert(
+        "textures".into(),
+        json!([{
+            "authored_size": [64, 64],
+            "crop": [16, 12, 24, 20],
+            "id": T_FACE,
+            "name": "face",
+        }]),
+    );
+    Doc::new(Value::Object(root))
+}
+
+/// `superseded-part-deformer`: the stored shape format 2 replaced, declaring the
+/// version that wrote it.
+///
+/// A part carrying a `chain_deformer` of its own, beneath a node whose kind is
+/// spelled `mesh_group` — the two shapes `docs/format.md` lists as what the
+/// major bump was for.
+///
+/// **The `mesh_group` token below is the only one left in this repository, and
+/// it is deliberate.** It is a value in a superseded *file*, not a name for
+/// anything this build has: the node kind is a **cage** everywhere the current
+/// format reaches. Rewriting this token to `cage` would make the fixture a
+/// 1.x file carrying a 2.x kind, which is a shape nobody ever wrote.
+///
+/// A 2.x build
+/// refuses it on the major alone, before `puppet.json` is read at all, so what is
+/// inside it is never parsed by our loader; it is written faithfully anyway so
+/// that the file a person opens in a text editor is the shape its name claims
+/// (`BRK-1`, and `docs/concerns/ops.md`'s *each superseded stored shape has a
+/// committed fixture*).
+///
+/// **Frozen. Never rebuild this from [`rigged`].** `rigged` is the puppet at the
+/// *current* version and tasks 2 to 4 of the deformation subsystem reshape it
+/// into the cage, the chain-deformer node kind and the `joint` binding. A
+/// fixture for the superseded shape derived from `rigged` would quietly become a
+/// second copy of the current shape on the day the rename lands, and `BRK-1`
+/// would stop testing anything — the same failure mode the catalogue's
+/// *declaring a later version would make the criterion vacuous* note describes.
+pub fn superseded_part_deformer() -> Doc {
+    let mut body = node(N_BODY, "mesh_group", "body", N_ROOT, identity());
+    body.as_object_mut().unwrap().insert(
+        "mesh".into(),
+        json!({
+            "triangles": [[0, 1, 2], [0, 2, 3]],
+            "uvs": [[0.0, 0.0], [128.0, 0.0], [128.0, 128.0], [0.0, 128.0]],
+            "vertices": [[-64.0, -64.0], [64.0, -64.0], [64.0, 64.0], [-64.0, 64.0]],
+        }),
+    );
+
+    let mut hair = node(
+        N_HAIR,
+        "part",
+        "hair",
+        N_BODY,
+        transform(0.0, -40.0, 0.0, 1.0, 1.0),
+    );
+    {
+        let object = hair.as_object_mut().unwrap();
+        object.insert("texture".into(), json!(T_FACE));
+        object.insert("mesh".into(), quad(48.0, 16.0));
+        // The field 2.0 removed: a part owning its deformer.
+        object.insert(
+            "chain_deformer".into(),
+            // Literals, not the constants `rigged` uses: this fixture is
+            // frozen at the superseded shape, and a constant that moves with
+            // `rigged` would drag it along.
+            json!({
+                "id": 80,
+                "joints": [
+                    {"id": 81, "position": [24.0, 0.0]},
+                    {"id": 82, "position": [24.0, 6.0]},
+                    {"id": 83, "position": [24.0, 12.0]},
+                ],
+            }),
+        );
+        object.insert(
+            "provenance".into(),
+            provenance(
+                "layer-hair",
+                "2b4d6f8a0c2e4b6d8f1f0a3c5d7e9b1d3f5a7c9e0b2d4f6a8c0e1b3d5f7a9c0e",
+            ),
+        );
+    }
+
+    let mut root = Map::new();
+    root.insert("composition_mode".into(), json!("sum"));
+    root.insert("high_water_mark".into(), json!(HIGH_WATER_MARK));
+    root.insert("id".into(), json!(3));
+    root.insert("name".into(), json!("superseded-part-deformer"));
+    root.insert(
+        "nodes".into(),
+        json!([node(N_ROOT, "composite", "root", 0, identity()), body, hair]),
     );
     root.insert("root".into(), json!(N_ROOT));
     root.insert(

@@ -7,6 +7,12 @@ openly downloadable rigs in two formats. Companion to
 measured the project owner's own two rigs; those are carried here for comparison and were not
 re-measured.
 
+**This document names other systems' features in their own vocabulary**, so *mesh group* below
+is inochi2d's term for inochi2d's feature and is not this project's banned usage — which is for
+our own node kind, now a **cage** ([vocabulary.md](../vocabulary.md)). A dated measurement is
+not edited to stay current, for the reason [decisions.md](../decisions.md) gives about its own
+entries: rewriting the record would make what was measured unrecoverable.
+
 ## Verdict
 
 **The reference puppet is roughly the smallest thing in the corpus, and the stress puppet is

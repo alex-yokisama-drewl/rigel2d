@@ -26,6 +26,7 @@
 //! because the loader has nothing of the caller's to replace. Nothing in this
 //! module may be changed to write into a puppet the caller already holds.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::Path;
 
@@ -489,6 +490,7 @@ pub(crate) fn read_file(path: &Path) -> Result<Opened, Rejection> {
             found.major, found.minor, known.major, known.minor, known.major, known.minor
         ));
     }
+    warnings.extend(unfamiliar_kind_warnings(&decoded.puppet));
     if !decoded.unrecognised_extensions.is_empty() {
         let named: Vec<&str> = decoded
             .unrecognised_extensions
@@ -512,6 +514,82 @@ pub(crate) fn read_file(path: &Path) -> Result<Opened, Rejection> {
         },
         violations: decoded.violations,
     })
+}
+
+/// What the person is told about a kind this build has never heard of.
+///
+/// `UNK-2`: the warning **names the kind and enumerates the nodes beneath it**.
+/// A generic *this file is newer* line — which the version gap already produces
+/// above — does not tell a streamer which part of the rig is inert, and that is
+/// the named wrong build.
+///
+/// The nodes beneath are named **by identifier**, which is what a rigger can
+/// find them by and what survives a rename ([I3](../../../docs/invariants.md)).
+/// They are every entry below the unrecognised one, not only its children: a
+/// composite beneath it carries parts of its own, and a person told only about
+/// the composite has not been told what is inert.
+///
+/// A binding of an unrecognised kind gets the same treatment, naming the kind
+/// and the binding, which is what `docs/concerns/ops.md` asks of *every* node
+/// kind and binding kind with an unfamiliar inhabitant.
+fn unfamiliar_kind_warnings(puppet: &Puppet) -> Vec<String> {
+    let mut parents: BTreeMap<Id, Id> = puppet
+        .nodes
+        .iter()
+        .map(|node| (node.id, node.parent))
+        .collect();
+    for node in &puppet.preserved.opaque_nodes {
+        parents.entry(node.id).or_insert(node.parent);
+    }
+
+    // Whether `start` sits anywhere below `ancestor`. Bounded by the number of
+    // entries, so a parent cycle — which the validator refuses — cannot hang a
+    // warning that is produced before the verdict.
+    let below = |start: Id, ancestor: Id| {
+        let mut at = start;
+        for _ in 0..parents.len() {
+            let Some(parent) = parents.get(&at).copied() else {
+                return false;
+            };
+            if parent == ancestor {
+                return true;
+            }
+            if parent == Id::NONE {
+                return false;
+            }
+            at = parent;
+        }
+        false
+    };
+
+    let mut out = Vec::new();
+    for unknown in &puppet.preserved.opaque_nodes {
+        let beneath: Vec<String> = parents
+            .keys()
+            .filter(|id| below(**id, unknown.id))
+            .map(|id| id.0.to_string())
+            .collect();
+        let inert = if beneath.is_empty() {
+            String::from("Nothing sits beneath it.")
+        } else {
+            format!(
+                "Everything beneath it is inert and sits at rest: {}.",
+                beneath.join(", ")
+            )
+        };
+        out.push(format!(
+            "This build has no code for the node kind {:?}, which node {} declares. {inert}",
+            unknown.kind, unknown.id.0
+        ));
+    }
+    for unknown in &puppet.preserved.opaque_bindings {
+        out.push(format!(
+            "This build has no code for the binding kind {:?}, which binding {} declares. \
+             It contributes nothing, and nothing is substituted for it.",
+            unknown.kind, unknown.id.0
+        ));
+    }
+    out
 }
 
 /// A PNG's declared dimensions, or `None` for a payload that is not one.
@@ -550,7 +628,9 @@ fn png_dimensions(payload: &[u8]) -> Option<[u32; 2]> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::puppet::{AxisPolarity, NodeBody, OutputSource, TextureFlip};
+    use crate::puppet::{
+        AxisPolarity, BindingKind, BindingValues, NodeBody, OutputSource, TextureFlip,
+    };
     use crate::validate::Rule;
     use std::path::PathBuf;
 
@@ -682,11 +762,24 @@ mod tests {
         // preorder with siblings in draw order.
         assert_eq!(
             puppet.nodes.iter().map(|n| n.id.0).collect::<Vec<_>>(),
-            vec![10, 11, 12, 13, 14, 15, 16, 17]
+            vec![10, 11, 12, 80, 13, 18, 14, 15, 16, 17]
         );
         assert_eq!(node(&puppet, 10).parent, Id::NONE, "the root has no parent");
         assert!(matches!(node(&puppet, 10).body, NodeBody::Composite));
-        assert!(matches!(node(&puppet, 11).body, NodeBody::MeshGroup(_)));
+        assert!(matches!(node(&puppet, 11).body, NodeBody::Cage(_)));
+
+        // The chain deformer is a node of its own, holding the strand and its
+        // highlight, and its joints are in authored rather than identifier
+        // order.
+        let NodeBody::ChainDeformer(chain) = &node(&puppet, 80).body else {
+            panic!("node 80 is a chain deformer")
+        };
+        assert_eq!(
+            chain.joints.iter().map(|j| j.id.0).collect::<Vec<_>>(),
+            vec![81, 83, 82]
+        );
+        assert_eq!(node(&puppet, 13).parent, Id(80));
+        assert_eq!(node(&puppet, 18).parent, Id(80));
 
         let NodeBody::Part(hair) = &node(&puppet, 13).body else {
             panic!("node 13 is a part")
@@ -694,12 +787,6 @@ mod tests {
         assert_eq!(hair.texture, Id(21), "a part references a texture");
         assert_eq!(hair.mask, Id(17));
         assert_eq!(hair.texture_flip, TextureFlip::default(), "absent is unset");
-        let chain = hair.chain_deformer.as_ref().expect("a chain deformer");
-        assert_eq!(chain.id, Id(80));
-        assert_eq!(
-            chain.joints.iter().map(|j| j.id.0).collect::<Vec<_>>(),
-            vec![81, 82, 83]
-        );
         let provenance = hair.provenance.as_ref().expect("import provenance");
         assert_eq!(provenance.source_id, "layer-hair");
 
@@ -750,9 +837,64 @@ mod tests {
 
         assert_eq!(
             puppet.bindings.iter().map(|b| b.id.0).collect::<Vec<_>>(),
-            vec![50, 51, 52, 53]
+            vec![50, 51, 52, 53, 54, 55, 56]
         );
         assert!(puppet.bindings.iter().all(|b| !b.stale));
+        // `grid` is a conditional member: the cage's deformation binding
+        // carries it and no other binding does.
+        let with_grid: Vec<u64> = puppet
+            .bindings
+            .iter()
+            .filter(|b| b.grid.is_some())
+            .map(|b| b.id.0)
+            .collect();
+        assert_eq!(with_grid, vec![54], "one binding deforms the cage");
+        let NodeBody::Cage(cage) = &node(&puppet, 11).body else {
+            panic!("node 11 is a cage")
+        };
+        assert_eq!(
+            puppet.bindings[4].grid,
+            Some([cage.rows, cage.columns]),
+            "the rows and columns the binding was authored against, not their product"
+        );
+
+        // The two `joint` bindings, each naming **one joint** by identifier —
+        // and neither identifier is that joint's index in `joints`, which is
+        // authored 81, 83, 82.
+        let joint_bindings: Vec<(u64, u64)> = puppet
+            .bindings
+            .iter()
+            .filter(|b| b.kind == BindingKind::Joint)
+            .map(|b| (b.id.0, b.target.0))
+            .collect();
+        assert_eq!(joint_bindings, vec![(55, 83), (56, 81)]);
+        // `length` is the conditional one: one binding drives it at every
+        // keypoint and one drives none at all, which is the whole stored form
+        // of *drivable* — there is no flag beside it.
+        let lengths = |id: u64| -> Vec<Option<f64>> {
+            let binding = puppet
+                .bindings
+                .iter()
+                .find(|b| b.id == Id(id))
+                .expect("a joint binding");
+            let BindingValues::Joint(values) = &binding.values else {
+                panic!("binding {id} drives a joint")
+            };
+            values.iter().map(|drive| drive.length).collect()
+        };
+        assert!(lengths(55).iter().all(Option::is_none));
+        assert_eq!(
+            lengths(56),
+            vec![
+                Some(0.8),
+                Some(0.9),
+                Some(1.0),
+                Some(1.05),
+                Some(1.2),
+                Some(1.25)
+            ]
+        );
+
         assert_eq!(puppet.animations.len(), 1);
         assert_eq!(puppet.animations[0].tracks.len(), 2);
         assert_eq!(puppet.channel_mappings.len(), 1);
@@ -1017,6 +1159,108 @@ mod tests {
                 .flat_map(|p| p.axes.iter())
                 .any(|axis| matches!(axis.polarity, AxisPolarity::Unfamiliar(_))),
             "the same value, licensed by the declared version"
+        );
+    }
+
+    /// `UNK-4`, the reader's half: an unfamiliar **binding kind** at a later
+    /// minor is preserved rather than refused.
+    ///
+    /// It reaches no typed binding, which is what makes *contributes nothing,
+    /// with no default and no guess* true by construction — there is nothing
+    /// downstream that could mistake it for the nearest known kind.
+    #[test]
+    fn an_unfamiliar_binding_kind_at_a_later_minor_is_preserved_rather_than_refused() {
+        let later = opened("rigged.future-minor-binding-kind.rigel2d");
+        assert!(
+            later.violations.is_empty(),
+            "a later minor licenses a binding kind this build has never heard of: {:?}",
+            later.violations
+        );
+        let base = opened("rigged.rigel2d").puppet;
+        assert_eq!(
+            later
+                .puppet
+                .bindings
+                .iter()
+                .map(|b| b.id)
+                .collect::<Vec<_>>(),
+            base.bindings.iter().map(|b| b.id).collect::<Vec<_>>(),
+            "nothing was substituted for it"
+        );
+
+        let opaque = &later.puppet.preserved.opaque_bindings;
+        assert_eq!(opaque.len(), 1, "the warp binding");
+        assert_eq!(opaque[0].kind, "warp");
+        assert!(
+            String::from_utf8_lossy(&opaque[0].source).contains("swirl"),
+            "kept as the text it arrived as"
+        );
+
+        let said = later.report.warnings.join("\n");
+        assert!(
+            said.contains("warp") && said.contains(&opaque[0].id.0.to_string()),
+            "the warning names the kind and the binding that declares it: {said:?}"
+        );
+    }
+
+    /// `EXT-8` again, over the binding kind: the same bytes, licensed by a
+    /// later minor and a defect at this version.
+    #[test]
+    fn the_same_binding_kind_at_this_version_is_a_defect() {
+        let rejection = refused("rigged.binding-kind-unfamiliar.rigel2d");
+        let named: Vec<Rule> = rejection.violations().iter().map(|v| v.rule).collect();
+        assert_eq!(
+            named,
+            vec![Rule::EnumeratedValueKnown],
+            "one defect names one rule"
+        );
+        assert_eq!(
+            rejection.violations()[0].field.as_deref(),
+            Some("kind"),
+            "and the field"
+        );
+        assert!(!rejection.offenders().is_empty(), "naming the binding");
+    }
+
+    /// `UNK-5`: the subtree beneath a node kind this build has never heard of
+    /// loads, with every kind present.
+    ///
+    /// The parents of those nodes resolve to the unrecognised entry, which is a
+    /// node the puppet carries even though it is no reported entity. A build
+    /// refusing them as dangling references has deleted the hair rather than
+    /// leaving it stiff.
+    #[test]
+    fn the_subtree_beneath_an_unfamiliar_node_kind_loads_with_every_kind_present() {
+        let later = opened("rigged.future-minor-deformer-kind.rigel2d");
+        assert!(
+            later.violations.is_empty(),
+            "the subtree is refused: {:?}",
+            later.violations
+        );
+        let unknown = {
+            let opaque = &later.puppet.preserved.opaque_nodes;
+            assert_eq!(opaque.len(), 1, "the warp_deformer node");
+            assert_eq!(opaque[0].kind, "warp_deformer");
+            opaque[0].id
+        };
+
+        let beneath: Vec<&NodeBody> = later
+            .puppet
+            .nodes
+            .iter()
+            .filter(|node| node.parent == unknown)
+            .map(|node| &node.body)
+            .collect();
+        assert!(beneath.iter().any(|body| matches!(body, NodeBody::Part(_))));
+        assert!(
+            beneath
+                .iter()
+                .any(|body| matches!(body, NodeBody::Composite))
+        );
+        assert!(
+            beneath
+                .iter()
+                .any(|body| matches!(body, NodeBody::Physics(_)))
         );
     }
 

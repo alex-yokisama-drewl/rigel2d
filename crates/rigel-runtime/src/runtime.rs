@@ -881,7 +881,7 @@ mod tests {
             );
             let vertices = match &node.body {
                 NodeBody::Part(part) => part.mesh.vertices.len(),
-                NodeBody::MeshGroup(group) => group.mesh.vertices.len(),
+                NodeBody::Cage(cage) => cage.points() as usize,
                 _ => 0,
             };
             assert_eq!(

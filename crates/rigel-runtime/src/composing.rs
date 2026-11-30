@@ -131,6 +131,13 @@ fn compose_node(
                     offset[1] += y;
                 }
             }
+            // **A `joint` binding drives a joint, and a joint is not a node.**
+            // Its target never resolves to a node handle, so no node's binding
+            // list carries it and this arm is unreachable from a loaded
+            // puppet. It stays because `BindingValues` is matched exhaustively
+            // and *nothing evaluates a deformer yet* — posing a chain is S4c's
+            // (`docs/wip/s4b-deformation-stored-form.md`).
+            BindingValues::Joint(_) => {}
         }
     }
 }
@@ -366,7 +373,6 @@ mod tests {
                     texture_flip: TextureFlip::default(),
                     mask: Id::NONE,
                     provenance: None,
-                    chain_deformer: None,
                 }),
                 extensions: Extensions::default(),
             }],
@@ -447,6 +453,7 @@ mod tests {
             target: Id(NODE),
             values: BindingValues::Transform(values),
             stale,
+            grid: None,
         }
     }
 
@@ -458,6 +465,7 @@ mod tests {
             target: Id(NODE),
             values: BindingValues::Deformation(values),
             stale: false,
+            grid: None,
         }
     }
 

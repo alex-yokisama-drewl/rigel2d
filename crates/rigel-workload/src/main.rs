@@ -56,6 +56,10 @@ fn main() -> ExitCode {
                         achieved.bindings,
                         achieved.textures,
                     );
+                    println!(
+                        "  deformers: {} cages and {} chain deformers, nesting {} deep",
+                        achieved.cages, achieved.chain_deformers, achieved.deformer_nesting,
+                    );
                     for (at, animation) in achieved.animations.iter().enumerate() {
                         println!(
                             "  animation {at}: {} tracks, {} keyframes, \

@@ -23,21 +23,23 @@
 //! # What *licensed* means
 //!
 //! A file declaring a **later minor version** licenses material this build has
-//! no code for: unmarked members, node kinds it does not know, and unfamiliar
-//! values in enumerated fields it does. The same material at this version or an
-//! earlier one is a defect, because a writer at this version had the whole list
-//! and used something else (`docs/format.md` — *An unfamiliar value in a field
-//! this build knows*, `EXT-8`).
+//! no code for: unmarked members, node and binding kinds it does not know, and
+//! unfamiliar values in enumerated fields it does. The same material at this
+//! version or an earlier one is a defect, because a writer at this version had
+//! the whole list and used something else (`docs/format.md` — *An unfamiliar
+//! value in a field this build knows*, `EXT-8`).
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::json::Json;
 use crate::limits::LimitKind;
 use crate::load::{ExtensionNotice, Rejection};
 use crate::puppet::{
-    Animation, Axis, AxisPolarity, Binding, BindingKind, BindingValues, ChainDeformer,
+    Animation, Axis, AxisPolarity, Binding, BindingKind, BindingValues, Cage, ChainDeformer,
     ChannelMapping, CompositionMode, ControlPoint, EndBehaviour, ExtensionEntry, Extensions, Id,
-    Interpolation, Joint, Keyframe, Keypoint, Mesh, MeshGroup, Node, NodeBody, OpaqueNode,
-    OutputSource, Parameter, Part, Preserved, PreservedMembers, Provenance, Puppet, ResponseCurve,
-    TextureFlip, TextureRecord, Track, Transform, Trigger,
+    Interpolation, Joint, JointDrive, Keyframe, Keypoint, Mesh, Node, NodeBody, OpaqueBinding,
+    OpaqueNode, OutputSource, Parameter, Part, Preserved, PreservedMembers, Provenance, Puppet,
+    ResponseCurve, TextureFlip, TextureRecord, Track, Transform, Trigger,
 };
 use crate::validate::{Rule, Violation};
 
@@ -146,15 +148,8 @@ pub(crate) const PUPPET_KEYS: &[&str] = &[
 ];
 /// What every node carries, whatever its kind.
 pub(crate) const NODE_KEYS: &[&str] = &["id", "parent", "name", "transform", "kind"];
-pub(crate) const PART_KEYS: &[&str] = &[
-    "mesh",
-    "texture",
-    "texture_flip",
-    "mask",
-    "provenance",
-    "chain_deformer",
-];
-pub(crate) const MESH_GROUP_KEYS: &[&str] = &["mesh"];
+pub(crate) const PART_KEYS: &[&str] = &["mesh", "texture", "texture_flip", "mask", "provenance"];
+pub(crate) const CAGE_KEYS: &[&str] = &["rows", "columns", "extent"];
 pub(crate) const PHYSICS_KEYS: &[&str] = &[
     "length",
     "gravity",
@@ -169,13 +164,27 @@ pub(crate) const TRANSFORM_KEYS: &[&str] = &["translation", "rotation", "scale"]
 pub(crate) const MESH_KEYS: &[&str] = &["vertices", "uvs", "triangles"];
 pub(crate) const FLIP_KEYS: &[&str] = &["left_right", "top_bottom"];
 pub(crate) const PROVENANCE_KEYS: &[&str] = &["source_id", "content_hash"];
-pub(crate) const CHAIN_KEYS: &[&str] = &["id", "joints"];
+/// A chain deformer is a node, so its identifier is the node's and is in
+/// [`NODE_KEYS`]. `joints` is the whole of what the kind adds.
+pub(crate) const CHAIN_KEYS: &[&str] = &["joints"];
 pub(crate) const JOINT_KEYS: &[&str] = &["id", "position"];
 pub(crate) const PARAMETER_KEYS: &[&str] =
     &["id", "name", "axes", "keypoints", "order", "mappable"];
 pub(crate) const AXIS_KEYS: &[&str] = &["range", "polarity"];
 pub(crate) const KEYPOINT_KEYS: &[&str] = &["id", "position", "neutral"];
-pub(crate) const BINDING_KEYS: &[&str] = &["id", "kind", "parameter", "target", "values", "stale"];
+pub(crate) const BINDING_KEYS: &[&str] = &[
+    "id",
+    "kind",
+    "parameter",
+    "target",
+    "values",
+    "stale",
+    "grid",
+];
+/// What one entry of a `joint` binding's `values` carries. `length` is the
+/// conditional one: absent is **not driven**, which is the state's one stored
+/// form (`JNT-3`).
+pub(crate) const JOINT_DRIVE_KEYS: &[&str] = &["angle", "length"];
 pub(crate) const ANIMATION_KEYS: &[&str] = &["id", "name", "tracks", "end_behaviour", "triggers"];
 /// A trigger carries **one thing**: the name of the scene event it waits for.
 /// Anything beside it is unmarked data, which is what keeps a trigger from
@@ -193,14 +202,30 @@ pub(crate) const CURVE_KEYS: &[&str] = &["points"];
 pub(crate) const TEXTURE_KEYS: &[&str] = &["id", "name", "authored_size", "crop"];
 pub(crate) const EXTENSION_KEYS: &[&str] = &["version", "name", "data"];
 
-/// The node kinds this build has code for.
-pub(crate) const KNOWN_NODE_KINDS: &[&str] = &["part", "mesh_group", "composite", "physics"];
+/// Whether a stored `kind` token names a node kind this build has code for.
+///
+/// Reads [`crate::NodeKind::ALL`] through [`crate::NodeKind::as_str`] rather
+/// than holding a second list of the tokens, so a kind added to the format
+/// cannot be known to the reader and absent from the containment declaration,
+/// or the other way about.
+fn known_node_kind(token: &str) -> bool {
+    crate::NodeKind::from_token(token).is_some()
+}
 
 // ------------------------------------------------------------- the helpers
 
 fn malformed(detail: impl Into<String>) -> Rejection {
     Rejection::Malformed {
         detail: detail.into(),
+    }
+}
+
+/// Deformers stacked past [`LimitKind::DeformerNestingDepth`].
+fn nested_too_deep(limit: u64) -> Rejection {
+    Rejection::LimitExceeded {
+        limit: LimitKind::DeformerNestingDepth,
+        declared: limit,
+        detail: format!("deformers nest more than {limit} deep over one node"),
     }
 }
 
@@ -291,6 +316,16 @@ impl Decoder {
                 value.kind()
             ))),
         }
+    }
+
+    /// A whole number that counts something, so never negative.
+    ///
+    /// Distinct from [`Decoder::identifier`], which reads the same JSON shape
+    /// and means something the format forbids arithmetic on.
+    fn count(&self, value: &Json, what: &str) -> Result<u64, Rejection> {
+        value
+            .as_u64()
+            .ok_or_else(|| malformed(format!("{what} is not a whole number")))
     }
 
     fn identifier(&self, value: &Json, what: &str) -> Result<Id, Rejection> {
@@ -627,6 +662,19 @@ impl Decoder {
         let channel_mappings = self.channel_mappings(object)?;
         let textures = self.textures(object)?;
 
+        // **The last limit, because it is the only one computed from the rest.**
+        // Install work is a function of the tree and the parameters together, so
+        // it cannot be charged while either is still being read — and it must
+        // still be charged here, in the reader, because `install` cannot fail
+        // ([I4]) and so has no refusal path once it starts. Nothing is derived:
+        // the counts are read and the closed form is evaluated.
+        crate::install_work::refuse_overlong_install(
+            &nodes,
+            &self.preserved.opaque_nodes,
+            &parameters,
+            &bindings,
+        )?;
+
         Ok(Puppet {
             id,
             name,
@@ -657,12 +705,18 @@ impl Decoder {
         crate::archive::within(LimitKind::NodeCount, items.len() as u64, "nodes")?;
 
         let mut nodes = Vec::with_capacity(items.len());
+        // How many **typed** children of each parent have been read so far, so
+        // that an opaque entry records where it sat among them. The stored
+        // array is the only record of sibling order, which is draw order
+        // (`EXT-7`, `docs/format.md` — *Canonical serialisation*), and the two
+        // collections a load splits it into otherwise lose the interleaving.
+        let mut typed_siblings: BTreeMap<Id, usize> = BTreeMap::new();
         for item in items {
             let fields = self.object(item, "a node")?;
             let id = self.identifier(self.required(fields, "id", "a node")?, "a node's id")?;
             let kind = self.text(self.required(fields, "kind", "a node")?, "a node's kind")?;
 
-            if !KNOWN_NODE_KINDS.contains(&kind.as_str()) {
+            if !known_node_kind(&kind) {
                 // A kind this build does not know is opaque material rather
                 // than a tree entry: deleting it must change no reported
                 // entity (`EXT-7`).
@@ -679,12 +733,16 @@ impl Decoder {
                 self.preserved.opaque_nodes.push(OpaqueNode {
                     id,
                     parent,
+                    kind,
+                    typed_siblings_before: typed_siblings.get(&parent).copied().unwrap_or(0),
                     source: item.to_canonical_bytes(),
                 });
                 continue;
             }
 
-            nodes.push(self.node(id, &kind, fields)?);
+            let node = self.node(id, &kind, fields)?;
+            *typed_siblings.entry(node.parent).or_default() += 1;
+            nodes.push(node);
         }
         self.refuse_deep_trees(&nodes)?;
         Ok(nodes)
@@ -698,12 +756,8 @@ impl Decoder {
 
         let (body, kind_keys): (NodeBody, &[&str]) = match kind {
             "composite" => (NodeBody::Composite, &[]),
-            "mesh_group" => (
-                NodeBody::MeshGroup(MeshGroup {
-                    mesh: self.mesh(id, fields)?,
-                }),
-                MESH_GROUP_KEYS,
-            ),
+            "cage" => (NodeBody::Cage(self.cage(fields)?), CAGE_KEYS),
+            "chain_deformer" => (NodeBody::ChainDeformer(self.chain(fields)?), CHAIN_KEYS),
             "part" => (NodeBody::Part(self.part(id, fields)?), PART_KEYS),
             "physics" => (NodeBody::Physics(self.physics(id, fields)?), PHYSICS_KEYS),
             other => return Err(malformed(format!("{other:?} is not a node kind"))),
@@ -720,6 +774,47 @@ impl Decoder {
             transform,
             body,
             extensions,
+        })
+    }
+
+    /// A cage: a resolution and an extent, and **no rest points**.
+    ///
+    /// The three figures are all required. `docs/format.md`'s *Canonical
+    /// serialisation* gives a default only to the fields it names, and it names
+    /// none of these, so an absent one has nothing to fall back on.
+    ///
+    /// # Why the product is checked as well as the factors
+    ///
+    /// `rows * columns` is what gets sized from — one stored offset per grid
+    /// point in a binding, one derived influence per point beneath at install —
+    /// and two checked factors do not bound a multiplication. The product check
+    /// is therefore its own [`LimitKind`] rather than a consequence of the two
+    /// (`docs/format.md`, *Load limits*; `docs/concerns/security.md`).
+    ///
+    /// The factors are checked **first**, so the multiplication below cannot
+    /// overflow and so a cage over one axis alone is refused by that axis's
+    /// limit rather than by the product's.
+    fn cage(&mut self, fields: &[(String, Json)]) -> Result<Cage, Rejection> {
+        let rows = self.count(self.required(fields, "rows", "a cage")?, "a cage's rows")?;
+        crate::archive::within(LimitKind::CageRowCount, rows, "a cage's rows")?;
+        let columns = self.count(
+            self.required(fields, "columns", "a cage")?,
+            "a cage's columns",
+        )?;
+        crate::archive::within(LimitKind::CageColumnCount, columns, "a cage's columns")?;
+        crate::archive::within(
+            LimitKind::CageGridPointCount,
+            rows.saturating_mul(columns),
+            "a cage's grid points",
+        )?;
+        let extent = self.pair(
+            self.required(fields, "extent", "a cage")?,
+            "a cage's extent",
+        )?;
+        Ok(Cage {
+            rows,
+            columns,
+            extent,
         })
     }
 
@@ -763,30 +858,22 @@ impl Decoder {
             None => None,
         };
 
-        let chain_deformer = match self.optional(fields, "chain_deformer") {
-            Some(value) => Some(self.chain(value)?),
-            None => None,
-        };
-
         Ok(Part {
             mesh,
             texture,
             texture_flip,
             mask,
             provenance,
-            chain_deformer,
         })
     }
 
-    fn chain(&mut self, value: &Json) -> Result<ChainDeformer, Rejection> {
-        let fields = self.object(value, "a chain deformer")?;
-        let id = self.identifier(
-            self.required(fields, "id", "a chain deformer")?,
-            "a chain deformer's id",
-        )?;
-        self.extensions_preserved(id, &[], fields)?;
-        self.sweep(id, &[], fields, CHAIN_KEYS);
-
+    /// A chain deformer: its `joints`, in authored order, and nothing else.
+    ///
+    /// The identifier is the **node's** — a chain deformer is a node kind, not
+    /// a record hanging off one — so nothing is read for it here. The order of
+    /// `joints` is the polyline and is read as it stands; neither this nor the
+    /// writer sorts it (`CHN-1`).
+    fn chain(&mut self, fields: &[(String, Json)]) -> Result<ChainDeformer, Rejection> {
         let items = self.array(
             self.required(fields, "joints", "a chain deformer")?,
             "a chain deformer's joints",
@@ -808,7 +895,7 @@ impl Decoder {
                 )?,
             });
         }
-        Ok(ChainDeformer { id, joints })
+        Ok(ChainDeformer { joints })
     }
 
     fn physics(
@@ -905,13 +992,13 @@ impl Decoder {
         })
     }
 
-    /// The geometry a part or a mesh group carries.
+    /// The geometry a part carries. A **cage** holds no mesh at all — it bends
+    /// what is beneath it with a grid derived from its resolution and extent.
     ///
-    /// **Absent is an empty mesh**, not a malformed node. A mesh group
-    /// deforms its children with its own mesh and a rig may carry one that
-    /// deforms nothing yet, which is what `rigged:containment-permitted` and
-    /// `rigged:near-limit` are made of; whether a *part* may be empty is a rule
-    /// about the puppet rather than about the encoding, and is the validator's.
+    /// **Absent is an empty mesh**, not a malformed node: a part whose
+    /// artwork has not arrived yet carries none. Whether a part may be empty
+    /// is a rule about the puppet rather than about the encoding, and is the
+    /// validator's.
     fn mesh(&mut self, owner: Id, object: &[(String, Json)]) -> Result<Mesh, Rejection> {
         let Some(value) = self.optional(object, "mesh") else {
             return Ok(Mesh {
@@ -980,27 +1067,85 @@ impl Decoder {
         Ok(out)
     }
 
-    /// Refuses a tree nested past [`LimitKind::TreeDepth`].
+    /// Refuses a tree nested past [`LimitKind::TreeDepth`], and deformers
+    /// nested past [`LimitKind::DeformerNestingDepth`].
+    ///
+    /// **One walk, two limits**, because they are two readings of the same
+    /// ancestor chain and a second walk could disagree with this one about what
+    /// the tree is. The depth limit protects a recursive walk's stack; the
+    /// deformer limit bounds the multiplier in the install charge, and it fires
+    /// first on any file that is over both — deformers are a subset of entries,
+    /// so a deformer chain past its own cap is the smaller file.
     ///
     /// A chain that revisits a node is left alone rather than counted as
     /// infinitely deep: a cycle is [`Rule::TreeAcyclic`]'s to name, and
     /// reporting it as a depth limit would attribute `rigged:cycle` to the
     /// wrong rule.
+    ///
+    /// **Walked over the whole stored tree, not only the nodes this build
+    /// reads.** A node of an unfamiliar kind is a tree entry with children of
+    /// its own (`UNK-5`), so a walk that stopped at one would read a tree
+    /// alternating opaque and typed entries as a shallow one and let it past
+    /// the limit — the entries are still there and still cost what the limit
+    /// exists to bound.
     fn refuse_deep_trees(&self, nodes: &[Node]) -> Result<(), Rejection> {
         let limit = crate::archive::required_limit(LimitKind::TreeDepth)?;
+        let nesting = crate::archive::required_limit(LimitKind::DeformerNestingDepth)?;
+        let opaque = &self.preserved.opaque_nodes;
+        // **Indexed once, not scanned per step.** The walk runs from every
+        // entry and climbs as far as the tree is deep, so resolving a parent
+        // by scanning the stored array makes this cubic in the entry count —
+        // and the **stored order is the lever**, since a spine stored after
+        // the leaves hanging from it makes every scan run to the end. A 15 KB
+        // file inside every declared limit took over a second that way, in the
+        // module whose whole purpose is to stop a small file costing a long
+        // time. `crate::validate::Checks::acyclic` already builds a map for
+        // the same reason.
+        //
+        // An entry of an unfamiliar kind is walked through and never counted
+        // as a deformer: this build derives nothing for a kind it cannot read.
+        let mut placed: BTreeMap<Id, (Id, bool)> = BTreeMap::new();
         for node in nodes {
-            let mut seen = vec![node.id];
+            placed.insert(
+                node.id,
+                (node.parent, crate::install_work::is_deformer(node)),
+            );
+        }
+        for node in opaque {
+            placed.entry(node.id).or_insert((node.parent, false));
+        }
+
+        let entries = nodes
+            .iter()
+            .map(|node| (node.id, node.parent))
+            .chain(opaque.iter().map(|node| (node.id, node.parent)));
+        for (id, parent) in entries {
+            // A set rather than a list: the walk is as long as the tree is
+            // deep and a linear membership test inside it is quadratic in the
+            // depth, which the same hostile file pays again.
+            let mut seen: BTreeSet<Id> = BTreeSet::new();
+            seen.insert(id);
             let mut depth: u64 = 1;
-            let mut at = node.parent;
+            let mut deformers: u64 = u64::from(placed.get(&id).is_some_and(|(_, is)| *is));
+            let mut at = parent;
+            if deformers > nesting {
+                return Err(nested_too_deep(nesting));
+            }
             while at != Id::NONE {
                 if seen.contains(&at) {
                     break;
                 }
-                let Some(parent) = nodes.iter().find(|candidate| candidate.id == at) else {
+                let Some((above, is_deformer)) = placed.get(&at).copied() else {
                     break;
                 };
-                seen.push(at);
+                seen.insert(at);
                 depth += 1;
+                if is_deformer {
+                    deformers += 1;
+                    if deformers > nesting {
+                        return Err(nested_too_deep(nesting));
+                    }
+                }
                 if depth > limit {
                     return Err(Rejection::LimitExceeded {
                         limit: LimitKind::TreeDepth,
@@ -1008,7 +1153,7 @@ impl Decoder {
                         detail: format!("the tree nests deeper than {limit}"),
                     });
                 }
-                at = parent.parent;
+                at = above;
             }
         }
         Ok(())
@@ -1166,36 +1311,60 @@ impl Decoder {
             let fields = self.object(item, "a binding")?;
             let id =
                 self.identifier(self.required(fields, "id", "a binding")?, "a binding's id")?;
-            self.extensions_preserved(id, &[], fields)?;
-            self.sweep(id, &[], fields, BINDING_KEYS);
-
             let token = self.text(
                 self.required(fields, "kind", "a binding")?,
                 "a binding's kind",
             )?;
-            // A binding's kind selects the shape of its values, so there is no
-            // reading of an unfamiliar one that still yields values. It is
-            // refused at every declared version, and that is a question for
-            // `docs/format.md` recorded in `docs/wip/s2-format.md`.
-            let kind = match token.as_str() {
-                "transform" => BindingKind::Transform,
-                "deformation" => BindingKind::Deformation,
-                other => {
+            // A binding's kind selects the shape of its `values`, so an
+            // unfamiliar one yields no values this build can read — and
+            // guessing the nearest known kind would silently move geometry by a
+            // rule the file never asked for (`UNK-4`). It is therefore opaque
+            // material rather than a binding, the same answer a node kind this
+            // build does not know gets, and licensed the same way: by the
+            // **declared version**, never by recognisability.
+            //
+            // The whole entry is carried verbatim, so neither the unmarked-member
+            // sweep nor the extension walk runs over it — either would write the
+            // same bytes back a second time.
+            let Some(kind) = (match token.as_str() {
+                "transform" => Some(BindingKind::Transform),
+                "deformation" => Some(BindingKind::Deformation),
+                "joint" => Some(BindingKind::Joint),
+                _ => None,
+            }) else {
+                if !self.licensed {
                     self.violate(
                         Rule::EnumeratedValueKnown,
                         vec![id],
                         Some("kind"),
-                        format!("{other:?} is not a binding kind, so its values have no shape"),
+                        format!("{token:?} is not a binding kind at this version"),
                     );
                     continue;
                 }
+                self.preserved.opaque_bindings.push(OpaqueBinding {
+                    id,
+                    kind: token,
+                    source: item.to_canonical_bytes(),
+                });
+                continue;
             };
+
+            self.extensions_preserved(id, &[], fields)?;
+            self.sweep(id, &[], fields, BINDING_KEYS);
 
             let values = self.binding_values(id, kind, fields)?;
             let stale = self.flag_or(fields, "stale", false)?;
             if stale {
                 self.stale_bindings.push(id);
             }
+            // A **conditional member**: whether it belongs here at all is the
+            // validator's, which needs the target resolved to know whether it
+            // is a cage. The reader's job is the shape — two counts, rows then
+            // columns, never their product.
+            let grid = match self.optional(fields, "grid") {
+                Some(value) => Some(self.grid(value)?),
+                None => None,
+            };
 
             out.push(Binding {
                 id,
@@ -1210,9 +1379,39 @@ impl Decoder {
                 )?,
                 values,
                 stale,
+                grid,
             });
         }
         Ok(out)
+    }
+
+    /// A cage binding's stored `grid`: the rows and columns it was authored
+    /// against, **not their product**.
+    ///
+    /// Bounded by the same three limits a cage's own resolution is, because the
+    /// same multiplication is sized from it — a re-grid that raised one of
+    /// these would otherwise be a way past the cage's own check.
+    fn grid(&mut self, value: &Json) -> Result<[u64; 2], Rejection> {
+        let items = self.array(value, "a binding's grid")?;
+        if items.len() != 2 {
+            return Err(malformed(String::from(
+                "a binding's grid is not a pair of rows and columns",
+            )));
+        }
+        let rows = self.count(&items[0], "a binding's grid rows")?;
+        crate::archive::within(LimitKind::CageRowCount, rows, "a binding's grid rows")?;
+        let columns = self.count(&items[1], "a binding's grid columns")?;
+        crate::archive::within(
+            LimitKind::CageColumnCount,
+            columns,
+            "a binding's grid columns",
+        )?;
+        crate::archive::within(
+            LimitKind::CageGridPointCount,
+            rows.saturating_mul(columns),
+            "a binding's grid points",
+        )?;
+        Ok([rows, columns])
     }
 
     fn binding_values(
@@ -1269,6 +1468,32 @@ impl Decoder {
                     out.push(row);
                 }
                 Ok(BindingValues::Deformation(out))
+            }
+            // An angle, and a `length` scale **when the author drives one**.
+            // The absence is the whole stored form of *not driven*, so it is
+            // read as one rather than defaulted to the identity scale — a
+            // length written at `1` and no length at all are different files
+            // and the writer must put back what it read (`JNT-3`).
+            BindingKind::Joint => {
+                let mut out = Vec::with_capacity(items.len());
+                for (n, item) in items.iter().enumerate() {
+                    let step = n.to_string();
+                    let path = ["values", step.as_str()];
+                    let drive = self.object(item, "a binding value")?;
+                    self.extensions_preserved(owner, &path, drive)?;
+                    self.sweep(owner, &path, drive, JOINT_DRIVE_KEYS);
+                    out.push(JointDrive {
+                        angle: self.number(
+                            self.required(drive, "angle", "a joint binding's value")?,
+                            "a joint binding's angle",
+                        )?,
+                        length: match self.optional(drive, "length") {
+                            Some(value) => Some(self.number(value, "a joint length scale")?),
+                            None => None,
+                        },
+                    });
+                }
+                Ok(BindingValues::Joint(out))
             }
         }
     }
@@ -1694,5 +1919,218 @@ impl Decoder {
             });
         }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::version::FormatVersion;
+
+    /// A puppet of `depth` nodes in one chain, every second one of a kind this
+    /// build has never heard of.
+    fn alternating_chain(depth: u64) -> Json {
+        let mut nodes = Vec::new();
+        for step in 0..depth {
+            let id = 2 + step;
+            let parent = if step == 0 { 0 } else { id - 1 };
+            let kind = if step % 2 == 1 { "warp" } else { "composite" };
+            nodes.push(format!(
+                r#"{{"id":{id},"parent":{parent},"name":"n{id}","kind":"{kind}",
+                     "transform":{{"translation":[0,0],"rotation":0,"scale":[1,1]}}}}"#
+            ));
+        }
+        let text = format!(
+            r#"{{"id":1,"name":"deep","high_water_mark":100000,"root":2,"nodes":[{}]}}"#,
+            nodes.join(",")
+        );
+        crate::json::parse(text.as_bytes()).expect("the test document parses")
+    }
+
+    /// A puppet at the declared entry and depth limits, arranged so that every
+    /// ancestor walk is as long as the tree allows and every parent lookup is
+    /// as far from where the walk started as the stored order allows.
+    ///
+    /// The spine is stored **after** the leaves hanging from its foot, which is
+    /// what a scan-per-step pays for: each of the leaves climbs the whole spine
+    /// and each step runs to the end of the array.
+    fn hostile_tree(entries: u64, depth: u64) -> Json {
+        let transform = r#""transform":{"translation":[0,0],"rotation":0,"scale":[1,1]}"#;
+        let spine_at = |step: u64| 500_000 + step;
+        // The root and one leaf are two of the depth; the spine is the rest,
+        // so the deepest entry sits exactly **at** the limit.
+        let spine = depth - 2;
+        let mut nodes = Vec::new();
+        for leaf in 0..entries.saturating_sub(spine + 1) {
+            let id = 1000 + leaf;
+            let parent = spine_at(spine - 1);
+            nodes.push(format!(
+                r#"{{"id":{id},"parent":{parent},"name":"l","kind":"composite",{transform}}}"#
+            ));
+        }
+        for step in 0..spine {
+            let id = spine_at(step);
+            let parent = if step == 0 { 1 } else { spine_at(step - 1) };
+            nodes.push(format!(
+                r#"{{"id":{id},"parent":{parent},"name":"s","kind":"composite",{transform}}}"#
+            ));
+        }
+        nodes.push(format!(
+            r#"{{"id":1,"parent":0,"name":"root","kind":"composite",{transform}}}"#
+        ));
+        let text = format!(
+            r#"{{"id":2,"name":"hostile","high_water_mark":1000000,"root":1,"nodes":[{}]}}"#,
+            nodes.join(",")
+        );
+        crate::json::parse(text.as_bytes()).expect("the test document parses")
+    }
+
+    /// **A small file inside every declared limit is refused or accepted
+    /// quickly.** This module's whole purpose is to stop a small file costing a
+    /// long time, so a walk whose cost grows with the product of the entry
+    /// count and the tree's depth *and* the entry count again is a hole in the
+    /// thing itself — and the **stored array's order is the lever**, which is
+    /// free for a stranger's writer to choose.
+    ///
+    /// Timed, because the quantity is wall clock and no structural assertion
+    /// expresses it. The bound is several times what the indexed walk costs on
+    /// an unoptimised build and is comfortably **under** what the
+    /// scan-per-step walk it replaced cost on the very same build and file, so
+    /// a regression to that shape fails here rather than slipping under it.
+    #[test]
+    fn a_file_inside_every_limit_is_decided_quickly() {
+        let entries = crate::limits::declared_limit(LimitKind::NodeCount).expect("a figure");
+        let depth = crate::limits::declared_limit(LimitKind::TreeDepth).expect("a figure");
+        let document = hostile_tree(entries, depth);
+
+        let started = std::time::Instant::now();
+        decode(&document, FormatVersion::CURRENT).expect("the file is inside every limit");
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed < std::time::Duration::from_secs(3),
+            "a {entries}-entry tree {depth} deep took {elapsed:?} to decode, which is \
+             a small file costing a long time"
+        );
+    }
+
+    /// The depth limit is walked over the **whole stored tree**, the entries of
+    /// an unfamiliar kind included.
+    ///
+    /// A walk that stopped at one would read a tree alternating opaque and
+    /// typed entries as a shallow one, and a stranger's file could nest past
+    /// the limit by naming every second node a kind we have never heard of —
+    /// the entries are still there and still cost what the limit bounds.
+    #[test]
+    fn the_depth_limit_counts_through_a_node_of_an_unfamiliar_kind() {
+        let later = FormatVersion {
+            major: FormatVersion::CURRENT.major,
+            minor: FormatVersion::CURRENT.minor + 1,
+        };
+        let limit = crate::limits::declared_limit(LimitKind::TreeDepth).expect("a figure");
+
+        let Err(refused) = decode(&alternating_chain(limit + 1), later) else {
+            panic!("a tree past the depth limit is refused");
+        };
+        assert!(
+            matches!(
+                refused,
+                Rejection::LimitExceeded {
+                    limit: LimitKind::TreeDepth,
+                    ..
+                }
+            ),
+            "{refused:?}"
+        );
+
+        decode(&alternating_chain(limit), later)
+            .expect("and one at the limit is not — the fixture must sit just over");
+    }
+
+    /// A chain of `cages` nested cages with one leaf composite beneath.
+    fn nested_cages(cages: u64) -> Json {
+        let mut nodes = Vec::new();
+        for step in 0..cages {
+            let id = 2 + step;
+            let parent = if step == 0 { 0 } else { id - 1 };
+            nodes.push(format!(
+                r#"{{"id":{id},"parent":{parent},"name":"c{id}","kind":"cage",
+                     "rows":2,"columns":2,"extent":[8,8],
+                     "transform":{{"translation":[0,0],"rotation":0,"scale":[1,1]}}}}"#
+            ));
+        }
+        let text = format!(
+            r#"{{"id":1,"name":"nested","high_water_mark":100000,"root":2,"nodes":[{}]}}"#,
+            nodes.join(",")
+        );
+        crate::json::parse(text.as_bytes()).expect("the test document parses")
+    }
+
+    /// Deformers nested past their own cap are refused by **that** cap, well
+    /// before the tree depth limit the same walk enforces.
+    ///
+    /// The two limits read one ancestor chain and the deformer one is the
+    /// tighter, so a stack of cages one past it must name the deformer limit —
+    /// a refusal naming `TreeDepth` would mean the nesting cap never fires at
+    /// all, and `deformer-nesting-over-limit` would be a fixture for a rule
+    /// that is not there.
+    #[test]
+    fn deformers_nested_past_their_cap_are_refused_by_that_cap() {
+        let limit = crate::limits::declared_limit(LimitKind::DeformerNestingDepth).expect("figure");
+        let depth = crate::limits::declared_limit(LimitKind::TreeDepth).expect("a figure");
+        assert!(limit < depth, "or this test proves nothing");
+
+        let Err(refused) = decode(&nested_cages(limit + 1), FormatVersion::CURRENT) else {
+            panic!("deformers past the nesting cap are refused");
+        };
+        assert!(
+            matches!(
+                refused,
+                Rejection::LimitExceeded {
+                    limit: LimitKind::DeformerNestingDepth,
+                    ..
+                }
+            ),
+            "{refused:?}"
+        );
+
+        decode(&nested_cages(limit), FormatVersion::CURRENT)
+            .expect("and a stack at the cap is not — the fixture must sit just over");
+    }
+
+    /// An entry of an unfamiliar kind is **not** counted as a deformer, so a
+    /// tree alternating cages with unknown kinds is charged for the cages only.
+    ///
+    /// It may well be a deformer at the version that wrote it. This build
+    /// derives nothing for it, so counting it would refuse a file for work
+    /// nobody does — the mirror of the depth walk, which counts the entry
+    /// because the entry is there.
+    #[test]
+    fn an_unfamiliar_kind_does_not_count_against_the_deformer_cap() {
+        let later = FormatVersion {
+            major: FormatVersion::CURRENT.major,
+            minor: FormatVersion::CURRENT.minor + 1,
+        };
+        let limit = crate::limits::declared_limit(LimitKind::DeformerNestingDepth).expect("figure");
+
+        let mut nodes = Vec::new();
+        for step in 0..(limit * 2) {
+            let id = 2 + step;
+            let parent = if step == 0 { 0 } else { id - 1 };
+            let body = if step % 2 == 1 {
+                r#""kind":"warp_deformer""#.to_string()
+            } else {
+                r#""kind":"cage","rows":2,"columns":2,"extent":[8,8]"#.to_string()
+            };
+            nodes.push(format!(
+                r#"{{"id":{id},"parent":{parent},"name":"n{id}",{body},
+                     "transform":{{"translation":[0,0],"rotation":0,"scale":[1,1]}}}}"#
+            ));
+        }
+        let text = format!(
+            r#"{{"id":1,"name":"mixed","high_water_mark":100000,"root":2,"nodes":[{}]}}"#,
+            nodes.join(",")
+        );
+        let doc = crate::json::parse(text.as_bytes()).expect("the test document parses");
+        decode(&doc, later).expect("only the cages count, and there are exactly the cap of them");
     }
 }

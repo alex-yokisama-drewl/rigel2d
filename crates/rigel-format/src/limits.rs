@@ -13,9 +13,18 @@
 //! dimension**, and those dimensions are committed in
 //! `docs/requirements/platform.md`, *The reference puppet and the stress
 //! puppet*. The table is what these are derived from, so most of these figures
-//! are derived rather than chosen. [`Figure::basis`] says which of
-//! the three each one is and [`Figure::note`] says how it was reached, so that
+//! are derived rather than chosen. [`Figure::basis`] says which kind of figure
+//! each one is and [`Figure::note`] says how it was reached, so that
 //! nothing here is a number without a reason behind it.
+//!
+//! # What is not a multiple of the workload
+//!
+//! Two bases exist because two figures are about something else. A
+//! [`Basis::Memory`] figure stops a file exhausting memory; a [`Basis::Work`]
+//! figure stops one taking minutes to install. Each says so in its own doc
+//! comment, and each is deliberately not a multiple of a `stress` dimension —
+//! which is how the keyframe limits came to carry a figure a one-minute
+//! animation already exceeded.
 //!
 //! Two traps in that table, both stated in it:
 //!
@@ -27,16 +36,19 @@
 //!
 //! # What is provisional, and what that means
 //!
-//! A [`Basis::Provisional`] figure is one the table has **no row for**. It is a
-//! placeholder with a stated reason, not a measurement, and it is marked here
-//! and nowhere else, so that landing the real figure is an edit to this table
-//! rather than a hunt through the loader.
+//! A [`Basis::Provisional`] figure is one the table carries **no measured row
+//! for** — either no row at all, or a row declared provisionally, which is a
+//! placeholder itself and so nothing to take four times. It is a placeholder
+//! with a stated reason, not a measurement, and it is marked here and nowhere
+//! else, so that landing the real figure is an edit to this table rather than a
+//! hunt through the loader.
 //!
 //! `docs/wip/s2-format.md` named six such kinds. Walking [`LimitKind::ALL`]
-//! against the table turns up more — a keypoint count, a response curve, a
-//! chain's joints, an entry name, a texture dimension and extension data have no
-//! dimension either — and that gap is reported there rather than papered over
-//! by deriving a figure from a row that is about something else.
+//! against the table turns up more — a keypoint count, a response curve, an
+//! entry name, a texture dimension and extension data have no dimension at all,
+//! and the deformer rows have only provisional ones — and that gap is reported
+//! there rather than papered over by deriving a figure from a row that is about
+//! something else.
 
 /// One size or count the loader refuses to trust.
 ///
@@ -142,6 +154,60 @@ pub enum LimitKind {
     ResponseCurvePoints,
     /// Joints in one chain deformer.
     ChainJointCount,
+    /// Rows of grid points in one cage.
+    CageRowCount,
+    /// Columns of grid points in one cage.
+    CageColumnCount,
+    /// Grid points in one cage — **the product of its rows and its columns**.
+    ///
+    /// A kind of its own because two checked factors do not bound a
+    /// multiplication, and the product is what gets sized from: a deformation
+    /// binding on a cage stores one offset per grid point, and install derives
+    /// one influence per point beneath per enclosing cage. An unchecked
+    /// `rows * columns` in a sizing expression is the defect
+    /// `scripts/allocation-bounded.sh` is being extended to catch
+    /// (`docs/concerns/security.md`, *A product of two file-derived counts in a
+    /// sizing expression has its own limit check*).
+    ///
+    /// It sits **below** the product of the two factor limits, or it would
+    /// bound nothing they did not already bound — the same test
+    /// [`LimitKind::TotalKeyframeCount`] carries.
+    CageGridPointCount,
+    /// **Deformers on the path from the root to any one node**, counted through
+    /// every entry of the stored tree and refused well below
+    /// [`LimitKind::TreeDepth`].
+    ///
+    /// Nesting is what multiplies install work: a point beneath *n* deformers
+    /// has its influence derived *n* times, so the depth is the multiplier in
+    /// [`LimitKind::InstallWork`]'s first term and bounding it bounds the
+    /// multiplier before the sum is taken (`docs/format.md`, *Load limits* —
+    /// *the deformer nesting depth is limited alongside it*).
+    ///
+    /// A node of a kind this build does not recognise is **not** counted as a
+    /// deformer. It may be one at the version that wrote it, but this build
+    /// derives nothing for it, so counting it would charge work nobody does.
+    /// Its children are walked through all the same — the entries are there and
+    /// so are the deformers above them (`UNK-5`).
+    DeformerNestingDepth,
+    /// **Operations the install derivation performs over a whole puppet**,
+    /// computed from stored counts before any derivation runs.
+    ///
+    /// The one limit that is not about memory. A file can be inside every
+    /// figure above and still take minutes to install, because deriving
+    /// influence allocates almost nothing: nesting multiplies the derivation
+    /// over points, and filling a **sparse two-dimensional parameter** solves a
+    /// system cubic in its grid's rows plus columns. A load that never finishes
+    /// is neither a load that failed nor one that succeeded, so
+    /// [`I4`](../../../docs/invariants.md) does not bite and nothing reports a
+    /// failure either (`docs/format.md`, *Load limits*;
+    /// `docs/evaluation.md`, *Install derivation*).
+    ///
+    /// **Checked at load and never at install**, because install cannot fail:
+    /// there is no refusal path once it has started.
+    ///
+    /// What the charge counts is in `crate::install_work`, which is the one
+    /// place the function lives.
+    InstallWork,
     /// Bytes in any stored string.
     StringBytes,
     /// Namespaces carried under **one object's** `x` marker — how many distinct
@@ -186,6 +252,11 @@ impl LimitKind {
         LimitKind::ChannelMappingCount,
         LimitKind::ResponseCurvePoints,
         LimitKind::ChainJointCount,
+        LimitKind::CageRowCount,
+        LimitKind::CageColumnCount,
+        LimitKind::CageGridPointCount,
+        LimitKind::DeformerNestingDepth,
+        LimitKind::InstallWork,
         LimitKind::StringBytes,
         LimitKind::ExtensionNamespaceCount,
         LimitKind::ExtensionDataBytes,
@@ -218,6 +289,11 @@ impl LimitKind {
             LimitKind::ChannelMappingCount => "channel-mapping-count",
             LimitKind::ResponseCurvePoints => "response-curve-points",
             LimitKind::ChainJointCount => "chain-joint-count",
+            LimitKind::CageRowCount => "cage-row-count",
+            LimitKind::CageColumnCount => "cage-column-count",
+            LimitKind::CageGridPointCount => "cage-grid-point-count",
+            LimitKind::DeformerNestingDepth => "deformer-nesting-depth",
+            LimitKind::InstallWork => "install-work",
             LimitKind::StringBytes => "string-bytes",
             LimitKind::ExtensionNamespaceCount => "extension-namespace-count",
             LimitKind::ExtensionDataBytes => "extension-data-bytes",
@@ -253,6 +329,28 @@ pub enum Basis {
     /// quantity, and is how this kind came to carry a figure a one-minute
     /// animation already exceeded.
     Memory,
+    /// **Set from how long a load may take, not from what it may hold.**
+    ///
+    /// [`Basis::Memory`]'s sibling, for the second shape `docs/format.md`
+    /// *Load limits* names: a file inside every byte figure that still takes
+    /// minutes to install. The quantity is an **operation count** — what the
+    /// install derivation performs — and the figure is what a person waiting
+    /// on a stream will sit through, which is a human-factors argument rather
+    /// than a memory one. Raising it is that argument again.
+    ///
+    /// Not `Provisional`: nothing is missing and no measurement of a *workload*
+    /// would replace it, because the worst case is a shape no workload carries
+    /// — a sparse two-dimensional parameter whose keypoints lie on a diagonal.
+    /// Not `Stress`: install work is cubic in a figure **derived** from stored
+    /// keypoints, a grid's rows plus columns, and no `stress` dimension carries
+    /// that figure, so a multiple of the workload would be a multiple of the
+    /// wrong quantity.
+    ///
+    /// Charged units — stating this in bytes the way [`LimitKind::ParseTreeBytes`]
+    /// does — were considered and rejected: a byte figure standing for an
+    /// operation count is one the next reader has to decode before they can
+    /// judge it.
+    Work,
 }
 
 /// One kind's stated figure, or its absence.
@@ -477,8 +575,92 @@ pub const FIGURES: &[Figure] = &[
         kind: LimitKind::ChainJointCount,
         limit: Some(256),
         basis: Basis::Provisional,
-        note: "no dimension: the table has no chain-deformer row. 256 joints along \
-               one strand is far past any rig",
+        note: "no dimension that is a measurement: the table's Joints per chain \
+               row was added provisionally and nothing has counted a chain's \
+               joints, so there is no measured figure to take four times. 256 \
+               joints along one strand is far past any rig",
+    },
+    Figure {
+        kind: LimitKind::CageRowCount,
+        limit: Some(256),
+        basis: Basis::Provisional,
+        note: "no dimension that is a measurement: the table's Cage resolution \
+               row was added provisionally and nothing has measured what a \
+               rigger builds a region cage at, so there is no measured figure \
+               to take four times. 256 rows across one region of art is far \
+               past any rig — a cage is a coarse frame over several parts, not \
+               a mesh. It must match PROVISIONAL_CAGE_ROWS in \
+               crates/rigel-fixtures, or rigged:cage-rows-over-limit is just over \
+               nothing",
+    },
+    Figure {
+        kind: LimitKind::CageColumnCount,
+        limit: Some(256),
+        basis: Basis::Provisional,
+        note: "no dimension that is a measurement: the same figure as \
+               CageRowCount, and for the same reason — the two axes of a cage's \
+               grid are the same quantity and nothing distinguishes them. It \
+               must match \
+               PROVISIONAL_CAGE_COLUMNS in crates/rigel-fixtures, or \
+               rigged:cage-columns-over-limit is just over nothing",
+    },
+    Figure {
+        kind: LimitKind::CageGridPointCount,
+        limit: Some(16_384),
+        basis: Basis::Derived,
+        note: "the product of a cage's rows and columns, which is what gets \
+               sized from — a deformation binding stores one offset per grid \
+               point. Below the 65536 the two factor limits permit together, \
+               deliberately: an aggregate at the product bounds nothing the \
+               factors did not. 16384 points is a 128-square grid over one \
+               region of art and far past any rig, and it stays under \
+               VertexCount so a cage binding's offsets meet this limit first. \
+               It must match PROVISIONAL_CAGE_GRID_POINTS in \
+               crates/rigel-fixtures, or rigged:cage-grid-over-limit is just \
+               over nothing",
+    },
+    Figure {
+        kind: LimitKind::DeformerNestingDepth,
+        limit: Some(16),
+        basis: Basis::Provisional,
+        note: "no dimension that is a measurement: the table's Deformer nesting \
+               depth row was added provisionally and nothing has measured how \
+               deep a rig nests them, so there is no measured figure to take \
+               four times — WORK-9 is what lands one, and LIM-4 then fixes this \
+               at four times it. The provisional stress figure is 4, which this \
+               already is four times, so a measurement landing there moves \
+               nothing. A rig nests a cage over a region and a chain beneath it \
+               — two or three — so 16 is far past any authored rig and sixteen \
+               times below TreeDepth, which is what *well below* asks for. It \
+               must match PROVISIONAL_DEFORMER_NESTING in \
+               crates/rigel-fixtures, or deformer-nesting-over-limit is just \
+               over nothing",
+    },
+    Figure {
+        kind: LimitKind::InstallWork,
+        limit: Some(16_777_216),
+        basis: Basis::Work,
+        note: "set from how long an install may take and not from what it holds. \
+               2^24 operations, where an operation is one point's influence \
+               derived under one deformer, one link projection of a chain's \
+               per-point arc search, or one step of a sparse parameter's fill \
+               solve — each tens of nanoseconds, so the figure is well \
+               under a second of work on the reference machine and far short of \
+               the minutes docs/concerns/performance.md records. **An operation \
+               is a unit of work and not a unit of file content**, which is why \
+               a pass under a chain is charged by that chain's joints and a \
+               back-substitution by the components it solves for: charging \
+               either per entity would make one charged operation buy hundreds, \
+               and the figure's wall clock would be a fiction. The stress \
+               workload charges two orders of magnitude less — measured \
+               by generating that declaration and summing the same terms over \
+               the file — so this is generous against it the way LIM-4 asks, \
+               without being a multiple of it. It is exactly 256 cubed, so a parameter whose grid is 256 \
+               rows plus columns sits exactly on it and one coordinate more is \
+               over — which is what makes a just-over fixture expressible at \
+               all for a cubic quantity. It must match INSTALL_WORK_LIMIT in \
+               crates/rigel-fixtures, or install-work-worst-case:over is just \
+               over nothing",
     },
     Figure {
         kind: LimitKind::StringBytes,
@@ -602,7 +784,49 @@ mod tests {
                     figure.kind
                 );
             }
+            if figure.basis == Basis::Work {
+                assert!(
+                    figure.note.contains("operation"),
+                    "{:?} is set from bounded work and must say what one \
+                     operation is, or the figure is a number in units nobody \
+                     can re-derive",
+                    figure.kind
+                );
+            }
         }
+    }
+
+    /// `docs/format.md` *Load limits*: the deformer nesting depth is limited
+    /// **well below** `TreeDepth`.
+    ///
+    /// Not merely below. A nesting cap equal to the tree's depth bounds the
+    /// install multiplier at the same figure a stack walk is sized for, which
+    /// is two orders of magnitude more deformers than any rig has.
+    #[test]
+    fn deformer_nesting_is_limited_well_below_the_tree_depth() {
+        let nesting = declared_limit(LimitKind::DeformerNestingDepth).expect("a figure");
+        let tree = declared_limit(LimitKind::TreeDepth).expect("a figure");
+        assert!(
+            nesting * 8 <= tree,
+            "deformer nesting is capped at {nesting} against a tree depth of \
+             {tree}, which is not *well below* it"
+        );
+        assert!(nesting >= 2, "a deformer must be allowed to nest at all");
+    }
+
+    /// The install-work figure is a perfect cube, so that a just-over fixture
+    /// exists at all.
+    ///
+    /// The dominant term is cubic in a parameter grid's rows plus columns, and
+    /// that term moves in jumps. A figure between two cubes is one no fixture
+    /// can sit *just* over: the nearest file above it is the next cube, which
+    /// may be half as much again. `install-work-worst-case` and its `:over`
+    /// sibling differ by one keypoint only because this figure is 256 cubed.
+    #[test]
+    fn the_install_work_figure_is_a_cube() {
+        let figure = declared_limit(LimitKind::InstallWork).expect("a figure");
+        let root = (figure as f64).cbrt().round() as u64;
+        assert_eq!(root * root * root, figure, "{figure} is not a cube");
     }
 
     /// `LIM-4` fixes a derived limit at four times a `stress` dimension, and
@@ -637,6 +861,45 @@ mod tests {
         assert!(
             declared_limit(LimitKind::TotalLoadMemory).expect("a figure") >= limit,
             "the whole load may hold at least one entry's worth"
+        );
+    }
+
+    /// A cage's grid-point limit binds tighter than its two factor limits
+    /// together, or it bounds nothing they did not already bound.
+    ///
+    /// The assertion [`LimitKind::TotalKeyframeCount`] carries against its own
+    /// per-item limits, applied to the one other product the format declares.
+    /// A figure raised to `rows * columns` would leave both factor checks green
+    /// and make the product check decorative.
+    #[test]
+    fn the_cage_grid_limit_binds_tighter_than_its_two_factors() {
+        let rows = declared_limit(LimitKind::CageRowCount).expect("a figure");
+        let columns = declared_limit(LimitKind::CageColumnCount).expect("a figure");
+        let points = declared_limit(LimitKind::CageGridPointCount).expect("a figure");
+        assert!(
+            points < rows * columns,
+            "the factor limits permit {} grid points and the product limit is \
+             {points}, which bounds nothing they did not",
+            rows * columns
+        );
+        assert!(
+            points >= rows.max(columns),
+            "a cage at the maximum on one axis and two on the other must still \
+             be admitted, or the factor limits can never fire"
+        );
+    }
+
+    /// A cage binding's offsets are one per grid point, so the grid limit has
+    /// to fire before the per-keypoint offset list meets `VertexCount`.
+    ///
+    /// Otherwise `rigged:cage-grid-over-limit` is refused by a mesh limit for a
+    /// node that carries no mesh, which is the just-over fixture testing the
+    /// wrong rule.
+    #[test]
+    fn a_cages_grid_is_bounded_below_the_vertex_limit() {
+        assert!(
+            declared_limit(LimitKind::CageGridPointCount).expect("a figure")
+                < declared_limit(LimitKind::VertexCount).expect("a figure")
         );
     }
 

@@ -231,6 +231,9 @@ fn canon_3_input_order_does_not_reach_the_file() {
             match &mut binding.values {
                 BindingValues::Transform(values) => values.reverse(),
                 BindingValues::Deformation(values) => values.reverse(),
+                // Mechanical: the arm exists so the match stays exhaustive as
+                // binding kinds are added, and asserts nothing of its own.
+                BindingValues::Joint(values) => values.reverse(),
             }
         }
     }

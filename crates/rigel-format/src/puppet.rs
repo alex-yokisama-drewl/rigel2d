@@ -124,12 +124,18 @@ pub struct Preserved {
     /// arrived. **Not** members of [`Puppet::nodes`]: an unknown kind is opaque
     /// material rather than a reported entity (`EXT-7`).
     pub opaque_nodes: Vec<OpaqueNode>,
+    /// Whole binding entries of a kind this build does not know, ordered by
+    /// identifier. **Not** members of [`Puppet::bindings`], for the reason
+    /// [`Preserved::opaque_nodes`] gives: an unrecognised binding kind
+    /// **contributes nothing, with no default and no guess** (`UNK-4`), and a
+    /// binding nothing can read is no reported entity.
+    pub opaque_bindings: Vec<OpaqueBinding>,
 }
 
 impl Preserved {
     /// Whether nothing was preserved at all, which is the ordinary case.
     pub fn is_empty(&self) -> bool {
-        self.members.is_empty() && self.opaque_nodes.is_empty()
+        self.members.is_empty() && self.opaque_nodes.is_empty() && self.opaque_bindings.is_empty()
     }
 
     /// The members preserved at one place inside one entity.
@@ -185,11 +191,54 @@ pub struct PreservedMembers {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OpaqueNode {
     /// The identifier the entry carries. Read **only** to place the entry back
-    /// in the canonical order, never to resolve anything: nothing in the puppet
-    /// may reference a node this build cannot interpret.
+    /// in the canonical order, and to resolve a reference *to* the entry as
+    /// far as *the puppet carries this* — never to interpret it.
     pub id: Id,
     /// The parent the entry names, read for the same reason and no other.
     pub parent: Id,
+    /// The stored `kind` token, verbatim.
+    ///
+    /// Read **only** so the warning on open can name it: `UNK-2` asks that the
+    /// warning identify the unrecognised kind and enumerate the nodes beneath
+    /// it, because a generic *this file is newer* line does not tell a streamer
+    /// which part of the rig is inert. Nothing branches on it, which is what
+    /// keeps *no default and no guess* true.
+    pub kind: String,
+    /// How many of this entry's **typed** siblings the file stored before it.
+    ///
+    /// Sibling order is draw order — *the one thing order is allowed to
+    /// decide* (`docs/format.md`, *Canonical serialisation*) — and `EXT-7`
+    /// requires unrecognised material to change none of it. A load splits the
+    /// stored `nodes` array into two collections, the entries this build reads
+    /// and the ones it cannot, and nothing but this number records how they
+    /// were interleaved. Without it every opaque entry comes back **after**
+    /// every typed sibling, so a file that stored one before a sibling is
+    /// written back with the two swapped: different bytes here, and a
+    /// different draw order in the build that understands the kind.
+    ///
+    /// Counted against the typed siblings alone, so that the writer places
+    /// each opaque entry by walking its parent's typed children once. Derived
+    /// from the stored position at load and **never written to a file** — the
+    /// position *is* the stored form.
+    pub typed_siblings_before: usize,
+    /// The whole entry, as canonical JSON text.
+    pub source: Vec<u8>,
+}
+
+/// One binding entry of a kind this build does not know.
+///
+/// The binding's own shape is unreadable — `docs/format.md`'s *A binding* says
+/// the kind is what selects what an entry of `values` holds — so the entry is
+/// carried whole and interpreted nowhere. That **is** *contributes nothing,
+/// with no default and no guess*: there is no typed binding to substitute, so
+/// nothing downstream can mistake one for the nearest known kind.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpaqueBinding {
+    /// The identifier the entry carries. Read **only** to place the entry back
+    /// in the canonical order, which for bindings is ascending identifier.
+    pub id: Id,
+    /// The stored `kind` token, verbatim, so the warning on open can name it.
+    pub kind: String,
     /// The whole entry, as canonical JSON text.
     pub source: Vec<u8>,
 }
@@ -207,10 +256,9 @@ impl Puppet {
         let mut out = vec![self.id];
         for node in &self.nodes {
             out.push(node.id);
-            if let NodeBody::Part(part) = &node.body
-                && let Some(chain) = &part.chain_deformer
-            {
-                out.push(chain.id);
+            // A chain deformer *is* a node, so its own identifier is already
+            // in; its joints are entities of their own and are not.
+            if let NodeBody::ChainDeformer(chain) = &node.body {
                 out.extend(chain.joints.iter().map(|joint| joint.id));
             }
         }
@@ -228,7 +276,44 @@ impl Puppet {
         out
     }
 
-    /// Issues an identifier that has never been issued for this puppet.
+    /// The identifier of every entity **stored in the file**, the opaque ones
+    /// included.
+    ///
+    /// [`Puppet::identifiers`]'s companion, and deliberately a second
+    /// enumeration rather than a widening of it. The two answer different
+    /// questions:
+    ///
+    /// - [`Puppet::identifiers`] is *what this build reports*. An entity of a
+    ///   kind this build cannot read is **no reported entity** (`EXT-7`), so it
+    ///   is not there, and removing it from a file changes nothing this function
+    ///   returns.
+    /// - this one is *what the file contains*. Uniqueness and the high-water
+    ///   mark are **file-integrity** rules (`ID-1`, `ID-5`): checking them
+    ///   reports nothing and interprets nothing, so they bind an opaque entry
+    ///   like any other.
+    ///
+    /// **The bite is a silent collision.** `docs/format.md` has a writer take
+    /// the high-water mark from the file it read, and never reuse an identifier.
+    /// An opaque identifier above an unchecked mark means the next identifier
+    /// this build issues collides with it — and a future build that understands
+    /// that kind then sees two entities sharing one, written by us, out of a
+    /// file we accepted.
+    ///
+    /// Order is unspecified; callers compare as sets.
+    pub fn stored_identifiers(&self) -> Vec<Id> {
+        let mut out = self.identifiers();
+        out.extend(self.preserved.opaque_nodes.iter().map(|node| node.id));
+        out.extend(
+            self.preserved
+                .opaque_bindings
+                .iter()
+                .map(|binding| binding.id),
+        );
+        out
+    }
+
+    /// Issues an identifier that has never been issued for this puppet, or
+    /// `None` when the mark leaves none to issue.
     ///
     /// Takes the next value from [`Puppet::high_water_mark`] and advances it, so
     /// that no identifier is reused after a deletion, within one run and across a
@@ -240,12 +325,19 @@ impl Puppet {
     /// the file it read rather than from what it found. [`Id::NONE`] is
     /// therefore never issued, because the first identifier a puppet issues is
     /// one.
-    pub fn issue_identifier(&mut self) -> Id {
-        self.high_water_mark = self
-            .high_water_mark
-            .checked_add(1)
-            .expect("a puppet has not issued 2^64 identifiers");
-        Id(self.high_water_mark)
+    ///
+    /// **Fallible, because the mark is file-derived.** It used to assert that
+    /// no puppet has issued 2^64 identifiers, which is true of what this build
+    /// issued and irrelevant to what a stranger's file declares: `format.md`
+    /// requires the mark to be taken from the file as it stands, so a file
+    /// declaring it at the maximum is a puppet that can issue nothing — and a
+    /// crash on the first identifier issued is a panic reached from file
+    /// content. Refusing is what every other file-derived impossibility does
+    /// here. The mark is left where it was, so nothing is half-advanced.
+    pub fn issue_identifier(&mut self) -> Option<Id> {
+        let next = self.high_water_mark.checked_add(1)?;
+        self.high_water_mark = next;
+        Some(Id(next))
     }
 }
 
@@ -282,7 +374,7 @@ pub struct Node {
     pub extensions: Extensions,
 }
 
-/// The four kinds of node, each with what only that kind carries.
+/// The kinds of node, each with what only that kind carries.
 ///
 /// Closed, by construction: a kind this build does not know never reaches the
 /// tree, because an unknown kind arrives only in a file declaring a later version
@@ -291,8 +383,17 @@ pub struct Node {
 pub enum NodeBody {
     /// Draws a mesh with a texture. A leaf.
     Part(Part),
-    /// Deforms its children with its own mesh.
-    MeshGroup(MeshGroup),
+    /// Bends everything beneath it with a regular grid of points. One of the
+    /// two **deformer** node kinds (`docs/vocabulary.md`).
+    Cage(Cage),
+    /// Bends everything beneath it along a sequence of joints. The other
+    /// **deformer** node kind, and the only bone-like primitive there is
+    /// (`docs/vocabulary.md`).
+    ///
+    /// **Two kinds, not one kind with a mode.** The validator and the deletion
+    /// cascade reason over kind, and a kind that meant two things would need an
+    /// exception in each (`DEF-1`).
+    ChainDeformer(ChainDeformer),
     /// Renders its children to a buffer so blending and masking apply to the
     /// group. Carries nothing of its own.
     Composite,
@@ -305,14 +406,21 @@ impl NodeBody {
     pub fn kind(&self) -> NodeKind {
         match self {
             NodeBody::Part(_) => NodeKind::Part,
-            NodeBody::MeshGroup(_) => NodeKind::MeshGroup,
+            NodeBody::Cage(_) => NodeKind::Cage,
+            NodeBody::ChainDeformer(_) => NodeKind::ChainDeformer,
             NodeBody::Composite => NodeKind::Composite,
             NodeBody::Physics(_) => NodeKind::Physics,
         }
     }
 }
 
-/// A node that draws a mesh with a texture on it.
+/// A node that draws a mesh with a texture on it. **A leaf**: it carries no
+/// deformer of its own.
+///
+/// The field that used to hold a chain deformer is gone at format major 2. The
+/// art a chain bends sits beneath a [`NodeBody::ChainDeformer`] node instead,
+/// which is what lets a strand drawn as two parts — a strand and its highlight
+/// — share one chain (`DEF-3`, `docs/format.md`, *A part's mesh*).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Part {
     pub mesh: Mesh,
@@ -326,14 +434,42 @@ pub struct Part {
     /// Where this part's artwork came from. Never a path, a username or a
     /// machine name, and never resolved (`FILE-5`, `CANON-2`, `EXEC-1`).
     pub provenance: Option<Provenance>,
-    /// A permanent part of the rig, not a bulk edit (`CHAIN-1`, `CHAIN-2`).
-    pub chain_deformer: Option<ChainDeformer>,
 }
 
-/// A node that deforms its children with its own mesh.
-#[derive(Clone, Debug, PartialEq)]
-pub struct MeshGroup {
-    pub mesh: Mesh,
+/// A node that bends everything beneath it with a regular grid of points.
+///
+/// **Its rest points are not stored.** They are regular by construction —
+/// evenly spaced across [`Cage::extent`] and centred on the node's origin,
+/// derived from these three numbers — and the node's own transform is what
+/// positions, rotates and scales them (`docs/format.md`, *A cage*). Storing
+/// them would admit a file carrying a grid that is not regular, for which every
+/// division-based cell lookup is wrong (`CAGE-1`).
+///
+/// **Nothing here grows with what sits beneath it.** A point's cell and its
+/// bilinear coordinates within that cell are **influence**, derived from rest
+/// geometry at install and never stored (`INF-1`, `docs/vocabulary.md`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cage {
+    /// Rows of grid points. At least 2 — one cell — or the cell size the
+    /// derivation divides by is zero (`DEG-1`).
+    pub rows: u64,
+    /// Columns of grid points, under the same rule.
+    pub columns: u64,
+    /// A width and a height in the cage's own node space, finite and strictly
+    /// positive on both axes (`DEG-1`).
+    pub extent: [f64; 2],
+}
+
+impl Cage {
+    /// How many grid points this cage owns — **row-major**, which is the index
+    /// a deformation binding on it stores values against.
+    ///
+    /// Saturating rather than wrapping: [`crate::LimitKind::CageGridPointCount`]
+    /// bounds this product at load, and a puppet built in memory that has never
+    /// been through the reader must still not wrap here.
+    pub fn points(&self) -> u64 {
+        self.rows.saturating_mul(self.columns)
+    }
 }
 
 /// Simulated motion anchored in the tree.
@@ -390,7 +526,8 @@ pub struct Transform {
     pub scale: [f64; 2],
 }
 
-/// The geometry a part or a mesh group carries.
+/// The geometry a part carries. A cage holds no mesh and groups nothing
+/// (`docs/vocabulary.md`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Mesh {
     pub vertices: Vec<[f64; 2]>,
@@ -421,17 +558,38 @@ pub struct Provenance {
     pub content_hash: String,
 }
 
-/// A sequence of linked joints deforming geometry along it.
+/// A node that bends everything beneath it along a sequence of **joints**.
+///
+/// **It carries no identifier of its own**: a chain deformer is a node, and the
+/// node's identifier is the chain's. At format major 1 it was a field on a part
+/// and needed one; the move to a node kind is what lets two sibling parts share
+/// one chain (`DEF-3`).
+///
+/// **Nothing stores per-point influence**, for the reason a cage stores no
+/// mapping: a point's position along the chain in rest arc length is derived at
+/// install (`INF-1`, `docs/vocabulary.md`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChainDeformer {
-    pub id: Id,
+    /// **In authored order, and never sorted.** The order *is* the polyline, so
+    /// a canonical sort by identifier would rewire the chain into a different
+    /// shape with every value in the file unchanged (`CHN-1`,
+    /// `docs/format.md`, *Canonical serialisation*).
     pub joints: Vec<Joint>,
 }
 
-/// One joint of a chain deformer.
+/// One link of a chain deformer: an identifier and a rest position.
+///
+/// **Never a bone and never a node** — a joint belongs to its chain and never
+/// appears in the tree as an entry of its own (`docs/vocabulary.md`). It still
+/// carries an identifier, because that is what a `joint` binding names it by.
+///
+/// **Nothing stores a length.** A joint's length is the rest length of the
+/// **link** that leaves it, derived from the two positions, so the last joint
+/// has none.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Joint {
     pub id: Id,
+    /// The joint's rest position in the chain's own node space.
     pub position: [f64; 2],
 }
 
@@ -548,20 +706,64 @@ pub struct Binding {
     pub target: Id,
     /// One entry per keypoint of the parameter.
     pub values: BindingValues,
-    /// Written only when set. Authored data kept although the mesh it applies to
-    /// no longer matches it — a state, never a validation failure (`VAL-9`,
-    /// `ART-5`). The mark must agree with the value counts in **both**
+    /// Written only when set. Authored data kept although what it applies to no
+    /// longer matches it — a state, never a validation failure (`VAL-9`,
+    /// `ART-5`). The mark must agree with the derived staleness in **both**
     /// directions (`VAL-5`).
     pub stale: bool,
+    /// The cage resolution this binding was authored against — the rows and
+    /// columns, **not their product**.
+    ///
+    /// A **conditional member**: carried by a `deformation` binding on a cage
+    /// and by nothing else, because a vertex count has no factorisation that
+    /// means anything (`docs/format.md`, *A binding*). A re-grid preserving the
+    /// point count is the case it exists for — three by four to four by three
+    /// keeps twelve points, so a count tells the validator nothing while every
+    /// offset re-attaches to a different point.
+    pub grid: Option<[u64; 2]>,
 }
 
-/// Which of the two things a binding drives.
+/// Which thing a binding drives.
+///
+/// The kind says what [`Binding::target`] names and what one entry of
+/// [`Binding::values`] holds, so the two are one conditional rather than two
+/// members (`docs/format.md`, *A binding*).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum BindingKind {
     /// Moves a whole node.
     Transform,
     /// Per-vertex offsets on a mesh.
     Deformation,
+    /// Drives **one joint** of a chain deformer, by angle and optionally by a
+    /// scale on the length of the link leaving it.
+    ///
+    /// **One joint, never a chain.** A binding over a whole chain would carry a
+    /// value per joint per keypoint and could match them to joints only by
+    /// position in a list, which is a stored reference by position and is what
+    /// [I3](../../../docs/invariants.md) forbids. Several driven joints on one
+    /// chain are several bindings (`JNT-1`).
+    Joint,
+}
+
+impl BindingKind {
+    /// Every kind the format defines, so a check driven over the binding kinds
+    /// covers one added here without a new test — [`crate::NodeKind::ALL`]'s
+    /// shape, for the same reason.
+    pub const ALL: &'static [BindingKind] = &[
+        BindingKind::Transform,
+        BindingKind::Deformation,
+        BindingKind::Joint,
+    ];
+
+    /// The stored token, which is also how a rejection names the kind. One
+    /// place, so the reader, the writer and the validator cannot disagree.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            BindingKind::Transform => "transform",
+            BindingKind::Deformation => "deformation",
+            BindingKind::Joint => "joint",
+        }
+    }
 }
 
 /// A binding's stored values, one entry per keypoint.
@@ -571,6 +773,31 @@ pub enum BindingValues {
     Transform(Vec<Transform>),
     /// Per keypoint, one offset per vertex of the target's mesh.
     Deformation(Vec<Vec<[f64; 2]>>),
+    /// Per keypoint, what the parameter does to the joint at that keypoint.
+    Joint(Vec<JointDrive>),
+}
+
+/// One entry of a `joint` binding's values: what one keypoint drives.
+///
+/// **There is no stored flag for whether the length is drivable.** It is
+/// drivable when a binding drives it, which gives the state exactly one stored
+/// form; a flag and a binding together would admit two states that contradict
+/// each other (`JNT-3`, `docs/format.md`, *A binding*).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct JointDrive {
+    /// The bend at this joint, **relative to the previous link**. Composes by
+    /// addition, so a contribution that changes nothing is `0` — which is
+    /// written rather than left absent, because an angle is what a `joint`
+    /// binding is for.
+    pub angle: f64,
+    /// A scale on the rest length of the link leaving this joint, finite and
+    /// strictly positive. Composes by multiplication, so the contribution that
+    /// changes nothing is `1`.
+    ///
+    /// `None` is **not driven**, the default state and the only stored form of
+    /// it. The last joint of a chain has no link leaving it, so a length on it
+    /// scales nothing and is invalid rather than inert (`JNT-9`).
+    pub length: Option<f64>,
 }
 
 impl BindingValues {
@@ -580,6 +807,7 @@ impl BindingValues {
         match self {
             BindingValues::Transform(values) => values.len(),
             BindingValues::Deformation(values) => values.len(),
+            BindingValues::Joint(values) => values.len(),
         }
     }
 
@@ -889,12 +1117,32 @@ mod tests {
                     parent: Id(2),
                     name: "group".to_owned(),
                     transform: transform(),
-                    body: NodeBody::MeshGroup(MeshGroup { mesh: mesh() }),
+                    body: NodeBody::Cage(Cage {
+                        rows: 3,
+                        columns: 4,
+                        extent: [128.0, 96.0],
+                    }),
+                    extensions: Extensions::default(),
+                },
+                // The chain deformer is a node of its own, and the part is a
+                // leaf beneath it. Its joints are entities with identifiers;
+                // the chain's own identifier is the node's.
+                Node {
+                    id: Id(5),
+                    parent: Id(3),
+                    name: "chain".to_owned(),
+                    transform: transform(),
+                    body: NodeBody::ChainDeformer(ChainDeformer {
+                        joints: vec![Joint {
+                            id: Id(6),
+                            position: [0.0, 0.0],
+                        }],
+                    }),
                     extensions: Extensions::default(),
                 },
                 Node {
                     id: Id(4),
-                    parent: Id(3),
+                    parent: Id(5),
                     name: "part".to_owned(),
                     transform: transform(),
                     body: NodeBody::Part(Part {
@@ -903,13 +1151,6 @@ mod tests {
                         texture_flip: TextureFlip::default(),
                         mask: Id::NONE,
                         provenance: None,
-                        chain_deformer: Some(ChainDeformer {
-                            id: Id(5),
-                            joints: vec![Joint {
-                                id: Id(6),
-                                position: [0.0, 0.0],
-                            }],
-                        }),
                     }),
                     extensions: Extensions::default(),
                 },
@@ -953,6 +1194,7 @@ mod tests {
                 target: Id(4),
                 values: BindingValues::Transform(vec![transform()]),
                 stale: false,
+                grid: None,
             }],
             animations: vec![Animation {
                 end_behaviour: crate::puppet::EndBehaviour::Loop,
@@ -1006,10 +1248,52 @@ mod tests {
                 .chain(std::iter::once(20))
                 .map(Id)
                 .collect::<Vec<_>>(),
-            "the puppet, every node, the chain deformer and its joint, the \
-             texture, the parameter and its keypoint, the binding, the \
-             animation and its track, and the channel mapping"
+            "the puppet, every node — the chain deformer among them — its \
+             joint, the texture, the parameter and its keypoint, the binding, \
+             the animation and its track, and the channel mapping"
         );
+    }
+
+    /// An opaque entry is **no reported entity** and **is** a stored one.
+    ///
+    /// The whole of why there are two enumerations: `EXT-7` governs the first
+    /// and `ID-1`/`ID-5` the second, and a build that merged them would answer
+    /// one criterion by breaking the other.
+    #[test]
+    fn an_opaque_entry_is_stored_and_is_not_reported() {
+        let mut subject = one_of_everything();
+        subject.preserved.opaque_nodes.push(OpaqueNode {
+            id: Id(101),
+            parent: Id(2),
+            kind: "warp_deformer".to_owned(),
+            typed_siblings_before: 0,
+            source: Vec::new(),
+        });
+        subject.preserved.opaque_bindings.push(OpaqueBinding {
+            id: Id(102),
+            kind: "warp".to_owned(),
+            source: Vec::new(),
+        });
+
+        let reported = subject.identifiers();
+        assert!(
+            !reported.contains(&Id(101)),
+            "an opaque node is not reported"
+        );
+        assert!(
+            !reported.contains(&Id(102)),
+            "and neither is an opaque binding"
+        );
+
+        let stored = subject.stored_identifiers();
+        assert!(
+            stored.contains(&Id(101)),
+            "the file contains it all the same"
+        );
+        assert!(stored.contains(&Id(102)));
+        for id in reported {
+            assert!(stored.contains(&id), "{id:?} is reported and not stored");
+        }
     }
 
     #[test]
@@ -1023,8 +1307,8 @@ mod tests {
     fn issuing_never_repeats_and_never_goes_back() {
         let mut subject = one_of_everything();
         let before = subject.identifiers();
-        let first = subject.issue_identifier();
-        let second = subject.issue_identifier();
+        let first = subject.issue_identifier().expect("the mark has room");
+        let second = subject.issue_identifier().expect("the mark has room");
 
         assert_ne!(first, second);
         assert!(first < second, "the mark only ever advances");
@@ -1048,7 +1332,7 @@ mod tests {
         subject.textures.clear();
 
         for _ in 0..8 {
-            let issued = subject.issue_identifier();
+            let issued = subject.issue_identifier().expect("the mark has room");
             assert!(!retired.contains(&issued), "{issued:?} came back");
         }
     }
@@ -1059,7 +1343,32 @@ mod tests {
     fn the_reserved_zero_is_never_issued() {
         let mut fresh = one_of_everything();
         fresh.high_water_mark = 0;
-        assert_ne!(fresh.issue_identifier(), Id::NONE);
+        assert_ne!(
+            fresh.issue_identifier().expect("the mark has room"),
+            Id::NONE
+        );
+    }
+
+    /// **A mark with nothing left to issue is refused, not a panic.** The mark
+    /// comes from the file and `docs/format.md` requires a writer to take it
+    /// as it stands, so a stranger declaring it at the maximum used to crash
+    /// this build on the first identifier it issued. The mark stays where it
+    /// was, so a refusal leaves nothing half-advanced.
+    #[test]
+    fn a_mark_with_nothing_left_to_issue_refuses() {
+        let mut exhausted = one_of_everything();
+        exhausted.high_water_mark = u64::MAX;
+        assert_eq!(exhausted.issue_identifier(), None);
+        assert_eq!(exhausted.high_water_mark, u64::MAX);
+
+        let mut last = one_of_everything();
+        last.high_water_mark = u64::MAX - 1;
+        assert_eq!(
+            last.issue_identifier(),
+            Some(Id(u64::MAX)),
+            "the last identifier is still issued"
+        );
+        assert_eq!(last.issue_identifier(), None);
     }
 
     #[test]
@@ -1070,10 +1379,37 @@ mod tests {
             kinds,
             vec![
                 NodeKind::Composite,
-                NodeKind::MeshGroup,
+                NodeKind::Cage,
+                NodeKind::ChainDeformer,
                 NodeKind::Part,
                 NodeKind::Physics
             ]
+        );
+    }
+
+    /// A cage's point count is the **product** of its two stored counts, and
+    /// saturates rather than wrapping: a puppet built in memory has not been
+    /// through the reader's limit checks.
+    #[test]
+    fn a_cages_points_are_its_rows_times_its_columns() {
+        assert_eq!(
+            Cage {
+                rows: 3,
+                columns: 4,
+                extent: [128.0, 96.0],
+            }
+            .points(),
+            12
+        );
+        assert_eq!(
+            Cage {
+                rows: u64::MAX,
+                columns: 2,
+                extent: [1.0, 1.0],
+            }
+            .points(),
+            u64::MAX,
+            "saturating, so nothing downstream sizes from a wrapped product"
         );
     }
 

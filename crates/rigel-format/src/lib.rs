@@ -36,6 +36,7 @@
 mod archive;
 pub mod containment;
 mod decode;
+mod install_work;
 mod json;
 pub mod limits;
 pub mod load;
@@ -44,15 +45,17 @@ pub mod save;
 pub mod validate;
 pub mod version;
 
-pub use containment::{NodeKind, may_be_root, may_contain};
+pub use containment::{
+    NodeKind, StoredKind, may_be_root, may_be_root_stored, may_contain, may_contain_stored,
+};
 pub use limits::{Basis, Figure, LimitKind, declared_limit};
 pub use load::{
     ArchiveFault, ExtensionNotice, LoadReport, Loaded, Rejection, VersionGap, load, read_version,
 };
 pub use puppet::{
-    Animation, Axis, AxisPolarity, Binding, BindingKind, BindingValues, ChainDeformer,
+    Animation, Axis, AxisPolarity, Binding, BindingKind, BindingValues, Cage, ChainDeformer,
     ChannelMapping, CompositionMode, ControlPoint, EndBehaviour, ExtensionEntry, Extensions, Id,
-    Interpolation, Joint, Keyframe, Keypoint, Mesh, MeshGroup, Node, NodeBody, OpaqueNode,
+    Interpolation, Joint, JointDrive, Keyframe, Keypoint, Mesh, Node, NodeBody, OpaqueNode,
     OutputSource, Parameter, Part, PhysicsNode, Preserved, PreservedMembers, Provenance, Puppet,
     ResponseCurve, TextureFlip, TextureRecord, Track, Transform, Trigger,
 };

@@ -31,6 +31,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::containment::NodeKind;
 use crate::json::Json;
 use crate::puppet::{
     Animation, Binding, BindingValues, ChannelMapping, CompositionMode, Extensions, Id, Mesh, Node,
@@ -65,6 +66,14 @@ pub enum SaveError {
     /// The write failed. The previous file is intact
     /// ([I7](../../../docs/invariants.md)).
     Io(String),
+    /// The puppet's high-water mark leaves no identifier to issue, so the
+    /// fresh one [`save_as`] needs cannot be had (`ID-4`).
+    ///
+    /// Reachable from a **file**: `docs/format.md` requires a writer to take
+    /// the mark from the file it read, so a stranger declaring it at the
+    /// maximum hands this build a puppet that can issue nothing. Nothing is
+    /// written and the previous file is untouched.
+    IdentifiersExhausted,
 }
 
 impl std::fmt::Display for SaveError {
@@ -78,6 +87,11 @@ impl std::fmt::Display for SaveError {
                 Ok(())
             }
             SaveError::Io(detail) => write!(f, "refused: {detail}"),
+            SaveError::IdentifiersExhausted => write!(
+                f,
+                "refused: the puppet's high-water mark is at its maximum, so no \
+                 identifier is left to issue"
+            ),
         }
     }
 }
@@ -152,7 +166,14 @@ pub fn save(puppet: &Puppet, path: &Path) -> Result<SaveOutcome, SaveError> {
 /// identifier identifies the puppet rather than the file: copying a file is not
 /// a new puppet, and deliberately making a different one is (`ID-9`).
 pub fn save_as(puppet: &mut Puppet, path: &Path) -> Result<SaveOutcome, SaveError> {
-    puppet.id = puppet.issue_identifier();
+    // Refused rather than asserted: the mark is file-derived, so a puppet with
+    // none left to issue is a file a stranger wrote and not a bug here.
+    // Nothing has been written at this point, so the previous file is intact
+    // either way ([I7](../../../docs/invariants.md)).
+    let fresh = puppet
+        .issue_identifier()
+        .ok_or(SaveError::IdentifiersExhausted)?;
+    puppet.id = fresh;
     write_file(puppet, path, None)
 }
 
@@ -352,12 +373,29 @@ fn backup_path(path: &Path, held: FormatVersion) -> PathBuf {
 /// [`crate::decode`] sorts nothing: a `Puppet` built or edited in memory — a
 /// trigger added in Studio — has never been near the decoder, and an order it
 /// could only inherit from a read would make one puppet have two spellings.
+///
+/// **A chain deformer's `joints` is the one collection carrying identifiers
+/// that is deliberately absent from the list above** (`CHN-1`,
+/// `docs/format.md`). Its order *is* the polyline, so sorting it by identifier
+/// would rewire the chain into a different shape with every value in the file
+/// unchanged — a corruption no value comparison finds, and one a rigger meets
+/// as the rig bending somewhere else after inserting a joint mid-chain. A
+/// per-axis list is positional for the same kind of reason and is likewise
+/// never sorted. What is still owed is making the exemption a **declaration**
+/// rather than this absence, so a collection added later cannot inherit it.
 fn canonicalise(puppet: &Puppet) -> Puppet {
     let mut out = puppet.clone();
 
     out.textures.sort_by_key(|texture| texture.id);
     out.parameters.sort_by_key(|parameter| parameter.id);
     out.bindings.sort_by_key(|binding| binding.id);
+    // A binding of a kind this build cannot read is still a binding in the
+    // stored collection, and the collection's canonical order is ascending
+    // identifier. Sorted here so that the writer's merge of the two has one
+    // ascending run to walk whatever order the file carried them in.
+    out.preserved
+        .opaque_bindings
+        .sort_by_key(|binding| binding.id);
     out.animations.sort_by_key(|animation| animation.id);
     // Triggers by event name, and the preserved material sitting on them with
     // them — a trigger has no identifier, so its preserved path names a
@@ -462,6 +500,9 @@ fn permute(values: &BindingValues, order: &[usize]) -> BindingValues {
         BindingValues::Deformation(held) => {
             BindingValues::Deformation(order.iter().map(|from| held[*from].clone()).collect())
         }
+        BindingValues::Joint(held) => {
+            BindingValues::Joint(order.iter().map(|from| held[*from]).collect())
+        }
     }
 }
 
@@ -517,9 +558,17 @@ enum Slot {
 ///
 /// Opaque entries sit in it too — the writer has to put a node of a kind it
 /// cannot read back in the tree, which is why [`crate::OpaqueNode`] carries the
-/// `id` and `parent` it declares and nothing else. A parent's typed children
-/// come before its opaque ones, because the two arrive in separate collections
-/// and their interleaving is not recorded.
+/// `id` and `parent` it declares.
+///
+/// **An opaque entry goes back where it was among its siblings.** Order among
+/// siblings is draw order — the one thing order is allowed to decide — and
+/// `EXT-7` asks that unrecognised material change none of it, so an entry
+/// stored *before* a typed sibling must come back before it. The two
+/// collections arrive separately, and
+/// [`crate::OpaqueNode::typed_siblings_before`] is what records the
+/// interleaving: an entry is spliced in after that many of its parent's typed
+/// children. Appending the opaque ones afterwards instead is correct only for
+/// the arrangement where every one of them was already last.
 ///
 /// Tolerant of a tree that is not one: this runs **before** the validator, so a
 /// cycle or a second root must come out as some order rather than as a hang.
@@ -533,10 +582,19 @@ fn node_order(puppet: &Puppet) -> Vec<Slot> {
             .push(Slot::Typed(at));
     }
     for (at, node) in opaque.iter().enumerate() {
-        children
-            .entry(node.parent)
-            .or_default()
-            .push(Slot::Opaque(at));
+        let siblings = children.entry(node.parent).or_default();
+        // Just before the typed sibling that followed it, which is the one
+        // that many typed siblings along. Opaque entries already spliced in
+        // sit *after* this position when they had the same count, so the two
+        // of them keep their stored order.
+        let at_slot = siblings
+            .iter()
+            .enumerate()
+            .filter(|(_, slot)| matches!(slot, Slot::Typed(_)))
+            .nth(node.typed_siblings_before)
+            .map(|(position, _)| position)
+            .unwrap_or(siblings.len());
+        siblings.insert(at_slot, Slot::Opaque(at));
     }
 
     let mut seen_typed = vec![false; puppet.nodes.len()];
@@ -868,17 +926,9 @@ impl Writer<'_> {
                 ),
             );
         }
-        if !puppet.bindings.is_empty() {
-            out.put(
-                "bindings",
-                Json::Array(
-                    puppet
-                        .bindings
-                        .iter()
-                        .map(|binding| self.binding(binding))
-                        .collect(),
-                ),
-            );
+        let bindings = self.bindings();
+        if !bindings.is_empty() {
+            out.put("bindings", Json::Array(bindings));
         }
         if !puppet.animations.is_empty() {
             out.put(
@@ -1003,17 +1053,46 @@ impl Writer<'_> {
             self.transform(node.id, &["transform"], &node.transform),
         );
         match &node.body {
-            NodeBody::Composite => out.text("kind", "composite"),
-            NodeBody::MeshGroup(group) => {
-                out.text("kind", "mesh_group");
-                self.mesh(&mut out, node.id, &group.mesh);
+            NodeBody::Composite => out.text("kind", NodeKind::Composite.as_str()),
+            NodeBody::Cage(cage) => {
+                out.text("kind", NodeKind::Cage.as_str());
+                // All three always written: `docs/format.md`'s absent-when-
+                // default rule binds exactly the fields that document gives a
+                // default, and it gives none of these one. A cage's rest
+                // points are **not** here — they are regular by construction
+                // and derived from these three numbers.
+                out.integer("rows", cage.rows);
+                out.integer("columns", cage.columns);
+                out.put("extent", pair(cage.extent));
+            }
+            NodeBody::ChainDeformer(chain) => {
+                out.text("kind", NodeKind::ChainDeformer.as_str());
+                // **In authored order.** `joints` is the one collection whose
+                // order is the polyline rather than a sort, so `canonicalise`
+                // leaves it alone and so does this (`CHN-1`).
+                out.put(
+                    "joints",
+                    Json::Array(
+                        chain
+                            .joints
+                            .iter()
+                            .map(|joint| {
+                                let mut held = Object::new();
+                                held.integer("id", joint.id.0);
+                                held.put("position", pair(joint.position));
+                                self.preserve(&mut held, joint.id, &[]);
+                                held.into_json()
+                            })
+                            .collect(),
+                    ),
+                );
             }
             NodeBody::Part(part) => {
-                out.text("kind", "part");
+                out.text("kind", NodeKind::Part.as_str());
                 self.part(&mut out, node.id, part);
             }
             NodeBody::Physics(physics) => {
-                out.text("kind", "physics");
+                out.text("kind", NodeKind::Physics.as_str());
                 self.physics(&mut out, physics);
             }
         }
@@ -1041,28 +1120,6 @@ impl Writer<'_> {
             record.text("content_hash", &provenance.content_hash);
             self.preserve(&mut record, owner, &["provenance"]);
             out.put("provenance", record.into_json());
-        }
-        if let Some(chain) = &part.chain_deformer {
-            let mut deformer = Object::new();
-            deformer.integer("id", chain.id.0);
-            deformer.put(
-                "joints",
-                Json::Array(
-                    chain
-                        .joints
-                        .iter()
-                        .map(|joint| {
-                            let mut held = Object::new();
-                            held.integer("id", joint.id.0);
-                            held.put("position", pair(joint.position));
-                            self.preserve(&mut held, joint.id, &[]);
-                            held.into_json()
-                        })
-                        .collect(),
-                ),
-            );
-            self.preserve(&mut deformer, chain.id, &[]);
-            out.put("chain_deformer", deformer.into_json());
         }
     }
 
@@ -1123,9 +1180,9 @@ impl Writer<'_> {
         out.into_json()
     }
 
-    /// The geometry a part or a mesh group carries. **Absent is an empty mesh**:
-    /// a mesh group that deforms nothing yet carries none, which is what
-    /// `rigged:containment-permitted` is built from.
+    /// The geometry a part carries. **Absent is an empty mesh**: a part with
+    /// no geometry yet carries none, which is what the containment fixtures'
+    /// added leaves are built from. A cage holds no mesh at all.
     fn mesh(&self, out: &mut Object, owner: Id, mesh: &Mesh) {
         if mesh.vertices.is_empty()
             && mesh.uvs.is_empty()
@@ -1226,16 +1283,38 @@ impl Writer<'_> {
 
     // -------------------------------------------------------- bindings
 
+    /// The stored `bindings` array: every binding this build reads and every
+    /// entry of a kind it does not, in **one ascending run of identifiers**.
+    ///
+    /// The two arrive in separate collections — an unfamiliar kind is opaque
+    /// material rather than a binding ([`crate::OpaqueBinding`]) — and the
+    /// canonical order for the collection is the identifier, so the merge is
+    /// the whole of putting one back where it came from. A binding this build
+    /// cannot read is written back **exactly as it arrived** (`UNK-3`): nothing
+    /// re-formats its numbers, because values we by definition do not
+    /// understand would be damaged silently.
+    fn bindings(&self) -> Vec<Json> {
+        let mut rows: Vec<(Id, Json)> = self
+            .puppet
+            .bindings
+            .iter()
+            .map(|binding| (binding.id, self.binding(binding)))
+            .collect();
+        rows.extend(
+            self.puppet
+                .preserved
+                .opaque_bindings
+                .iter()
+                .map(|binding| (binding.id, raw(&binding.source))),
+        );
+        rows.sort_by_key(|(id, _)| *id);
+        rows.into_iter().map(|(_, written)| written).collect()
+    }
+
     fn binding(&self, binding: &Binding) -> Json {
         let mut out = Object::new();
         out.integer("id", binding.id.0);
-        out.text(
-            "kind",
-            match binding.kind {
-                crate::puppet::BindingKind::Transform => "transform",
-                crate::puppet::BindingKind::Deformation => "deformation",
-            },
-        );
+        out.text("kind", binding.kind.as_str());
         out.integer("parameter", binding.parameter.0);
         out.integer("target", binding.target.0);
         out.put(
@@ -1254,13 +1333,54 @@ impl Writer<'_> {
                 BindingValues::Deformation(values) => {
                     Json::Array(values.iter().map(|offsets| pairs(offsets)).collect())
                 }
+                BindingValues::Joint(values) => Json::Array(
+                    values
+                        .iter()
+                        .enumerate()
+                        .map(|(at, held)| {
+                            let step = at.to_string();
+                            self.joint_drive(binding.id, &["values", step.as_str()], held)
+                        })
+                        .collect(),
+                ),
             },
         );
         // Written only when set (`docs/format.md`, *Stale bindings are a state*).
         if binding.stale {
             out.put("stale", Json::Bool(true));
         }
+        // A conditional member: the rows and columns a cage binding was
+        // authored against, **never their product**. Written back exactly as
+        // it was read, because it is the record a re-grid is judged against
+        // rather than anything derived from the cage now.
+        if let Some([rows, columns]) = binding.grid {
+            out.put(
+                "grid",
+                Json::Array(vec![
+                    Json::Number(rows.to_string()),
+                    Json::Number(columns.to_string()),
+                ]),
+            );
+        }
         self.preserve(&mut out, binding.id, &[]);
+        out.into_json()
+    }
+
+    /// One entry of a `joint` binding's values.
+    ///
+    /// **`angle` is always written and `length` only when it is driven.** The
+    /// absence of a length *is* the stored form of *not driven*, so writing a
+    /// scale of `1` in its place would invent the second spelling `JNT-3`
+    /// exists to forbid; and an angle of `0` is a contribution that changes
+    /// nothing rather than an absent member, so it is written as the number it
+    /// is.
+    fn joint_drive(&self, owner: Id, path: &[&str], drive: &crate::puppet::JointDrive) -> Json {
+        let mut out = Object::new();
+        out.number("angle", drive.angle);
+        if let Some(length) = drive.length {
+            out.number("length", length);
+        }
+        self.preserve(&mut out, owner, path);
         out.into_json()
     }
 
@@ -1466,7 +1586,10 @@ impl Writer<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::puppet::{Axis, AxisPolarity, BindingKind, Keypoint, MeshGroup};
+    use crate::puppet::{
+        Axis, AxisPolarity, BindingKind, Cage, ChainDeformer, Joint, Keypoint, OpaqueBinding,
+        OpaqueNode,
+    };
 
     fn transform() -> Transform {
         Transform {
@@ -1476,21 +1599,17 @@ mod tests {
         }
     }
 
-    fn empty_mesh() -> Mesh {
-        Mesh {
-            vertices: Vec::new(),
-            uvs: Vec::new(),
-            triangles: Vec::new(),
-        }
-    }
-
     fn node(id: u64, parent: u64) -> Node {
         Node {
             id: Id(id),
             parent: Id(parent),
             name: format!("n{id}"),
             transform: transform(),
-            body: NodeBody::MeshGroup(MeshGroup { mesh: empty_mesh() }),
+            body: NodeBody::Cage(Cage {
+                rows: 2,
+                columns: 2,
+                extent: [64.0, 64.0],
+            }),
             extensions: Extensions::default(),
         }
     }
@@ -1517,6 +1636,100 @@ mod tests {
 
     fn ids(puppet: &Puppet) -> Vec<u64> {
         puppet.nodes.iter().map(|node| node.id.0).collect()
+    }
+
+    /// A node of a kind this build cannot read is written back **where it
+    /// was** among its siblings.
+    ///
+    /// Sibling order is draw order, and `EXT-7` asks that unrecognised
+    /// material change none of it. A writer that emitted a parent's typed
+    /// children and then appended its opaque ones is right only where every
+    /// opaque entry was already last — which is the arrangement every fixture
+    /// happened to carry, so nothing stood guard over the others. Here the
+    /// unfamiliar entries sit first, between and last under one parent, and a
+    /// second unfamiliar pair sits adjacent so their own relative order is
+    /// pinned too.
+    #[test]
+    fn an_unreadable_node_is_written_back_between_the_siblings_it_arrived_between() {
+        let mut subject = subject();
+        // 10 is the root; 11 and 13 are its typed children, 12 is 11's.
+        let opaque = |id: u64, parent: u64, before: usize| OpaqueNode {
+            id: Id(id),
+            parent: Id(parent),
+            kind: String::from("warp_deformer"),
+            typed_siblings_before: before,
+            source: format!(r#"{{"id":{id},"kind":"warp_deformer","parent":{parent}}}"#)
+                .into_bytes(),
+        };
+        subject.preserved.opaque_nodes = vec![
+            opaque(20, 10, 0), // before 11
+            opaque(21, 10, 1), // between 11 and 13
+            opaque(22, 10, 1), // and immediately after 21, not before it
+            opaque(23, 10, 2), // after 13
+        ];
+
+        let written = canonicalise(&subject);
+        let text = String::from_utf8(Writer { puppet: &written }.document().to_canonical_bytes())
+            .expect("UTF-8");
+        let at = |id: u64| {
+            text.find(&format!(r#""id":{id},"#))
+                .unwrap_or_else(|| panic!("node {id} is not written: {text}"))
+        };
+        // 12 hangs beneath 11, so preorder puts it between 11 and the rest.
+        let places: Vec<usize> = [20, 11, 12, 21, 22, 13, 23].into_iter().map(at).collect();
+        assert!(
+            places.windows(2).all(|pair| pair[0] < pair[1]),
+            "the written tree is not in the stored order: {places:?}"
+        );
+    }
+
+    /// A binding of a kind this build cannot read is written back **among** the
+    /// ones it can, in the collection's canonical order.
+    ///
+    /// The two arrive in separate collections — an unfamiliar kind is opaque
+    /// material rather than a binding — so a writer that simply appended the
+    /// opaque ones would move every one whose identifier is not the highest,
+    /// and `UNK-3`'s byte-identical round trip would fail on exactly the
+    /// fixtures it exists for.
+    #[test]
+    fn an_unreadable_binding_is_written_back_in_identifier_order() {
+        let mut subject = subject();
+        for id in [20u64, 40] {
+            subject.bindings.push(Binding {
+                id: Id(id),
+                kind: BindingKind::Transform,
+                parameter: Id(99),
+                target: Id(10),
+                values: BindingValues::Transform(Vec::new()),
+                stale: false,
+                grid: None,
+            });
+        }
+        // Deliberately out of order, and deliberately not both at the end: the
+        // merge is what this is about.
+        for id in [50u64, 30] {
+            subject.preserved.opaque_bindings.push(OpaqueBinding {
+                id: Id(id),
+                kind: String::from("warp"),
+                source: format!(r#"{{"id":{id},"kind":"warp","values":[]}}"#).into_bytes(),
+            });
+        }
+
+        let written = canonicalise(&subject);
+        let text = String::from_utf8(Writer { puppet: &written }.document().to_canonical_bytes())
+            .expect("UTF-8");
+        // Read off the written text rather than the tree: an opaque entry is
+        // raw bytes by construction and has no members to look at, which is the
+        // whole reason the merge has to happen before serialisation.
+        let at = |id: u64| {
+            text.find(&format!(r#""id":{id},"#))
+                .unwrap_or_else(|| panic!("binding {id} is not written: {text}"))
+        };
+        let places: Vec<usize> = [20, 30, 40, 50].into_iter().map(at).collect();
+        assert!(
+            places.windows(2).all(|pair| pair[0] < pair[1]),
+            "the written bindings are not in ascending identifier order: {places:?}"
+        );
     }
 
     /// The number format is the corpus's.
@@ -1721,6 +1934,7 @@ mod tests {
             target: Id(11),
             values: BindingValues::Transform(vec![mark(1.0), mark(0.0), mark(-1.0)]),
             stale: false,
+            grid: None,
         });
 
         let ordered = canonicalise(&puppet);
@@ -1761,9 +1975,117 @@ mod tests {
     /// must interpret.
     #[test]
     fn the_manifest_carries_the_name_and_the_version() {
+        // The *shape* is the literal and the numbers are derived. Spelling the
+        // numbers out too made this the one unit test a version bump breaks,
+        // which teaches whoever bumps it that the assertion is about the
+        // version rather than about the encoding — it is not.
         assert_eq!(
             manifest(FormatVersion::CURRENT),
-            br#"{"format":"rigel2d-puppet","version":{"major":1,"minor":1}}"#
+            format!(
+                r#"{{"format":"rigel2d-puppet","version":{{"major":{},"minor":{}}}}}"#,
+                FormatVersion::CURRENT.major,
+                FormatVersion::CURRENT.minor
+            )
+            .into_bytes()
+        );
+    }
+
+    /// **A chain deformer's `joints` are written as authored and never
+    /// sorted** — the one collection carrying identifiers that the canonical
+    /// order leaves alone (`CHN-1`, `docs/format.md`).
+    ///
+    /// The order *is* the polyline, so a sort by identifier would rewire the
+    /// chain into a different shape with every value in the file unchanged,
+    /// which is a corruption no value comparison finds. The subject's joints
+    /// are therefore in an order that is **not** their identifier order, and
+    /// the written bytes are asserted to carry that order back: a writer that
+    /// sorted them would produce the ascending one.
+    #[test]
+    fn a_chains_joints_are_written_as_authored_and_never_sorted() {
+        let mut subject = subject();
+        let authored = vec![
+            Joint {
+                id: Id(81),
+                position: [0.0, 0.0],
+            },
+            Joint {
+                id: Id(83),
+                position: [0.0, 6.0],
+            },
+            Joint {
+                id: Id(82),
+                position: [0.0, 12.0],
+            },
+        ];
+        let ascending: Vec<u64> = {
+            let mut out: Vec<u64> = authored.iter().map(|joint| joint.id.0).collect();
+            out.sort_unstable();
+            out
+        };
+        assert_ne!(
+            ascending,
+            authored.iter().map(|joint| joint.id.0).collect::<Vec<_>>(),
+            "the premise: authored order differs from identifier order, or a \
+             writer that sorted would be indistinguishable from one that did not"
+        );
+        subject.nodes[1].body = NodeBody::ChainDeformer(ChainDeformer {
+            joints: authored.clone(),
+        });
+
+        let canonical = canonicalise(&subject);
+        let text = String::from_utf8(
+            Writer { puppet: &canonical }
+                .document()
+                .to_canonical_bytes(),
+        )
+        .expect("UTF-8");
+        let at = |id: u64| {
+            text.find(&format!(r#"{{"id":{id},"position""#))
+                .expect("every joint is written")
+        };
+        assert!(at(81) < at(83), "the authored order survives the writer");
+        assert!(at(83) < at(82), "and the out-of-order pair with it");
+    }
+
+    /// **A joint binding's `angle` is always written and its `length` only
+    /// when it is driven** (`JNT-3`, `docs/format.md`, *A binding*).
+    ///
+    /// *Drivable* has exactly one stored form, and that form is the presence
+    /// of the member. A writer putting a scale of `1` where the author drives
+    /// no length invents the second spelling; one dropping an angle of `0`
+    /// drops the contribution that changes nothing, which an angle composing
+    /// by addition is entitled to carry.
+    #[test]
+    fn a_joint_binding_writes_its_angle_always_and_its_length_only_when_driven() {
+        let mut subject = subject();
+        subject.bindings.push(Binding {
+            id: Id(31),
+            kind: crate::puppet::BindingKind::Joint,
+            parameter: Id(20),
+            target: Id(81),
+            values: BindingValues::Joint(vec![
+                crate::puppet::JointDrive {
+                    angle: 0.0,
+                    length: None,
+                },
+                crate::puppet::JointDrive {
+                    angle: 0.5,
+                    length: Some(1.0),
+                },
+            ]),
+            stale: false,
+            grid: None,
+        });
+        let canonical = canonicalise(&subject);
+        let text = String::from_utf8(
+            Writer { puppet: &canonical }
+                .document()
+                .to_canonical_bytes(),
+        )
+        .expect("UTF-8");
+        assert!(
+            text.contains(r#""values":[{"angle":0.0},{"angle":0.5,"length":1.0}]"#),
+            "the angle is written at both keypoints and the length at one: {text}"
         );
     }
 

@@ -187,6 +187,44 @@ else
   note "(informational — nothing should be built that assumes an answer to these)"
 fi
 
+# ---------------------------------------------------------- fixture catalogue completeness
+# Every fixture the builder produces has a row in puppet-acceptance.md's catalogue, or in
+# deformation-acceptance.md's. Reported by four separate tasks before this check existed, which
+# is what "a bug found twice is a process failure" means in docs/testing.md: the corpus grows
+# every task and nothing made the prose keep up.
+section "Fixture catalogue"
+cat_json=crates/rigel-format/tests/fixtures/catalogue.json
+if [ ! -f "$cat_json" ]; then
+  note "no catalogue.json — skipped"
+else
+  listed=0
+  unlisted=0
+  while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    listed=$((listed + 1))
+    # The documents name a variant either in full (`rigged:part-with-child`) or by the
+    # shorthand the criteria tables use (`:part-with-child`). Both count.
+    short=":${name#*:}"
+    found=0
+    for doc in docs/requirements/puppet-acceptance.md docs/requirements/deformation-acceptance.md; do
+      [ -f "$doc" ] || continue
+      if grep -qF "\`$name\`" "$doc" 2>/dev/null; then found=1; break; fi
+      if [ "$short" != ":$name" ] && grep -qF "\`$short\`" "$doc" 2>/dev/null; then found=1; break; fi
+    done
+    [ "$found" -eq 1 ] && continue
+    note "no catalogue row: $name"
+    unlisted=$((unlisted + 1))
+  done <<EOF
+$(grep -o '"name": *"[^"]*"' "$cat_json" | sed 's/.*: *"//; s/"$//')
+EOF
+  if [ "$unlisted" -eq 0 ]; then
+    note "every generated fixture has a row"
+  else
+    note "($unlisted of $listed unlisted — declared debt, see docs/wip/plan.md; this check"
+    note " reports rather than fails until the backlog is paid, then it becomes a failure)"
+  fi
+fi
+
 printf '\n'
 if [ "$fail" -eq 0 ]; then echo "docs-check: clean"; else echo "docs-check: findings above"; fi
 exit "$fail"

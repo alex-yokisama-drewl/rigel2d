@@ -455,7 +455,7 @@ fn val_21_an_absent_polarity_is_not_the_value_unknown() {
 #[test]
 fn val_22_physics_contains_only_physics() {
     assert_rejected_naming("rigged:physics-contains-part", Rule::Containment);
-    assert_rejected_naming("rigged:physics-contains-mesh-group", Rule::Containment);
+    assert_rejected_naming("rigged:physics-contains-cage", Rule::Containment);
 }
 
 /// VAL-23 — the per-kind containment declaration is enforced in **both**
@@ -465,7 +465,7 @@ fn val_22_physics_contains_only_physics() {
 /// [`may_contain`] rather than from a list here is what covers a kind added
 /// later without a new criterion. The wrong build satisfies the rejection half
 /// by refusing every child of a kind it has no rule for — which stops a
-/// composite inside a mesh group loading, and the puppet that fails is somebody
+/// composite inside a cage loading, and the puppet that fails is somebody
 /// else's.
 #[test]
 fn val_23_containment_is_enforced_in_both_directions() {
@@ -477,7 +477,8 @@ fn val_23_containment_is_enforced_in_both_directions() {
 
     let kind_of = |body: &NodeBody| match body {
         NodeBody::Part(_) => NodeKind::Part,
-        NodeBody::MeshGroup(_) => NodeKind::MeshGroup,
+        NodeBody::Cage(_) => NodeKind::Cage,
+        NodeBody::ChainDeformer(_) => NodeKind::ChainDeformer,
         NodeBody::Composite => NodeKind::Composite,
         NodeBody::Physics(_) => NodeKind::Physics,
     };
@@ -517,7 +518,8 @@ fn forbidden_fixture(parent: NodeKind, child: NodeKind) -> String {
     }
     let name = |kind: NodeKind| match kind {
         NodeKind::Part => "part",
-        NodeKind::MeshGroup => "mesh-group",
+        NodeKind::Cage => "cage",
+        NodeKind::ChainDeformer => "chain-deformer",
         NodeKind::Composite => "composite",
         NodeKind::Physics => "physics",
     };
@@ -952,6 +954,9 @@ fn a_bindings_values_are_one_per_keypoint_of_its_parameter() {
         let stored = match &binding.values {
             BindingValues::Transform(values) => values.len(),
             BindingValues::Deformation(values) => values.len(),
+            // Mechanical, as above: a kind added to the format arrives here
+            // needing an arm, and this one asserts nothing of its own.
+            BindingValues::Joint(values) => values.len(),
         };
         assert_eq!(
             stored,

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "rigel2d-puppet 1.1 \u2014 puppet.json",
-  "description": "The structure entry of a .rigel2d archive, at format version 1.1. This schema is half of what docs/format.md's Validation section asks for: the rules a schema can express. The other half \u2014 the relations between values \u2014 is in README.md beside this file, and in crates/rigel-format/src/validate.rs. A file this schema accepts is not yet a valid puppet.",
+  "title": "rigel2d-puppet 2.1 \u2014 puppet.json",
+  "description": "The structure entry of a .rigel2d archive, at format version 2.1. This schema is half of what docs/format.md's Validation section asks for: the rules a schema can express. The other half \u2014 the relations between values \u2014 is in README.md beside this file, and in crates/rigel-format/src/validate.rs. A file this schema accepts is not yet a valid puppet.",
   "$ref": "#/$defs/puppet",
   "$defs": {
     "finite": {
@@ -29,6 +29,20 @@
           "exclusiveMinimum": 0
         }
       ]
+    },
+    "cage_resolution": {
+      "description": "Rows or columns of a cage's grid. At least two \u2014 one cell \u2014 or the cell size the install derivation divides by is zero (Rule::CageResolutionAtLeastTwo).",
+      "type": "integer",
+      "minimum": 2
+    },
+    "cage_extent": {
+      "description": "A cage's width and height in its own node space, finite and strictly positive on both axes (Rule::CageExtentPositive, and numbers-finite for the other half).",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/above_zero"
+      },
+      "minItems": 2,
+      "maxItems": 2
     },
     "point": {
       "type": "array",
@@ -183,18 +197,36 @@
       },
       "additionalProperties": false
     },
-    "chain_deformer": {
+    "joint_drive": {
+      "description": "One entry of a `joint` binding's `values`: the bend at that joint, and a scale on the length of the link leaving it when the author drives one. `length` is absent when it is not driven, which is that state's only stored form \u2014 there is no flag beside it. Whether a `length` belongs here at all also depends on the joint being any but its chain's last, which this schema cannot follow.",
       "type": "object",
       "required": [
-        "id",
+        "angle"
+      ],
+      "properties": {
+        "angle": {
+          "$ref": "#/$defs/finite"
+        },
+        "length": {
+          "$ref": "#/$defs/above_zero"
+        },
+        "x": {
+          "$ref": "#/$defs/extensions"
+        }
+      },
+      "additionalProperties": false
+    },
+    "chain_deformer": {
+      "description": "A chain deformer's joints, in authored order. The array is never sorted: the order is the polyline, so a canonical sort by identifier would rewire the chain into a different shape with every value in the file unchanged. The deformer carries no identifier of its own \u2014 it is a node, and the node's identifier is the chain's.",
+      "type": "object",
+      "required": [
         "joints"
       ],
       "properties": {
-        "id": {
-          "$ref": "#/$defs/entity_identifier"
-        },
         "joints": {
+          "description": "At least two \u2014 one link. Below that there is no polyline to parameterise by arc length and nothing for a point beneath to sit between (chain-at-least-two-joints).",
           "type": "array",
+          "minItems": 2,
           "items": {
             "$ref": "#/$defs/joint"
           }
@@ -227,10 +259,11 @@
           "$ref": "#/$defs/transform"
         },
         "kind": {
-          "description": "At this version these four are the whole list. A file declaring a later minor version may carry a kind this build has never heard of, which it preserves opaquely \u2014 see README.md.",
+          "description": "At this version these five are the whole list. A file declaring a later minor version may carry a kind this build has never heard of, which it preserves opaquely \u2014 see README.md.",
           "enum": [
             "part",
-            "mesh_group",
+            "cage",
+            "chain_deformer",
             "composite",
             "physics"
           ]
@@ -270,9 +303,6 @@
               },
               "provenance": {
                 "$ref": "#/$defs/provenance"
-              },
-              "chain_deformer": {
-                "$ref": "#/$defs/chain_deformer"
               }
             }
           }
@@ -281,7 +311,7 @@
           "if": {
             "properties": {
               "kind": {
-                "const": "mesh_group"
+                "const": "cage"
               }
             },
             "required": [
@@ -289,9 +319,44 @@
             ]
           },
           "then": {
+            "description": "A cage carries a resolution and an extent. Its rest points are regular by construction and are not stored, so there is no member for them here or anywhere else.",
+            "required": [
+              "rows",
+              "columns",
+              "extent"
+            ],
             "properties": {
-              "mesh": {
-                "$ref": "#/$defs/mesh"
+              "rows": {
+                "$ref": "#/$defs/cage_resolution"
+              },
+              "columns": {
+                "$ref": "#/$defs/cage_resolution"
+              },
+              "extent": {
+                "$ref": "#/$defs/cage_extent"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "chain_deformer"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "description": "A chain deformer carries its joints and nothing else. Nothing stores per-point influence, and nothing stores a joint's length: a joint's length is the rest length of the link that leaves it, so the last joint has none.",
+            "required": [
+              "joints"
+            ],
+            "properties": {
+              "joints": {
+                "$ref": "#/$defs/chain_deformer/properties/joints"
               }
             }
           }
@@ -474,7 +539,8 @@
         "kind": {
           "enum": [
             "transform",
-            "deformation"
+            "deformation",
+            "joint"
           ]
         },
         "parameter": {
@@ -484,8 +550,17 @@
           "$ref": "#/$defs/identifier"
         },
         "stale": {
-          "description": "Written only when set. A binding kept although the mesh it applies to no longer matches it \u2014 a state, never a failure.",
+          "description": "Written only when set. A binding kept although what it applies to no longer matches it \u2014 a state, never a failure.",
           "type": "boolean"
+        },
+        "grid": {
+          "description": "The rows and columns a cage deformation binding was authored against, never their product. A conditional member: whether it belongs here at all depends on the kind of the node `target` names, which this schema cannot follow.",
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "$ref": "#/$defs/cage_resolution"
+          }
         },
         "values": {
           "type": "array"
@@ -537,6 +612,28 @@
                   "items": {
                     "$ref": "#/$defs/point"
                   }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "joint"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "values": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/joint_drive"
                 }
               }
             }
