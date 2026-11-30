@@ -559,7 +559,9 @@ it is refused as a clean load rejection, **at load rather than at install**: ins
 **A cubic term constrains the figure itself.** The charge moves in jumps, so a limit set between
 two cubes has no file sitting *just* over it and the just-over fixture every limit owes becomes
 unbuildable. The figure is therefore chosen to be a cube.
-[format.md](format.md#load-limits-proposed) carries it.
+[format.md](format.md#load-limits-proposed) carries the limit, its basis and why the figure is
+a cube; the **figure itself lives in `limits.rs` with every other limit**, which is the one
+place this project keeps them so that landing a measurement is an edit to one table.
 
 **Install never runs on the frame thread of a puppet already being displayed.** Loading a second
 puppet into a running scene is additive ([I4](invariants.md)), and a hostile one must not be able

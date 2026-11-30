@@ -972,14 +972,22 @@ The ordinary shape first: a cage's `rows` and `columns` are each limited, **and 
 product**, with its own check. Two checked factors do not bound a multiplication, and the product
 is what gets allocated — an unchecked `rows * columns` in a sizing expression is the defect
 `scripts/allocation-bounded.sh` is being extended to catch. Joints per chain is limited the same
-way, as is the puppet-wide total of stored deformer binding values, which is on a `Memory` basis
-rather than a workload multiple because per-item limits multiply: joints times keypoints times
-bindings reaches past the parse tree long before any per-item figure looks unreasonable.
+way. **The puppet-wide total of stored deformer binding values is owed and not declared** — no
+`LimitKind` carries it, and `WORK-7` names it as a just-over row that cannot be built until one
+does. When it lands it is on a `Memory` basis rather than a workload multiple, because per-item
+limits multiply: joints times keypoints times bindings reaches past the parse tree long before
+any per-item figure looks unreasonable. Stated as owed rather than as settled, because a
+third-party implementer reading it as settled would build a limit this build does not enforce.
 
 **The second shape has no precedent here: a file can be inside every memory limit and still
 take minutes to install.** Deformers nest, and the work of deriving influence is the sum over
 deformers of the points beneath each — so a file nesting deformers to `TreeDepth` with every
-vertex beneath all of them is of the order of ten billion operations while allocating almost
+vertex beneath all of them is of the order of ten billion operations were the tree unbounded — but `VertexCount` and
+`TreeDepth` already hold point-passes near ten million, and `DeformerNestingDepth` well below
+that, so **nesting is not the shape that trips this limit**. The fill solve is
+([evaluation.md](evaluation.md#install-derivation-proposed)): cubic in a sparse
+two-dimensional parameter's rows plus columns, which nothing else bounds. Nesting motivated the
+limit; the solve is what it catches while allocating almost
 nothing. No limit above can see it. A load that never finishes is also neither a load that
 failed nor one that succeeded, so [I4](invariants.md) does not bite: nothing replaces what is
 displayed, and nothing reports a failure either.

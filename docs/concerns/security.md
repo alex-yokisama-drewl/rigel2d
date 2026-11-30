@@ -211,7 +211,7 @@ Record the threat model, the roles, and anything exempt here on the first planni
   Worst-case legal fixture: deformers nested to the declared cap with every vertex beneath all of them; assert the operation counter stays within the declared bound, and that a fixture one past is refused by the install-work limit rather than by a neighbouring limit.
   Seeded at planning, deformation model, 2026-11-29.
 - **A deformer with degenerate rest geometry is refused at load, or is inert, and never reaches a divisor** — `test`
-  One rejected fixture each for a zero or non-finite cage extent, a cage below two rows or columns, coincident joints, a chain below two joints, and a deformer node whose own transform is not invertible.
+  One rejected fixture each for a zero or non-finite cage extent, a cage below two rows or columns, **a link below the floor** — adjacent joints close enough that the link length is not a *normal* positive number in the evaluation precision, which is what keeps its reciprocal finite; written as a floor and not as coincidence, because `1e-300` is not coincident and still overflows — a chain below two joints, and a deformer node whose own transform is not invertible.
   Seeded at planning, deformation model, 2026-11-29.
 - **Deformer evaluation is finite for every finite file** — `test`
   Property test over extreme finite angles, composed length-scale products, extrapolation distance beyond a cell, and nested deformers; assert every point, origin and composed scale is finite and that each stated fallback fires.
