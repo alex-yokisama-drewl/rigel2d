@@ -1075,6 +1075,26 @@ fn install_work(c: &mut Catalogue) {
         ),
     );
 
+    // The quantity neither install charge can see, because both are over
+    // *passes* and this tree is flat. The straddle is asserted at compile time
+    // in `puppet.rs`: the full cages land exactly on the figure and the one
+    // 2x2 cage beside them is what carries it over.
+    let aggregate =
+        puppet::cage_grid_points_over_aggregate(CAGE_AGGREGATE_FULL_CAGES, CAGE_AGGREGATE_SIDE);
+    c.push(
+        "cage-grid-points-over-aggregate",
+        Expect::Rejected,
+        "a composite root with a flat fan of cages at the full grid and one 2x2 cage \
+         more — a few kilobytes of file whose cage grid points, derived from rows and \
+         columns rather than stored, are four past what the whole puppet may hold",
+        archive_of(
+            &aggregate,
+            VERSION_MAJOR,
+            VERSION_MINOR,
+            &[puppet::texture_payloads()[0].clone()],
+        ),
+    );
+
     // Deformers one past their own cap, with no parameter at all: the nesting
     // limit fires in the reader's tree walk, before any install charge is
     // computed, so this fixture cannot be refused by the install-work limit

@@ -173,6 +173,33 @@ pub enum LimitKind {
     /// bound nothing they did not already bound — the same test
     /// [`LimitKind::TotalKeyframeCount`] carries.
     CageGridPointCount,
+    /// Grid points across **every cage in the puppet**, summed.
+    ///
+    /// [`LimitKind::CageGridPointCount`]'s aggregate, standing to it as
+    /// [`LimitKind::TotalKeyframeCount`] stands to
+    /// [`LimitKind::KeyframesPerTrack`]: the per-item figures multiply, so
+    /// [`LimitKind::NodeCount`] cages each at the per-cage maximum is 35 million
+    /// points, and an aggregate is what actually bounds a load.
+    ///
+    /// **A cage's grid points are derived from its `rows` and `columns` rather
+    /// than stored**, so no figure over what the file *contains* can see them: a
+    /// hundred-odd bytes of JSON owns up to [`LimitKind::CageGridPointCount`]
+    /// points, and the runtime materialises every one of them into its rest
+    /// buffer with a deformation and a geometry buffer beside it. Neither is
+    /// [`LimitKind::DerivedInfluenceBytes`], which counts what a point takes
+    /// *from a deformer above it* — a flat tree of cages beneath a composite
+    /// root has no deformer above anything and charges **zero** there and zero
+    /// install work, both of those being charges over passes.
+    ///
+    /// **Checked at load and never at install**, for the reason
+    /// [`LimitKind::InstallWork`] gives: install cannot fail
+    /// ([`I4`](../../../docs/invariants.md)).
+    ///
+    /// Charged as a running total across the node walk rather than over a
+    /// finished collection, which is what *before allocating* means for a count
+    /// only a running total can reach (`LIM-2`) — the same shape
+    /// [`LimitKind::TotalKeyframeCount`] takes, in `crate::decode`.
+    TotalCageGridPointCount,
     /// **Deformers on the path from the root to any one node**, counted through
     /// every entry of the stored tree and refused well below
     /// [`LimitKind::TreeDepth`].
@@ -285,6 +312,7 @@ impl LimitKind {
         LimitKind::CageRowCount,
         LimitKind::CageColumnCount,
         LimitKind::CageGridPointCount,
+        LimitKind::TotalCageGridPointCount,
         LimitKind::DeformerNestingDepth,
         LimitKind::InstallWork,
         LimitKind::DerivedInfluenceBytes,
@@ -323,6 +351,7 @@ impl LimitKind {
             LimitKind::CageRowCount => "cage-row-count",
             LimitKind::CageColumnCount => "cage-column-count",
             LimitKind::CageGridPointCount => "cage-grid-point-count",
+            LimitKind::TotalCageGridPointCount => "total-cage-grid-point-count",
             LimitKind::DeformerNestingDepth => "deformer-nesting-depth",
             LimitKind::InstallWork => "install-work",
             LimitKind::DerivedInfluenceBytes => "derived-influence-bytes",
@@ -430,6 +459,25 @@ pub const DERIVED_INFLUENCE_ENTRY_BYTES: u64 = 20;
 ///
 /// Asserted from `rigel-runtime` like [`DERIVED_INFLUENCE_ENTRY_BYTES`].
 pub const DERIVED_INFLUENCE_NODE_PASS_BYTES: u64 = 64;
+
+/// Bytes one **point** costs resident once a puppet is installed, across every
+/// buffer the runtime holds one in.
+///
+/// Today that is three: the rest buffer the install materialises a cage's grid
+/// into, and the deformation and geometry buffers the pose keeps beside it,
+/// each a pair of `f32`. A cage's points are the ones that matter, because they
+/// are the only ones **derived** rather than stored — a mesh's vertices are
+/// text in the file and the payload and parse-tree figures see them coming.
+///
+/// [`LimitKind::TotalCageGridPointCount`] is stated in points rather than in
+/// bytes, as [`LimitKind::TotalKeyframeCount`] is, because points are what a
+/// file's counts multiply out to; this figure is what turns that count into the
+/// memory argument the limit was set by. **A fourth buffer makes the figure
+/// wrong without making the limit fail**, which is what the assertion in
+/// `rigel_runtime::pose` is for — `rigel-format` depends on nothing in that
+/// crate and must not, so the figure lives here and the contract is checked
+/// from the other side, as [`DERIVED_INFLUENCE_ENTRY_BYTES`]'s is.
+pub const CAGE_GRID_POINT_RESIDENT_BYTES: u64 = 24;
 
 /// The one place every load limit is declared (`LIM-1`).
 ///
@@ -677,6 +725,37 @@ pub const FIGURES: &[Figure] = &[
                It must match PROVISIONAL_CAGE_GRID_POINTS in \
                crates/rigel-fixtures, or rigged:cage-grid-over-limit is just \
                over nothing",
+    },
+    Figure {
+        kind: LimitKind::TotalCageGridPointCount,
+        limit: Some(1024 * 1024),
+        basis: Basis::Memory,
+        note: "set from memory and not from the workload, and from the player's \
+               budget rather than from any count a file states. A cage's grid \
+               points are derived from its rows and columns rather than stored, \
+               so no figure over what a file contains reaches them: the runtime \
+               materialises every one into its rest buffer and the pose keeps a \
+               deformation and a geometry buffer beside it, which is \
+               CAGE_GRID_POINT_RESIDENT_BYTES a point. 2^20 points is 25 MB \
+               across the three, or 34 MB while the rest buffer's growing vector \
+               holds twice its length -- under a twentieth of \
+               docs/requirements/platform.md's 700 MB resident budget for the \
+               player, on a machine where RAM and GPU memory are one pool and \
+               the stress workload already spends 300 MB of it on textures. The \
+               stress workload carries 6,720 cage grid points and the reference \
+               1,328 -- measured on 2026-12-01 by summing rows times columns \
+               over the generated declarations -- so this is some 156 times \
+               stress, and a cage is a coarse frame over a region rather than a \
+               mesh, so no authored rig comes near it. What it closes: NodeCount \
+               cages each at CageGridPointCount is 35,389,440 points and some \
+               849 MB across the three buffers, from a file of a few kilobytes, \
+               charging zero install work and zero derived influence because \
+               both of those are charges over passes and a flat tree has none. \
+               A fourth per-point buffer moves what this figure buys without \
+               moving the figure, which is what the runtime's own assertion \
+               against CAGE_GRID_POINT_RESIDENT_BYTES is there to catch. It must \
+               match TOTAL_CAGE_GRID_POINT_LIMIT in crates/rigel-fixtures, or \
+               cage-grid-points-over-aggregate is just over nothing",
     },
     Figure {
         kind: LimitKind::DeformerNestingDepth,
@@ -993,6 +1072,50 @@ mod tests {
             points >= rows.max(columns),
             "a cage at the maximum on one axis and two on the other must still \
              be admitted, or the factor limits can never fire"
+        );
+    }
+
+    /// A puppet of one cage at the per-cage maximum still loads.
+    ///
+    /// The aggregate's other half — that it binds tighter than the per-item
+    /// limits it aggregates — is in `tests/limits_completeness.rs`, which is
+    /// the home `docs/concerns/security.md` names for that claim and already
+    /// carries it for the keyframe chain. This is the half that goes the other
+    /// way: an aggregate below the per-cage figure would make
+    /// `rigged:cage-grid-over-limit` refused by this limit instead of its own.
+    #[test]
+    fn the_cage_grid_aggregate_admits_a_cage_at_the_per_cage_maximum() {
+        let per_cage = declared_limit(LimitKind::CageGridPointCount).expect("a figure");
+        let aggregate = declared_limit(LimitKind::TotalCageGridPointCount).expect("a figure");
+        assert!(
+            aggregate >= per_cage,
+            "a single cage at the per-cage maximum must still load, or the \
+             per-cage figure can never fire"
+        );
+    }
+
+    /// The cage grid aggregate is what it claims in memory: a figure justified
+    /// against the player's resident budget has to be re-derivable from it.
+    ///
+    /// Not a tolerance — the arithmetic is exact and the assertion is that the
+    /// product sits where the note says it does. A figure raised without the
+    /// budget argument being made again fails here.
+    #[test]
+    fn the_cage_grid_aggregate_costs_what_its_note_says_against_the_player_budget() {
+        let aggregate = declared_limit(LimitKind::TotalCageGridPointCount).expect("a figure");
+        let resident = aggregate * CAGE_GRID_POINT_RESIDENT_BYTES;
+        // `docs/requirements/platform.md`, *The budgets*: 700 MB resident for
+        // the player, decimal as that table's byte rows are, on a machine where
+        // RAM and GPU memory are one pool.
+        const PLAYER_RESIDENT_BUDGET: u64 = 700_000_000;
+        // The rest buffer is grown by `extend` and so may hold twice its
+        // length, which is the trap `docs/wip/s4c-deformer-evaluation.md`
+        // records against the derived-influence figure.
+        let worst = resident + aggregate * 8;
+        assert!(
+            worst * 10 < PLAYER_RESIDENT_BUDGET,
+            "{worst} bytes of materialised cage geometry is not a small share \
+             of the player's {PLAYER_RESIDENT_BUDGET}-byte budget"
         );
     }
 

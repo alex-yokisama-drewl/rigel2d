@@ -1046,6 +1046,12 @@
     },
     {
       "expect": "rejected",
+      "file": "cage-grid-points-over-aggregate.rigel2d",
+      "name": "cage-grid-points-over-aggregate",
+      "note": "a composite root with a flat fan of cages at the full grid and one 2x2 cage more — a few kilobytes of file whose cage grid points, derived from rows and columns rather than stored, are four past what the whole puppet may hold"
+    },
+    {
+      "expect": "rejected",
       "file": "deformer-nesting-over-limit.rigel2d",
       "name": "deformer-nesting-over-limit",
       "note": "one more nested cage than the deformer nesting cap admits, carrying no parameter, so nothing but that cap is exceeded"

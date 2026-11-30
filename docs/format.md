@@ -1009,6 +1009,23 @@ limits multiply: joints times keypoints times bindings reaches past the parse tr
 any per-item figure looks unreasonable. Stated as owed rather than as settled, because a
 third-party implementer reading it as settled would build a limit this build does not enforce.
 
+**The puppet-wide total of cage grid points is declared**, at **1,048,576**, on a `Memory`
+basis, and it is the same shape over a different product — `total-cage-grid-point-count`, which
+stands to the per-cage figure as total keyframes stands to keyframes per track. The per-cage
+product bounds one cage and nothing bounded the puppet: a composite may be the root and may
+contain cages, so a flat fan of them reaches the node limit times the per-cage limit, some 35
+million points. **A cage's grid points are derived from its `rows` and `columns` rather than
+stored**, so the file that owns them is a few kilobytes and neither the payload nor the
+parse-tree figure sees them coming — a decompression bomb's amplification in a quantity measured
+in neither. The runtime materialises every one of them into a rest buffer, with a deformation
+and a geometry buffer beside it at 24 bytes a point, so the uncapped case is some 849 MB against
+the 700 MB [platform.md](requirements/platform.md) budgets the player on a machine where RAM and
+GPU memory are one pool. The figure admits some hundred and fifty times what the `stress`
+workload carries. Charged as a running total across the node walk, as total keyframes is, and
+**neither install limit below reaches it**: both of those are charges over *passes*, and a flat
+tree has none. It does not discharge the binding-values aggregate above, which is a different
+quantity — what the file states rather than what two of its numbers multiply out to.
+
 **The second shape has no precedent here: a file can be inside every memory limit and still
 take minutes to install.** Deformers nest, and the work of deriving influence is the sum over
 deformers of the points beneath each — so a file nesting deformers to `TreeDepth` with every
@@ -1017,10 +1034,15 @@ vertex beneath all of them is of the order of ten billion operations were the tr
 that, so **nesting is not the shape that trips this limit**. The fill solve is
 ([evaluation.md](evaluation.md#install-derivation-proposed)): cubic in a sparse
 two-dimensional parameter's rows plus columns, which nothing else bounds. Nesting motivated the
-limit; the solve is what it catches while allocating almost
-nothing. No limit above can see it. A load that never finishes is also neither a load that
-failed nor one that succeeded, so [I4](invariants.md) does not bite: nothing replaces what is
-displayed, and nothing reports a failure either.
+limit; the solve is what it catches. No limit above can see it. A load that never finishes is
+also neither a load that failed nor one that succeeded, so [I4](invariants.md) does not bite:
+nothing replaces what is displayed, and nothing reports a failure either.
+
+**This paragraph used to end *while allocating almost nothing*, and that was wrong.** The
+derivation is **kept** — being able to read it back in the frame loop is the whole point of
+deriving once — so it allocates one entry per point-pass. The conclusion survives, because what
+a work limit bounds is time and no memory figure bounds that; the reason given for it does not,
+and what the derivation holds is a limit of its own, below.
 
 So **install work is itself a declared limit**, computed as a closed-form function of stored
 counts before any derivation runs, and a file over it is refused as a clean load rejection.
@@ -1037,6 +1059,22 @@ measurement would replace it.
 jumps, so a limit set between two cubes has no file sitting *just* over it, and the just-over
 fixture every limit owes becomes unbuildable. The figure answers *how long a load may take*
 rather than *what it holds*, which is what separates it from every `Memory` row beside it.
+
+**What that install *keeps* is a third shape and a limit of its own**, `derived-influence-bytes`,
+at **64 MiB** on a `Memory` basis. Influence is derived once at install and held for the frame
+loop to read back, so the store is one entry per point-pass and one more per node-pass — neither
+of them anything the file states. The work figure bounded it only transitively, and at 2²⁴
+point-passes a puppet wholly beneath cages would keep some 335 MB of it, half of what
+[platform.md](requirements/platform.md) budgets the player for everything. It is charged at
+**load** rather than at install, like the work figure and for the same reason: install cannot
+fail ([I4](invariants.md)), so there is no refusal path once it has started. A pass under a
+chain costs that chain's joints in *work* and **one entry** in memory, which is why this is a
+second closed form over the same walk rather than the first one read in different units.
+
+Both of these and the cage-grid aggregate above are limits a reader of the stored shape alone
+would not think to build, and all of them refuse files a conforming writer never produces.
+A third-party loader without them is not wrong about the format; it is open to a file whose
+cost is in what the format *derives* rather than in what it carries.
 
 **Whether a puppet may exceed a deformation *budget*, as against this *limit*, is `[open]`** and
 belongs to [platform.md](requirements/platform.md)'s question about behaviour over budget. The

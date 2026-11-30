@@ -333,6 +333,23 @@ From [deformation-acceptance.md](../requirements/deformation-acceptance.md): sec
   corpus can express this limit precisely *because* a cage amplifies, which is the same fact
   that makes the limit necessary.
 
+- **The cage-grid aggregate is a count and not a byte figure**, which is `TotalKeyframeCount`'s
+  footing rather than `DerivedInfluenceBytes`'s. Points are what a file's two numbers multiply
+  out to; bytes are what the *runtime* holds them in, and the runtime holds a mesh vertex in the
+  same buffers, so a byte figure here would be charging a store that is not all this limit's
+  subject. The byte argument is kept where it belongs — `CAGE_GRID_POINT_RESIDENT_BYTES`, the
+  multiplier the figure was set by, asserted from `rigel_runtime::pose` as the influence entry
+  figures are asserted from `influence`.
+- **It is charged as a running total in the decoder rather than as a closed form over the
+  finished node list.** The two install charges need a tree walk and are taken once the tree is
+  read; this one is a sum of `rows × columns` and nothing it needs arrives later, so charging it
+  as each cage is read refuses the file before the rest of it is parsed — which is what *before
+  allocating* means for a count only a running total can reach (`LIM-2`), and the shape the
+  other declared aggregate already takes.
+- **The figure is a whole number of maximal cages**, for the reason `InstallWork`'s is a cube:
+  it is what makes a just-over fixture expressible. The full cages land exactly on it and a 2×2
+  cage carries it over by four points, which is the smallest step the format permits.
+
 ## Tried and rejected
 
 ## Caught at gate
@@ -618,7 +635,7 @@ readings apart — `rigged` with its second physics node hung from the root, so 
 beneath the cage is the cage's direct child. That row fails against the parent-based reading,
 which was checked by putting it back.
 
-### 5c. A cage's grid points are materialised and charged by nothing — `todo`
+### 5c. A cage's grid points are materialised and charged by nothing — `done`
 
 Found by task 2b while building the derived-influence limit, and **not closed there** because it
 is a third limit rather than a correction to that one.
@@ -642,6 +659,35 @@ grid.
 fixture, checked at **load** (`I4`) as a closed form over stored counts. It is the same shape
 [format.md](../format.md) already records as owed for deformer binding values, and `WORK-7` is
 where the criterion row goes.
+
+**`LimitKind::TotalCageGridPointCount`, `Basis::Memory`, 1,048,576 points**, charged as a running
+total across the node walk in `crate::decode`'s `cage` — the shape `TotalKeyframeCount` already
+takes, and the one that bites earliest. Stated in **points** and not in bytes, as that aggregate
+is, because points are what the file's two numbers multiply out to; what turns the count into the
+memory argument is `CAGE_GRID_POINT_RESIDENT_BYTES`, a figure in `limits.rs` that
+`rigel_runtime::pose` asserts against from the other side.
+
+**The arithmetic above understates by a third, and the correction is the better argument.** There
+are **three** buffers sized per point, not two — `Resolved::rest_vertices`, `Pose::deformation`
+and `Pose::vertices`, each `[f32; 2]` — so the uncapped case is **24 bytes a point** and some
+**849 MB**, which is past the whole player budget on its own rather than most of it.
+
+**What the figure is derived from:** 1,048,576 points is 25 MB across those three, or 34 MB while
+the rest buffer's growing vector holds twice its length — under a twentieth of
+[platform.md](../requirements/platform.md)'s 700 MB resident budget for the player, on a machine
+where RAM and GPU memory are one pool and the stress workload already spends 300 MB of it on
+textures. **What would move it:** that budget, or a fourth per-point buffer, which moves what the
+count buys without moving the count. The generated workloads charge **6,720** cage grid points at
+`stress` and **1,328** at `reference` — measured on 2026-12-01 by summing `rows × columns` over
+the cage nodes of each loaded workload — so the figure is some 156 times stress.
+
+**`cage-grid-points-over-aggregate`**, a **1,253-byte** fixture: a composite root with 64 cages at
+the full grid, landing exactly on the figure, and one **2×2** cage more. Four points over is the
+smallest a cage can carry it, `cage-resolution-at-least-two` being the floor. The tree is
+deliberately **flat**, so the fixture charges zero install work and zero derived influence — a
+unit test asserts both — and nothing but this limit can be what refuses it. Its straddle and its
+neighbouring limits are asserted at compile time in `crates/rigel-fixtures/src/puppet.rs`, and
+`LimitKind::TotalCageGridPointCount` is in the completeness walk's `JUST_OVER` table.
 
 ### 10. The documents catch up, and the plan moves on — `todo`
 Including two items carried into this branch rather than left in a session: the **CI concurrency
@@ -766,10 +812,61 @@ branch or blocks every merge. It belongs in task 10 or its own branch once S4c i
   points per cage rather than four, or it would still assert something true while no longer
   proving the under-case loads.
 
+- **A load limit on the puppet-wide total of cage grid points** (task 5c):
+  `LimitKind::TotalCageGridPointCount`, `Basis::Memory`, **1,048,576 points**, charged as a
+  running total across the node walk in `crate::decode`'s `cage` and so at **load**, never at
+  install ([I4](../invariants.md)). It closes the one quantity both install charges are blind to,
+  because both are over *passes* and a flat fan of cages beneath a composite root has none —
+  and the one no payload or parse-tree figure reaches, because a cage's grid points are derived
+  from `rows × columns` rather than stored.
+- **`CAGE_GRID_POINT_RESIDENT_BYTES`** in `limits.rs`, with an assertion in
+  `rigel_runtime::pose` that fails if a point is held in more than it says — the cross-crate
+  half, since the limit is a count and the argument behind it is in bytes `rigel-format` cannot
+  see. A fourth per-point buffer fails there rather than silently making the figure wrong.
+- **`cage-grid-points-over-aggregate`**, a **1,253-byte** fixture whose cage grid points are four
+  past the figure: 64 cages at the full grid landing exactly on it, and one 2×2 cage beside
+  them, all directly beneath a composite root. `LimitKind::TotalCageGridPointCount` is in the
+  completeness walk's `JUST_OVER` table.
+- **The completeness walk's aggregate assertion is table-driven**, over every declared aggregate
+  and the per-item chain each has to bind tighter than, rather than over the keyframe chain
+  alone — which is the home `docs/concerns/security.md` names for *an aggregate limit exists
+  wherever per-item limits multiply*.
+- **`docs/format.md` *Load limits* names every limit the loader enforces again**: the cage-grid
+  aggregate, and `derived-influence-bytes`, which the previous task landed without it.
+
 **Decisions made:** in *Decisions* above.
 
 **Contradicts docs:**
 
+- **Task 5c's own statement of the defect, and the *Contradicts docs* entry it came from, say
+  the pose keeps a **second** copy of a cage's grid points. There is a third.** The buffers
+  sized one entry per point are `Resolved::rest_vertices`, `Pose::deformation` and
+  `Pose::vertices`, each `[f32; 2]`, so a point costs **24 bytes** resident and not 16. The
+  uncapped case is **849 MB** rather than 566 — past
+  [platform.md](../requirements/platform.md)'s whole 700 MB player budget on its own, not most
+  of it. Both figures are corrected in the task above. The error direction is the dangerous one:
+  it under-states what the limit exists to stop.
+- **`docs/requirements/deformation-acceptance.md`, `WORK-7`: *The figures are owed … so until
+  they exist these fixtures sit in LIM-1's `OWED` table*.** Plainly false now, and it was
+  already false before this task: a cage's rows, its columns, their product, joints per chain
+  and the deformer nesting depth all carry figures and all sit in `JUST_OVER`. What is still
+  owed is one quantity — the puppet-wide aggregate of **stored deformer binding values** — and
+  the clause should say so rather than speaking for the row as a whole. **Reported and not
+  edited**: amending a criterion is not an implementer's to do, and the row's other half was
+  amended here only to add the quantity this task declares.
+- **`crates/rigel-format/tests/acceptance/deformation.rs`,
+  `work_7_joints_per_chain_has_a_fixture_just_over_its_limit`, says *the remaining five
+  quantities … have no `LimitKind` yet*.** Four of the five do, and have had since S4b. Only the
+  binding-values aggregate is without one. The test's assertion is still right; its doc comment
+  describes a state of the world two tasks old. Left alone because it is an acceptance test.
+- **`docs/format.md`, *Load limits*, named neither `derived-influence-bytes` nor this task's
+  aggregate**, which is the gap the previous task reported and this one closes. The sentence
+  *the solve is what it catches while allocating almost nothing* is corrected in place rather
+  than deleted, because the conclusion it draws survives and the reason given for it does not —
+  the derivation is kept, so it allocates one entry per point-pass.
+- **`docs/evaluation.md`, *Install derivation*, still describes a limit set two members short**,
+  and task 10 owns it. It is the one remaining document in which a reader of the specification
+  alone builds a loader that admits what this one refuses.
 - **`docs/evaluation.md`, *Install derivation*, and `docs/format.md`, *Load limits*, now both
   describe a limit set that has one more member and a charge with one more thing in it.** Neither
   names `derived-influence-bytes`, and `format.md` is the narrative home of every load limit, so
@@ -983,6 +1080,15 @@ branch or blocks every merge. It belongs in task 10 or its own branch once S4c i
 
 **Traps:**
 
+- **Counting the buffers a point is held in is something to do by reading the fields, not by
+  trusting a sentence.** Two documents and the task's own statement said two; the third buffer
+  is two struct fields apart from the others and in a different module. A per-point byte figure
+  is one `grep` from being wrong by a third, and wrong the way that admits the file.
+- **A just-over fixture for an aggregate wants the limit to be a whole number of maximal
+  items.** The fixture lands exactly on the figure with full cages and goes over with a minimal
+  one — four points, which is as *just* as a product of two counts bounded below by two can be.
+  Had the figure not been a multiple of the per-cage limit, the nearest expressible file above
+  it would have been most of a cage over, and the straddle would have asserted much less.
 - **A byte figure taken off the struct rather than off the stored element under-charges by a
   quarter.** `CageInfluence` is 16 bytes and the store holds `Option<CageInfluence>`, which has
   no niche to put its `None` in and is 20. The task's own arithmetic, and the paragraph in
@@ -1097,12 +1203,20 @@ branch or blocks every merge. It belongs in task 10 or its own branch once S4c i
   `separable_extension.rs` already holds, and for the same reason. The acceptance suite is
   still owed the rows.
 - ~~**Charging a node-origin pass in `rigel_format::install_work`**~~ — **done**, task 5b.
-- **An aggregate limit over a puppet's cage grid points** — see *Contradicts docs*. A flat tree
-  of cages charges nothing in either install limit and still materialises hundreds of megabytes
-  of rest and posed geometry, because both charges are over **passes** and a flat tree has none.
-  It is a third limit rather than a figure in either of these two, and it belongs with the
-  deformer-binding aggregate `docs/format.md` already records as owed, since the two are the same
-  shape over two products. `WORK-7` is where the row would go.
+- ~~**An aggregate limit over a puppet's cage grid points**~~ — **done**, task 5c.
+- **The puppet-wide aggregate of stored deformer binding values is still owed**, and this does
+  not discharge it: of the aggregates `WORK-7` lists, that one alone has no `LimitKind`.
+  The quantity is what the file *states* — joints times keypoints times bindings — rather than
+  what two of its numbers multiply out to, so nothing here reaches it.
+- **A just-under sibling for `cage-grid-points-over-aggregate`.** The under-case is asserted at
+  compile time and loaded by a unit test in `decode`, which is where the straddle for the
+  derived-influence limit also sits; a second committed artifact would prove what those already
+  do. The same reasoning as the row below, and no criterion asks for one here either.
+- **Whether a part's mesh vertices want an aggregate too.** They go into the same three buffers,
+  and `VertexCount` times `NodeCount` is tens of millions — but a vertex is *stored*, so the
+  parse-tree figure holds the total at a couple of million and some tens of megabytes. Bounded
+  transitively, by a figure that is an accounting estimate rather than a measurement, which is a
+  weaker guarantee than a declared aggregate and worth revisiting when that charge is retuned.
 - **A just-under sibling for `derived-influence-over-limit`.** `install-work-worst-case` has one
   because `WORK-1` asks for it by name; no criterion asks here, and the straddle is asserted at
   compile time instead, so the loading half would be a second artifact proving what the
@@ -1138,6 +1252,19 @@ cage needs it not at all.
 
 **Tried and rejected:**
 
+- **Stating the cage-grid aggregate in bytes rather than in points.** It would carry its own
+  justification and need no second constant. It also prices a quantity `rigel-format` cannot
+  see — the buffers are the runtime's — in a unit the file never speaks, where
+  `TotalKeyframeCount` already shows an aggregate count working and keeping the byte argument
+  in the figure's note. The byte figure is there all the same, as the thing the count is
+  multiplied by rather than as the thing charged.
+- **Charging the aggregate in its own module beside `install_work` and `derived_influence`.**
+  Those two need a tree walk and a closed form worth testing on its own. This one is a sum of
+  `rows × columns`, and a running total in the decoder bites before the rest of the file is
+  read — which is what *before allocating* means for a count only a running total can reach.
+- **Charging a deformation binding's declared `grid` as well.** It carries the same two numbers
+  and the validator already requires it to agree with its cage's, so charging both would double
+  every bound cage against a figure argued from what the runtime materialises **once**.
 - **Deriving the memory charge from the work charge.** They look like the same walk in different
   units and they are not: a pass under a chain costs that chain's joints in work and one entry in
   memory. Reusing `cost_above` would over-charge a chain by up to 256× on a figure justified in

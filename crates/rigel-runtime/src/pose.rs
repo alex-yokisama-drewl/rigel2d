@@ -645,3 +645,39 @@ const REST_ACCUMULATED: AccumulatedTransform = AccumulatedTransform {
     linear: [[1.0, 0.0], [0.0, 1.0]],
     translation: [0.0, 0.0],
 };
+
+/// The materialised geometry's side of `rigel_format`'s cage-grid aggregate.
+///
+/// `LimitKind::TotalCageGridPointCount` is a count, not a byte figure — but the
+/// figure was set by what a point costs **resident**, and that cost lives here.
+/// `rigel-format` depends on nothing in this crate and must not, so
+/// `CAGE_GRID_POINT_RESIDENT_BYTES` lives there and the contract is asserted
+/// from this side, as `DERIVED_INFLUENCE_ENTRY_BYTES`'s is in
+/// [`crate::influence`].
+///
+/// A failure here is not a reason to change the assertion. It is a reason to
+/// raise that constant and re-derive the limit beside it against
+/// `docs/requirements/platform.md`'s 700 MB player budget, which is the memory
+/// argument the limit was set by.
+#[cfg(test)]
+mod resident_bytes {
+    use rigel_format::CAGE_GRID_POINT_RESIDENT_BYTES;
+
+    /// The buffers a point is held in once installed, each named so that a
+    /// fourth is a line added here rather than a figure quietly going stale.
+    ///
+    /// `Resolved::rest_vertices` is the one the install materialises a cage's
+    /// grid into; `Pose::deformation` and `Pose::vertices` are the two the pose
+    /// keeps beside it, laid out by the same `node_spans`.
+    const BUFFERS_PER_POINT: usize = 3;
+
+    #[test]
+    fn a_point_costs_what_the_limit_was_set_against() {
+        let held = BUFFERS_PER_POINT * std::mem::size_of::<[f32; 2]>();
+        assert!(
+            held as u64 <= CAGE_GRID_POINT_RESIDENT_BYTES,
+            "a point is held in {held} bytes against a charge of \
+             {CAGE_GRID_POINT_RESIDENT_BYTES}"
+        );
+    }
+}

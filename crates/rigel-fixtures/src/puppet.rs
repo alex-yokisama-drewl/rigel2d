@@ -327,6 +327,65 @@ const _: () = {
     );
 };
 
+/// The limit on **cage grid points over the whole puppet** — the aggregate
+/// [`PROVISIONAL_CAGE_GRID_POINTS`] stands to as a per-item figure, the way
+/// total keyframes stands to keyframes per track (`docs/format.md`, *Load
+/// limits*).
+///
+/// A cage's grid points are derived from its `rows` and `columns` rather than
+/// stored, so this is the one aggregate no payload or parse-tree figure can
+/// see coming. **The figure in `crates/rigel-format/src/limits.rs` must match
+/// this one**, or `cage-grid-points-over-aggregate` is just over nothing.
+pub const TOTAL_CAGE_GRID_POINT_LIMIT: u64 = 1024 * 1024;
+
+/// Rows and columns on every full cage of `cage-grid-points-over-aggregate`:
+/// the densest cage the format admits, so the fixture's node count stays in the
+/// dozens while the geometry it would materialise runs to tens of megabytes.
+pub const CAGE_AGGREGATE_SIDE: u64 = 128;
+
+/// How many of those cages the fixture carries: **exactly the figure**, so what
+/// makes it over is the one minimal cage beside them.
+pub const CAGE_AGGREGATE_FULL_CAGES: u64 =
+    TOTAL_CAGE_GRID_POINT_LIMIT / (CAGE_AGGREGATE_SIDE * CAGE_AGGREGATE_SIDE);
+
+/// `cage-grid-points-over-aggregate` straddles its limit by **one 2×2 cage** —
+/// at compile time, because neither half is visible in the file and both can be
+/// lost by an edit elsewhere.
+///
+/// Four points is the smallest a cage can add (`cage-resolution-at-least-two`),
+/// so this is as *just* over as a limit on a product of two stored counts can
+/// be made. The per-item limits it has to clear are asserted here too: a cage
+/// denser than the grid limit would make it a just-over fixture for somebody
+/// else's limit, which is the failure
+/// `docs/requirements/puppet-acceptance.md` names and the completeness walk in
+/// `crates/rigel-format/tests/limits_completeness.rs` checks by reading the
+/// rejection back.
+const _: () = {
+    let full = CAGE_AGGREGATE_SIDE * CAGE_AGGREGATE_SIDE;
+    assert!(
+        full == PROVISIONAL_CAGE_GRID_POINTS,
+        "every full cage sits exactly on the per-cage grid limit"
+    );
+    assert!(
+        CAGE_AGGREGATE_SIDE <= PROVISIONAL_CAGE_ROWS
+            && CAGE_AGGREGATE_SIDE <= PROVISIONAL_CAGE_COLUMNS,
+        "and clears both factor limits"
+    );
+    assert!(
+        CAGE_AGGREGATE_FULL_CAGES * full == TOTAL_CAGE_GRID_POINT_LIMIT,
+        "the full cages land exactly on the aggregate, so the minimal one is \
+         what carries it over"
+    );
+    // The tree is **flat** — a composite root with every cage directly beneath
+    // it — so the deformer nesting depth is one and no point is beneath any
+    // deformer at all. That is the whole shape: both install charges are over
+    // passes, and a flat tree has none.
+    assert!(
+        PROVISIONAL_DEFORMER_NESTING >= 1,
+        "a flat fan of cages must be admitted"
+    );
+};
+
 /// Keypoints on `install-work-worst-case`'s diagonal parameter.
 ///
 /// The worst case `docs/concerns/performance.md` records: a **sparse
@@ -1370,6 +1429,66 @@ pub fn derived_influence_worst_case(levels: u64, side: u64, leaves: u64) -> Doc 
     root.insert("high_water_mark".into(), json!(HIGH_WATER_MARK));
     root.insert("id".into(), json!(6));
     root.insert("name".into(), json!("derived-influence-over-limit"));
+    root.insert("nodes".into(), Value::Array(nodes));
+    root.insert("root".into(), json!(FIRST));
+    root.insert(
+        "textures".into(),
+        json!([{
+            "authored_size": [64, 64],
+            "crop": [16, 12, 24, 20],
+            "id": T_FACE,
+            "name": "face",
+        }]),
+    );
+    Doc::new(Value::Object(root))
+}
+
+/// The puppet the **cage-grid aggregate** is built against: a composite root
+/// with a flat fan of cages beneath it, and one 2×2 cage more than the figure
+/// admits.
+///
+/// **Flat is the point.** `install-work` and `derived-influence-bytes` are both
+/// charges over *passes* — a point beneath a deformer — and nothing here is
+/// beneath one, so this file charges **zero** under each of them. It charges
+/// nothing a payload or parse-tree figure can see either: a cage's grid points
+/// are derived from its `rows` and `columns`, so the file is a few kilobytes
+/// and the geometry it would materialise is tens of megabytes. That
+/// amplification, in a quantity every other limit is blind to, is why the
+/// aggregate exists.
+///
+/// The `minimal` cage at the end is what carries it over, by four points — the
+/// smallest a cage can add, since `cage-resolution-at-least-two` is the floor.
+pub fn cage_grid_points_over_aggregate(full_cages: u64, side: u64) -> Doc {
+    // Numbered clear of `rigged`'s blocks and of the textures, as
+    // `install_work_worst_case`'s are and for the same reason.
+    const FIRST: u64 = 100;
+    let mut nodes = vec![node(FIRST, "composite", "root", 0, identity())];
+    for cage in 0..full_cages {
+        nodes.push(cage_node(
+            FIRST + 1 + cage,
+            &format!("cage_{cage}"),
+            FIRST,
+            side,
+            side,
+            CAGE_EXTENT,
+        ));
+    }
+    let minimal = FIRST + 1 + full_cages;
+    nodes.push(cage_node(minimal, "one_cell", FIRST, 2, 2, CAGE_EXTENT));
+
+    let mut part = node(minimal + 1, "part", "art", FIRST, identity());
+    {
+        let object = part.as_object_mut().expect("a node is an object");
+        object.insert("texture".into(), json!(T_FACE));
+        object.insert("mesh".into(), quad(64.0, 64.0));
+    }
+    nodes.push(part);
+
+    let mut root = Map::new();
+    root.insert("composition_mode".into(), json!("sum"));
+    root.insert("high_water_mark".into(), json!(HIGH_WATER_MARK));
+    root.insert("id".into(), json!(7));
+    root.insert("name".into(), json!("cage-grid-points-over-aggregate"));
     root.insert("nodes".into(), Value::Array(nodes));
     root.insert("root".into(), json!(FIRST));
     root.insert(
