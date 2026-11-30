@@ -147,6 +147,31 @@ impl AccumulatedTransform {
         ]
     }
 
+    /// This matrix's linear part, as a determinant: the factor it multiplies
+    /// an area by, and the one number that says whether it can be undone.
+    ///
+    /// Signed, because a mirrored node's is negative and a mirror is an
+    /// ordinary thing for a rig to carry.
+    pub(crate) fn determinant(&self) -> f32 {
+        self.linear[0][0] * self.linear[1][1] - self.linear[1][0] * self.linear[0][1]
+    }
+    /// Whether the linear part is invertible **at the precision the pass
+    /// evaluates in**.
+    ///
+    /// A determinant that is not a **normal** number is the test, which is the
+    /// shape every other divisor guard in this crate already takes
+    /// (`docs/concerns/security.md`, *Every divisor reachable from a stored
+    /// value is guarded by a floor at the evaluation precision, never by sign
+    /// or by equality*): zero, subnormal, infinite and `NaN` all fail it, so a
+    /// scale of `1e-300` cannot evade a rule written against zero.
+    ///
+    /// What reads it is [`crate::deforming`]: *a cage or chain node whose own
+    /// transform is not invertible is **inert***
+    /// (`docs/requirements/deformation.md`, `DEG-2`).
+    pub(crate) fn invertible(&self) -> bool {
+        self.determinant().is_normal()
+    }
+
     /// Whether every component of the matrix is a finite number.
     pub(crate) fn finite(&self) -> bool {
         self.linear[0][0].is_finite()
@@ -370,6 +395,19 @@ impl Pose {
     /// [`Pose::parameter_mut`] gives.
     pub(crate) fn joint_mut(&mut self, at: usize) -> Option<&mut PosedJoint> {
         self.joints.get_mut(at)
+    }
+
+    /// Every joint's composed drive, for the clamp stage 4 takes after
+    /// composing them.
+    ///
+    /// **Scales multiply**, so many bindings on one joint can reach zero or
+    /// overflow, and the clamp at stage 2 guards a *parameter* rather than
+    /// this (`docs/requirements/deformation.md`, *A parameter drives one
+    /// joint's angle, and optionally its length*). The bounds and the clamp
+    /// itself are [`crate::composing`]'s, which is the stage that composed
+    /// the values.
+    pub(crate) fn joints_mut(&mut self) -> &mut [PosedJoint] {
+        &mut self.joints
     }
 
     /// One joint's composed drive, for the walk that poses the chain.

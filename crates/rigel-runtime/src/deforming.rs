@@ -94,6 +94,34 @@
 //! matrix: a joint frame is an angle and a displacement, and a length scale
 //! is applied to a point within its own link rather than accumulated.
 //!
+//! # Nothing degenerate and nothing non-finite reaches geometry
+//!
+//! `docs/evaluation.md`, *Nothing non-finite reaches geometry*, and
+//! `docs/requirements/deformation.md`'s rows for this stage.
+//! [I2](../../../docs/invariants.md) is a cliff: every coordinate this module
+//! writes is finite for every file, on every path. Each fallback below is
+//! finite by construction, and each prefers a pose a person can recognise as
+//! wrong over one that cannot be drawn.
+//!
+//! | Where | What happens | Where it is |
+//! |---|---|---|
+//! | A deformer's own transform is not invertible | That deformer is **inert**: exactly zero to every point and every origin beneath it (`DEG-2`) | [`deforming`], on [`AccumulatedTransform::invertible`] |
+//! | A composed length scale reaches zero or overflows | Clamped into `[1/64, 64]` after composition | Stage 4, [`crate::composing`] |
+//! | A composed angle leaves `f32` | That joint bends nothing: the identity | [`walk`] |
+//! | A cage's grid offset is not finite | It contributes nothing, and does not take the rest of its cell with it | [`reconstruct`] |
+//! | A point's deformed position overflows | It falls back to the node's **origin**, as a vertex already does | [`fallback`] |
+//! | A descendant origin's displacement overflows | That node rests at the origin stage 5 gave it | [`Pose::displace_origin`] |
+//!
+//! The first four rows of the document's own table are stage 5's and are in
+//! [`crate::tree`]: a node's composed transform, its composition with its
+//! parent, a vertex, and a deformation offset. This module completes the set
+//! rather than restating it, and `DEG-3` asserts all of them in one table.
+//!
+//! **Resting rather than refusing**, throughout: a load that has already
+//! succeeded cannot be undone mid-frame, and [I4](../../../docs/invariants.md)
+//! binds the load rather than the pose. Nothing here returns an error and
+//! nothing here panics.
+//!
 //! # Nothing here allocates, resolves a name, or searches
 //!
 //! The influence each point takes was derived at install, the order is a list
@@ -166,6 +194,23 @@ pub(crate) fn deforming(
         // displacement in its node space out into puppet space. Finite on
         // every path, because stage 5 guarantees it.
         let through = pose.transform(deformer.node);
+        // **A deformer whose own transform is not invertible is inert**
+        // (`DEG-2`, `docs/requirements/deformation.md`): it contributes
+        // exactly zero to every point and every origin beneath it, and what
+        // sits beneath draws at rest with respect to *this* deformer while
+        // every other deformer enclosing it still acts — those are separate
+        // entries of this list and this `continue` does not reach them.
+        //
+        // Zero rather than the projection the singular matrix would give. A
+        // collapsed axis maps every displacement onto a line, which is not a
+        // deformation of anything: it is the undefined map the requirement
+        // names, and a rigger reading it would see art sliding along an
+        // invisible rail. The file is not refused — a puppet with one bad
+        // transform would then be unopenable, which is the criterion's other
+        // wrong build.
+        if !through.invertible() {
+            continue;
+        }
         match &deformer.influences {
             Influences::Cage { columns, points } => {
                 cage(pose, deformer, *columns, points, &through);
@@ -207,16 +252,19 @@ fn walk(chain: &ResolvedChain, pose: &Pose, frames: &mut [JointFrame]) {
         let (sin, cos) = if angle.is_finite() {
             angle.sin_cos()
         } else {
-            // A composed angle that overflowed bends nothing, which is the
-            // rule section 4 states for a contribution that changes nothing.
-            // The full fallback table is task 6's.
+            // **A deformer whose composed output is non-finite contributes
+            // the identity and its content draws undeformed** (`DEG-3`,
+            // `docs/evaluation.md`). An angle sums and is not clamped — a
+            // bend of any size is a pose a person can read — so this is where
+            // a sum that left `f32` stops.
             (0.0, 1.0)
         };
-        let scale = if drive.length.is_finite() {
-            drive.length
-        } else {
-            1.0
-        };
+        // **Finite, strictly positive and inside `[1/64, 64]`**: stage 4
+        // clamps the composed scale after composing it
+        // ([`crate::composing`]), which is where the rule belongs because the
+        // quantity that collapses a link is the product of every binding on
+        // the joint. Nothing is re-tested here.
+        let scale = drive.length;
         let leaves = chain.rests.len() > at + 1;
         if let Some(frame) = frames.get_mut(chain.at + at) {
             *frame = JointFrame {
@@ -272,6 +320,7 @@ fn chain(
         // The rest transform from this node's own space into the chain's,
         // which is the matrix the derivation located these points with.
         let rest = run.rest;
+        let origin = pose.transform(run.node).translation;
         let vertices = pose.vertices_mut(run.node);
         for (at, vertex) in vertices.iter_mut().enumerate() {
             let Some(Some(influence)) = posing.points.get(run.at + at) else {
@@ -286,12 +335,9 @@ fn chain(
             counters.joint_contributions += 2;
             let moved = posing.through.linear_at(blended);
             let placed = [vertex[0] + moved[0], vertex[1] + moved[1]];
-            // [I2](../../../docs/invariants.md): a contribution that
-            // overflows contributes nothing. The full fallback table is task
-            // 6's.
-            if placed[0].is_finite() && placed[1].is_finite() {
-                *vertex = placed;
-            }
+            // **A vertex that overflows falls back to the node's origin**
+            // ([`fallback`], `docs/evaluation.md`).
+            *vertex = fallback(placed, origin);
         }
     }
 }
@@ -474,6 +520,7 @@ fn displace(
     points: &[Option<CageInfluence>],
     through: &AccumulatedTransform,
 ) {
+    let origin = pose.transform(run.node).translation;
     // The cage's own grid points move by the deformation bindings on it,
     // exactly as a part's vertices do — so what this reads is stage 4's
     // accumulated offsets on the cage's own node.
@@ -490,13 +537,38 @@ fn displace(
         };
         let moved = through.linear_at(offset);
         let placed = [vertex[0] + moved[0], vertex[1] + moved[1]];
-        // [I2](../../../docs/invariants.md): a contribution that overflows
-        // contributes nothing, which is the rule stage 4's non-finite
-        // deformation offset already takes. The full fallback table is task
-        // 6's.
-        if placed[0].is_finite() && placed[1].is_finite() {
-            *vertex = placed;
-        }
+        // **A vertex that overflows falls back to the node's origin**
+        // ([`fallback`], `docs/evaluation.md`).
+        *vertex = fallback(placed, origin);
+    }
+}
+
+/// A vertex this stage placed, or the node's **origin** where it overflowed.
+///
+/// `docs/evaluation.md`, *Nothing non-finite reaches geometry*: **a vertex
+/// overflows, it falls back to the node's origin** — the same row the geometry
+/// stage already takes ([`crate::tree`]), and the same answer here, because a
+/// vertex is a vertex whichever stage wrote it last. `DEG-3` states it as
+/// *falls back as a vertex already does*, which is why this is not the
+/// *contributes nothing* rule the row above it carries: that row is about a
+/// deformer's **offset**, and this one is about a **position**.
+///
+/// **Finite by construction.** The origin is the node's accumulated
+/// translation, which stage 5 guarantees finite and which stage 6 only ever
+/// replaces with another finite value ([`Pose::displace_origin`]). It is the
+/// origin as this pass has it, so a node an inner deformer already displaced
+/// falls back to where that deformer put it rather than to where stage 5 did —
+/// the nearer of the two to the pose the frame is building, and finite either
+/// way.
+///
+/// A whole mesh at one point is a pose a person reads as wrong at a glance,
+/// which is the choice the table states: a drawing that is visibly broken
+/// beats one that cannot be drawn.
+fn fallback(placed: [f32; 2], origin: [f32; 2]) -> [f32; 2] {
+    if placed[0].is_finite() && placed[1].is_finite() {
+        placed
+    } else {
+        origin
     }
 }
 
@@ -542,6 +614,8 @@ mod tests {
         Id, JointDrive, Keypoint, Mesh, Node, NodeBody, Parameter, Part, Preserved, Puppet,
         TextureFlip, Transform,
     };
+
+    use rigel_workload::rng::Rng;
 
     use super::*;
     use crate::handle::NodeHandle;
@@ -592,7 +666,7 @@ mod tests {
                     uvs,
                     triangles: Vec::new(),
                 },
-                texture: Id(900),
+                texture: Id(TEXTURE),
                 texture_flip: TextureFlip::default(),
                 mask: Id::NONE,
                 provenance: None,
@@ -615,10 +689,22 @@ mod tests {
         }
     }
 
+    /// The texture every part here references.
+    ///
+    /// Carried so that a fixture built in this module is a **file**: the
+    /// validator refuses a part naming a texture the puppet does not hold, and
+    /// `DEG-2` and `DEG-4` both say what they say about a file that validates.
+    /// The payload is empty, which a texture record may be — nothing in stage
+    /// 6 reads a pixel.
+    const TEXTURE: u64 = 900;
+
     fn puppet(nodes: Vec<Node>, bindings: Vec<Binding>) -> Puppet {
         let root = nodes[0].id;
         Puppet {
-            id: Id(1),
+            // Distinct from every node identifier below, because an identifier
+            // is unique across the whole puppet and the puppet is an entity
+            // like any other.
+            id: Id(999),
             name: String::from("deforming"),
             high_water_mark: 1_000,
             root,
@@ -651,7 +737,13 @@ mod tests {
             bindings,
             animations: Vec::new(),
             channel_mappings: Vec::new(),
-            textures: Vec::new(),
+            textures: vec![rigel_format::TextureRecord {
+                id: Id(TEXTURE),
+                name: String::from("art"),
+                authored_size: [4, 4],
+                crop: [0, 0, 4, 4],
+                payload: Vec::new(),
+            }],
             extensions: Extensions::default(),
             preserved: Preserved::default(),
         }
@@ -2016,5 +2108,807 @@ mod tests {
             1.0,
             "the sum followed the stored order rather than the ancestor chain"
         );
+    }
+
+    // ------------- nothing degenerate and nothing non-finite reaches geometry
+
+    /// A composite a fallback fixture hangs its subtree from, so that the
+    /// root is never the thing under test. A chain deformer may not be a root
+    /// and a part may not contain anything, so a composite is the one kind
+    /// that is always a legal root over anything.
+    const ROOT: u64 = 10;
+
+    /// Past half of `f32`'s range, so that **two** of them sum to infinity
+    /// while each on its own is an ordinary finite stored number a load
+    /// accepts.
+    const HALF_PAST: f64 = 3.0e38;
+
+    /// A puppet with one thing changed, for a table whose rows differ from a
+    /// helper's answer by a field.
+    fn tweaked(mut subject: Puppet, with: impl FnOnce(&mut Puppet)) -> Puppet {
+        with(&mut subject);
+        subject
+    }
+
+    /// A `transform` binding: the identity at the neutral keypoint and the
+    /// stated transform at the far one.
+    ///
+    /// The identity is `0` for translation and rotation and `1` for scale,
+    /// which is the contribution that changes nothing (`docs/evaluation.md`,
+    /// section 4).
+    fn transform_binding(id: u64, target: u64, at: Transform) -> Binding {
+        Binding {
+            id: Id(id),
+            kind: BindingKind::Transform,
+            parameter: Id(PARAMETER),
+            target: Id(target),
+            values: BindingValues::Transform(vec![
+                Transform {
+                    translation: [0.0, 0.0],
+                    rotation: 0.0,
+                    scale: [1.0, 1.0],
+                },
+                at,
+            ]),
+            stale: false,
+            grid: None,
+        }
+    }
+
+    /// A translation and nothing else, as a `transform` binding's far
+    /// keypoint.
+    fn shift(by: [f64; 2]) -> Transform {
+        Transform {
+            translation: by,
+            rotation: 0.0,
+            scale: [1.0, 1.0],
+        }
+    }
+
+    /// A `deformation` binding on a **part**, which stores no grid: a part's
+    /// points are its mesh's vertices and their count is the whole of the
+    /// layout (`docs/format.md`). The grid handed to the shared helper is
+    /// discarded with it.
+    fn part_deformation(id: u64, target: u64, offsets: Vec<[f64; 2]>) -> Binding {
+        let mut binding = deformation(id, target, [1, 1], offsets);
+        binding.grid = None;
+        binding
+    }
+
+    /// Every number a consumer feeding the render surface would read, tested
+    /// for finiteness: each node's accumulated matrix and each node's
+    /// geometry.
+    ///
+    /// [I2](../../../docs/invariants.md) is a cliff and binds **every**
+    /// failure path, so this is asserted over the whole pose rather than over
+    /// the one node a row is about — a fallback that rescues its own node and
+    /// leaves the neighbour a `NaN` has not fired.
+    fn everything_finite(resolved: &Resolved, pose: &Pose, context: &str) {
+        for at in 0..resolved.nodes.len() {
+            let node = NodeHandle(at);
+            let transform = pose.transform(node);
+            assert!(
+                transform.finite(),
+                "{context}: node {at}'s accumulated transform reached the pose as \
+                 {transform:?}"
+            );
+            for (vertex, placed) in pose.vertices(node).iter().enumerate() {
+                assert!(
+                    placed[0].is_finite() && placed[1].is_finite(),
+                    "{context}: node {at} vertex {vertex} reached geometry as {placed:?}"
+                );
+            }
+        }
+    }
+
+    /// A healthy cage over a cage whose own transform carries the stated
+    /// scale, over one point at the origin. `rigged:cage-singular`'s shape,
+    /// built in code.
+    ///
+    /// **Nested inside a healthy deformer on purpose.** *The content beneath
+    /// draws at rest with respect to **that** deformer while any other
+    /// enclosing deformer still acts on it* is the half of `DEG-2` a lone
+    /// singular cage cannot test.
+    fn singular_cage(scale: [f64; 2]) -> Puppet {
+        const OUTER: u64 = 11;
+        const SINGULAR: u64 = 12;
+        let mut inner = cage(SINGULAR, OUTER, 2, 2, [2.0, 2.0]);
+        inner.transform.scale = scale;
+        puppet(
+            vec![
+                cage(OUTER, 0, 2, 2, [8.0, 8.0]),
+                inner,
+                part(PART, SINGULAR, vec![[0.0, 0.0]]),
+            ],
+            vec![
+                deformation(
+                    300,
+                    OUTER,
+                    [2, 2],
+                    vec![[0.0, 0.0], [0.0, 0.0], [0.0, 0.0], [16.0, 0.0]],
+                ),
+                deformation(
+                    301,
+                    SINGULAR,
+                    [2, 2],
+                    vec![[0.0, 0.0], [0.0, 0.0], [0.0, 0.0], [4.0, 8.0]],
+                ),
+            ],
+        )
+    }
+
+    /// A chain whose own transform carries the stated scale, with its last
+    /// joint driven a quarter turn and art at the midpoint of the second
+    /// link.
+    fn singular_chain(scale: [f64; 2]) -> Puppet {
+        tweaked(
+            puppet(
+                vec![
+                    composite(ROOT, 0, [0.0, 0.0]),
+                    chain_node(CHAIN, ROOT, &[[0.0, 0.0], [10.0, 0.0], [20.0, 0.0]]),
+                    part(PART, CHAIN, vec![[15.0, 0.0]]),
+                ],
+                vec![joint_binding(300, FIRST_JOINT + 2, QUARTER_TURN, None)],
+            ),
+            |subject| subject.nodes[1].transform.scale = scale,
+        )
+    }
+
+    /// **`DEG-2`, the cage half.** A deformer whose own transform is not
+    /// invertible is **inert**: it contributes exactly zero to every point
+    /// beneath it, while a healthy deformer enclosing it still acts.
+    ///
+    /// Hand-derived. The outer cage is eight units across, so its one cell
+    /// has grid positions at `±4` and the point at the origin sits at
+    /// `u = v = ½`; the moved corner's weight is `u * v = ¼`, so the outer
+    /// cage contributes a quarter of `[16, 0]`. The inner cage is two units
+    /// across and the same point sits at `u = v = ½` of it, so a build that
+    /// inverted anyway would add a quarter of `[4, 8]` carried through the
+    /// singular matrix — `[0, 2]`, which is the number this must **not**
+    /// produce.
+    #[test]
+    fn a_cage_whose_own_transform_is_not_invertible_is_inert() {
+        let subject = singular_cage([0.0, 1.0]);
+        // **The file is not refused.** A puppet with one bad transform would
+        // otherwise be unopenable, which is the criterion's other wrong
+        // build.
+        assert!(
+            rigel_format::validate(&subject).is_ok(),
+            "a zero scale on a node's own transform was refused at validation: {:?}",
+            rigel_format::validate(&subject)
+        );
+
+        let (resolved, pose, _) = evaluate(&subject, 1.0);
+        everything_finite(&resolved, &pose, "a singular cage");
+        assert_eq!(
+            geometry(&resolved, &pose, PART),
+            [[4.0, 0.0]],
+            "the singular cage was not inert, or it took the outer cage with it"
+        );
+        // A node's **origin** takes the same answer: the outer cage displaces
+        // it and the singular one does not.
+        assert_eq!(
+            pose.transform(handle(&resolved, PART)).translation,
+            [4.0, 0.0],
+            "the singular cage moved a node origin"
+        );
+
+        // The same fixture with an invertible transform, so that the zero
+        // above is the deformer being inert rather than the fixture having
+        // nothing to contribute.
+        let (resolved, pose, _) = evaluate(&singular_cage([1.0, 1.0]), 1.0);
+        assert_eq!(
+            geometry(&resolved, &pose, PART),
+            [[5.0, 2.0]],
+            "the inner cage contributes nothing even when it is invertible, so the \
+             assertion above is vacuous"
+        );
+    }
+
+    /// **`DEG-2`, the chain half.** The requirement says *a cage or chain
+    /// node*, and a chain reaches the frame through the same linear part.
+    ///
+    /// Hand-derived: the last joint is turned a quarter and the point sits at
+    /// the midpoint of the second link, so an acting chain displaces it by
+    /// `w(½) * [20 - 15, 15 - 20]`, which is `[2.5, -2.5]`. Through a
+    /// transform whose second axis is collapsed that is `[2.5, 0]`, so the
+    /// build that inverts anyway lands the point at `[17.5, 0]`.
+    #[test]
+    fn a_chain_whose_own_transform_is_not_invertible_is_inert() {
+        let subject = singular_chain([1.0, 0.0]);
+        assert!(
+            rigel_format::validate(&subject).is_ok(),
+            "a zero scale on a chain deformer's own transform was refused: {:?}",
+            rigel_format::validate(&subject)
+        );
+        let (resolved, pose, _) = evaluate(&subject, 1.0);
+        everything_finite(&resolved, &pose, "a singular chain");
+        assert_eq!(
+            geometry(&resolved, &pose, PART),
+            [[15.0, 0.0]],
+            "the singular chain was not inert"
+        );
+
+        let (resolved, pose, _) = evaluate(&singular_chain([1.0, 1.0]), 1.0);
+        let placed = geometry(&resolved, &pose, PART);
+        assert!(
+            close(placed[0], [17.5, -2.5]),
+            "the chain contributes nothing even when it is invertible, so the \
+             assertion above is vacuous: {placed:?}"
+        );
+    }
+
+    /// What one row of the fallback table asserts about the pose it provoked.
+    enum Fell {
+        /// A node's whole geometry, hand-derived.
+        Vertices(u64, Vec<[f32; 2]>),
+        /// A node's **origin**, which is its accumulated transform's
+        /// translation column.
+        Origin(u64, [f32; 2]),
+    }
+
+    /// One row of the fallback table: the rule, a file that provokes it with
+    /// every stored value finite, and what the pass must then have produced.
+    struct Fallback {
+        /// The rule as `docs/evaluation.md` and `DEG-3` word it.
+        row: &'static str,
+        subject: Puppet,
+        fell: Fell,
+    }
+
+    /// Every fallback the documents state for stages 5 and 6, each with a
+    /// file that provokes it.
+    ///
+    /// **Provoked, never injected.** Every stored value in every fixture here
+    /// is finite and would survive a load; what leaves `f32` is the sum, the
+    /// product or the extrapolation the pass performs on them. A test that
+    /// wrote a `NaN` into a pose would assert the guard rather than the
+    /// fallback, and would say nothing about whether a *file* can reach it.
+    fn fallback_table() -> Vec<Fallback> {
+        vec![
+            Fallback {
+                row: "a node's composed transform is non-finite: that node rests at its \
+                      authored transform",
+                // Two transform bindings on one node, each finite and each
+                // past half of `f32`'s range, so stage 4's **sum** is what
+                // leaves it.
+                subject: tweaked(
+                    puppet(
+                        vec![
+                            composite(ROOT, 0, [5.0, 0.0]),
+                            part(PART, ROOT, vec![[0.0, 0.0]]),
+                        ],
+                        vec![
+                            transform_binding(300, ROOT, shift([HALF_PAST, 0.0])),
+                            transform_binding(301, ROOT, shift([HALF_PAST, 0.0])),
+                        ],
+                    ),
+                    |subject| subject.nodes[1].transform.translation = [2.0, 0.0],
+                ),
+                // The authored `[5, 0]`, with the child's own `[2, 0]` on it.
+                fell: Fell::Vertices(PART, vec![[7.0, 0.0]]),
+            },
+            Fallback {
+                row: "composing down the tree overflows anyway: that node collapses onto \
+                      its parent",
+                // Each node's own transform is finite and the product is not.
+                subject: tweaked(
+                    puppet(
+                        vec![
+                            composite(ROOT, 0, [HALF_PAST, 0.0]),
+                            part(PART, ROOT, vec![[0.0, 0.0]]),
+                        ],
+                        Vec::new(),
+                    ),
+                    |subject| subject.nodes[1].transform.translation = [HALF_PAST, 0.0],
+                ),
+                fell: Fell::Vertices(PART, vec![[HALF_PAST as f32, 0.0]]),
+            },
+            Fallback {
+                row: "a vertex overflows: it falls back to the node's origin",
+                // A finite vertex and a finite scale whose product is not.
+                subject: tweaked(
+                    puppet(
+                        vec![
+                            composite(ROOT, 0, [0.0, 0.0]),
+                            part(PART, ROOT, vec![[1.0e30, 0.0]]),
+                        ],
+                        Vec::new(),
+                    ),
+                    |subject| {
+                        subject.nodes[1].transform.translation = [1.0, 2.0];
+                        subject.nodes[1].transform.scale = [1.0e30, 1.0];
+                    },
+                ),
+                fell: Fell::Vertices(PART, vec![[1.0, 2.0]]),
+            },
+            Fallback {
+                row: "a deformation offset is non-finite: it contributes nothing",
+                // Two deformation bindings on one part, summed at stage 4.
+                subject: puppet(
+                    vec![
+                        composite(ROOT, 0, [0.0, 0.0]),
+                        part(PART, ROOT, vec![[4.0, 5.0]]),
+                    ],
+                    vec![
+                        part_deformation(300, PART, vec![[HALF_PAST, 0.0]]),
+                        part_deformation(301, PART, vec![[HALF_PAST, 0.0]]),
+                    ],
+                ),
+                fell: Fell::Vertices(PART, vec![[4.0, 5.0]]),
+            },
+            Fallback {
+                row: "a deformer whose composed output is non-finite contributes the \
+                      identity, and its content draws undeformed",
+                // Two joint bindings on the last joint, whose **angles sum**
+                // past `f32`. The art sits at the midpoint of the second
+                // link, where a chain that bent at all would move it.
+                subject: puppet(
+                    vec![
+                        composite(ROOT, 0, [0.0, 0.0]),
+                        chain_node(CHAIN, ROOT, &[[0.0, 0.0], [10.0, 0.0], [20.0, 0.0]]),
+                        part(PART, CHAIN, vec![[15.0, 0.0]]),
+                    ],
+                    vec![
+                        joint_binding(300, FIRST_JOINT + 2, HALF_PAST, None),
+                        joint_binding(301, FIRST_JOINT + 2, HALF_PAST, None),
+                    ],
+                ),
+                fell: Fell::Vertices(PART, vec![[15.0, 0.0]]),
+            },
+            Fallback {
+                row: "a point whose deformed position overflows falls back as a vertex \
+                      already does",
+                // A finite grid offset and a point far outside the cage, so
+                // the **extrapolation** is what overflows: the moved corner's
+                // bilinear weight out there is some hundreds of thousands.
+                subject: tweaked(one_cell(vec![[1.0e6, 1.0]]), |subject| {
+                    subject.nodes[1].transform.translation = [7.0, -3.0];
+                    let BindingValues::Deformation(values) = &mut subject.bindings[0].values else {
+                        unreachable!("the helper stores a deformation binding")
+                    };
+                    values[1][3] = [HALF_PAST, 0.0];
+                }),
+                // The part's own origin, which is where a vertex already
+                // falls back to.
+                fell: Fell::Vertices(PART, vec![[7.0, -3.0]]),
+            },
+            Fallback {
+                row: "a descendant origin passed through an overflowing deformer rests at \
+                      its authored origin",
+                subject: puppet(
+                    vec![
+                        cage(CAGE, 0, 2, 2, [2.0, 2.0]),
+                        composite(ROOT, CAGE, [1.0e6, 1.0]),
+                        part(PART, ROOT, vec![[0.0, 0.0]]),
+                    ],
+                    vec![deformation(
+                        300,
+                        CAGE,
+                        [2, 2],
+                        vec![[0.0, 0.0], [0.0, 0.0], [0.0, 0.0], [HALF_PAST, 0.0]],
+                    )],
+                ),
+                fell: Fell::Origin(ROOT, [1.0e6, 1.0]),
+            },
+        ]
+    }
+
+    /// **`DEG-3`.** Each stated fallback fires, and each is finite by
+    /// construction. Table-driven, one row per rule.
+    ///
+    /// The four rows of `docs/evaluation.md`'s own table and the three
+    /// `DEG-3` adds for this stage, in one place — because the criterion is
+    /// that the **set** is covered, and a set asserted across seven scattered
+    /// tests is one a reader cannot check against the document.
+    ///
+    /// Each row is read off the **geometry**, never off a flag, which is what
+    /// `DEG-3` asks for and the only form in which *finite by construction*
+    /// is observable.
+    #[test]
+    fn each_stated_fallback_fires_and_each_is_finite() {
+        for case in &fallback_table() {
+            assert!(
+                rigel_format::validate(&case.subject).is_ok(),
+                "the fixture for \"{}\" is not a file a load would accept, so it \
+                 provokes the fallback from somewhere a file cannot reach",
+                case.row
+            );
+            let (resolved, pose, _) = evaluate(&case.subject, 1.0);
+            everything_finite(&resolved, &pose, case.row);
+            match &case.fell {
+                Fell::Vertices(node, expected) => assert_eq!(
+                    &geometry(&resolved, &pose, *node),
+                    expected,
+                    "the fallback did not fire: {}",
+                    case.row
+                ),
+                Fell::Origin(node, expected) => assert_eq!(
+                    &pose.transform(handle(&resolved, *node)).translation,
+                    expected,
+                    "the fallback did not fire: {}",
+                    case.row
+                ),
+            }
+        }
+    }
+
+    /// The bounds stage 4 clamps a joint's **composed** length scale into.
+    ///
+    /// Repeated here rather than read off [`crate::composing`], so that
+    /// moving the figure there fails this test rather than silently taking it
+    /// with it: the number is provisional and a test agreeing with whatever
+    /// it happens to be asserts nothing.
+    const COMPOSED_LENGTH: [f32; 2] = [1.0 / 64.0, 64.0];
+
+    /// **The composed length-scale clamp.** Scales multiply, so many bindings
+    /// on one joint can reach zero or overflow; the clamp at stage 2 guards a
+    /// *parameter* and not this
+    /// (`docs/requirements/deformation.md`, where the bounds are `[open]`).
+    ///
+    /// Asserted in both directions off the **composed** value, with six
+    /// bindings whose stored scales are each valid — `chain-link-above-floor`
+    /// and *finite and strictly positive* both hold of every one of them — and
+    /// whose product is not. A build clamping each contribution instead of the
+    /// product passes a single-binding fixture and fails here.
+    #[test]
+    fn the_composed_length_scale_is_clamped_after_composition() {
+        let driven = |scale: f64| {
+            let bindings = (0..6)
+                .map(|at| joint_binding(300 + at, FIRST_JOINT, 0.0, Some(scale)))
+                .collect();
+            puppet(
+                vec![
+                    composite(ROOT, 0, [0.0, 0.0]),
+                    chain_node(CHAIN, ROOT, &[[0.0, 0.0], [10.0, 0.0]]),
+                    part(PART, CHAIN, vec![[5.0, 0.0]]),
+                ],
+                bindings,
+            )
+        };
+
+        // `8^6` is `2^18`, far past the ceiling; `(1/8)^6` is `2^-18`, far
+        // below the floor. Each stored scale is an ordinary number.
+        for (scale, wanted) in [(8.0, COMPOSED_LENGTH[1]), (0.125, COMPOSED_LENGTH[0])] {
+            let subject = driven(scale);
+            assert!(
+                rigel_format::validate(&subject).is_ok(),
+                "a stored scale of {scale} is not a value a file may carry, so this \
+                 tests the validator rather than the clamp"
+            );
+            let (resolved, pose, _) = evaluate(&subject, 1.0);
+            assert_eq!(
+                pose.joint(0).length,
+                wanted,
+                "a composed length scale of {scale}^6 was not clamped to {wanted}"
+            );
+            everything_finite(&resolved, &pose, "a composed length scale at the bound");
+        }
+
+        // And an ordinary product is left alone, so the clamp is a guard
+        // rather than a flattening.
+        let (_, pose, _) = evaluate(&driven(1.5), 1.0);
+        let length = pose.joint(0).length;
+        assert!(
+            (length - 1.5f32.powi(6)).abs() < 1e-3,
+            "an in-range product was clamped: {length}"
+        );
+    }
+
+    // ------------------------------------------- finite for every finite file
+
+    /// How many files `DEG-4` sweeps. Large enough that a guard missing on
+    /// one of the two deformer kinds, or on one of the three sums, shows;
+    /// small enough that the unit suite stays a thing anyone runs.
+    const SWEPT: u32 = 256;
+
+    /// A value at an extreme of what a file may store: a sign, and a
+    /// magnitude drawn across a whole decade range rather than near one.
+    ///
+    /// **The exponent is what is drawn, not the value.** Drawing uniformly
+    /// from a range reaches the top decade and nothing below it, and the
+    /// interesting inputs here are at both ends — a composed scale collapses
+    /// from below and overflows from above.
+    fn swept(rng: &mut Rng, low: i32, high: i32) -> f64 {
+        let sign = if rng.next_u64() & 1 == 0 { -1.0 } else { 1.0 };
+        sign * magnitude(rng, low, high)
+    }
+
+    /// The same, strictly positive: an extent, a length scale, a step along a
+    /// polyline.
+    fn magnitude(rng: &mut Rng, low: i32, high: i32) -> f64 {
+        let exponent = low + rng.between(0, (high - low) as u64) as i32;
+        rng.real(0.1, 1.0) * 10f64.powi(exponent)
+    }
+
+    /// A node's own scale, which is **sometimes exactly zero** — one draw in
+    /// eight — so that the sweep reaches the inert path (`DEG-2`) as well as
+    /// the overflowing one.
+    fn swept_scale(rng: &mut Rng) -> f64 {
+        if rng.below(8) == 0 {
+            0.0
+        } else {
+            swept(rng, -20, 20)
+        }
+    }
+
+    /// A node's own transform, at the extremes of what a file may carry.
+    ///
+    /// Every component stays inside `1e37`, which is finite in **both**
+    /// precisions: a value finite as a double and infinite once narrowed is a
+    /// file the validator already refuses (`VAL-18`), and sweeping one would
+    /// be sweeping outside *every finite file*.
+    fn swept_transform(rng: &mut Rng) -> Transform {
+        Transform {
+            translation: [swept(rng, 0, 37), swept(rng, 0, 37)],
+            rotation: swept(rng, 0, 37),
+            scale: [swept_scale(rng), swept_scale(rng)],
+        }
+    }
+
+    /// One file at the extremes: a cage over a chain over a cage over a
+    /// composite over a part, every transform swept, art far outside every
+    /// cage's extent, and several `joint` bindings on each drivable joint so
+    /// that the **product** of their length scales is what the clamp has to
+    /// hold.
+    ///
+    /// The shape is fixed and the values are drawn, which is the division a
+    /// property test wants here: what varies is the arithmetic, and a tree
+    /// that varied too would mostly produce shapes no criterion is about.
+    fn swept_file(rng: &mut Rng) -> Puppet {
+        const OUTER: u64 = 1;
+        const CHAIN_IN: u64 = 2;
+        const INNER: u64 = 3;
+        const MIDDLE: u64 = 4;
+        const UNDER: u64 = 5;
+
+        let outer_grid = [rng.between(2, 3), rng.between(2, 3)];
+        let inner_grid = [rng.between(2, 3), rng.between(2, 3)];
+
+        // Three joints. **One decade for the whole polyline**, and every step
+        // a sizeable fraction of it: a link is measured as the difference of
+        // two narrowed positions, so a step of `1e-4` between joints at `1e6`
+        // is a link of zero in the evaluation precision and
+        // `chain-link-above-floor` refuses the file. Sweeping the step and
+        // the position independently produces such a file about once in
+        // thirty and tests the validator rather than this stage. A step that
+        // doubles back is legal and is `chain-folded`'s case.
+        let span = magnitude(rng, -3, 6);
+        let mut joints = vec![[0.0, 0.0]];
+        let mut at = [0.0f64, 0.0];
+        for _ in 0..2 {
+            let step = |rng: &mut Rng| {
+                let sign = if rng.next_u64() & 1 == 0 { -1.0 } else { 1.0 };
+                sign * rng.real(0.3, 1.0) * span
+            };
+            at = [at[0] + step(rng), at[1] + step(rng)];
+            joints.push(at);
+        }
+
+        // Far outside every cage's extent, which is where extrapolation is
+        // linear and unbounded.
+        let vertices: Vec<[f64; 2]> = (0..4)
+            .map(|_| [swept(rng, 0, 30), swept(rng, 0, 30)])
+            .collect();
+
+        let mut nodes = vec![
+            cage(
+                OUTER,
+                0,
+                outer_grid[0],
+                outer_grid[1],
+                [magnitude(rng, -3, 6), magnitude(rng, -3, 6)],
+            ),
+            chain_node(CHAIN_IN, OUTER, &joints),
+            cage(
+                INNER,
+                CHAIN_IN,
+                inner_grid[0],
+                inner_grid[1],
+                [magnitude(rng, -3, 6), magnitude(rng, -3, 6)],
+            ),
+            node(MIDDLE, INNER, NodeBody::Composite),
+            part(UNDER, MIDDLE, vertices),
+        ];
+        for entry in &mut nodes {
+            entry.transform = swept_transform(rng);
+        }
+
+        let offsets = |rng: &mut Rng, grid: [u64; 2]| {
+            (0..grid[0] * grid[1])
+                .map(|_| [swept(rng, 0, 37), swept(rng, 0, 37)])
+                .collect::<Vec<_>>()
+        };
+        let mut bindings = vec![
+            deformation(300, OUTER, outer_grid, offsets(rng, outer_grid)),
+            deformation(301, INNER, inner_grid, offsets(rng, inner_grid)),
+            transform_binding(302, MIDDLE, shift([swept(rng, 0, 37), swept(rng, 0, 37)])),
+            transform_binding(303, MIDDLE, shift([swept(rng, 0, 37), swept(rng, 0, 37)])),
+        ];
+        // **Three per joint**, because one binding's scale is bounded by what
+        // a file may store and a product of three is not. The last joint
+        // leaves no link, so it carries an angle and never a length
+        // (`JNT-4`).
+        let mut id = 310;
+        for joint in 0..3u64 {
+            for _ in 0..3 {
+                bindings.push(joint_binding(
+                    id,
+                    FIRST_JOINT + joint,
+                    swept(rng, 0, 37),
+                    (joint < 2).then(|| magnitude(rng, -3, 3)),
+                ));
+                id += 1;
+            }
+        }
+        puppet(nodes, bindings)
+    }
+
+    /// **`DEG-4`.** Deformer evaluation is finite for **every finite file**,
+    /// not only for the values a fixture happens to carry.
+    ///
+    /// Swept across extreme finite angles, composed length-scale products
+    /// that overflow and collapse, extrapolation far beyond a cage's extent,
+    /// and deformers nested three deep — and asserted over every point, every
+    /// descendant origin and every composed scale.
+    ///
+    /// **Every file in the sweep validates**, which is what makes the claim
+    /// *for every finite file* rather than *for every value this test
+    /// thought of*: a sweep that reached shapes a load refuses would be
+    /// proving a guard nothing needs, and one that never reached a load's
+    /// edge would be proving nothing at all.
+    ///
+    /// The sequence is `rigel-workload`'s committed SplitMix64 at its default
+    /// seed, so a failure here is reproducible from the case number alone and
+    /// does not change under a `cargo update`.
+    #[test]
+    fn deformer_evaluation_is_finite_for_every_finite_file() {
+        let mut rng = Rng::new(rigel_workload::DEFAULT_SEED);
+        // What the sweep reached, so that passing is a claim about extremes
+        // rather than about files that happened to be tame.
+        let mut clamped = 0u32;
+        let mut inert = 0u32;
+        for case in 0..SWEPT {
+            let subject = swept_file(&mut rng);
+            assert!(
+                rigel_format::validate(&subject).is_ok(),
+                "case {case} is not a file: {:?}",
+                rigel_format::validate(&subject)
+            );
+            for held in [0.0, 0.5, 1.0] {
+                let (resolved, pose, _) = evaluate(&subject, held);
+                everything_finite(&resolved, &pose, &format!("case {case} at {held}"));
+                for joint in 0..resolved.joints {
+                    let length = pose.joint(joint).length;
+                    assert!(
+                        length.is_finite()
+                            && (COMPOSED_LENGTH[0]..=COMPOSED_LENGTH[1]).contains(&length),
+                        "case {case} at {held}: joint {joint}'s composed length scale is \
+                         {length}, outside {COMPOSED_LENGTH:?}"
+                    );
+                    if length == COMPOSED_LENGTH[0] || length == COMPOSED_LENGTH[1] {
+                        clamped += 1;
+                    }
+                }
+                for at in 0..resolved.nodes.len() {
+                    if !pose.transform(NodeHandle(at)).invertible() {
+                        inert += 1;
+                    }
+                }
+            }
+        }
+        assert!(
+            clamped > 0,
+            "no composed length scale in {SWEPT} files reached a bound, so the clamp \
+             was never exercised"
+        );
+        assert!(
+            inert > 0,
+            "no deformer in {SWEPT} files had a transform that is not invertible, so \
+             the inert path was never exercised"
+        );
+    }
+
+    // ------------------------------------------------ what reaches the stream
+
+    /// How many points a node owns: what its own run of the geometry buffer
+    /// must be exactly as long as.
+    fn points_owned(node: &Node) -> usize {
+        match &node.body {
+            NodeBody::Part(part) => part.mesh.vertices.len(),
+            NodeBody::Cage(cage) => cage.points() as usize,
+            NodeBody::ChainDeformer(_) | NodeBody::Composite | NodeBody::Physics(_) => 0,
+        }
+    }
+
+    /// **`DEG-6`.** Nothing but rendered puppet content reaches the render
+    /// surface in any degenerate or fallback state —
+    /// [I2](../../../docs/invariants.md), asserted **structurally** and never
+    /// off a screenshot (`.claude/rules/testing.md`).
+    ///
+    /// # What this asserts, and what it cannot yet
+    ///
+    /// **The render surface itself is S5's and does not exist.** What exists
+    /// is the surface that feeds it: a consumer places geometry from
+    /// [`Pose::vertices`] and [`Pose::transform`] over [`crate::Runtime::nodes`]
+    /// and reads nothing else. So the structure asserted here is *that*
+    /// structure, in each state above:
+    ///
+    /// - **nothing is added** — the posed tree is the puppet's own nodes, one
+    ///   for one, so a degenerate deformer cannot put a placeholder, a marker
+    ///   or an error node where the stream shows it;
+    /// - **nothing is substituted** — each node's run of geometry is as long
+    ///   as the points that node owns, so no state swaps a mesh for stand-in
+    ///   art;
+    /// - **nothing is unfinite** — every coordinate a consumer would read is a
+    ///   finite number, which is the cliff the invariant names.
+    ///
+    /// The diagnostics a degenerate file produces reach a *different*
+    /// accessor — [`crate::Runtime::counters`] and
+    /// [`crate::Runtime::clamp_reports`] — which no render path reads. When
+    /// S5 builds the surface, the assertion it owes is the one this stands
+    /// in for: that its structure contains the render target and nothing
+    /// else.
+    #[test]
+    fn nothing_but_rendered_puppet_content_reaches_the_render_surface() {
+        let mut states: Vec<(String, Puppet)> = fallback_table()
+            .into_iter()
+            .map(|case| (case.row.to_owned(), case.subject))
+            .collect();
+        states.push((
+            String::from("a cage whose own transform is not invertible"),
+            singular_cage([0.0, 1.0]),
+        ));
+        states.push((
+            String::from("a chain whose own transform is not invertible"),
+            singular_chain([1.0, 0.0]),
+        ));
+
+        for (state, subject) in states {
+            let mut runtime = crate::Runtime::install(subject);
+            // Driven to where the degenerate values are stored, then advanced,
+            // so that what is read is a frame rather than the installed rest
+            // pose.
+            let parameter = runtime
+                .parameter(Id(PARAMETER))
+                .expect("the parameter resolves");
+            runtime
+                .drive_parameter(parameter, &[1.0])
+                .expect("the parameter takes one coordinate");
+            runtime.advance(crate::Timestep::seconds(1.0 / 60.0).expect("a timestep"));
+
+            let puppet = runtime.puppet();
+            let pose = runtime.pose();
+            assert_eq!(
+                runtime.nodes().len(),
+                puppet.nodes.len(),
+                "{state}: the posed tree is not the puppet's own nodes"
+            );
+            for node in &puppet.nodes {
+                let handle = runtime
+                    .node(node.id)
+                    .unwrap_or_else(|| panic!("{state}: node {} left the posed tree", node.id.0));
+                let placed = pose.vertices(handle);
+                assert_eq!(
+                    placed.len(),
+                    points_owned(node),
+                    "{state}: node {}'s geometry is not its own points",
+                    node.id.0
+                );
+                let transform = pose.transform(handle);
+                assert!(
+                    transform.finite(),
+                    "{state}: node {}'s transform would reach the stream as {transform:?}",
+                    node.id.0
+                );
+                for (at, vertex) in placed.iter().enumerate() {
+                    assert!(
+                        vertex[0].is_finite() && vertex[1].is_finite(),
+                        "{state}: node {} vertex {at} would reach the stream as {vertex:?}",
+                        node.id.0
+                    );
+                }
+            }
+        }
     }
 }

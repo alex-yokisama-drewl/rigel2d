@@ -80,6 +80,39 @@ pub(crate) fn composing(puppet: &Puppet, resolved: &Resolved, pose: &mut Pose) {
     compose_joints(puppet, resolved, pose);
 }
 
+/// The bounds a joint's **composed** length scale is clamped into, after
+/// every `joint` binding on it has multiplied into it.
+///
+/// **`[1/64, 64]`, and provisional.**
+/// `docs/requirements/deformation.md` leaves the figure `[open]` and says what
+/// settles it is *a figure chosen against a real rig*; there is no real rig on
+/// disk, and what the requirement actually demands of any figure is that it
+/// leave headroom above zero, so a product of many bindings cannot collapse a
+/// link. Powers of two, so the clamp is exact in binary and the number is
+/// visibly a placeholder rather than a measurement.
+///
+/// **This is a guard against collapse, not an answer to the open question.**
+/// Nothing may read it as settled.
+const COMPOSED_LENGTH: [f32; 2] = [1.0 / 64.0, 64.0];
+
+/// One joint's composed length scale, brought inside [`COMPOSED_LENGTH`].
+///
+/// A product that is not a number clamps to nothing — it becomes `1`, the
+/// contribution that changes nothing — because a `NaN` compares with neither
+/// bound and clamping one would carry it into the walk. The route in is a
+/// zero times an infinity, which needs two bindings whose stored scales are
+/// each valid and whose product is not.
+///
+/// Finite and strictly positive by construction afterwards, whatever arrived,
+/// which is what makes the chain walk's own guard unnecessary.
+fn clamp_length(length: f32) -> f32 {
+    if length.is_nan() {
+        1.0
+    } else {
+        length.clamp(COMPOSED_LENGTH[0], COMPOSED_LENGTH[1])
+    }
+}
+
 /// Every `joint` binding, summed into the joint it names.
 ///
 /// **A joint is not a node**, so these are on no node's binding list and
@@ -115,6 +148,25 @@ fn compose_joints(puppet: &Puppet, resolved: &Resolved, pose: &mut Pose) {
             composed.angle += contribution.angle;
             composed.length *= contribution.length;
         }
+    }
+
+    // **The composed scale is clamped after composition**
+    // (`docs/requirements/deformation.md`). After, not per binding: the
+    // quantity that can collapse a link is the *product*, and clamping each
+    // contribution would leave sixty-four of them free to multiply to `2^384`
+    // while changing what a single ordinary one means.
+    //
+    // Over every joint rather than over the ones a binding touched, because
+    // the pass that reads this walks every joint of every chain and the loop
+    // is a fill over a buffer sized at install — there is nothing to collect
+    // and nothing to allocate.
+    //
+    // **The angle is not clamped and must not be.** An angle sums, a bend of
+    // any size is a pose a person can recognise, and a sine is bounded
+    // whatever its argument; it is the scale that multiplies, and only a
+    // scale can reach zero.
+    for joint in pose.joints_mut() {
+        joint.length = clamp_length(joint.length);
     }
 }
 

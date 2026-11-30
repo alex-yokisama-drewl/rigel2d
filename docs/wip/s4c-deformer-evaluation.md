@@ -16,8 +16,8 @@ rest coordinates, outermost-last; and nothing degenerate or non-finite reaches g
 
 ## Status
 
-**Current task:** 2b — a ceiling for the derived influence store, then 6 — the fallback table
-(tasks 4b and 5 are done; 8 is now unblocked)
+**Current task:** 2b and 5b — the two halves of the limits conversation — then 7, 8 and 9
+(tasks 4b, 5 and 6 are done; 8 is unblocked)
 **Blocked on:** nothing
 
 ---
@@ -200,7 +200,7 @@ From [deformation-acceptance.md](../requirements/deformation-acceptance.md): sec
   only which buffer the contribution lands in. `ResolvedDeformer::origins` indexes into the same
   run `ResolvedDeformer::beneath` does, so there is one influence store and not two.
 - **The derivation now walks nodes that own no points**, which it did not before. A composite, a
-  physics node and a chain deformer own none and all three have origins; skipping them was
+  physics node and a chain deformer own none and each has an origin; skipping them was
   precisely `DEF-7`'s gap.
 - **Node-origin passes get a counter of their own, `origin_derivations`, rather than joining
   `influence_derivations`.** The second number is the quantity `rigel_format::install_work`
@@ -219,6 +219,49 @@ From [deformation-acceptance.md](../requirements/deformation-acceptance.md): sec
   placing geometry reads `Pose::vertices`; `Pose::transform` is the node's origin and its linear
   part, which is what a physics anchor and a nested rotation's pivot need. Said on both
   accessors.
+
+- **Inertness is read off the deformer's *accumulated* linear part, as
+  `determinant().is_normal()`.** Not off its authored scale, which is what `DEG-2`'s fixture
+  varies and what a literal reading would test. The determinant covers that case, a scale driven
+  to zero by a binding, and a singular **ancestor** — each produces a map with no inverse, and
+  it is the map that stage 6 carries a displacement through. `is_normal` rather than a
+  comparison with zero is the floor-at-evaluation-precision shape
+  [security.md](../concerns/security.md) already requires of every divisor guard, so a scale of
+  `1e-300` cannot evade it in a different spelling. **A deformer beneath a singular ancestor is
+  therefore inert too**, which the requirement does not say either way: everything under such an
+  ancestor is already flattened onto a line, and a displacement projected onto that line is the
+  undefined map rather than a deformation.
+- **The composed length scale is clamped once per joint per frame, on the product, and a product
+  that is not a number becomes `1`.** On the product because that is the quantity the
+  requirement is about — clamping each contribution instead would bound no product at all, since
+  a joint may carry as many bindings as a file likes, while changing what a single ordinary
+  binding means. `1` for a `NaN`
+  because a `NaN` compares with neither bound and `clamp` would carry it into the walk; `1` is
+  the contribution that changes nothing, which is the answer section 4 gives for a scale
+  everywhere else. **The angle is deliberately not clamped**: an angle sums, a bend of any size
+  is a pose a person can read, and a sine is bounded whatever its argument.
+- **The walk's own `length.is_finite()` guard was removed** rather than left as insurance. Stage
+  4 now guarantees the bounds, and a guard whose comment claims to catch something unreachable
+  is worse than none — the next reader has to work out which of the two statements is true.
+- **An overflowing vertex falls back to the node's origin *as the pass has it*.** `DEG-3` says
+  *falls back as a vertex already does* and the table says *the node's origin*, and after stage 6
+  a node has two finite origins — stage 5's and the one an inner deformer displaced. The pass
+  takes the latter, which is the nearer of the two to the pose the frame is building and is
+  finite by the same guarantee. **This changed what tasks 3 and 4 left**: they dropped the
+  overflowing contribution and kept the point's pre-deformer position, which is finite but is
+  not the row the documents state.
+- **`DEG-6` asserts the surface that feeds the render surface**, the render surface being S5's
+  and not existing. What is asserted structurally is that in each degenerate and fallback state
+  the posed tree is the puppet's own nodes one for one (nothing added, so no marker or
+  placeholder can reach the stream), each node's run of geometry is as long as the points that
+  node owns (nothing substituted), and every coordinate a consumer would read is finite. The
+  diagnostics a degenerate file produces reach `Runtime::counters` and `Runtime::clamp_reports`,
+  which no render path reads. `VER-2`, in `rigel-format`'s acceptance suite, took the same shape
+  for the same reason and says so.
+- **The unit-test puppets in `deforming.rs` are now files that validate** — a distinct puppet
+  identifier and a texture record, which is all they were missing. `DEG-2` says *the file
+  validates and loads* and `DEG-4` says *every finite file*, and neither means anything asserted
+  over a structure a loader would refuse.
 
 ## Tried and rejected
 
@@ -353,11 +396,30 @@ writing with this figure and `evaluation.md`'s rule amended to permit it. Changi
 moves the figure every existing just-over fixture is measured against, so it is a limits
 conversation: take it with task 2b, which is the other half.
 
-### 6. Degenerate and non-finite: the fallback table — `todo`
+### 6. Degenerate and non-finite: the fallback table — `done`
 `evaluation.md`'s *Nothing non-finite reaches geometry*, and the composed-scale clamp decided
 above. Degenerate rest geometry never reaches a divisor.
 **Done when:** `DEG-2`, `DEG-3`, `DEG-4` pass, each fallback fires under its own fixture, and
 `DEG-6` asserts the render surface structurally.
+
+**Built as stated, and the table turned out to be in two halves.** The rows `evaluation.md`
+writes down were already real in stage 5 and already had a test each; what had nothing behind it
+was everything this stage adds — the rows that live only in
+[deformation.md](../requirements/deformation.md) and in `DEG-3`. See *Contradicts docs*.
+
+| Row | Where it now is |
+|---|---|
+| A deformer whose own transform is not invertible is **inert** (`DEG-2`) | `deforming`, on `AccumulatedTransform::invertible` |
+| A composed length scale reaching zero or overflowing | Stage 4, clamped into `[1/64, 64]` — `composing::clamp_length` |
+| A composed angle leaving `f32` | `walk` |
+| A cage grid offset that is not finite | `reconstruct`, unchanged |
+| A point whose deformed position overflows | `deforming::fallback` — the node's **origin**, as a vertex already does |
+| A descendant origin whose displacement overflows | `Pose::displace_origin`, unchanged |
+
+`DEG-3` is one table-driven test over every row of both halves; `DEG-4` sweeps generated files
+that each **validate**, and asserts the sweep reached a clamp bound and a non-invertible
+transform so that passing is a claim about extremes; `DEG-6` is structural over what feeds the
+render surface, the surface itself being S5's.
 
 ### 7. Unfamiliar kinds evaluate inertly — `todo`
 The evaluated-geometry halves of `UNK-1` (a subtree beneath an unknown deformer kind draws at
@@ -444,6 +506,16 @@ branch or blocks every merge. It belongs in task 10 or its own branch once S4c i
   influences (`ResolvedDeformer::origins`). Stage 6 adds the contribution into the node's
   accumulated **translation** through `Pose::displace_origin`, after stage 5 has accumulated it,
   so nothing cascades and the linear part is untouched. A third counter, `origin_derivations`.
+- **The fallback table, made real and proved**, across three modules: `deforming` turns a
+  deformer whose own transform is not invertible inert (`AccumulatedTransform::invertible`) and
+  falls an overflowing vertex back to its node's origin (`deforming::fallback`); `composing`
+  clamps a joint's **composed** length scale into `[1/64, 64]` after composition
+  (`composing::clamp_length`); the rows stage 5 already took are unchanged. `DEG-2` over both
+  deformer kinds, `DEG-3` as one table over every row of both halves, `DEG-4` as a generated
+  sweep of validating files, and `DEG-6` as a structural assertion over what feeds the render
+  surface.
+- **The unit-test puppets in `deforming.rs` are files a loader accepts**, which they were not:
+  they carried the puppet's identifier on a node as well and named a texture nothing held.
 
 **Decisions made:** in *Decisions* above.
 
@@ -508,6 +580,50 @@ branch or blocks every merge. It belongs in task 10 or its own branch once S4c i
   specification. The same sentence also leaves what happens at an exact tie between two links
   undefined; ties go to the earlier link here, which keeps the result the data's.
 
+- **`docs/evaluation.md`, *Nothing non-finite reaches geometry*, says nothing about a deformer,
+  although its own opening sentence says it covers *stages 3 to 6*.** Every row of its table is
+  stage 5's — a node's composed transform, the composition with its parent, a vertex, a
+  deformation offset — and each already had a build and a test behind it before this task. The
+  rules this stage actually needs are **not there**: that a deformer whose composed output is
+  non-finite contributes the identity, that a point whose deformed position overflows falls back
+  as a vertex does, and that a descendant origin passed through an overflowing deformer rests at
+  its authored origin all live only in `docs/requirements/deformation.md` and in `DEG-3`. The
+  inert non-invertible deformer and the composed length-scale clamp are rules of the same kind
+  and are in neither table. **This is the same shape task 4b found and the section's own closing
+  paragraph names it** — the specification complete-looking and wrong by omission, the claim
+  living in the requirement. The table needs the rows.
+- **`docs/requirements/deformation.md`'s reason for inertness is false of this build.** *A cage
+  or chain node whose own transform is not invertible is inert — **influence is derived in node
+  space from rest geometry**, and a non-invertible deformer contributes nothing rather than
+  producing an undefined map.* The clause in bold is the reason given, and it presupposes that
+  reaching the deformer's node space means inverting its transform. It does not: task 1 decided
+  to compose **down** from the deformer, so a singular deformer reaches no divisor at install and
+  nothing about the derivation needs this rule. The rule is still right and is now implemented —
+  but for the reason the build had to supply, which is that a singular linear part projects every
+  displacement onto a line, and art sliding along an invisible rail is the undefined map rather
+  than a deformation of anything. The behaviour the document asks for is unchanged; the
+  justification it gives is not the one that holds.
+- **`DEG-2` asserts that the file *validates and loads*, and there is nothing that could refuse
+  it.** The validator has no rule about a node transform's scale beyond finiteness — a zero scale
+  is a legal value on any node, deformer or not — so the clause is satisfied vacuously and the
+  wrong build it guards against ("refuses the file") is not reachable from the rules as they
+  stand. Worth either a sentence saying so or a rule that makes the clause bite.
+  `rigged:cage-singular` is also not in the corpus, so the criterion's own fixture is still owed.
+- **`docs/evaluation.md`'s table row *A vertex overflows → It falls back to the node's origin*
+  is ambiguous once stage 6 exists.** A node has **two** finite origins during the pass — the one
+  stage 5 accumulated and the one an inner deformer displaced — and the document names neither.
+  This build takes the displaced one; both are finite, so the choice is invisible to [I2](../invariants.md) and
+  visible in the geometry. One clause settles it.
+- **`DEG-1`'s link floor is a rule about joint *positions*, not only about the gap between
+  them, and nothing says so.** The criterion reads *adjacent joints must lie far enough apart
+  that the link length is a normal positive number in the evaluation precision*, which a reader
+  takes as a statement about the distance. The validator measures the link between the two
+  positions **after narrowing them**, so a gap of `6e-4` between joints at `1e6` is a link of
+  exactly zero and the file is refused — the gap is above any floor and the positions are
+  ordinary. That is the right behaviour, and it is what `DEG-4`'s generator fell over on. The
+  criterion should say that a link has to survive narrowing *against the positions it is
+  measured between*.
+
 **Traps:**
 
 - **A chain's posed frames must be relative, not absolute.** Accumulating joint positions and
@@ -516,6 +632,21 @@ branch or blocks every merge. It belongs in task 10 or its own branch once S4c i
   taken as *reconstruction minus rest position* is not exactly zero for an undeformed cage,
   which `DEF-6` asks for. Both are one shape — subtract where the quantities cancel **before**
   they are rounded, not after.
+
+- **A link's floor is measured against the magnitude of the joint positions.** See *Contradicts
+  docs*. Any generator placing joints by accumulating steps has to draw the step and the
+  position from **one** decade, or it produces files the validator refuses for a reason that
+  looks nothing like what it did.
+- **A singular deformer's contribution does not look broken.** A zero scale on one axis projects
+  the displacement onto a line, which reads as a weaker deformer rather than as an undefined map
+  — so a test asserting *the content beneath draws at rest* against a lone singular deformer
+  passes whether the build is inert or projecting. Only nesting it **inside a healthy deformer**
+  tells the two apart, which is why `DEG-2`'s fixture is two cages.
+- **The test module's shared puppet builder produced structures no loader would accept**, and
+  nothing had noticed because nothing had asserted it: the puppet carried the same identifier as
+  a node and every part named a texture that was not there. Any new fixture in that module
+  inherited both, and the symptom is an `IdentifiersUnique` violation reported against whatever
+  the test thought it was asserting.
 - **A `joint` binding's target is a joint identifier, so `node_of` returns `None` for it** and
   the binding silently belongs to no node's list. That is correct and is why there is a second
   list; a build that only ever walks node binding lists evaluates every chain as undriven, and
@@ -567,10 +698,16 @@ branch or blocks every merge. It belongs in task 10 or its own branch once S4c i
 - **`WORK-2`'s separate counters** for a deformer's own control points and the points beneath
   it. `joint_walks` and `joint_contributions` are the two the chain criteria name; the full
   per-term set belongs with the counter baseline, which `docs/runtime.md` puts in S6.
-- The **composed length-scale clamp** of `[1/64, 64]`, recorded above and still task 6's. Task 4
-  guards only against a non-finite composed angle or scale, which contribute nothing rather
-  than reaching geometry; the clamp against a product that collapses a link is the fallback
-  table's.
+- **The `[open]` on the composed length-scale bounds stays open.** `[1/64, 64]` is in the build
+  and is a guard against collapse, not an answer:
+  [deformation.md](../requirements/deformation.md) says what settles it is *a figure chosen
+  against a real rig*, and there is still no real rig on disk. The section is not promoted and
+  nothing may read the figure as settled. It is repeated as a constant in the test rather than
+  read off the implementation, so moving it fails a test rather than silently taking it along.
+- **Fixtures and acceptance tests for section H.** `rigged:cage-singular` and the other
+  `rigged:<defect>` fixtures the section names are not in the corpus, so `DEG-2`, `DEG-3`,
+  `DEG-4` and `DEG-6` are unit tests in `deforming.rs` building the same shapes in code — the
+  same position sections B, C and F are in, below, and for the same reason.
 - **Fixtures and acceptance tests for section F.** `nested-rest-coords`, `nested-order-sensitive`
   and `chain-nested` are named in the criteria and are not in the corpus, so every row above is
   asserted by a unit test building the same geometry in code. The expectations are hand-derived

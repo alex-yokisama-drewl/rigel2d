@@ -29,10 +29,13 @@
 //!
 //! **Stage 6 is built for both deformer kinds**: each contributes a
 //! displacement to everything beneath it, taken from a point's rest
-//! coordinates, and the contributions sum outermost-last. What is still owed
-//! is the **fallback table** for degenerate and non-finite data, which is
-//! S4c's task 6. Where a type is shaped the way it is because a criterion
-//! demands it, the doc comment says which criterion.
+//! coordinates, and the contributions sum outermost-last. **Nothing
+//! degenerate and nothing non-finite reaches geometry** — a deformer whose own
+//! transform is not invertible is inert, a composed length scale is clamped
+//! after composition, and every other fallback the documents state fires and
+//! is finite by construction ([`deforming`], [`tree`]). Where a type is shaped
+//! the way it is because a criterion demands it, the doc comment says which
+//! criterion.
 //!
 //! # The pass
 //!
