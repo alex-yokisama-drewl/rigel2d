@@ -159,7 +159,13 @@ impl Runtime {
             drive: vec![0.0; resolved.rest_parameters.len()],
             driven: vec![false; resolved.parameters.len()],
             playback: vec![Playback::default(); resolved.animations.len()],
-            counters: Counters { name_resolutions },
+            counters: Counters {
+                name_resolutions,
+                // Install's, every one of them: the frame loop derives no
+                // influence, so these never move again.
+                influence_derivations: resolved.influence.derivations,
+                points_outside_a_cage: resolved.influence.outside,
+            },
             pose,
             resolved,
             puppet,

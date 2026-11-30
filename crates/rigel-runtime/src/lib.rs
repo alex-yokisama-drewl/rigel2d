@@ -81,6 +81,7 @@ mod composing;
 pub mod counters;
 mod driving;
 pub mod handle;
+mod influence;
 pub mod input;
 mod physics;
 pub mod pose;

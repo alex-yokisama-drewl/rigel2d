@@ -1,15 +1,20 @@
-//! The one counter this feature owes.
+//! The counters this feature owes.
 //!
 //! `docs/runtime.md`: counters are the requirement, because there is no
 //! reference machine for routine testing and wall-clock figures are targets
 //! nothing checks day to day. **The counter set and its committed baseline are
 //! S6's** (`docs/wip/plan.md`), and this struct is deliberately not that set.
 //!
-//! Name resolutions are here because they are not a performance measurement:
-//! identifiers resolve to handles once, at load and at source connection, and
-//! **a non-zero count is a defect rather than a regression**. It is the
-//! enforcement of [I3](../../../docs/invariants.md) in the frame loop, which
-//! is this feature's to deliver.
+//! What is here is not a performance measurement. Identifiers resolve to
+//! handles once, at load and at source connection, and influence is derived
+//! once, at install, from rest geometry — so for both of those **a non-zero
+//! count across a frame is a defect rather than a regression**. The first is
+//! the enforcement of [I3](../../../docs/invariants.md) in the frame loop and
+//! the second of `docs/evaluation.md`'s *Install derivation*, and both are
+//! this feature's to deliver.
+//!
+//! Points outside a cage's extent are the exception, and are here because the
+//! model deliberately tells nobody about them (`INF-7`).
 
 /// What the runtime has counted since it was installed.
 ///
@@ -27,4 +32,22 @@ pub struct Counters {
     /// resolves by name, so a difference across [`crate::Runtime::advance`] is
     /// an I3 violation.
     pub name_resolutions: u64,
+    /// How many points' **influence** has been derived — one per point per
+    /// enclosing deformer, which is the point-passes
+    /// `docs/evaluation.md` charges an install by.
+    ///
+    /// Here for the same reason name resolutions are: influence is derived
+    /// from rest geometry at install, so **zero across a frame** is the
+    /// assertion and a difference across [`crate::Runtime::advance`] is a
+    /// defect rather than a regression (`NEST-4`, `WORK-1`,
+    /// `docs/vocabulary.md`, *Influence*).
+    pub influence_derivations: u64,
+    /// How many points beneath a cage sit **outside its extent**, and so take
+    /// bilinear coordinates outside the unit range.
+    ///
+    /// Extrapolating there is the specified behaviour rather than a defect
+    /// (`docs/evaluation.md`, *A cage*) and the model deliberately flags it to
+    /// nobody, so a counter is the only route by which a bug report could
+    /// show it happened (`INF-7`).
+    pub points_outside_a_cage: u64,
 }

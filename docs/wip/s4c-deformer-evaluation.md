@@ -16,7 +16,7 @@ rest coordinates, outermost-last; and nothing degenerate or non-finite reaches g
 
 ## Status
 
-**Current task:** 1 — install derivation for a cage
+**Current task:** 2 — install derivation for a chain
 **Blocked on:** nothing
 
 ---
@@ -97,6 +97,21 @@ From [deformation-acceptance.md](../requirements/deformation-acceptance.md): sec
 
 ## Decisions
 
+- **Influence lives in its own module, `crates/rigel-runtime/src/influence.rs`.** The derived
+  values hang off `Resolved` like every other install derivation and are built inside
+  `Resolved::of`, which is the existing shape; what is separate is the derivation itself, because
+  `resolve.rs` was already 1880 lines and the derivation is a self-contained body of geometry
+  with its own degenerate table. `docs/vocabulary.md` already names the thing, so the module has
+  the term's name and nothing new was invented.
+- **A point is located by composing *down* from the deformer, never by inverting the deformer's
+  accumulated matrix.** Walking up from the point and multiplying each ancestor's own rest matrix
+  gives the same relative transform with no divisor, so a collapsed scale anywhere in the tree is
+  not a degenerate case here. An inverse would have been one per deformer per install **and** a
+  fallback table entry.
+- **Two counters, `influence_derivations` and `points_outside_a_cage`.** `INF-7` asks for the
+  second by name and `NEST-4`/`WORK-4` need the first to be able to assert zero across a frame.
+  Both are install-time totals that never move again, which is what makes the frame assertion a
+  counter rather than a promise.
 - **The composed length-scale clamp is `[1/64, 64]`, provisional.**
   [deformation.md](../requirements/deformation.md) leaves the bounds `[open]` and says what
   settles them is "a figure chosen against a real rig". There is no real rig on disk, and the
@@ -115,7 +130,7 @@ From [deformation-acceptance.md](../requirements/deformation-acceptance.md): sec
 
 One commit each. Status: `todo` / `awaiting approval` / `done`.
 
-### 1. Install derivation for a cage — `todo`
+### 1. Install derivation for a cage — `done`
 Each point beneath a cage gets its cell and its bilinear coordinates within that cell, from
 **rest** geometry. Outside the grid the cell index is clamped and the coordinates are not.
 **Done when:** derivation is covered by unit tests including points outside the grid, and the
@@ -210,12 +225,47 @@ branch or blocks every merge. It belongs in task 10 or its own branch once S4c i
 
 **Built:**
 
-**Decisions made:**
+- `crates/rigel-runtime/src/influence.rs` — influence derived at install from rest geometry,
+  reached through `Resolved::influence`. A cage's half: each point beneath gets its cell, clamped
+  into the grid, and its bilinear coordinates within it, unclamped.
+- Two counters on `Counters`: `influence_derivations` and `points_outside_a_cage`.
+
+**Decisions made:** in *Decisions* above.
 
 **Contradicts docs:**
 
+- **`docs/evaluation.md`, *Install derivation*: "It allocates almost nothing, so no memory limit
+  sees a file that takes minutes to install."** The first clause is false of any build that
+  **keeps** the derivation, which is what install derivation is for — the point of deriving once
+  is that the frame loop reads it back. The store is one entry per point-pass, so at the
+  `install-work` figure of 2^24 a file wholly under cages reaches a few hundred megabytes of
+  derived influence. The conclusion the sentence draws still holds (no memory limit *bounds the
+  time*, which is why the work limit exists), but the reason given for it does not, and a build
+  written from the sentence alone would have no reason to expect the allocation at all.
+  `crates/rigel-format/src/limits.rs`, `LimitKind::InstallWork`, repeats the claim verbatim.
+
 **Traps:**
+
+- **A cage's axes are `[columns, rows]`, not `[rows, columns]`.** Axis zero is spanned by the
+  columns and axis one by the rows, and the stored resolution names them the other way round.
+  `rigel_format`'s validator already takes the axis-order reading; `CageInfluence` does too and
+  carries `corner()` so nothing downstream has to hold the inversion in its head.
+- **A rest point's position has to be carried into the deformer's node space before it means
+  anything.** Deriving a cell from the vertex as stored passes every fixture whose part sits at
+  the cage's origin with an identity transform, which is most hand-built ones.
 
 **Assumptions:**
 
+- **A node whose parent is an entry of an unfamiliar kind resolves to no parent, so it takes
+  nothing from the deformers above that entry.** That is `UNK-1`'s stated behaviour — a subtree
+  beneath an unknown deformer kind draws at rest — and it falls out of the existing resolution
+  rather than being decided here. It does mean the install-work charge, which walks *through*
+  opaque entries, over-charges such a file; over-charging is safe and the charge says so.
+
 **Deferred:**
+
+- The rest position of a point **in the deformer's node space** is recomputed rather than stored.
+  Stage 6 for a chain will want it; whether it is cheaper to keep than to recompute is that
+  task's measurement, not this one's guess.
+
+**Tried and rejected:**

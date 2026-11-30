@@ -49,6 +49,7 @@ use rigel_format::{
 };
 
 use crate::handle::{AnimationHandle, ChannelHandle, NodeHandle, ParameterHandle};
+use crate::influence::{self, Derivation};
 use crate::pose::{AccumulatedTransform, PosedTransform};
 
 /// One node, with every identifier it carries already resolved.
@@ -488,6 +489,15 @@ pub(crate) struct Resolved {
     /// by it, so there is one definition of the layout rather than three that
     /// must agree.
     pub(crate) node_spans: Vec<usize>,
+    /// What each point beneath a deformer takes from it, **derived here from
+    /// rest geometry and never stored** (`docs/vocabulary.md`, *Influence*;
+    /// `INF-1`).
+    ///
+    /// Derived at install for the reason the keypoint grid above it is: it is
+    /// a fixed property of the rest pose, and re-deriving it from an already
+    /// deformed position would put a division — and for a chain a search — in
+    /// the frame loop (`docs/evaluation.md`, *Install derivation*).
+    pub(crate) influence: Derivation,
     nodes_by_id: Vec<(Id, usize)>,
     parameters_by_id: Vec<(Id, usize)>,
     animations_by_id: Vec<(Id, usize)>,
@@ -699,6 +709,20 @@ impl Resolved {
             .map(AccumulatedTransform::of)
             .collect();
 
+        let rest_vertices = rest_vertices(puppet);
+        let node_spans = spans(nodes.iter().map(|node| node.vertices));
+        // Influence, last of the derivations and the one that reads the
+        // others: a point is located in a deformer's own node space, so the
+        // narrowed rest geometry and the nodes' own rest matrices have to
+        // exist before it can be.
+        let influence = influence::derive(
+            puppet,
+            &nodes,
+            &rest_vertices,
+            &node_spans,
+            &rest_accumulated,
+        );
+
         let resolved = Resolved {
             preorder: preorder(&nodes),
             mapping_targets: mapping_targets(puppet),
@@ -708,8 +732,9 @@ impl Resolved {
             parameter_track_spans,
             rest_transforms,
             rest_accumulated,
-            rest_vertices: rest_vertices(puppet),
-            node_spans: spans(nodes.iter().map(|node| node.vertices)),
+            rest_vertices,
+            node_spans,
+            influence,
             physics: physics_nodes,
             gravity: puppet.gravity as f32,
             nodes,

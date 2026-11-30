@@ -1,0 +1,848 @@
+//! **Influence**: what each point beneath a deformer takes from it, derived
+//! once at install from **rest** geometry.
+//!
+//! `docs/vocabulary.md` gives the term and its two halves — bilinear
+//! coordinates in a cage's cell, or a blend of the two joints bracketing a
+//! position along a chain — and the negative half that matters most here:
+//! influence is **never stored and never painted**. Nothing this module
+//! produces is written back into the [`rigel_format::Puppet`] it was derived
+//! from (`INF-1`, `CANON-1`), and a save of an installed puppet is a save of
+//! what was loaded.
+//!
+//! # Why it is derived once rather than per frame
+//!
+//! `docs/evaluation.md`, *Install derivation*: a cage's cell and bilinear
+//! coordinates, and a chain's position along its polyline, are fixed
+//! properties of the **rest** geometry. Re-deriving them from an already
+//! deformed position would put a division — and for a chain a search — in the
+//! frame loop, with a cost that grows with nesting. It is also the more
+//! predictable of the two for a rigger, because a deformer's effect then
+//! cannot change according to what deformers inside it happened to do.
+//!
+//! # What *beneath* means
+//!
+//! Strictly beneath: a cage's own grid points are not beneath itself, and the
+//! influence derived for them is the **enclosing** deformers' alone. That is
+//! the reading `rigel_format`'s install-work charge already takes
+//! (`crate::rigel_format::install_work`, `a_point_is_charged_once_per_enclosing_deformer`),
+//! and the two must agree or the charge bounds work the pass does not do.
+//!
+//! A point is located in the deformer's **own node space**, so the transforms
+//! of every node between the two are applied to it first. That relative
+//! transform is a product of the nodes' own rest matrices, taken from the
+//! point's node upward — never the inverse of the deformer's accumulated
+//! matrix, which would be a divisor with a degenerate case for every
+//! collapsed scale in the tree.
+//!
+//! # Degenerate rest geometry reaches a fallback, never a divisor
+//!
+//! Install cannot fail ([I4](../../../docs/invariants.md)) and takes a puppet a
+//! caller may have built rather than loaded, so every figure the derivation
+//! divides by is tested before it is used and at the precision the pass
+//! evaluates in — the same test `rigel_format`'s validator applies, so that a
+//! file it accepts never reaches a fallback here.
+//!
+//! | Degenerate | What happens |
+//! |---|---|
+//! | A cage with fewer than two rows or columns, or an extent that is not strictly positive | That cage derives nothing, and contributes nothing to anything beneath it |
+//! | A relative rest transform that overflows | The points of that node take nothing from that deformer, nor from any deformer further out |
+//! | A rest point that is not finite | That point takes nothing, and its neighbours are unaffected |
+//!
+//! # Nothing here is read yet
+//!
+//! Stage 6 consumes it and stage 6 is a later task, exactly as S4b left a
+//! deformer that loads and does nothing. A derivation that exists and is not
+//! yet read is the correct end state for this commit; the module-wide `allow`
+//! goes with the stage, as [`crate::resolve`]'s does.
+
+#![allow(dead_code)]
+
+use rigel_format::{Cage, NodeBody, Puppet};
+
+use crate::handle::NodeHandle;
+use crate::pose::AccumulatedTransform;
+use crate::resolve::ResolvedNode;
+use crate::tree::compose;
+
+/// One deformer, with the influence of every point beneath it.
+pub(crate) struct ResolvedDeformer {
+    /// The node this is the body of.
+    pub(crate) node: NodeHandle,
+    /// The nodes owning points beneath this deformer, in the stored order the
+    /// derivation walked, each with where its run of [`Self::influences`]
+    /// starts. A node's run is as long as [`ResolvedNode::vertices`], so the
+    /// start is the whole of the layout.
+    ///
+    /// A node whose points this deformer derived nothing for is **absent**
+    /// rather than present with an empty run: that is the fallback for a
+    /// relative rest transform that overflowed, and absence is what
+    /// *contributes nothing* means to the stage that walks this.
+    pub(crate) beneath: Vec<Beneath>,
+    pub(crate) influences: Influences,
+}
+
+/// One node's points beneath a deformer.
+pub(crate) struct Beneath {
+    pub(crate) node: NodeHandle,
+    /// Where this node's points start in the deformer's influences.
+    pub(crate) at: usize,
+}
+
+/// What the points beneath a deformer take from it, by the deformer's kind.
+///
+/// **Two kinds and no third**, as `docs/vocabulary.md` declares: a kind added
+/// later arrives at this enum needing an answer, rather than inheriting one.
+/// The chain arm is task 2's.
+pub(crate) enum Influences {
+    /// A cage: each point's cell and its bilinear coordinates within it.
+    ///
+    /// `None` where the point itself was not finite, which only a puppet
+    /// nothing validated carries.
+    Cage(Vec<Option<CageInfluence>>),
+}
+
+/// What one point beneath a **cage** takes from it.
+///
+/// Both members are in **axis order**, which is the reading
+/// `docs/format.md`'s row-major grid already takes and the one
+/// `rigel_format`'s validator applies: axis zero is spanned by the
+/// **columns** and axis one by the **rows**. [`CageInfluence::corner`] is how
+/// the two become a point index, so that nothing downstream has to remember
+/// which way round they are.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct CageInfluence {
+    /// The cell, as the lower-numbered of its two grid positions on each axis
+    /// — so its four corners are this position and its neighbours one further
+    /// along each axis.
+    ///
+    /// **Clamped into the grid**, so the four corners always exist. A point
+    /// beyond the cage uses the nearest edge cell, which with coordinates
+    /// outside the unit range is linear extrapolation: continuous across the
+    /// boundary, no special case, and it does not tear
+    /// (`docs/evaluation.md`, *A cage*).
+    pub(crate) cell: [u32; 2],
+    /// The point's bilinear coordinates within that cell, in axis order.
+    ///
+    /// **Not clamped**, which is the other half of the sentence above: zero
+    /// at the cell's lower corner and one at its upper, and outside that
+    /// range for a point outside the grid.
+    pub(crate) coordinates: [f32; 2],
+}
+
+impl CageInfluence {
+    /// The row-major index of the cell's lower corner, which is what a
+    /// deformation binding on a cage stores its values against
+    /// (`docs/format.md`, *A cage*).
+    ///
+    /// The cell's other three corners are this plus one, plus `columns`, and
+    /// plus `columns + 1`.
+    pub(crate) fn corner(&self, columns: u64) -> u64 {
+        u64::from(self.cell[1]) * columns + u64::from(self.cell[0])
+    }
+}
+
+/// Every deformer's influence, and what deriving it counted.
+pub(crate) struct Derivation {
+    pub(crate) deformers: Vec<ResolvedDeformer>,
+    /// One per point per **enclosing** deformer — the point-passes
+    /// `docs/evaluation.md` charges install by.
+    ///
+    /// Counted here so that *no influence derivation happens in the frame
+    /// loop* is a counter rather than a promise (`NEST-4`, `WORK-1`).
+    pub(crate) derivations: u64,
+    /// Points whose bilinear coordinates fell outside the unit range, which
+    /// is a point outside its cage's extent.
+    ///
+    /// The model deliberately flags this to nobody — extrapolation is the
+    /// specified behaviour, not a defect — so a counter is the only route by
+    /// which a bug report could show it happened (`INF-7`).
+    pub(crate) outside: u64,
+}
+
+/// Derives every point's influence under every deformer enclosing it.
+///
+/// Walked over nodes in **stored** order and, within a node, up its ancestor
+/// chain: the order decides nothing, because each point's influence is its
+/// own and no point reads another's.
+pub(crate) fn derive(
+    puppet: &Puppet,
+    nodes: &[ResolvedNode],
+    rest_vertices: &[[f32; 2]],
+    node_spans: &[usize],
+    own: &[AccumulatedTransform],
+) -> Derivation {
+    // Which deformer each node is, as a position in the list below. A node of
+    // any other kind bends nothing and has none.
+    let mut which: Vec<Option<usize>> = vec![None; nodes.len()];
+    let mut deformers: Vec<ResolvedDeformer> = Vec::new();
+    let mut rests: Vec<CageRest> = Vec::new();
+    for (at, node) in puppet.nodes.iter().enumerate() {
+        let NodeBody::Cage(cage) = &node.body else {
+            continue;
+        };
+        // A cage whose rest grid is degenerate derives nothing at all: there
+        // is no cell to locate a point in, and the size the derivation would
+        // divide by is zero.
+        let Some(rest) = CageRest::of(cage) else {
+            continue;
+        };
+        which[at] = Some(deformers.len());
+        deformers.push(ResolvedDeformer {
+            node: NodeHandle(at),
+            beneath: Vec::new(),
+            influences: Influences::Cage(Vec::new()),
+        });
+        rests.push(rest);
+    }
+
+    let mut derived = Derivation {
+        deformers,
+        derivations: 0,
+        outside: 0,
+    };
+    for at in 0..nodes.len() {
+        let points = &rest_vertices[node_spans[at]..node_spans[at + 1]];
+        if points.is_empty() {
+            continue;
+        }
+        // The point's node space, carried up one ancestor at a time. At each
+        // deformer it is already the transform from that deformer's own space
+        // down to this node, which is what a point has to be expressed in to
+        // be located in a grid.
+        let mut relative = own[at];
+        let mut cursor = at;
+        // Bounded by the node count, which is what makes it terminate on a
+        // cycle: the walk cannot visit more nodes than the tree has without
+        // having revisited one. A cycle is `rigel_format`'s validator's to
+        // name, and [`crate::resolve::preorder`] is cycle-tolerant for the
+        // same reason.
+        for _ in 0..nodes.len() {
+            if !relative.finite() {
+                break;
+            }
+            let Some(parent) = nodes[cursor].parent else {
+                break;
+            };
+            if parent.0 == cursor {
+                break;
+            }
+            if let Some(found) = which[parent.0] {
+                take(
+                    &mut derived,
+                    found,
+                    &rests[found],
+                    NodeHandle(at),
+                    points,
+                    &relative,
+                );
+            }
+            relative = compose(&own[parent.0], &relative);
+            cursor = parent.0;
+        }
+    }
+    derived
+}
+
+/// One node's points, located in one enclosing cage.
+fn take(
+    derived: &mut Derivation,
+    found: usize,
+    rest: &CageRest,
+    node: NodeHandle,
+    points: &[[f32; 2]],
+    relative: &AccumulatedTransform,
+) {
+    let deformer = &mut derived.deformers[found];
+    let Influences::Cage(influences) = &mut deformer.influences;
+    deformer.beneath.push(Beneath {
+        node,
+        at: influences.len(),
+    });
+    for point in points {
+        derived.derivations += 1;
+        let placed = place(relative, *point);
+        let influence = placed.and_then(|placed| rest.at(placed));
+        if let Some(influence) = influence
+            && outside(&influence)
+        {
+            derived.outside += 1;
+        }
+        influences.push(influence);
+    }
+}
+
+/// A point of a node's own rest mesh, in the deformer's own node space.
+///
+/// `None` where it overflowed, which is the fallback for a point that is not
+/// finite: it takes nothing from this deformer, and its neighbours are
+/// unaffected.
+fn place(relative: &AccumulatedTransform, point: [f32; 2]) -> Option<[f32; 2]> {
+    let linear = relative.linear_at(point);
+    let placed = [
+        relative.translation[0] + linear[0],
+        relative.translation[1] + linear[1],
+    ];
+    (placed[0].is_finite() && placed[1].is_finite()).then_some(placed)
+}
+
+/// Whether a point's coordinates put it outside its cage's extent.
+fn outside(influence: &CageInfluence) -> bool {
+    influence
+        .coordinates
+        .iter()
+        .any(|found| !(0.0..=1.0).contains(found))
+}
+
+/// A cage's rest grid, as the three numbers locating a point in it needs.
+///
+/// Built once per cage, so that the per-point work is a subtraction, a
+/// division and a floor — the constant-time cell lookup the install-work
+/// charge prices a cage's pass at.
+struct CageRest {
+    /// Grid positions on each axis, in **axis order**: the columns span axis
+    /// zero and the rows span axis one.
+    resolution: [u64; 2],
+    /// The first grid position's coordinate on each axis. The grid is centred
+    /// on the node's origin (`docs/format.md`, *A cage*), so it is half the
+    /// extent, negative.
+    first: [f64; 2],
+    /// One cell's size on each axis, which is what the derivation divides by
+    /// and therefore what is tested before anything is derived.
+    cell: [f64; 2],
+}
+
+impl CageRest {
+    /// A cage's rest grid, or `None` for one that has no cell to locate a
+    /// point in.
+    ///
+    /// `cage-resolution-at-least-two` and `cage-extent-positive` refuse both
+    /// cases at load, so only a puppet nothing validated reaches the `None`.
+    /// The test on the cell is the validator's own, **at the precision the
+    /// pass evaluates in**: a cell that is not a normal positive number there
+    /// has a reciprocal that overflows, and a rule written as an equality
+    /// against zero would let a cage of `1e-300` through in a different
+    /// spelling.
+    fn of(cage: &Cage) -> Option<CageRest> {
+        let resolution = [cage.columns, cage.rows];
+        let mut first = [0.0; 2];
+        let mut cell = [0.0; 2];
+        for axis in 0..2 {
+            if resolution[axis] < 2 {
+                return None;
+            }
+            let span = cage.extent[axis];
+            if !span.is_finite() {
+                return None;
+            }
+            let size = span / (resolution[axis] - 1) as f64;
+            if !(size as f32).is_normal() || size <= 0.0 {
+                return None;
+            }
+            first[axis] = -span * 0.5;
+            cell[axis] = size;
+        }
+        Some(CageRest {
+            resolution,
+            first,
+            cell,
+        })
+    }
+
+    /// Where one point sits in this grid: its cell, and its bilinear
+    /// coordinates within that cell.
+    ///
+    /// **The cell is clamped and the coordinates are not**
+    /// (`docs/evaluation.md`, *A cage*), which is what makes the later
+    /// reconstruction linear extrapolation outside the grid rather than a
+    /// special case.
+    fn at(&self, point: [f32; 2]) -> Option<CageInfluence> {
+        let mut cell = [0; 2];
+        let mut coordinates = [0.0; 2];
+        for axis in 0..2 {
+            // In f64, because the stored extent is: narrowing happens where a
+            // stored number becomes an evaluated one, which for a coordinate
+            // within a cell is here and not before the division.
+            let found = (f64::from(point[axis]) - self.first[axis]) / self.cell[axis];
+            if !found.is_finite() {
+                return None;
+            }
+            // Cells on this axis are `0 ..= resolution - 2`, one fewer than
+            // the grid positions, and the clamp is what makes the four
+            // corners exist for every point in the plane.
+            let last = self.resolution[axis] - 2;
+            // Finite by the guard above, so the comparisons below are total
+            // and the clamp has no fourth case.
+            let floored = found.floor();
+            let index = if floored <= 0.0 {
+                0
+            } else if floored >= last as f64 {
+                last
+            } else {
+                // In range by the two branches above, so the conversion is
+                // exact rather than saturating.
+                floored as u64
+            };
+            // A cage wide enough to overflow this cannot be held in memory,
+            // and install may not panic on one that claims to be: the point
+            // takes nothing rather than a truncated cell.
+            cell[axis] = u32::try_from(index).ok()?;
+            coordinates[axis] = (found - index as f64) as f32;
+        }
+        Some(CageInfluence { cell, coordinates })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rigel_format::{
+        CompositionMode, Extensions, Id, Mesh, Node, Part, Preserved, Puppet, TextureFlip,
+        Transform,
+    };
+
+    use super::*;
+    use crate::resolve::Resolved;
+
+    /// A cage of a stated resolution over a stated extent, at the origin.
+    fn cage(id: u64, parent: u64, rows: u64, columns: u64, extent: [f64; 2]) -> Node {
+        node(
+            id,
+            parent,
+            NodeBody::Cage(Cage {
+                rows,
+                columns,
+                extent,
+            }),
+        )
+    }
+
+    /// A part whose mesh is exactly the vertices given, at the origin.
+    fn part(id: u64, parent: u64, vertices: Vec<[f64; 2]>) -> Node {
+        let uvs = vec![[0.0, 0.0]; vertices.len()];
+        node(
+            id,
+            parent,
+            NodeBody::Part(Part {
+                mesh: Mesh {
+                    vertices,
+                    uvs,
+                    triangles: Vec::new(),
+                },
+                texture: Id(900),
+                texture_flip: TextureFlip::default(),
+                mask: Id::NONE,
+                provenance: None,
+            }),
+        )
+    }
+
+    fn node(id: u64, parent: u64, body: NodeBody) -> Node {
+        Node {
+            id: Id(id),
+            parent: Id(parent),
+            name: String::new(),
+            transform: Transform {
+                translation: [0.0, 0.0],
+                rotation: 0.0,
+                scale: [1.0, 1.0],
+            },
+            body,
+            extensions: Extensions::default(),
+        }
+    }
+
+    /// A puppet that is nothing but a tree. Every fixture here is about where
+    /// a point sits, so it carries no parameter, no binding and no texture.
+    fn puppet(nodes: Vec<Node>) -> Puppet {
+        Puppet {
+            id: Id(1),
+            name: String::from("influence"),
+            high_water_mark: 1_000,
+            root: nodes[0].id,
+            gravity: 1.0,
+            composition_mode: CompositionMode::Sum,
+            declared_version: None,
+            nodes,
+            parameters: Vec::new(),
+            bindings: Vec::new(),
+            animations: Vec::new(),
+            channel_mappings: Vec::new(),
+            textures: Vec::new(),
+            extensions: Extensions::default(),
+            preserved: Preserved::default(),
+        }
+    }
+
+    /// The influence of one node's points under one deformer, by node
+    /// identifier — which is what every assertion below reads.
+    fn beneath(
+        derived: &Derivation,
+        deformer: u64,
+        node: u64,
+        points: usize,
+    ) -> Vec<Option<CageInfluence>> {
+        let found = derived
+            .deformers
+            .iter()
+            .find(|deformer_| deformer_.node.0 == index(deformer))
+            .unwrap_or_else(|| panic!("node {deformer} is a deformer that derived something"));
+        let Influences::Cage(influences) = &found.influences;
+        let run = found
+            .beneath
+            .iter()
+            .find(|run| run.node.0 == index(node))
+            .unwrap_or_else(|| panic!("node {node} has points beneath node {deformer}"));
+        influences[run.at..run.at + points].to_vec()
+    }
+
+    /// Nodes are pushed in identifier order in every fixture here, and the
+    /// first identifier is one, so a handle is its identifier less one.
+    fn index(id: u64) -> usize {
+        id as usize - 1
+    }
+
+    /// What install derived, read back off the resolution that holds it.
+    fn derivation(puppet: &Puppet) -> Derivation {
+        Resolved::of(puppet).0.influence
+    }
+
+    /// Two cells on each axis over a two-by-two extent centred on the origin,
+    /// so a cell is one unit and a grid position is a whole number.
+    fn unit_cage(vertices: Vec<[f64; 2]>) -> Puppet {
+        puppet(vec![cage(1, 0, 3, 3, [2.0, 2.0]), part(2, 1, vertices)])
+    }
+
+    /// A point at the centre of a one-cell cage takes the cell's centre, and
+    /// a point on a grid position takes that position exactly.
+    #[test]
+    fn a_points_cell_and_coordinates_come_off_the_rest_grid() {
+        let found = derivation(&unit_cage(vec![
+            [0.0, 0.0],
+            [-1.0, -1.0],
+            [-0.5, -0.25],
+            [0.5, 0.5],
+        ]));
+        let influences = beneath(&found, 1, 2, 4);
+        assert_eq!(
+            influences[0],
+            Some(CageInfluence {
+                cell: [1, 1],
+                coordinates: [0.0, 0.0]
+            }),
+            "the grid's centre is a grid position, not the inside of a cell"
+        );
+        assert_eq!(
+            influences[1],
+            Some(CageInfluence {
+                cell: [0, 0],
+                coordinates: [0.0, 0.0]
+            }),
+            "the first grid position"
+        );
+        assert_eq!(
+            influences[2],
+            Some(CageInfluence {
+                cell: [0, 0],
+                coordinates: [0.5, 0.75]
+            })
+        );
+        assert_eq!(
+            influences[3],
+            Some(CageInfluence {
+                cell: [1, 1],
+                coordinates: [0.5, 0.5]
+            })
+        );
+    }
+
+    /// The far edge of the grid lands in the **last** cell at coordinate one,
+    /// never in a cell past the end whose far corners do not exist.
+    #[test]
+    fn the_far_edge_lands_in_the_last_cell_rather_than_past_it() {
+        let found = derivation(&unit_cage(vec![[1.0, 1.0]]));
+        assert_eq!(
+            beneath(&found, 1, 2, 1)[0],
+            Some(CageInfluence {
+                cell: [1, 1],
+                coordinates: [1.0, 1.0]
+            })
+        );
+    }
+
+    /// **Outside the grid the cell is clamped and the coordinates are not.**
+    /// The clause the later reconstruction's linear extrapolation rests on:
+    /// a point one whole cell beyond an edge reads as coordinate two, and one
+    /// before the first edge as minus one.
+    #[test]
+    fn outside_the_grid_the_cell_is_clamped_and_the_coordinates_are_not() {
+        let found = derivation(&unit_cage(vec![[2.0, 2.0], [-2.0, -2.0], [5.5, -1.0]]));
+        let influences = beneath(&found, 1, 2, 3);
+        assert_eq!(
+            influences[0],
+            Some(CageInfluence {
+                cell: [1, 1],
+                coordinates: [2.0, 2.0]
+            }),
+            "a point one cell past the far edge extrapolates from the last cell"
+        );
+        assert_eq!(
+            influences[1],
+            Some(CageInfluence {
+                cell: [0, 0],
+                coordinates: [-1.0, -1.0]
+            }),
+            "a point one cell before the first edge extrapolates from the first"
+        );
+        assert_eq!(
+            influences[2],
+            Some(CageInfluence {
+                cell: [1, 0],
+                coordinates: [5.5, 0.0]
+            }),
+            "each axis is clamped on its own"
+        );
+    }
+
+    /// Far outside is still extrapolation and never a saturated cell: the
+    /// coordinates grow without bound while the cell stays the edge one.
+    #[test]
+    fn a_point_far_outside_keeps_growing_coordinates() {
+        let found = derivation(&unit_cage(vec![[1.0e6, 0.0]]));
+        let influence = beneath(&found, 1, 2, 1)[0].expect("a finite point is located");
+        assert_eq!(influence.cell, [1, 1]);
+        assert!(influence.coordinates[0] > 999_000.0);
+    }
+
+    /// A point outside the extent is counted, and one inside is not — the
+    /// only route by which a bug report could show the extrapolation happened
+    /// (`INF-7`).
+    #[test]
+    fn points_outside_the_extent_are_counted_and_points_inside_are_not() {
+        assert_eq!(derivation(&unit_cage(vec![[0.5, 0.5]])).outside, 0);
+        assert_eq!(derivation(&unit_cage(vec![[0.5, 9.0]])).outside, 1);
+        assert_eq!(
+            derivation(&unit_cage(vec![[0.5, 9.0], [-9.0, 0.0], [0.0, 0.0]])).outside,
+            2
+        );
+    }
+
+    /// Influence is derived in the **deformer's** own node space, so every
+    /// transform between the two reaches the point first.
+    ///
+    /// The vertex is at the part's origin and the part sits a quarter of the
+    /// grid along each axis, so what is asserted is the translation; the
+    /// scale is there to fail a build that applied the transform to the grid
+    /// instead of to the point.
+    #[test]
+    fn a_point_is_located_through_the_transforms_between_it_and_the_cage() {
+        let mut subject = unit_cage(vec![[0.0, 0.0]]);
+        subject.nodes[1].transform.translation = [0.5, -0.25];
+        subject.nodes[1].transform.scale = [2.0, 2.0];
+        assert_eq!(
+            beneath(&derivation(&subject), 1, 2, 1)[0],
+            Some(CageInfluence {
+                cell: [1, 0],
+                coordinates: [0.5, 0.75]
+            }),
+            "the part's own translation is where its vertex sits in the cage"
+        );
+    }
+
+    /// A cage's own grid points are **not beneath itself** — they are beneath
+    /// whatever encloses it, which is the reading the install-work charge
+    /// takes.
+    #[test]
+    fn a_cage_derives_nothing_for_its_own_points_and_something_for_an_inner_cages() {
+        let subject = puppet(vec![
+            cage(1, 0, 3, 3, [2.0, 2.0]),
+            cage(2, 1, 2, 2, [1.0, 1.0]),
+        ]);
+        let found = derivation(&subject);
+        assert_eq!(
+            found.derivations, 4,
+            "the inner cage's four points, each under the outer cage once"
+        );
+        let influences = beneath(&found, 1, 2, 4);
+        assert_eq!(
+            influences[0],
+            Some(CageInfluence {
+                cell: [0, 0],
+                coordinates: [0.5, 0.5]
+            })
+        );
+        assert!(
+            !found
+                .deformers
+                .iter()
+                .any(|deformer| deformer.node.0 == index(2) && !deformer.beneath.is_empty()),
+            "the inner cage encloses nothing"
+        );
+    }
+
+    /// Nesting multiplies: a point beneath two cages is derived under each,
+    /// and each derivation is from the point's **rest** position.
+    #[test]
+    fn a_point_beneath_two_cages_is_derived_under_each() {
+        let subject = puppet(vec![
+            cage(1, 0, 3, 3, [2.0, 2.0]),
+            cage(2, 1, 3, 3, [4.0, 4.0]),
+            part(3, 2, vec![[0.5, 0.0], [0.25, 0.0]]),
+        ]);
+        let found = derivation(&subject);
+        assert_eq!(
+            found.derivations,
+            2 * 2 + 9,
+            "two vertices under two cages, and the inner cage's nine points \
+             under the outer one"
+        );
+        assert_eq!(
+            beneath(&found, 1, 3, 2)[0],
+            Some(CageInfluence {
+                cell: [1, 1],
+                coordinates: [0.5, 0.0]
+            }),
+            "the outer cage, whose cell is one unit"
+        );
+        assert_eq!(
+            beneath(&found, 2, 3, 2)[0],
+            Some(CageInfluence {
+                cell: [1, 1],
+                coordinates: [0.25, 0.0]
+            }),
+            "the inner cage, whose cell is two units"
+        );
+    }
+
+    /// A composite between a part and its cage is walked through: what
+    /// decides is the deformers on the path, never how many nodes are on it.
+    #[test]
+    fn a_node_that_bends_nothing_is_walked_through() {
+        let subject = puppet(vec![
+            cage(1, 0, 3, 3, [2.0, 2.0]),
+            node(2, 1, NodeBody::Composite),
+            part(3, 2, vec![[0.5, 0.5]]),
+        ]);
+        let found = derivation(&subject);
+        assert_eq!(found.derivations, 1);
+        assert_eq!(
+            beneath(&found, 1, 3, 1)[0],
+            Some(CageInfluence {
+                cell: [1, 1],
+                coordinates: [0.5, 0.5]
+            })
+        );
+    }
+
+    /// **A degenerate cage derives nothing rather than dividing by zero.**
+    /// Each of these is refused at load, so only a puppet nothing validated
+    /// reaches the fallback — and install cannot fail
+    /// ([I4](../../../docs/invariants.md)).
+    #[test]
+    fn a_degenerate_cage_derives_nothing() {
+        let degenerate = [(1, 3, [2.0, 2.0]), (3, 1, [2.0, 2.0]), (0, 0, [2.0, 2.0])];
+        for (rows, columns, extent) in degenerate {
+            let subject = puppet(vec![
+                cage(1, 0, rows, columns, extent),
+                part(2, 1, vec![[0.0, 0.0]]),
+            ]);
+            let found = derivation(&subject);
+            assert_eq!(
+                found.derivations, 0,
+                "a cage of {rows} by {columns} has no cell to locate a point in"
+            );
+            assert!(found.deformers.is_empty());
+        }
+    }
+
+    /// An extent that is zero, negative, not finite, or small enough that one
+    /// cell is not a normal number at the precision the pass evaluates in.
+    #[test]
+    fn a_cage_whose_cell_is_not_a_normal_positive_number_derives_nothing() {
+        let degenerate = [
+            [0.0, 2.0],
+            [2.0, 0.0],
+            [-2.0, 2.0],
+            [f64::INFINITY, 2.0],
+            [f64::NAN, 2.0],
+            [1.0e-40, 2.0],
+        ];
+        for extent in degenerate {
+            let subject = puppet(vec![cage(1, 0, 3, 3, extent), part(2, 1, vec![[0.0, 0.0]])]);
+            let found = derivation(&subject);
+            assert_eq!(
+                found.derivations, 0,
+                "an extent of {extent:?} gives a cell the derivation divides by"
+            );
+        }
+    }
+
+    /// **A point that is not finite takes nothing, and its neighbours are
+    /// unaffected.** The fallback is per point, not per node.
+    #[test]
+    fn a_non_finite_point_takes_nothing_and_its_neighbours_are_unaffected() {
+        let found = derivation(&unit_cage(vec![
+            [0.5, 0.5],
+            [f64::NAN, 0.0],
+            [f64::INFINITY, 0.0],
+            [0.25, 0.25],
+        ]));
+        let influences = beneath(&found, 1, 2, 4);
+        assert!(influences[0].is_some());
+        assert_eq!(influences[1], None);
+        assert_eq!(influences[2], None);
+        assert_eq!(
+            influences[3],
+            Some(CageInfluence {
+                cell: [1, 1],
+                coordinates: [0.25, 0.25]
+            })
+        );
+        assert_eq!(
+            found.derivations, 4,
+            "a point that reached a fallback was still a point-pass"
+        );
+    }
+
+    /// A node whose transform overflows on the way up takes nothing from the
+    /// deformer above it, rather than reaching one with a point that is not a
+    /// number.
+    ///
+    /// Its points are **absent** from what the cage derived rather than
+    /// present and empty, which is the fallback the module header states: the
+    /// walk never starts, so no point-pass is counted either.
+    #[test]
+    fn a_relative_transform_that_overflows_takes_nothing() {
+        let mut subject = unit_cage(vec![[1.0, 1.0]]);
+        subject.nodes[1].transform.scale = [f64::MAX, f64::MAX];
+        let found = derivation(&subject);
+        assert_eq!(found.derivations, 0);
+        assert!(
+            found.deformers[0].beneath.is_empty(),
+            "the part is absent from what the cage above it derived"
+        );
+    }
+
+    /// A parent chain that is a cycle terminates rather than hanging — the
+    /// validator names it, and install runs on whatever it was given.
+    #[test]
+    fn a_cycle_in_the_parent_chain_terminates() {
+        let mut subject = puppet(vec![
+            cage(1, 2, 3, 3, [2.0, 2.0]),
+            cage(2, 1, 3, 3, [2.0, 2.0]),
+            part(3, 1, vec![[0.0, 0.0]]),
+        ]);
+        subject.nodes[0].parent = Id(2);
+        let found = derivation(&subject);
+        assert!(found.derivations < 1_000);
+    }
+
+    /// The cell's corners are its row-major grid indices, which is what a
+    /// deformation binding on a cage stores values against.
+    #[test]
+    fn a_cells_corner_is_its_row_major_index() {
+        let influence = CageInfluence {
+            cell: [2, 3],
+            coordinates: [0.0, 0.0],
+        };
+        assert_eq!(influence.corner(5), 17);
+    }
+}
