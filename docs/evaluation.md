@@ -548,7 +548,16 @@ declares a bound the worst case walks straight past:
   on both axes is then distinct and the grid is maximally sparse. A complete grid skips the
   solve entirely, which is why no ordinary rig approaches it and why no fixture did until one
   was built for it.
-- **One quadratic back-substitution per binding** reading such a parameter.
+- **One quadratic back-substitution per binding** reading such a parameter, **charged per
+  stored component** — the fit is of `a(u) + b(v)` per component, and a deformation binding
+  carries two per point.
+
+**These terms are units of work, not units of content**, and the difference is where a bound
+built from this list goes wrong. A point beneath a **chain** does not cost one operation: its
+arc-length position is found by *searching* the polyline, so the cost is its chain's joint count.
+Charging a point-pass as one operation under-charges such a file by up to that factor. Where a
+term's unit is not constant, the charge multiplies by what makes it vary — over-charging is
+safe and under-charging is the hole the limit exists to close.
 
 It allocates almost nothing, so **no memory limit sees a file that takes minutes to install** —
 which is the whole reason the work needs a limit of its own. The bound is a closed-form function

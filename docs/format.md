@@ -153,6 +153,11 @@ Every entity carries an unsigned 64-bit integer, unique within the puppet. The p
 high-water mark that never decreases, which is what makes an identifier never reused after a
 deletion. Identifier zero is reserved and means *no reference*.
 
+**A mark with nothing left to issue refuses the save**, rather than wrapping or panicking. The
+mark comes from the file, not from a count of what this build issued, so a stranger's puppet may
+declare it at the maximum — and a tool that treated the mark as its own tally would crash on the
+first identifier it tried to issue, on a file it had just accepted.
+
 **Because** the governing requirement is that tools which are not ours can write a valid
 puppet. Emitting `1, 2, 3` needs nothing; emitting UUIDs needs a library in every tool that
 touches the format. Integers also diff legibly, which matters for a format whose whole case is
@@ -837,13 +842,20 @@ rules it cannot:
   reference is, because a binding pointing at the wrong sort of thing has no reading;
 - **a cage binding's stored `grid` agreeing with its own value count**, and agreeing with the
   cage's rows and columns or marked stale — see [a binding](#a-binding-proposed);
-- **a cage's `rows` and `columns` at least 2, and its `extent` finite and strictly positive on
+- **a cage's `rows` and `columns` at least 2, and its **cell size** — `extent` divided by one
+  less than the points on that axis — above the floor**: a *normal* positive number in the
+  evaluation precision, which is what the derivation divides by. Strict positivity is not the
+  property this needs, for the reason the link floor gives: an extent of `1e-300` is finite and
+  positive and its cell size is zero. The old wording said `extent` finite and strictly positive on
   both axes.** Below either, the cell size the derivation divides by is zero;
 - **a chain deformer carrying at least 2 joints, every joint position finite, and every link
   above the floor** — a *normal* positive length in the evaluation precision, so that the
   reciprocal the arc-length parameterisation takes stays finite. Stated as a floor rather
   than as coincidence because `1e-300` is not coincident and still overflows;
-- **every `length` scale finite and strictly positive**, and every stored joint angle finite;
+- **every `length` scale above the floor** — normal and positive in the evaluation precision,
+  not merely finite and strictly positive, because the scale multiplies a link that is then
+  divided by, and `1e-300` survives the weaker test and narrows to zero — and every stored
+  joint angle finite;
 - **no `joint` binding driving a length on a chain's last joint.** That joint has no link leaving
   it, so the value scales nothing; a third-party writer will produce one, and accepting it
   silently makes the file mean less than it appears to;
