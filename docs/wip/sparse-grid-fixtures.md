@@ -18,7 +18,7 @@ that is a finding about the build and is reported, not fixed here.
 
 ## Status
 
-**Current task:** 2 — `rigged:sparse-grid-diagonal`
+**Current task:** 3 — `rigged:sparse-grid-transform` and `…-authored`
 **Blocked on:** nothing
 
 ---
@@ -116,7 +116,7 @@ cases are cells whose four corners are all stored, which must stay plain bilinea
 `scripts/fixtures-check.sh` passes. No user gate — the correctness here is arithmetic, and the
 test either agrees with the hand-derived figure or does not.
 
-### 2. `rigged:sparse-grid-diagonal` — `todo`
+### 2. `rigged:sparse-grid-diagonal` — `done`
 
 Two stored positions on a diagonal, so each unstored corner has its row fitted from one and its
 column from the other with nothing relating the halves, plus a non-zero value at the origin
@@ -157,6 +157,9 @@ The scale question stays **open**; only its justification changes.
   deformation binding sits on the hair part, which carries no other binding. The fit, the
   residuals and every committed figure are derived in the fixture's doc comment.
   `GRID-3`, `GRID-4` and `GRID-5` run.
+- `rigged:sparse-grid-diagonal` — a brow parameter with the resting position and both ends
+  raised stored, and the two one-end-raised positions not, so the coordinates split into two
+  connected components and every unstored position straddles them. `GRID-7` runs.
 
 **Decisions made:**
 
@@ -171,6 +174,15 @@ The scale question stays **open**; only its justification changes.
 - **`extrapolated` is the holding cell's bilinear surface continued past its edge.** The
   criterion only asserts inequality, but a committed figure that nothing derives is worse than
   none; this is what a build that interpolates without clamping the coordinate produces.
+- **`nearest` on the diagonal fixture is the value the position's own row implies**, not a
+  distance. Both stored positions are one step from either unstored one, so there is no nearer
+  one; what a wrong build actually picks is an axis, and committing the row-resolved answer
+  names that. Its being different at the two unstored positions is the asymmetry the
+  minimum-norm rule exists to refuse.
+- **The diagonal fixture samples neither the centre of its cell nor anywhere else inside it.**
+  At the centre the mean, the row-resolved answer and the column-resolved one coincide, because
+  the two unstored corners carry equal weight and the two choices swap between them. A case
+  taken there would pass for every build.
 - **The pull axis is bilateral and the openness axis unipolar**, one of each as `rigged`'s own
   two-dimensional parameter has. Polarity says what reversing an axis would *mean*; it places
   no constraint on the range, so a unipolar axis declared over `[-2, 2]` is well formed.

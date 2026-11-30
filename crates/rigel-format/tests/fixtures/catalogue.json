@@ -607,6 +607,12 @@
       "note": "a 3×2 grid with one position unstored, stored data no separable surface fits, and a declared range wider than its stored coordinates on both axes"
     },
     {
+      "expect": "accepted",
+      "file": "rigged.sparse-grid-diagonal.rigel2d",
+      "name": "rigged:sparse-grid-diagonal",
+      "note": "two stored positions on a diagonal, leaving the fit underdetermined, with the minimum-norm answer committed beside the identity and the row-resolved one"
+    },
+    {
       "expect": "rejected",
       "file": "rigged.nan.rigel2d",
       "name": "rigged:nan",

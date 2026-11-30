@@ -2625,6 +2625,13 @@ const KN_OPEN: u64 = 1394;
 const KN_OUT_SHUT: u64 = 1395;
 const BN_MOUTH_SHAPE: u64 = 1396;
 
+/// `rigged:sparse-grid-diagonal`: the parameter whose two stored positions sit
+/// on a diagonal, and the binding that reads it.
+const PD_BROW_SHAPE: u64 = 1400;
+const KD_NEUTRAL: u64 = 1401;
+const KD_BOTH_RAISED: u64 = 1402;
+const BD_BROW_SHAPE: u64 = 1403;
+
 /// The large value, its negation and the small one, in the order the sum is
 /// specified to take them.
 ///
@@ -3177,6 +3184,113 @@ fn sparse_grid_nonseparable(doc: &mut Doc) {
     );
 }
 
+/// `rigged:sparse-grid-diagonal`: two stored positions on a diagonal, which
+/// leaves the fit **underdetermined**.
+///
+/// The parameter is a brow, raised at the inner end on one axis and at the
+/// outer end on the other, and the rigger authored two positions of the four:
+/// the resting one and both ends raised together. That is the shape every
+/// other fixture's grid cannot produce — the stored positions share neither a
+/// row nor a column, so each unstored position has its row fitted from one of
+/// them and its column from the other, and nothing in the data relates the two
+/// halves.
+///
+/// | | outer `0` | outer `1` |
+/// |---|---|---|
+/// | inner `0` | `[6, −2]` | **nothing is stored** |
+/// | inner `1` | **nothing is stored** | `[2, 6]` |
+///
+/// # Why the mean, by hand
+///
+/// Minimising `Σ (y − a(u) − b(v))²` over the two stored positions fits each
+/// of them exactly and constrains nothing else: the one equation `a(0) + b(0)
+/// = [6, −2]` and the one equation `a(1) + b(1) = [2, 6]`. The coordinates
+/// split into two connected components, `{a(0), b(0)}` and `{a(1), b(1)}`,
+/// and an unstored position straddles them — so what it evaluates to depends
+/// entirely on how the free direction within each component is resolved.
+///
+/// [evaluation.md](../../../docs/evaluation.md) takes the **minimum norm of
+/// the coefficient vector**, which within a component splits its value evenly:
+///
+/// ```text
+/// a(0) = b(0) = [6, −2] / 2 = [3, −1]
+/// a(1) = b(1) = [2,  6] / 2 = [1,  3]
+/// ```
+///
+/// Both unstored positions then take `[3, −1] + [1, 3] = [4, 2]` — the plain
+/// mean of what the two stored positions imply, and the one answer symmetric
+/// between the two axes. Every figure is exactly representable in `f32`.
+///
+/// # What the alternatives are
+///
+/// - `identity` — the unstored positions contributing nothing.
+/// - `nearest` — the free direction resolved by **its own row** rather than
+///   split: `[6, −2]` at `(0, 1)`, whose row holds the resting position, and
+///   `[2, 6]` at `(1, 0)`, whose row holds the raised one. Both stored
+///   positions are one step from either unstored one, so there is no nearer;
+///   a build that picks one is picking an axis, and the same rig then behaves
+///   differently depending on which axis the rigger authored first. That is
+///   the whole of why the minimum-norm fit is the rule.
+///
+/// **Deliberately not sampled: the centre of the cell.** There the mean, the
+/// row-resolved answer and the column-resolved one all coincide, because the
+/// two unstored corners carry equal weight and the two choices swap between
+/// them. A case taken there would assert nothing.
+fn sparse_grid_diagonal(doc: &mut Doc) {
+    push_parameter(
+        doc,
+        json!({
+            "axes": [
+                {"polarity": "unipolar", "range": [0.0, 1.0]},
+                {"polarity": "unipolar", "range": [0.0, 1.0]},
+            ],
+            "id": PD_BROW_SHAPE,
+            "keypoints": [
+                {"id": KD_NEUTRAL, "neutral": true, "position": [0.0, 0.0]},
+                {"id": KD_BOTH_RAISED, "position": [1.0, 1.0]},
+            ],
+            "name": "brow_shape",
+        }),
+    );
+    // On the hair part, which carries no other binding, and with a **non-zero**
+    // value at the origin position: a zero there would make the mean half of
+    // the other stored value, which several wrong rules also give.
+    push_binding(
+        doc,
+        json!({
+            "id": BD_BROW_SHAPE,
+            "kind": "deformation",
+            "parameter": PD_BROW_SHAPE,
+            "target": N_HAIR,
+            "values": [hair_offsets(6.0, -2.0), hair_offsets(2.0, 6.0)],
+        }),
+    );
+
+    expect_evaluation(
+        doc,
+        json!({
+            "node": N_HAIR,
+            "parameter": PD_BROW_SHAPE,
+            "cases": [
+                {
+                    "name": "the_outer_end_raised_alone",
+                    "at": [0.0, 1.0],
+                    "expected": hair_offsets(4.0, 2.0),
+                    "identity": hair_offsets(0.0, 0.0),
+                    "nearest": hair_offsets(6.0, -2.0),
+                },
+                {
+                    "name": "the_inner_end_raised_alone",
+                    "at": [1.0, 0.0],
+                    "expected": hair_offsets(4.0, 2.0),
+                    "identity": hair_offsets(0.0, 0.0),
+                    "nearest": hair_offsets(2.0, 6.0),
+                },
+            ],
+        }),
+    );
+}
+
 /// `rigged:off-centre-curve`: a response curve that maps a channel value of
 /// zero to something other than the parameter's neutral keypoint.
 ///
@@ -3548,5 +3662,12 @@ fn evaluation(c: &mut Catalogue) {
         "a 3×2 grid with one position unstored, stored data no separable surface fits, and a \
          declared range wider than its stored coordinates on both axes",
         sparse_grid_nonseparable,
+    );
+    c.variant(
+        "rigged:sparse-grid-diagonal",
+        Expect::Accepted,
+        "two stored positions on a diagonal, leaving the fit underdetermined, with the \
+         minimum-norm answer committed beside the identity and the row-resolved one",
+        sparse_grid_diagonal,
     );
 }

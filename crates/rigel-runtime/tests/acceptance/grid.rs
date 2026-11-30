@@ -371,7 +371,6 @@ fn grid_6_an_unstored_position_under_a_transform_binding_is_the_authored_one() {
 /// axes, which is the whole of its justification and is why the expectation is
 /// the plain mean.
 #[test]
-#[ignore = "needs rigged:sparse-grid-diagonal — see puppet-acceptance.md section S"]
 fn grid_7_an_underdetermined_fit_takes_the_minimum_norm_one() {
     let puppet = support::puppet("rigged:sparse-grid-diagonal");
     let expected = support::expectations(&puppet);
