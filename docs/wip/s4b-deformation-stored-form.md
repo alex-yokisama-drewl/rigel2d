@@ -15,7 +15,7 @@ new limit has its own rejected fixture; `joints` survives a canonical save in au
 
 ## Status
 
-**Current task:** 1b — commission the acceptance tests, design-blind.
+**Current task:** 2 — a cage replaces the mesh group.
 **Blocked on:** nothing. **One answer is owed and does not block task 2:** the current version
 is **2.1**, and [format.md](../format.md) has been corrected to match. The minor is never zero:
 `VER-4` needs a fixture at an earlier version this build *upgrades*, a differing major is
@@ -85,10 +85,17 @@ criterion says so.
 - **D** — the `joint` binding kind
 - **E** — the negative: **assert nothing stores influence**, in any fixture or any type
 - **G** — the install-work limit, which is checked at load
+- **H** — **`DEG-1` in full, and `DEG-5`'s validation half.** Brought into scope on 2026-11-30:
+  `DEG-1` is *refused at validation by a named rule, with its own rejected fixture*, which is
+  stored-form work start to finish — only section H's **heading** is about geometry. Without it
+  the degenerate-rest-geometry rules tasks 2, 3 and 5 build have no criterion behind them.
+  `DEG-5`'s *value count equals what its target implies, in both directions* is likewise the
+  validator's; its *stale binding is skipped before any index is taken* half is S4c's
 - **L** — a deformer kind this build does not recognise
 - **M** — `BRK-1`, `BRK-2`, `BRK-3`. The version break
 
-`DEF-2`, `DEF-5`, `DEF-6`, `DEF-7` and sections F, H, I are **S4c's** and must not be chased here.
+`DEF-2`, `DEF-5`, `DEF-6`, `DEF-7`, sections F and I, and `DEG-2`, `DEG-3`, `DEG-4`, `DEG-6` are
+**S4c's** and must not be chased here.
 
 ### Concern criteria
 
@@ -215,6 +222,29 @@ belong to a named task before this one commits — the S4 task-2 discipline, for
 compiles, every red test is assigned to a task here, and task 1's implementer-written tests are
 replaced by re-derived ones — with any difference between the two reported, because a difference
 is a finding about the criteria.
+
+### 1b. Commission the acceptance tests, design-blind — `done`
+
+`acceptance-planner` wrote the stored halves of sections A–E, G, L, M and `DEG-1` from the
+criteria text, with no sight of any implementation, into
+`crates/rigel-format/tests/acceptance/deformation.rs` — replacing task 1's implementer-written
+tests.
+
+**Section M re-derived identically**, which is the useful outcome: two independent readings of
+`BRK-1` and `BRK-3` agree, and both of the clauses the re-derivation carried without knowing
+whether they were there — *nothing opens partially*, and *refused rather than read leniently*,
+asserted by the fixture's minor being one the minor rule would open — pass unmodified.
+
+**The suite is red from this commit until task 5, deliberately.** Twelve red, fifteen `#[ignore]`d
+naming the fixture or limit each waits on. Every red test belongs to a task: the `cage_*` and
+`def_*` rows to task 2, the chain and `chn_*` rows to task 3, the `jnt_*` rows to task 4,
+`inf_1` to whichever of 2 and 3 lands the stored shape it reads.
+
+**Rule tokens and limit kinds are declared by tasks 2, 3 and 5**, not here. A rejection token is
+local output and never travels in a file, so it is not part of the wire contract a third party
+implements — the tests therefore assert the *structure* (one rule named, an offender named,
+sibling defects naming distinct rules) rather than a spelling. `WORK-7`'s rows wait on the
+`LimitKind`s task 5 declares, the same way the others wait on fixtures.
 
 ### 2. A cage replaces the mesh group — `todo`
 
