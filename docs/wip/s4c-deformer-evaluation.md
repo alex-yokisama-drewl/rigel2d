@@ -16,8 +16,8 @@ rest coordinates, outermost-last; and nothing degenerate or non-finite reaches g
 
 ## Status
 
-**Current task:** 2b and 5b — the two halves of the limits conversation — then 7, 8 and 9
-(tasks 4b, 5 and 6 are done; 8 is unblocked)
+**Current task:** 2b and 5b — the two halves of the limits conversation — then 8 and 9
+(tasks 4b, 5, 6 and 7 are done; 8 is unblocked)
 **Blocked on:** nothing
 
 ---
@@ -263,6 +263,19 @@ From [deformation-acceptance.md](../requirements/deformation-acceptance.md): sec
   validates and loads* and `DEG-4` says *every finite file*, and neither means anything asserted
   over a structure a loader would refuse.
 
+- **An entry of an unfamiliar kind is transparent to parentage and opaque to everything else.**
+  `Resolved::of` resolves `Node::parent` through any run of `Preserved::opaque_nodes`, so a node
+  beneath a kind this build cannot read hangs from whatever that entry hangs from. Everything
+  else — a binding's target, a part's mask — still resolves against the nodes this build can
+  read and comes back `None`, because passing those through would be a guess about what the kind
+  is *for*, which is the thing `UNK-4` refuses. The two cases are different questions: *where is
+  this in the tree* is answered by the identifier the entry carries, which
+  [`OpaqueNode`](../../crates/rigel-format/src/puppet.rs) already keeps for the writer, while
+  *what does this kind do* has no answer at all.
+- **The walk through opaque entries is bounded by their count**, which is what makes it
+  terminate on a cycle among them — the bound `preorder` and the influence derivation already
+  take, for the same reason: a cycle is the validator's to name and the reader runs first.
+
 ## Tried and rejected
 
 ## Caught at gate
@@ -421,10 +434,23 @@ that each **validate**, and asserts the sweep reached a clamp bound and a non-in
 transform so that passing is a claim about extremes; `DEG-6` is structural over what feeds the
 render surface, the surface itself being S5's.
 
-### 7. Unfamiliar kinds evaluate inertly — `todo`
+### 7. Unfamiliar kinds evaluate inertly — `done`
 The evaluated-geometry halves of `UNK-1` (a subtree beneath an unknown deformer kind draws at
 rest, undeformed) and `UNK-4` (an unrecognised binding kind contributes nothing).
 **Done when:** both pass against the fixtures S4b built.
+
+**Task 1's assumption was wrong, and `UNK-1` says the opposite.** The assumption read *a node
+whose parent is an entry of an unfamiliar kind resolves to no parent, so it takes nothing from
+the deformers above that entry*. `UNK-1`'s third clause is *and that the recognised cage
+enclosing it still acts on it*, the fixture sits inside `rigged`'s cage for exactly that reason
+and says so in its own builder comment, and `rigel_format::install_work` already walks **through**
+opaque entries with a unit test naming the clause. So an unfamiliar entry is an **identity link**
+and never a wall: `Resolved::of` resolves a parent through any run of opaque entries, and the
+entry itself contributes no transform, no displacement and no containment, because nothing in it
+may be interpreted ([I1](../invariants.md)).
+
+The corollary the assumption drew — that the install-work charge over-charges such a file — is
+false with it. The charge was already right; the runtime was the half that was wrong.
 
 ### 8. `moves_a_physics_anchor` becomes correct — `todo`
 [plan.md](plan.md) records it as **knowingly wrong until S4c**: it reads *a binding on a node at
@@ -516,10 +542,45 @@ branch or blocks every merge. It belongs in task 10 or its own branch once S4c i
   surface.
 - **The unit-test puppets in `deforming.rs` are files a loader accepts**, which they were not:
   they carried the puppet's identifier on a node as well and named a texture nothing held.
+- **Unfamiliar kinds evaluate inertly** (`UNK-1`, `UNK-4`): `Resolved::of` resolves a parent
+  through any run of opaque entries, so a subtree beneath a kind this build cannot read stays
+  inside the deformers above it and takes nothing from the entry.
+  `crates/rigel-runtime/tests/unfamiliar_kinds.rs` carries the evaluated halves over the two
+  committed fixtures — the subtree draws and is finite, it evaluates exactly as it does with the
+  entry removed and its children hung from the cage, the enclosing cage's **deformation** reaches
+  it, and an unrecognised binding kind leaves every vertex bit-identical at the neutral keypoint
+  and away from it. Three of the four `UNK-1` tests fail against the previous reading.
 
 **Decisions made:** in *Decisions* above.
 
 **Contradicts docs:**
+
+- **`rigel_format::OpaqueNode::parent` says it is read *"to place the entry back in the canonical
+  order, and to resolve a reference to the entry … never to interpret it"*, and that list is
+  already short by one.** `rigel_format::install_work::Tree` reads it to walk *through* the
+  entry, which is neither placing nor resolving a reference to it, and `UNK-1` requires the
+  runtime to do the same. The rule the comment is reaching for is right — the entry's **kind**
+  and its **source** are never interpreted — but what it actually says forbids the one reading
+  `UNK-1` mandates. It needs a third line: the parent is also read to place what hangs *beneath*
+  the entry, because an entry nobody can read still holds a position in the tree.
+- **`docs/requirements/deformation-acceptance.md`, `UNK-1`, is the only place the transparency
+  rule is written down**, and it is written as an assertion rather than as a rule.
+  `docs/evaluation.md` says nothing about an entry of an unfamiliar kind anywhere in stages 5
+  and 6; `docs/format.md`'s *A node* and the containment table do not say what one means to the
+  tree; `docs/requirements/deformation.md` does not either. The assumption task 1 recorded is
+  what a reader of the specification alone arrives at, and it is the opposite of the answer —
+  which is the same shape tasks 4b and 6 found, the claim living in an acceptance criterion
+  while the specification is complete-looking and silent. `evaluation.md` needs the sentence:
+  an entry of a kind this build cannot read is an identity link in the chain of transforms and
+  in the chain of enclosing deformers, and contributes nothing of its own.
+- **`docs/requirements/deformation-acceptance.md`, `UNK-1`, has one clause nothing can falsify
+  today.** *With no displacement from the unknown node* cannot be told apart from *the unknown
+  node's own transform is applied* on `rigged:future-minor-deformer-kind`, because the entry's
+  stored transform is the identity. It cannot be told apart on **any** file either: an opaque
+  entry reaches the runtime as bytes nobody parses, so there is no inhabitant of the type that
+  could carry a transform to apply. The clause is satisfied by construction rather than by a
+  check, which is worth a sentence where a later version might be tempted to read one member of
+  an entry it otherwise cannot read.
 
 - **`docs/requirements/deformation-acceptance.md`, `CHN-6`: "the strip's width is preserved
   under a pure rotation of a joint".** Not true of the model the same documents specify, except
@@ -678,6 +739,13 @@ branch or blocks every merge. It belongs in task 10 or its own branch once S4c i
   which is a file from a writer that is not ours. The second fixture stores
   `MIDDLE, UNDER, OUTER, INNER` precisely so that neither stored order nor its reverse gives
   the specified result.
+- **A detached subtree looks like a stiff one, and `UNK-1`'s first clause passes either way.**
+  *The part beneath the unknown kind draws* holds whether the subtree hangs from the cage or
+  from nothing at all — a detached part still has its own vertices and its own transform, and
+  still evaluates finite. What tells the two apart is driving the parameter the enclosing cage
+  is bound to and asserting the part **moves**; a test built only from the first clause accepts
+  the build that dropped the subtree out of the deformer.
+
 - **Walking only the nodes that own points is invisible in every hand-built fixture**, because
   the usual shape is a part directly beneath a deformer and a part's own origin is rarely the
   thing asserted. A composite between the two is what makes the gap show, and nothing in the
@@ -685,14 +753,17 @@ branch or blocks every merge. It belongs in task 10 or its own branch once S4c i
 
 **Assumptions:**
 
-- **A node whose parent is an entry of an unfamiliar kind resolves to no parent, so it takes
-  nothing from the deformers above that entry.** That is `UNK-1`'s stated behaviour — a subtree
-  beneath an unknown deformer kind draws at rest — and it falls out of the existing resolution
-  rather than being decided here. It does mean the install-work charge, which walks *through*
-  opaque entries, over-charges such a file; over-charging is safe and the charge says so.
+- *Task 1's assumption about a parent of an unfamiliar kind was **wrong** and is settled by task
+  7 — see that task and* Contradicts docs. *The entry is an identity link, not a wall, and the
+  install-work charge it said over-charges was already correct.*
 
 **Deferred:**
 
+- **Section L's rows in `rigel-runtime`'s acceptance suite.** `UNK-1` and `UNK-4`'s evaluated
+  halves are asserted in `crates/rigel-runtime/tests/unfamiliar_kinds.rs`, which is the
+  implementer's own check and deliberately not in `tests/acceptance/` — the position
+  `separable_extension.rs` already holds, and for the same reason. The acceptance suite is
+  still owed the rows.
 - **Charging a node-origin pass in `rigel_format::install_work`** — see *Contradicts docs*. It
   moves a load limit's figure, which is a conversation rather than a task.
 - **`WORK-2`'s separate counters** for a deformer's own control points and the points beneath

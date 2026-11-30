@@ -56,6 +56,15 @@ use crate::pose::{AccumulatedTransform, PosedTransform};
 pub(crate) struct ResolvedNode {
     pub(crate) id: Id,
     /// The containing node, or `None` for a root.
+    ///
+    /// **Resolved through an entry of an unfamiliar kind**, which is
+    /// transparent here rather than opaque: a part beneath a kind this build
+    /// cannot read is still beneath whatever deformers stand above that entry
+    /// (`UNK-1`, `UNK-5`). The entry itself contributes nothing — no
+    /// transform, no displacement, no containment of its own — because
+    /// nothing in it may be interpreted ([I1](../../../docs/invariants.md)),
+    /// so it is exactly an identity link in the chain.
+    /// `rigel_format::install_work` already prices such a file this way.
     pub(crate) parent: Option<NodeHandle>,
     /// How many points this node **owns** — a part's mesh vertices, or a
     /// cage's grid points. Zero for a kind that owns none, which is what makes
@@ -597,6 +606,31 @@ impl Resolved {
         let node_of = |id: Id| find(&nodes_by_id, id).map(NodeHandle);
         let parameter_of = |id: Id| find(&parameters_by_id, id).map(ParameterHandle);
 
+        // Entries of a kind this build cannot read, by identifier, so a node
+        // naming one as its parent reaches the entry's own parent without a
+        // scan. See [`parent_of`] below for why it is walked through rather
+        // than treated as a parent that resolves to nothing.
+        let opaque = &puppet.preserved.opaque_nodes;
+        let opaque_by_id = index_by_id(opaque.iter().map(|entry| entry.id));
+        let parent_of = |named: Id| -> Option<NodeHandle> {
+            let mut at = named;
+            // Bounded by the opaque entries, which is what makes it terminate
+            // on a cycle among them: the walk cannot pass through more of
+            // them than there are without having revisited one. A cycle is
+            // the validator's to name, and the reader runs first — the same
+            // bound [`preorder`] and the influence derivation take.
+            for _ in 0..=opaque.len() {
+                // A typed entry wins where both carry an identifier, because
+                // two entities sharing one is `IdentifiersUnique`'s defect
+                // and not this walk's to arbitrate.
+                if let Some(found) = node_of(at) {
+                    return Some(found);
+                }
+                at = opaque[find(&opaque_by_id, at)?].parent;
+            }
+            None
+        };
+
         // Bindings, in ascending binding identifier. The stored collection is
         // already in it for a canonical file; sorting is what makes the order
         // the data's rather than the file's.
@@ -638,7 +672,7 @@ impl Resolved {
                 };
                 ResolvedNode {
                     id: node.id,
-                    parent: node_of(node.parent),
+                    parent: parent_of(node.parent),
                     vertices,
                     mask,
                     texture,
@@ -1928,6 +1962,87 @@ mod tests {
         puppet.nodes[1].parent = Id(13);
         let resolved = Resolved::of(&puppet).0;
         assert_eq!(resolved.preorder.len(), resolved.nodes.len());
+    }
+
+    /// One entry of a kind this build cannot read, hanging from `parent`.
+    ///
+    /// `source` and `typed_siblings_before` are the writer's and nothing here
+    /// reads either, which is the point: the only members that reach the
+    /// runtime are the identifier and the parent.
+    fn opaque(id: u64, parent: u64) -> rigel_format::OpaqueNode {
+        rigel_format::OpaqueNode {
+            id: Id(id),
+            parent: Id(parent),
+            kind: format!("kind-{id}"),
+            typed_siblings_before: 0,
+            source: Vec::new(),
+        }
+    }
+
+    /// `UNK-1` — an entry of an unfamiliar kind is an **identity link**, not a
+    /// wall: the node beneath it resolves to whatever the entry hangs from.
+    ///
+    /// A build resolving the parent against the nodes it can read makes the
+    /// subtree a second root, so every deformer above the entry stops acting
+    /// on it — *the recognised cage enclosing it still acts on it* is the
+    /// clause that fails.
+    #[test]
+    fn a_parent_of_an_unfamiliar_kind_resolves_to_what_that_entry_hangs_from() {
+        let mut puppet = subject();
+        puppet.preserved.opaque_nodes.push(opaque(90, 10));
+        puppet.nodes[0].parent = Id(90);
+        let resolved = Resolved::of(&puppet).0;
+        assert_eq!(
+            resolved.nodes[at(&resolved, 11).0].parent,
+            Some(at(&resolved, 10)),
+            "the entry took the subtree out of the tree rather than passing it \
+             through"
+        );
+    }
+
+    /// The same through **several** unfamiliar entries, which a later version
+    /// nesting two of its own kinds produces.
+    #[test]
+    fn a_chain_of_unfamiliar_entries_resolves_through_all_of_them() {
+        let mut puppet = subject();
+        puppet.preserved.opaque_nodes.push(opaque(91, 90));
+        puppet.preserved.opaque_nodes.push(opaque(90, 10));
+        puppet.nodes[0].parent = Id(91);
+        let resolved = Resolved::of(&puppet).0;
+        assert_eq!(
+            resolved.nodes[at(&resolved, 11).0].parent,
+            Some(at(&resolved, 10))
+        );
+    }
+
+    /// A cycle among unfamiliar entries terminates rather than hanging. The
+    /// validator names it; the reader runs first, so install meets it.
+    #[test]
+    fn a_cycle_among_unfamiliar_entries_resolves_to_no_parent() {
+        let mut puppet = subject();
+        puppet.preserved.opaque_nodes.push(opaque(90, 91));
+        puppet.preserved.opaque_nodes.push(opaque(91, 90));
+        puppet.nodes[0].parent = Id(90);
+        let resolved = Resolved::of(&puppet).0;
+        assert_eq!(resolved.nodes[at(&resolved, 11).0].parent, None);
+    }
+
+    /// An entry of an unfamiliar kind is a parent and never a **target**: a
+    /// binding naming one drives nothing, and a mask naming one masks with
+    /// nothing. Passing those through would be a guess about what the kind is
+    /// for, which is what `UNK-4` refuses.
+    #[test]
+    fn an_unfamiliar_entry_is_walked_through_as_a_parent_and_never_as_a_target() {
+        let mut puppet = subject();
+        puppet.preserved.opaque_nodes.push(opaque(90, 10));
+        puppet.bindings[1].target = Id(90);
+        let resolved = Resolved::of(&puppet).0;
+        let binding = resolved
+            .bindings
+            .iter()
+            .find(|binding| binding.id == Id(50))
+            .expect("the binding is there");
+        assert_eq!(binding.target, None, "a binding resolved onto the entry");
     }
 
     #[test]
