@@ -87,9 +87,13 @@ in `docs/wip/s2-format.md`.
   reading and which no fixture exercises.
 - **An `x` entry requires `data`.** `EXT-3` names `version` and `name`; the document names no
   third required member, and the reader requires `data` as well.
-- **A node's `kind` is one of the kinds the table in `docs/format.md` declares.** That is the rule at version 2.1. A file declaring a later
-  minor may carry a kind this build has never heard of, which loads and is preserved opaquely —
-  so running this schema over such a file reports material the format expects it to carry.
+- **A node's `kind` is one of the kinds the table in `docs/format.md` declares, and a binding's
+  `kind` one of the three *A binding* declares.** That is the rule at version 2.1. A file
+  declaring a later minor may carry a kind this build has never heard of in either field, which
+  loads and is preserved opaquely (`UNK-1`, `UNK-4`) — so running this schema over such a file
+  reports material the format expects it to carry. It is the version gate the row for
+  `enumerated-value-known` above already names, reaching the two **kind** fields as much as the
+  value fields.
 
 The schema is **not** stricter about extension `data`: its contents are deliberately
 unconstrained. *Structured values only, never a string that is executed, resolved or interpreted

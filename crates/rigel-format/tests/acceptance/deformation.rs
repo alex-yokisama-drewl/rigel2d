@@ -1465,9 +1465,6 @@ fn work_7_joints_per_chain_has_a_fixture_just_over_its_limit() {
 /// nothing is dropped: on a stream, hair that is present but stiff beats hair
 /// that is missing.
 #[test]
-#[ignore = "needs rigged:future-minor-deformer-kind — rigged:future-minor's shape \
-            with an unknown deformer node kind inside a recognised cage, carrying a \
-            part, a composite and a physics node of its own. See UNK-1 and UNK-5"]
 fn unk_1_an_unrecognised_deformer_kind_loads_with_its_subtree_intact() {
     let path = fixture("rigged:future-minor-deformer-kind");
     assert!(
@@ -1506,7 +1503,6 @@ fn unk_1_an_unrecognised_deformer_kind_loads_with_its_subtree_intact() {
 /// **Wrong build:** a generic *this file is newer* warning, which does not tell
 /// the streamer which part of the rig is inert.
 #[test]
-#[ignore = "needs rigged:future-minor-deformer-kind — see UNK-2"]
 fn unk_2_the_warning_names_the_unrecognised_kind_and_what_is_beneath_it() {
     let path = fixture("rigged:future-minor-deformer-kind");
     let loaded = load(&path).expect("it opens");
@@ -1546,7 +1542,6 @@ fn unk_2_the_warning_names_the_unrecognised_kind_and_what_is_beneath_it() {
 /// UNK-3 — the unrecognised data **round-trips untouched**, byte-identically
 /// through load and save.
 #[test]
-#[ignore = "needs rigged:future-minor-deformer-kind — see UNK-3"]
 fn unk_3_unrecognised_deformer_data_round_trips_byte_identically() {
     let source = fixture("rigged:future-minor-deformer-kind");
     let arrived = puppet_json(&source);
@@ -1593,8 +1588,6 @@ fn unk_3_unrecognised_deformer_data_round_trips_byte_identically() {
 /// owns is that the binding is still there, unchanged, and that no known kind
 /// has been written in its place.
 #[test]
-#[ignore = "needs rigged:future-minor-binding-kind — a later-version file carrying \
-            an unknown binding kind on a recognised deformer. See UNK-4"]
 fn unk_4_an_unrecognised_binding_kind_round_trips_and_nothing_is_substituted() {
     let source = fixture("rigged:future-minor-binding-kind");
     let arrived = puppet_json(&source);
@@ -1643,8 +1636,6 @@ fn unk_4_an_unrecognised_binding_kind_round_trips_and_nothing_is_substituted() {
 /// kinds the format defines, with no inhabitant for a kind it does not. Reported
 /// as a gap.
 #[test]
-#[ignore = "needs rigged:future-minor-deformer-kind, carrying a part, a composite \
-            and a physics node beneath the unknown kind. See UNK-5"]
 fn unk_5_an_unrecognised_node_kind_may_contain_any_kind() {
     let path = fixture("rigged:future-minor-deformer-kind");
     assert!(validate_file(&path).is_ok(), "the file validates");

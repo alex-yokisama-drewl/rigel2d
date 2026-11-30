@@ -658,6 +658,11 @@ fn the_unmarked_material_is_byte_identical_across_the_version_gate() {
             "rigged:future-minor-end-behaviour-unfamiliar",
             "\"end_behaviour\":\"ping_pong\"",
         ),
+        (
+            "rigged:binding-kind-unfamiliar",
+            "rigged:future-minor-binding-kind",
+            "\"kind\":\"warp\"",
+        ),
     ] {
         let pick = |name: &str| {
             let bytes = entry(&fixture(name).bytes, "puppet.json").unwrap();

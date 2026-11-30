@@ -23,11 +23,11 @@
 //! # What *licensed* means
 //!
 //! A file declaring a **later minor version** licenses material this build has
-//! no code for: unmarked members, node kinds it does not know, and unfamiliar
-//! values in enumerated fields it does. The same material at this version or an
-//! earlier one is a defect, because a writer at this version had the whole list
-//! and used something else (`docs/format.md` — *An unfamiliar value in a field
-//! this build knows*, `EXT-8`).
+//! no code for: unmarked members, node and binding kinds it does not know, and
+//! unfamiliar values in enumerated fields it does. The same material at this
+//! version or an earlier one is a defect, because a writer at this version had
+//! the whole list and used something else (`docs/format.md` — *An unfamiliar
+//! value in a field this build knows*, `EXT-8`).
 
 use crate::json::Json;
 use crate::limits::LimitKind;
@@ -35,9 +35,9 @@ use crate::load::{ExtensionNotice, Rejection};
 use crate::puppet::{
     Animation, Axis, AxisPolarity, Binding, BindingKind, BindingValues, Cage, ChainDeformer,
     ChannelMapping, CompositionMode, ControlPoint, EndBehaviour, ExtensionEntry, Extensions, Id,
-    Interpolation, Joint, JointDrive, Keyframe, Keypoint, Mesh, Node, NodeBody, OpaqueNode,
-    OutputSource, Parameter, Part, Preserved, PreservedMembers, Provenance, Puppet, ResponseCurve,
-    TextureFlip, TextureRecord, Track, Transform, Trigger,
+    Interpolation, Joint, JointDrive, Keyframe, Keypoint, Mesh, Node, NodeBody, OpaqueBinding,
+    OpaqueNode, OutputSource, Parameter, Part, Preserved, PreservedMembers, Provenance, Puppet,
+    ResponseCurve, TextureFlip, TextureRecord, Track, Transform, Trigger,
 };
 use crate::validate::{Rule, Violation};
 
@@ -200,9 +200,15 @@ pub(crate) const CURVE_KEYS: &[&str] = &["points"];
 pub(crate) const TEXTURE_KEYS: &[&str] = &["id", "name", "authored_size", "crop"];
 pub(crate) const EXTENSION_KEYS: &[&str] = &["version", "name", "data"];
 
-/// The node kinds this build has code for.
-pub(crate) const KNOWN_NODE_KINDS: &[&str] =
-    &["part", "cage", "chain_deformer", "composite", "physics"];
+/// Whether a stored `kind` token names a node kind this build has code for.
+///
+/// Reads [`crate::NodeKind::ALL`] through [`crate::NodeKind::as_str`] rather
+/// than holding a second list of the tokens, so a kind added to the format
+/// cannot be known to the reader and absent from the containment declaration,
+/// or the other way about.
+fn known_node_kind(token: &str) -> bool {
+    crate::NodeKind::from_token(token).is_some()
+}
 
 // ------------------------------------------------------------- the helpers
 
@@ -680,7 +686,7 @@ impl Decoder {
             let id = self.identifier(self.required(fields, "id", "a node")?, "a node's id")?;
             let kind = self.text(self.required(fields, "kind", "a node")?, "a node's kind")?;
 
-            if !KNOWN_NODE_KINDS.contains(&kind.as_str()) {
+            if !known_node_kind(&kind) {
                 // A kind this build does not know is opaque material rather
                 // than a tree entry: deleting it must change no reported
                 // entity (`EXT-7`).
@@ -697,6 +703,7 @@ impl Decoder {
                 self.preserved.opaque_nodes.push(OpaqueNode {
                     id,
                     parent,
+                    kind,
                     source: item.to_canonical_bytes(),
                 });
                 continue;
@@ -1033,17 +1040,42 @@ impl Decoder {
     /// infinitely deep: a cycle is [`Rule::TreeAcyclic`]'s to name, and
     /// reporting it as a depth limit would attribute `rigged:cycle` to the
     /// wrong rule.
+    ///
+    /// **Walked over the whole stored tree, not only the nodes this build
+    /// reads.** A node of an unfamiliar kind is a tree entry with children of
+    /// its own (`UNK-5`), so a walk that stopped at one would read a tree
+    /// alternating opaque and typed entries as a shallow one and let it past
+    /// the limit — the entries are still there and still cost what the limit
+    /// exists to bound.
     fn refuse_deep_trees(&self, nodes: &[Node]) -> Result<(), Rejection> {
         let limit = crate::archive::required_limit(LimitKind::TreeDepth)?;
-        for node in nodes {
-            let mut seen = vec![node.id];
+        let opaque = &self.preserved.opaque_nodes;
+        let parent_of = |id: Id| {
+            nodes
+                .iter()
+                .find(|candidate| candidate.id == id)
+                .map(|candidate| candidate.parent)
+                .or_else(|| {
+                    opaque
+                        .iter()
+                        .find(|candidate| candidate.id == id)
+                        .map(|candidate| candidate.parent)
+                })
+        };
+
+        let entries = nodes
+            .iter()
+            .map(|node| (node.id, node.parent))
+            .chain(opaque.iter().map(|node| (node.id, node.parent)));
+        for (id, parent) in entries {
+            let mut seen = vec![id];
             let mut depth: u64 = 1;
-            let mut at = node.parent;
+            let mut at = parent;
             while at != Id::NONE {
                 if seen.contains(&at) {
                     break;
                 }
-                let Some(parent) = nodes.iter().find(|candidate| candidate.id == at) else {
+                let Some(above) = parent_of(at) else {
                     break;
                 };
                 seen.push(at);
@@ -1055,7 +1087,7 @@ impl Decoder {
                         detail: format!("the tree nests deeper than {limit}"),
                     });
                 }
-                at = parent.parent;
+                at = above;
             }
         }
         Ok(())
@@ -1213,31 +1245,46 @@ impl Decoder {
             let fields = self.object(item, "a binding")?;
             let id =
                 self.identifier(self.required(fields, "id", "a binding")?, "a binding's id")?;
-            self.extensions_preserved(id, &[], fields)?;
-            self.sweep(id, &[], fields, BINDING_KEYS);
-
             let token = self.text(
                 self.required(fields, "kind", "a binding")?,
                 "a binding's kind",
             )?;
-            // A binding's kind selects the shape of its values, so there is no
-            // reading of an unfamiliar one that still yields values. It is
-            // refused at every declared version, and that is a question for
-            // `docs/format.md` recorded in `docs/wip/s2-format.md`.
-            let kind = match token.as_str() {
-                "transform" => BindingKind::Transform,
-                "deformation" => BindingKind::Deformation,
-                "joint" => BindingKind::Joint,
-                other => {
+            // A binding's kind selects the shape of its `values`, so an
+            // unfamiliar one yields no values this build can read — and
+            // guessing the nearest known kind would silently move geometry by a
+            // rule the file never asked for (`UNK-4`). It is therefore opaque
+            // material rather than a binding, the same answer a node kind this
+            // build does not know gets, and licensed the same way: by the
+            // **declared version**, never by recognisability.
+            //
+            // The whole entry is carried verbatim, so neither the unmarked-member
+            // sweep nor the extension walk runs over it — either would write the
+            // same bytes back a second time.
+            let Some(kind) = (match token.as_str() {
+                "transform" => Some(BindingKind::Transform),
+                "deformation" => Some(BindingKind::Deformation),
+                "joint" => Some(BindingKind::Joint),
+                _ => None,
+            }) else {
+                if !self.licensed {
                     self.violate(
                         Rule::EnumeratedValueKnown,
                         vec![id],
                         Some("kind"),
-                        format!("{other:?} is not a binding kind, so its values have no shape"),
+                        format!("{token:?} is not a binding kind at this version"),
                     );
                     continue;
                 }
+                self.preserved.opaque_bindings.push(OpaqueBinding {
+                    id,
+                    kind: token,
+                    source: item.to_canonical_bytes(),
+                });
+                continue;
             };
+
+            self.extensions_preserved(id, &[], fields)?;
+            self.sweep(id, &[], fields, BINDING_KEYS);
 
             let values = self.binding_values(id, kind, fields)?;
             let stale = self.flag_or(fields, "stale", false)?;
@@ -1806,5 +1853,64 @@ impl Decoder {
             });
         }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::version::FormatVersion;
+
+    /// A puppet of `depth` nodes in one chain, every second one of a kind this
+    /// build has never heard of.
+    fn alternating_chain(depth: u64) -> Json {
+        let mut nodes = Vec::new();
+        for step in 0..depth {
+            let id = 2 + step;
+            let parent = if step == 0 { 0 } else { id - 1 };
+            let kind = if step % 2 == 1 { "warp" } else { "composite" };
+            nodes.push(format!(
+                r#"{{"id":{id},"parent":{parent},"name":"n{id}","kind":"{kind}",
+                     "transform":{{"translation":[0,0],"rotation":0,"scale":[1,1]}}}}"#
+            ));
+        }
+        let text = format!(
+            r#"{{"id":1,"name":"deep","high_water_mark":100000,"root":2,"nodes":[{}]}}"#,
+            nodes.join(",")
+        );
+        crate::json::parse(text.as_bytes()).expect("the test document parses")
+    }
+
+    /// The depth limit is walked over the **whole stored tree**, the entries of
+    /// an unfamiliar kind included.
+    ///
+    /// A walk that stopped at one would read a tree alternating opaque and
+    /// typed entries as a shallow one, and a stranger's file could nest past
+    /// the limit by naming every second node a kind we have never heard of —
+    /// the entries are still there and still cost what the limit bounds.
+    #[test]
+    fn the_depth_limit_counts_through_a_node_of_an_unfamiliar_kind() {
+        let later = FormatVersion {
+            major: FormatVersion::CURRENT.major,
+            minor: FormatVersion::CURRENT.minor + 1,
+        };
+        let limit = crate::limits::declared_limit(LimitKind::TreeDepth).expect("a figure");
+
+        let Err(refused) = decode(&alternating_chain(limit + 1), later) else {
+            panic!("a tree past the depth limit is refused");
+        };
+        assert!(
+            matches!(
+                refused,
+                Rejection::LimitExceeded {
+                    limit: LimitKind::TreeDepth,
+                    ..
+                }
+            ),
+            "{refused:?}"
+        );
+
+        decode(&alternating_chain(limit), later)
+            .expect("and one at the limit is not — the fixture must sit just over");
     }
 }

@@ -38,7 +38,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use crate::containment::{may_be_root, may_contain};
+use crate::containment::{StoredKind, may_be_root, may_contain_stored};
 use crate::load::Rejection;
 use crate::puppet::{BindingKind, BindingValues, Id, Node, NodeBody, Parameter, Puppet, Transform};
 
@@ -591,7 +591,25 @@ struct Checks<'a> {
     /// by — and **never by its position in `joints`**, which is the whole of
     /// [I3](../../../docs/invariants.md) here.
     joints: BTreeMap<Id, JointSite>,
+    /// Every entry of the stored `nodes` array — the ones this build reads and
+    /// the ones it cannot — against the inhabitant of the `kind` field each
+    /// declares, and the parent each names.
+    ///
+    /// **A node of an unfamiliar kind is still in the tree**, even though it is
+    /// no reported entity and is not in [`Checks::nodes`]. Two rules need it
+    /// there: the parent of a node beneath it resolves to something the puppet
+    /// carries, and containment has a stated answer on both sides of the pair
+    /// (`UNK-5`). Reading it for anything else would be interpreting a kind
+    /// this build has no code for.
+    tree: BTreeMap<Id, Placed>,
     found: Vec<Violation>,
+}
+
+/// One entry of the stored `nodes` array, as the tree rules see it.
+#[derive(Clone, Copy)]
+struct Placed {
+    kind: StoredKind,
+    parent: Id,
 }
 
 /// Where one joint sits: which chain holds it, and whether it is that chain's
@@ -623,6 +641,26 @@ impl<'a> Checks<'a> {
                 });
             }
         }
+        let mut tree: BTreeMap<Id, Placed> = puppet
+            .nodes
+            .iter()
+            .map(|node| {
+                (
+                    node.id,
+                    Placed {
+                        kind: StoredKind::Known(node.body.kind()),
+                        parent: node.parent,
+                    },
+                )
+            })
+            .collect();
+        for node in &puppet.preserved.opaque_nodes {
+            tree.entry(node.id).or_insert(Placed {
+                kind: StoredKind::Unfamiliar,
+                parent: node.parent,
+            });
+        }
+
         Checks {
             puppet,
             nodes: puppet.nodes.iter().map(|node| (node.id, node)).collect(),
@@ -633,6 +671,7 @@ impl<'a> Checks<'a> {
                 .collect(),
             textures: puppet.textures.iter().map(|texture| texture.id).collect(),
             joints,
+            tree,
             found: Vec::new(),
         }
     }
@@ -854,20 +893,30 @@ impl<'a> Checks<'a> {
     /// A pair the declaration has no answer for fails the check rather than
     /// inheriting one: a kind added later must arrive with a stated answer
     /// (`VAL-24`).
+    /// Driven over [`Checks::tree`] rather than over [`Puppet::nodes`], so that
+    /// a node of a kind this build has never heard of is checked on **both**
+    /// sides: what holds it, and what it holds. The declaration states that
+    /// answer rather than leaving it to a default (`UNK-5`), which is what lets
+    /// the subtree beneath an unrecognised deformer load and draw at rest
+    /// instead of being refused.
     fn containment(&mut self) {
-        for node in &self.puppet.nodes {
-            let Some(parent) = self.nodes.get(&node.parent).copied() else {
-                continue;
-            };
-            let (above, below) = (parent.body.kind(), node.body.kind());
-            if may_contain(above, below) == Some(true) {
+        let pairs: Vec<(Id, Id, StoredKind, StoredKind)> = self
+            .tree
+            .iter()
+            .filter_map(|(id, placed)| {
+                let parent = self.tree.get(&placed.parent)?;
+                Some((*id, placed.parent, parent.kind, placed.kind))
+            })
+            .collect();
+        for (id, parent_id, above, below) in pairs {
+            if may_contain_stored(above, below) == Some(true) {
                 continue;
             }
             self.violate(
                 Rule::Containment,
-                vec![node.id, parent.id],
+                vec![id, parent_id],
                 Some("parent"),
-                match may_contain(above, below) {
+                match may_contain_stored(above, below) {
                     Some(false) => format!("{above:?} may not contain {below:?}"),
                     _ => {
                         format!("the containment declaration has no answer for {above:?}/{below:?}")
@@ -885,7 +934,11 @@ impl<'a> Checks<'a> {
     /// a part with no mask, a physics node driving nothing (`PHYS-4`).
     fn references(&mut self) {
         for node in &self.puppet.nodes {
-            if node.parent != Id::NONE && !self.nodes.contains_key(&node.parent) {
+            // Resolved against the whole stored tree, not only the nodes this
+            // build reads: a node beneath a kind it has never heard of names a
+            // parent the puppet does carry, and refusing it would make that
+            // subtree unloadable (`UNK-5`).
+            if node.parent != Id::NONE && !self.tree.contains_key(&node.parent) {
                 let names = node.parent.0;
                 self.violate(
                     Rule::ReferenceResolves,
@@ -2070,6 +2123,8 @@ fn cage_of(node: &Node) -> Option<&crate::puppet::Cage> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::containment::may_contain;
+    use crate::puppet::OpaqueNode;
 
     /// Every constant the format defines has a stated range, which is the half
     /// of `VAL-25` that holds before a file is read.
@@ -2924,6 +2979,54 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The unfamiliar inhabitant is read from the declaration too, on both
+    /// sides of the pair (`UNK-5`).
+    ///
+    /// A node this build cannot read is still a tree entry: what may hold it,
+    /// and what it may hold, are both stated rather than inherited. The second
+    /// half is the one with teeth — refusing its children would make the
+    /// subtree unloadable, which is the wrong build the criterion names.
+    #[test]
+    fn an_unfamiliar_node_kind_is_placed_from_the_declaration() {
+        let opaque = |id: u64, parent: u64| OpaqueNode {
+            id: Id(id),
+            parent: Id(parent),
+            kind: String::from("warp_deformer"),
+            source: format!(r#"{{"id":{id},"kind":"warp_deformer","parent":{parent}}}"#)
+                .into_bytes(),
+        };
+
+        // A composite contains any kind, so an unfamiliar one sits inside it;
+        // and the unfamiliar one contains any kind, so the part beneath it
+        // loads rather than being refused as a dangling parent.
+        let mut held = subject();
+        held.bindings.clear();
+        held.nodes = vec![
+            node(2, 0, NodeBody::Composite),
+            node(4, 3, NodeBody::Part(part())),
+        ];
+        held.preserved.opaque_nodes = vec![opaque(3, 2)];
+        assert!(
+            rules(&held).is_empty(),
+            "the subtree beneath an unrecognised kind is refused: {:?}",
+            rules(&held)
+        );
+
+        // Physics contains only physics, and that row answers for the
+        // unfamiliar inhabitant as much as for the kinds the format defines.
+        let mut inside_physics = subject();
+        inside_physics.bindings.clear();
+        inside_physics.nodes = vec![
+            node(2, 0, NodeBody::Composite),
+            node(3, 2, NodeBody::Physics(physics())),
+        ];
+        inside_physics.preserved.opaque_nodes = vec![opaque(5, 3)];
+        assert!(
+            rules(&inside_physics).contains(&Rule::Containment),
+            "a physics node contains only physics, whatever the kind is called"
+        );
     }
 
     // ------------------------------------------------------ references
@@ -4040,7 +4143,7 @@ mod tests {
     /// conditionals — and each branch must carry that kind's key set.
     #[test]
     fn the_schemas_node_branches_match_the_kinds_the_reader_knows() {
-        use crate::decode::{CAGE_KEYS, KNOWN_NODE_KINDS, PART_KEYS, PHYSICS_KEYS};
+        use crate::decode::{CAGE_KEYS, PART_KEYS, PHYSICS_KEYS};
 
         let schema = schema();
         let node = schema
@@ -4060,7 +4163,15 @@ mod tests {
         kinds.sort();
         assert_eq!(
             kinds,
-            expected(KNOWN_NODE_KINDS),
+            // Derived from the kinds the reader knows rather than from a
+            // second list of tokens, so a kind added to the format cannot be
+            // known to the reader and missing from the schema.
+            expected(
+                &NodeKind::ALL
+                    .iter()
+                    .map(|kind| kind.as_str())
+                    .collect::<Vec<_>>(),
+            ),
             "the schema's node kinds and the reader's disagree"
         );
 

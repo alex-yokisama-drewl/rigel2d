@@ -141,6 +141,84 @@ fn future_minor_unknowns(doc: &mut Doc) {
         .insert("output_source".into(), json!(["torque"]));
 }
 
+// The unrecognised deformer node kind, and the three nodes beneath it.
+//
+// `UNK-5` needs **a part, a composite and a physics node** under the unknown
+// kind, so that the fixture tests *any kind* rather than *a part*: a build that
+// admitted one child kind and refused the others would pass a one-child fixture
+// and still make the subtree unloadable.
+const N_WARP: u64 = SPARE;
+const N_WARP_ART: u64 = SPARE + 1;
+const N_WARP_GROUP: u64 = SPARE + 2;
+const N_WARP_SWAY: u64 = SPARE + 3;
+
+/// The unrecognised binding kind. Clear of `rigged`'s binding identifiers and
+/// above them, so the stored collection stays in ascending identifier order
+/// with it appended — which is what the canonical order for `bindings` is.
+const B_WARP: u64 = SPARE + 50;
+
+/// An unknown **deformer node kind** inside the recognised cage, carrying a
+/// part, a composite and a physics node of its own.
+///
+/// It sits inside `rigged`'s cage rather than at the root, because `UNK-1`
+/// asserts that *the recognised cage enclosing it still acts on it*: a kind
+/// this build cannot read must not take the subtree out of the deformer above
+/// it. It carries a member of its own — the kind is unknown, so what it stores
+/// is unknown too — which is the material `UNK-3` requires back byte for byte.
+fn unknown_deformer_kind(doc: &mut Doc) {
+    let mut warp = puppet::leaf_node(N_WARP, "warp_deformer", "warp_field", N_BODY);
+    warp.as_object_mut()
+        .expect("a node is an object")
+        .insert("strength".into(), json!(0.75));
+    doc.push_node(warp);
+    doc.push_node(puppet::leaf_node(N_WARP_ART, "part", "warp_art", N_WARP));
+    doc.push_node(puppet::leaf_node(
+        N_WARP_GROUP,
+        "composite",
+        "warp_group",
+        N_WARP,
+    ));
+    doc.push_node(puppet::leaf_node(
+        N_WARP_SWAY,
+        "physics",
+        "warp_sway",
+        N_WARP,
+    ));
+}
+
+/// An unknown **binding kind** on a recognised deformer.
+///
+/// The kind is what selects the shape of `values` (`docs/format.md`, *A
+/// binding*), so a build that has never heard of the kind cannot read the
+/// entries either — which is the whole of *contributes nothing, with no default
+/// and no guess*. It carries one entry per keypoint of the parameter it reads,
+/// as every binding does, in a shape no rule here defines.
+///
+/// It reads `body_lean` for the reason the cage's deformation binding does, and
+/// targets the same cage: every other parameter is entangled with a variant or
+/// with the physics-anchor predicate.
+fn unknown_binding_kind(doc: &mut Doc) {
+    let binding = json!({
+        "id": B_WARP,
+        "kind": "warp",
+        "parameter": P_BODY_LEAN,
+        "target": N_BODY,
+        "values": [
+            {"swirl": -0.4, "turns": 2},
+            {"swirl": -0.2, "turns": 2},
+            {"swirl": 0.0, "turns": 1},
+            {"swirl": 0.1, "turns": 1},
+            {"swirl": 0.4, "turns": 3},
+            {"swirl": 0.6, "turns": 3},
+        ],
+    });
+    doc.obj()
+        .get_mut("bindings")
+        .and_then(Value::as_array_mut)
+        .expect("rigged carries bindings")
+        .push(binding);
+}
+
 /// The containment pairs the format's table forbids, each as one added leaf.
 const FORBIDDEN_CONTAINMENT: &[(&str, u64, &str, &str)] = &[
     (
@@ -976,6 +1054,29 @@ fn versions(c: &mut Catalogue) {
         unfamiliar_polarity,
     );
 
+    // Section L's two fixtures: one unfamiliar inhabitant each for the two
+    // enumerated **kind** fields the format defines. Both declare the later
+    // minor, which is what licenses them — the gate is the declared version and
+    // never recognisability (`EXT-8`).
+    c.variant_at(
+        "rigged:future-minor-deformer-kind",
+        Expect::Accepted,
+        "a deformer node kind the format does not define, inside a recognised cage, \
+         carrying a part, a composite and a physics node of its own",
+        VERSION_MAJOR,
+        VERSION_MINOR + 1,
+        unknown_deformer_kind,
+    );
+
+    c.variant_at(
+        "rigged:future-minor-binding-kind",
+        Expect::Accepted,
+        "a binding kind the format does not define, on a recognised deformer",
+        VERSION_MAJOR,
+        VERSION_MINOR + 1,
+        unknown_binding_kind,
+    );
+
     c.variant_at(
         "rigged:old-version",
         Expect::Accepted,
@@ -1468,6 +1569,17 @@ fn parameters_and_tracks(c: &mut Catalogue) {
         Expect::Rejected,
         "an axis polarity value the format does not define, at the current version",
         unfamiliar_polarity,
+    );
+
+    // The other side of section L's gate. `rigged:future-minor-binding-kind`
+    // carries byte-for-byte the same binding at a later minor and is accepted,
+    // so the pair is the differential assertion `EXT-8` asks for: the gate is
+    // the **declared version** and nothing else.
+    c.variant(
+        "rigged:binding-kind-unfamiliar",
+        Expect::Rejected,
+        "a binding kind the format does not define, at the current version",
+        unknown_binding_kind,
     );
 
     c.variant(

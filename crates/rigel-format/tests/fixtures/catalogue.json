@@ -86,6 +86,18 @@
     },
     {
       "expect": "accepted",
+      "file": "rigged.future-minor-deformer-kind.rigel2d",
+      "name": "rigged:future-minor-deformer-kind",
+      "note": "a deformer node kind the format does not define, inside a recognised cage, carrying a part, a composite and a physics node of its own"
+    },
+    {
+      "expect": "accepted",
+      "file": "rigged.future-minor-binding-kind.rigel2d",
+      "name": "rigged:future-minor-binding-kind",
+      "note": "a binding kind the format does not define, on a recognised deformer"
+    },
+    {
+      "expect": "accepted",
       "file": "rigged.old-version.rigel2d",
       "name": "rigged:old-version",
       "note": "an earlier minor version, which this build upgrades on save"
@@ -311,6 +323,12 @@
       "file": "rigged.polarity-value-unfamiliar.rigel2d",
       "name": "rigged:polarity-value-unfamiliar",
       "note": "an axis polarity value the format does not define, at the current version"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.binding-kind-unfamiliar.rigel2d",
+      "name": "rigged:binding-kind-unfamiliar",
+      "note": "a binding kind the format does not define, at the current version"
     },
     {
       "expect": "rejected",

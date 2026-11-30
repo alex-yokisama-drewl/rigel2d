@@ -15,7 +15,7 @@ new limit has its own rejected fixture; `joints` survives a canonical save in au
 
 ## Status
 
-**Current task:** 4b — section L, an unfamiliar kind.
+**Current task:** 5 — the install-work limit.
 **Blocked on:** nothing. **One answer is owed and does not block task 2:** the current version
 is **2.1**, and [format.md](../format.md) has been corrected to match. The minor is never zero:
 `VER-4` needs a fixture at an earlier version this build *upgrades*, a differing major is
@@ -379,7 +379,7 @@ naming nothing is refused by `reference-resolves`, which is indeed the rule that
 rather than a new one. **No new rule was written for it and no fixture carries it.** Reversing
 this is one `if` in `Checks::references`.
 
-### 4b. Section L: an unfamiliar kind — `todo`
+### 4b. Section L: an unfamiliar kind — `done`
 
 **Section L is in this assignment's acceptance criteria and had no task** — the third gap in my
 original decomposition, after `DEG-1` and the `DEG-5` row. Task 4 found it: `unk_1`–`unk_5` are
@@ -403,6 +403,24 @@ sits beneath it, and `UNK-6`'s enumeration.
 
 **Done when:** `unk_1`–`unk_3`, `unk_5` and `unk_6`'s stored halves pass, the two fixtures exist,
 and an unfamiliar binding kind at an opening minor is inert and preserved rather than refused.
+
+**Done.** Every `#[ignore]`d row of section L is un-ignored and passes — **`unk_4` included**: the
+committed row is the *stored half* only and its own doc comment says so, so it went green with its
+fixture rather than waiting for S4c. Nothing in `tests/acceptance/` is ignored for section L any
+more, and the rows still ignored across the workspace are task 5's (`work_1`, `work_7`), the
+`DEG-5` row task 4 reported, and `rigel-runtime`'s `grid_*`.
+
+`UNK-6` had **no test at all** — it is tagged `script` — and is now the walk in
+`crates/rigel-format/tests/unfamiliar_inhabitants.rs`, outside `tests/acceptance/` for the reason
+`tests/limits_completeness.rs` gives in its header.
+
+The outcomes, verbatim, for the fixtures this task owed and the one it added:
+
+| Fixture | Outcome |
+|---|---|
+| `rigged:future-minor-deformer-kind` | accepted, warning naming `"warp_deformer"` and nodes 901, 902, 903 |
+| `rigged:future-minor-binding-kind` | accepted, warning naming `"warp"` and binding 950 |
+| `rigged:binding-kind-unfamiliar` | `enumerated-value-known`, at `[kind]` on 950 |
 
 ### 5. The install-work limit — `todo`
 
@@ -576,6 +594,47 @@ than deleting it.
 - **The schema gained a `joint_drive` definition** and is now held against the reader's key set
   the way every other definition is.
 
+*(task 4b)*
+
+- **An unfamiliar **binding kind** is opaque material rather than a refusal.** `OpaqueBinding` —
+  the entry's identifier, its `kind` token and the whole entry as canonical JSON text — sits in
+  `Preserved` beside `opaque_nodes`. At a **later declared minor** the reader keeps it and never
+  looks inside; at this version it is `enumerated-value-known`, as it always was. The reader's
+  comment pointing at `docs/wip/s2-format.md`, a working document deleted at S2's merge, is gone
+  with it.
+- **The writer merges the two collections by identifier.** A binding this build cannot read is
+  written back among the ones it can, in the collection's canonical order, exactly as it arrived
+  — nothing re-formats its numbers.
+- **`StoredKind`**, the inhabitants of a node's stored `kind` field: the kinds the format defines,
+  and the unfamiliar one. The containment table is keyed on it and gains the row `UNK-5` asks
+  for — **an unrecognised node kind contains any kind, and may not be the root** — so the answer
+  is declared rather than inherited from a default nobody chose. `may_contain` and `may_be_root`
+  keep their old signatures over `NodeKind` and are wrappers.
+- **The validator sees the whole stored tree.** `Checks` carries every entry of `nodes`, the ones
+  it reads and the ones it cannot, against the kind each declares and the parent each names. Two
+  rules read it: a node beneath an unrecognised kind **resolves its parent** rather than being
+  refused as dangling, and containment is checked on both sides of every pair. Nothing else does
+  — reading an opaque entry for anything more would be interpreting a kind we have no code for.
+- **The warning on open names the kind and enumerates what is beneath it** (`UNK-2`), by
+  identifier, for a node kind and for a binding kind alike. The generic version-gap line is still
+  there; this is beside it, which is what makes *which part of the rig is inert* answerable.
+- **`NodeKind::as_str` and `NodeKind::from_token`.** One place for the stored token, which
+  `docs/format.md` calls part of the wire contract — the reader's known-kind test, the writer's
+  `kind` member and the schema check now all read it, where the reader and the writer each held
+  their own list.
+- **The tree-depth walk spans the whole stored tree**, opaque entries included — see *Traps*.
+- **`crates/rigel-format/tests/unfamiliar_inhabitants.rs`**: one row per enumerated field the
+  format defines, carrying what *inert* means for its unfamiliar inhabitant and the committed
+  fixture that carries one, with an `OWED` table beside it. The two **kind** rows list the tokens
+  their field admits, held against `NodeKind::ALL` and `BindingKind::ALL`, so a kind added later
+  fails the walk until somebody states its answer here.
+- **`rigged:future-minor-deformer-kind`** — an unknown deformer node kind inside `rigged`'s
+  recognised cage, carrying a part, a composite and a physics node of its own, and a member of
+  its own. **`rigged:future-minor-binding-kind`** — an unknown binding kind on that same cage,
+  reading `body_lean`. **`rigged:binding-kind-unfamiliar`** — byte-for-byte the same binding at
+  the current version, refused; the pair is `EXT-8`'s differential assertion over the kind field,
+  and `crates/rigel-fixtures`' own differential test now carries that row.
+
 **Decisions made:**
 
 - **2.1 rather than 2.0**, above in *Decisions*. Touches `[proposed]` — flagged.
@@ -687,6 +746,40 @@ than deleting it.
   node's binding list carries it; it gets no separable-extension fill, because a fill is derived
   for values a stage reads and stage 3 skips it. Both sites carry an arm saying so. Posing a
   chain is S4c's.
+
+*(task 4b)*
+
+- **An unfamiliar binding kind is opaque material, not a `BindingKind::Unfamiliar` variant.** The
+  kind is what selects the shape of `values`, so there is no typed binding to build and no values
+  to carry in one. Keeping the entry whole makes *contributes nothing, with no default and no
+  guess* true **by construction** rather than by every reader downstream remembering an arm —
+  there is nothing to mistake for the nearest known kind. It is also exactly the answer an
+  unknown node kind already gets, so the two halves of section L are one mechanism.
+- **`StoredKind` is a separate enum rather than a sixth `NodeKind` variant**, although the
+  project's established shape for an unfamiliar inhabitant is a variant
+  (`Interpolation::Unfamiliar` and its siblings). `NodeKind::ALL` means *the kinds the format
+  defines*, `VAL-23` drives over its square, and a sixth member would demand a rejected fixture
+  or a carried pair for every one of the new pairs plus a mechanical arm in every exhaustive
+  match in the runtime and three acceptance files — for an inhabitant that never reaches
+  `Puppet::nodes` at all. A unit test holds the two lists against each other, so a kind added to
+  one cannot go missing from the other. **Touches `[proposed]`** — `format.md`'s *The node tree*.
+- **An unrecognised node kind may not be the root.** `format.md` names a cage or a composite
+  there, and an opaquely preserved entry is no reported entity — a puppet rooted at one carries
+  no root this build can name, so `exactly-one-root` already refused it and the declaration now
+  says so rather than leaving it to that accident. Section L asks what an unrecognised kind may
+  *contain* and is silent on this. **Touches `[proposed]`** — flagged.
+- **The warning enumerates every node beneath the unrecognised one, not only its children.** A
+  composite beneath it carries parts of its own, and a streamer told only about the composite has
+  not been told what is inert. It is also what `unk_2` asserts.
+- **`rigged:binding-kind-unfamiliar` was added although no criterion names it.** The new rule's
+  *unlicensed* branch is code this task wrote, and [concerns/data.md](../concerns/data.md) asks
+  that a rule running only on data the corpus does not carry get a fixture that carries it. One
+  defect, one rule, one offender, verified through `rigel-validate`.
+- **`UNK-6` is a walk test rather than a shell script**, against its `script` tag. Its sharpest
+  assertions are that a fixture **opens** at a later declared minor and that the warning **names**
+  the kind, which means running a load and reading a report back; a script would have to re-parse
+  the enums out of Rust source and shell out to the validator. `tests/limits_completeness.rs`
+  made the same call for the same reason and its header says so.
 
 **Contradicts docs:**
 
@@ -833,6 +926,62 @@ than deleting it.
   declared version* — `decode.rs` says so and points at `docs/wip/s2-format.md` — so it is a
   format question and not only a missing fixture.
 
+*(task 4b)*
+
+- **[format.md](../format.md), *An unfamiliar value in a field this build knows*, does not know
+  about the two **kind** fields.** It names five enumerated fields — a physics node's
+  `output_source`, axis polarity, composition mode, a segment's interpolation, an animation's end
+  behaviour — and its *What inert means is stated per field* table carries two rows. A node's
+  `kind` and a binding's `kind` are enumerated fields the format defines, section L is
+  `[decided]` about what inert means for each, and neither appears in that passage or that table.
+  The build implements section L; **the document is behind its own criterion**, exactly as it was
+  behind `DEG-1` at task 3. `tests/unfamiliar_inhabitants.rs` is that table in code until it is
+  not.
+- **[format.md](../format.md), *The node tree*: the containment table has no row for the
+  unfamiliar inhabitant**, which `UNK-5` requires — *the containment table declares this answer
+  for the unknown-kind case rather than leaving it to a default*. `containment.rs`'s table now
+  has one, with *may not be the root* as this task's answer. The document's table wants the row
+  and wants that answer confirmed.
+- **[format.md](../format.md), *A binding*, says nothing about an unfamiliar binding kind**, and
+  the reader refused one *at every declared version* citing `docs/wip/s2-format.md` — a working
+  document deleted when S2 merged, so the question it recorded had nowhere left to be answered.
+  The citation is gone and the behaviour is section L's. **`docs/wip/` must not be cited from
+  `crates/`**, and three more such citations survive:
+  `grep -rn 'docs/wip/s2-format.md' crates/` finds them in `rigel-format`'s `lib.rs` and
+  `limits.rs` and in `rigel-fixtures`' README. Not fixed here — each points at a different claim
+  and re-homing them is a documentation routing decision, not an implementer's.
+- **[deformation-acceptance.md](../requirements/deformation-acceptance.md), `UNK-6`, does not
+  parse literally.** *Every node kind and binding kind the format defines has an unfamiliar
+  inhabitant* reads as one unfamiliar inhabitant per **kind** — per part, per cage, per
+  `transform` — which is incoherent: a part has no unfamiliar inhabitant, the node-kind *field*
+  does. Read here as one per enumerated **kind field**, which is what the two fixtures the
+  catalogue names imply and what `docs/format.md`'s *one more inhabitant than it lists* says. The
+  clause *so a kind added later cannot arrive without one* is implemented as the walk failing
+  when `NodeKind::ALL` or `BindingKind::ALL` gains a member the table does not account for.
+- **[deformation-acceptance.md](../requirements/deformation-acceptance.md)'s fixture catalogue:
+  "`rigged:future-minor`'s shape with an unknown deformer node kind".** *Shape* is ambiguous
+  between *declaring the same later minor* and *carrying `rigged:future-minor`'s own three
+  unknowns as well*, and **the two readings are not interchangeable**: `unk_1`, `unk_2`, `unk_3`
+  and `unk_5` each take the *first* node whose kind they do not know, so the second reading would
+  hand them `rigged:future-minor`'s childless `warp_field` and `unk_1` would fail on *with nodes
+  beneath it*. Read as the first. See *Assumptions*.
+- **[concerns/ops.md](../concerns/ops.md)'s entry — *every node kind and binding kind the format
+  defines has an unfamiliar inhabitant with a stated inert meaning, and a later-version file
+  carrying one loads, round-trips byte-identically and warns naming it* — is satisfied** and can
+  move from seeded to covered — the walk, `unk_3`'s byte-identical re-save, and the warning
+  naming the kind cover it clause for clause.
+- **`Puppet::identifiers()` does not enumerate opaque material**, so an identifier a node or
+  binding of an unfamiliar kind carries is checked for neither uniqueness nor the high-water mark
+  (`ID-1`, `ID-5`, [format.md](../format.md) — *Identifiers are integers, not UUIDs*). Pre-existing
+  for nodes; this task gives it a second subject. **Not fixed deliberately**: `EXT-7` asserts an
+  unknown kind is *no reported entity* and that function's own contract is *every piece "What a
+  puppet is" lists*, so including them there would be answering one criterion by breaking
+  another. The honest fix is a second enumeration, and which criterion it belongs to is not an
+  implementer's call.
+- **[puppet-acceptance.md](../requirements/puppet-acceptance.md)'s fixture catalogue still does
+  not list the fixtures added since task 2**, now three more. Task 3 reported it; nothing checks
+  it, because `catalogue.json` is generated from the builder and the suite reads that.
+
 **Traps:**
 
 - **A fixture for a superseded shape derived from the current base fixture is a time bomb.** It
@@ -912,6 +1061,37 @@ than deleting it.
   would have been reported as a dangling reference. Both sites now ask about nodes **and**
   joints.
 
+*(task 4b)*
+
+- **The tree-depth walk stopped at a node of an unfamiliar kind, and letting its children load
+  opened the hole.** `refuse_deep_trees` walked parent links through `nodes` alone, so a tree
+  alternating a kind we know with one we do not read as a stack of depth-one trees. Before this
+  task the children of an opaque node were refused as dangling parents and the shape was
+  unreachable; `UNK-5` makes it the point of the fixture. The walk now spans the whole stored
+  tree, and a unit test builds an alternating chain one past `TreeDepth` — **it passes against
+  the old walk**, which is what makes it worth keeping.
+- **`scripts/allocation-bounded.sh` scans `decode.rs` and `archive.rs` whole, `#[cfg(test)]`
+  included, and flags any `.collect()` in a function with no `within(..)` in it.** A helper
+  collecting over a compile-time constant is a finding there, and so is a two-line
+  `Vec<(Id, Id)>` built from two already-bounded slices. Neither is a real unbounded allocation
+  and neither belongs in `ALLOWED`, which the script's own header says is for a claim somebody
+  checked. The way through is to not allocate — an iterator `chain` over the two slices — and to
+  keep test-only helpers out of the scanned files.
+- **The acceptance rows find the unrecognised node with `find`, so they read the *first* node
+  whose kind they do not know.** `rigged:future-minor-deformer-kind` therefore carries exactly
+  one, and a later variant adding a second would quietly point `unk_1`, `unk_2`, `unk_3` and
+  `unk_5` at the wrong node rather than failing loudly.
+- **An opaque binding cannot be permuted, and `canonicalise` permutes binding values.** When a
+  parameter's keypoints sort, every typed binding on it has its `values` permuted to match;
+  an opaque one is bytes and is left as it stands. `rigged`'s keypoints are already canonical so
+  nothing moves, but a later-minor file whose keypoints arrive out of order **and** which carries
+  an unfamiliar binding on that parameter would be written back inconsistent. No criterion covers
+  it and no fixture carries it; noted so it is a known edge rather than a surprise.
+- **The physics-anchor predicate did not fire, again.** This task adds no binding and no node to
+  `rigged` itself — both new fixtures are variants — so
+  `crates/rigel-runtime/tests/acceptance/animation.rs`'s `moves_a_physics_anchor` sees exactly
+  what task 4 left it. **It becomes correct in S4c** and must not be "fixed" before then.
+
 **Assumptions:**
 
 - That section M's acceptance tests being implementer-written is acceptable for now, flagged
@@ -938,6 +1118,19 @@ than deleting it.
 - *(task 4)* That `length` being per keypoint rather than per binding is acceptable, so that a
   partially-driven length is expressible and means the same as a fully-driven one carrying `1`
   where the absences are. See *Decisions* and *Deferred*.
+
+- *(task 4b)* That `UNK-6` means one unfamiliar inhabitant per enumerated **kind field** rather
+  than per kind, and that *`rigged:future-minor`'s shape* means *declaring that later minor*
+  rather than *carrying its unknowns too*. Both in *Contradicts docs*, both reversible — the
+  second by one line in the fixture builder, the first by rewriting the walk's rows.
+- *(task 4b)* That the walk in `tests/unfamiliar_inhabitants.rs` being implementer-written is
+  acceptable, on the same terms as the three assumptions above. `UNK-6` is tagged `script`, which
+  puts it outside `tests/acceptance/` and so outside what `acceptance-planner` commissions — but
+  it is still a criterion checked by the person who implemented it.
+- *(task 4b)* That the kind tokens `warp_deformer` and `warp` are fine as the fixtures' spelling.
+  Nothing may read them, so unlike `chain_deformer` and `angle` this is not a format decision —
+  but `tests/unfamiliar_inhabitants.rs` asserts the warning contains `warp`, so renaming them
+  means renaming that needle.
 
 **Deferred:**
 
@@ -977,6 +1170,19 @@ than deleting it.
   `rigged:future-minor-binding-kind`.** No task owes them, `unk_4` needs a format answer as well
   as a fixture, and building them would have been a task of its own. Reported above.
 
+- *(task 4b)* **`UNK-1`'s and `UNK-4`'s evaluated-geometry clauses.** *Geometry equals its rest
+  geometry* and *identical to the same puppet with that binding absent* need the deformer
+  evaluation pass. S4c's, as the assignment says. The committed rows are already split along that
+  line, so nothing is left ignored for it.
+- *(task 4b)* **A fixture for an unknown **node** kind at the *current* version.** The unlicensed
+  branch of the node-kind rule has none — `rigged:binding-kind-unfamiliar` now covers the binding
+  half and nothing covers this one. Pre-existing and untouched by this task; it is one
+  `c.variant` and belongs with whoever next sweeps [concerns/data.md](../concerns/data.md).
+- *(task 4b)* **Opaque nodes and opaque bindings in `Puppet::identifiers()`.** Reported above with
+  why it is not an implementer's call.
+- *(task 4b)* **A row for an unfamiliar composition mode** in the walk's covered table. It sits in
+  `OWED` with its reason: the field's only reader is S4c's composition pass.
+
 **Tried and rejected:**
 
 - *(task 2)* **`rigged`'s cage binding on `head_turn`, and then on `mouth_open`.** Both are in
@@ -987,3 +1193,17 @@ than deleting it.
 - *(task 3)* **Asserting that a `deformation` binding on a chain deformer is refused as a kind
   mismatch.** It is not refused at all — see *Contradicts docs*. The unit test was rewritten to
   pin what does hold rather than to assert a rule that does not exist yet.
+
+- *(task 4b)* **A sixth `NodeKind` variant for the unfamiliar inhabitant**, which is the shape
+  `Interpolation::Unfamiliar` and its siblings set. It puts an inhabitant that never reaches
+  `Puppet::nodes` into the enum `VAL-23` drives over the square of, and into every exhaustive
+  match in the runtime and three acceptance files. `StoredKind` keeps `NodeKind::ALL` meaning
+  what its own comment says.
+- *(task 4b)* **`BindingKind::Unfamiliar(String)` carrying empty values.** It makes *no default
+  and no guess* a promise every downstream reader has to keep rather than something the type
+  system holds, and there is no honest `BindingValues` for a shape the kind was supposed to
+  select.
+- *(task 4b)* **Building the depth walk's parent list as a `Vec<(Id, Id)>`.** Correct, and
+  `scripts/allocation-bounded.sh` refuses it — the sizing expression is file-derived and the
+  bound is a function away. An iterator `chain` over the two slices allocates nothing and is
+  what the gate is asking for.

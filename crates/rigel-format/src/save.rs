@@ -31,6 +31,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::containment::NodeKind;
 use crate::json::Json;
 use crate::puppet::{
     Animation, Binding, BindingValues, ChannelMapping, CompositionMode, Extensions, Id, Mesh, Node,
@@ -368,6 +369,13 @@ fn canonicalise(puppet: &Puppet) -> Puppet {
     out.textures.sort_by_key(|texture| texture.id);
     out.parameters.sort_by_key(|parameter| parameter.id);
     out.bindings.sort_by_key(|binding| binding.id);
+    // A binding of a kind this build cannot read is still a binding in the
+    // stored collection, and the collection's canonical order is ascending
+    // identifier. Sorted here so that the writer's merge of the two has one
+    // ascending run to walk whatever order the file carried them in.
+    out.preserved
+        .opaque_bindings
+        .sort_by_key(|binding| binding.id);
     out.animations.sort_by_key(|animation| animation.id);
     // Triggers by event name, and the preserved material sitting on them with
     // them — a trigger has no identifier, so its preserved path names a
@@ -881,17 +889,9 @@ impl Writer<'_> {
                 ),
             );
         }
-        if !puppet.bindings.is_empty() {
-            out.put(
-                "bindings",
-                Json::Array(
-                    puppet
-                        .bindings
-                        .iter()
-                        .map(|binding| self.binding(binding))
-                        .collect(),
-                ),
-            );
+        let bindings = self.bindings();
+        if !bindings.is_empty() {
+            out.put("bindings", Json::Array(bindings));
         }
         if !puppet.animations.is_empty() {
             out.put(
@@ -1016,9 +1016,9 @@ impl Writer<'_> {
             self.transform(node.id, &["transform"], &node.transform),
         );
         match &node.body {
-            NodeBody::Composite => out.text("kind", "composite"),
+            NodeBody::Composite => out.text("kind", NodeKind::Composite.as_str()),
             NodeBody::Cage(cage) => {
-                out.text("kind", "cage");
+                out.text("kind", NodeKind::Cage.as_str());
                 // All three always written: `docs/format.md`'s absent-when-
                 // default rule binds exactly the fields that document gives a
                 // default, and it gives none of these one. A cage's rest
@@ -1029,7 +1029,7 @@ impl Writer<'_> {
                 out.put("extent", pair(cage.extent));
             }
             NodeBody::ChainDeformer(chain) => {
-                out.text("kind", "chain_deformer");
+                out.text("kind", NodeKind::ChainDeformer.as_str());
                 // **In authored order.** `joints` is the one collection whose
                 // order is the polyline rather than a sort, so `canonicalise`
                 // leaves it alone and so does this (`CHN-1`).
@@ -1051,11 +1051,11 @@ impl Writer<'_> {
                 );
             }
             NodeBody::Part(part) => {
-                out.text("kind", "part");
+                out.text("kind", NodeKind::Part.as_str());
                 self.part(&mut out, node.id, part);
             }
             NodeBody::Physics(physics) => {
-                out.text("kind", "physics");
+                out.text("kind", NodeKind::Physics.as_str());
                 self.physics(&mut out, physics);
             }
         }
@@ -1245,6 +1245,34 @@ impl Writer<'_> {
     }
 
     // -------------------------------------------------------- bindings
+
+    /// The stored `bindings` array: every binding this build reads and every
+    /// entry of a kind it does not, in **one ascending run of identifiers**.
+    ///
+    /// The two arrive in separate collections — an unfamiliar kind is opaque
+    /// material rather than a binding ([`crate::OpaqueBinding`]) — and the
+    /// canonical order for the collection is the identifier, so the merge is
+    /// the whole of putting one back where it came from. A binding this build
+    /// cannot read is written back **exactly as it arrived** (`UNK-3`): nothing
+    /// re-formats its numbers, because values we by definition do not
+    /// understand would be damaged silently.
+    fn bindings(&self) -> Vec<Json> {
+        let mut rows: Vec<(Id, Json)> = self
+            .puppet
+            .bindings
+            .iter()
+            .map(|binding| (binding.id, self.binding(binding)))
+            .collect();
+        rows.extend(
+            self.puppet
+                .preserved
+                .opaque_bindings
+                .iter()
+                .map(|binding| (binding.id, raw(&binding.source))),
+        );
+        rows.sort_by_key(|(id, _)| *id);
+        rows.into_iter().map(|(_, written)| written).collect()
+    }
 
     fn binding(&self, binding: &Binding) -> Json {
         let mut out = Object::new();
@@ -1521,7 +1549,9 @@ impl Writer<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::puppet::{Axis, AxisPolarity, BindingKind, Cage, ChainDeformer, Joint, Keypoint};
+    use crate::puppet::{
+        Axis, AxisPolarity, BindingKind, Cage, ChainDeformer, Joint, Keypoint, OpaqueBinding,
+    };
 
     fn transform() -> Transform {
         Transform {
@@ -1568,6 +1598,55 @@ mod tests {
 
     fn ids(puppet: &Puppet) -> Vec<u64> {
         puppet.nodes.iter().map(|node| node.id.0).collect()
+    }
+
+    /// A binding of a kind this build cannot read is written back **among** the
+    /// ones it can, in the collection's canonical order.
+    ///
+    /// The two arrive in separate collections — an unfamiliar kind is opaque
+    /// material rather than a binding — so a writer that simply appended the
+    /// opaque ones would move every one whose identifier is not the highest,
+    /// and `UNK-3`'s byte-identical round trip would fail on exactly the
+    /// fixtures it exists for.
+    #[test]
+    fn an_unreadable_binding_is_written_back_in_identifier_order() {
+        let mut subject = subject();
+        for id in [20u64, 40] {
+            subject.bindings.push(Binding {
+                id: Id(id),
+                kind: BindingKind::Transform,
+                parameter: Id(99),
+                target: Id(10),
+                values: BindingValues::Transform(Vec::new()),
+                stale: false,
+                grid: None,
+            });
+        }
+        // Deliberately out of order, and deliberately not both at the end: the
+        // merge is what this is about.
+        for id in [50u64, 30] {
+            subject.preserved.opaque_bindings.push(OpaqueBinding {
+                id: Id(id),
+                kind: String::from("warp"),
+                source: format!(r#"{{"id":{id},"kind":"warp","values":[]}}"#).into_bytes(),
+            });
+        }
+
+        let written = canonicalise(&subject);
+        let text = String::from_utf8(Writer { puppet: &written }.document().to_canonical_bytes())
+            .expect("UTF-8");
+        // Read off the written text rather than the tree: an opaque entry is
+        // raw bytes by construction and has no members to look at, which is the
+        // whole reason the merge has to happen before serialisation.
+        let at = |id: u64| {
+            text.find(&format!(r#""id":{id},"#))
+                .unwrap_or_else(|| panic!("binding {id} is not written: {text}"))
+        };
+        let places: Vec<usize> = [20, 30, 40, 50].into_iter().map(at).collect();
+        assert!(
+            places.windows(2).all(|pair| pair[0] < pair[1]),
+            "the written bindings are not in ascending identifier order: {places:?}"
+        );
     }
 
     /// The number format is the corpus's.

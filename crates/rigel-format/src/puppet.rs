@@ -124,12 +124,18 @@ pub struct Preserved {
     /// arrived. **Not** members of [`Puppet::nodes`]: an unknown kind is opaque
     /// material rather than a reported entity (`EXT-7`).
     pub opaque_nodes: Vec<OpaqueNode>,
+    /// Whole binding entries of a kind this build does not know, ordered by
+    /// identifier. **Not** members of [`Puppet::bindings`], for the reason
+    /// [`Preserved::opaque_nodes`] gives: an unrecognised binding kind
+    /// **contributes nothing, with no default and no guess** (`UNK-4`), and a
+    /// binding nothing can read is no reported entity.
+    pub opaque_bindings: Vec<OpaqueBinding>,
 }
 
 impl Preserved {
     /// Whether nothing was preserved at all, which is the ordinary case.
     pub fn is_empty(&self) -> bool {
-        self.members.is_empty() && self.opaque_nodes.is_empty()
+        self.members.is_empty() && self.opaque_nodes.is_empty() && self.opaque_bindings.is_empty()
     }
 
     /// The members preserved at one place inside one entity.
@@ -190,6 +196,32 @@ pub struct OpaqueNode {
     pub id: Id,
     /// The parent the entry names, read for the same reason and no other.
     pub parent: Id,
+    /// The stored `kind` token, verbatim.
+    ///
+    /// Read **only** so the warning on open can name it: `UNK-2` asks that the
+    /// warning identify the unrecognised kind and enumerate the nodes beneath
+    /// it, because a generic *this file is newer* line does not tell a streamer
+    /// which part of the rig is inert. Nothing branches on it, which is what
+    /// keeps *no default and no guess* true.
+    pub kind: String,
+    /// The whole entry, as canonical JSON text.
+    pub source: Vec<u8>,
+}
+
+/// One binding entry of a kind this build does not know.
+///
+/// The binding's own shape is unreadable — `docs/format.md`'s *A binding* says
+/// the kind is what selects what an entry of `values` holds — so the entry is
+/// carried whole and interpreted nowhere. That **is** *contributes nothing,
+/// with no default and no guess*: there is no typed binding to substitute, so
+/// nothing downstream can mistake one for the nearest known kind.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpaqueBinding {
+    /// The identifier the entry carries. Read **only** to place the entry back
+    /// in the canonical order, which for bindings is ascending identifier.
+    pub id: Id,
+    /// The stored `kind` token, verbatim, so the warning on open can name it.
+    pub kind: String,
     /// The whole entry, as canonical JSON text.
     pub source: Vec<u8>,
 }

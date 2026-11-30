@@ -44,7 +44,9 @@ pub mod save;
 pub mod validate;
 pub mod version;
 
-pub use containment::{NodeKind, may_be_root, may_contain};
+pub use containment::{
+    NodeKind, StoredKind, may_be_root, may_be_root_stored, may_contain, may_contain_stored,
+};
 pub use limits::{Basis, Figure, LimitKind, declared_limit};
 pub use load::{
     ArchiveFault, ExtensionNotice, LoadReport, Loaded, Rejection, VersionGap, load, read_version,
