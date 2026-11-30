@@ -150,10 +150,10 @@ const FORBIDDEN_CONTAINMENT: &[(&str, u64, &str, &str)] = &[
         "a part contains a part",
     ),
     (
-        "rigged:part-contains-mesh-group",
+        "rigged:part-contains-cage",
         N_FACE,
-        "mesh_group",
-        "a part contains a mesh group",
+        "cage",
+        "a part contains a cage",
     ),
     (
         "rigged:part-contains-composite",
@@ -174,10 +174,10 @@ const FORBIDDEN_CONTAINMENT: &[(&str, u64, &str, &str)] = &[
         "a physics node contains a part",
     ),
     (
-        "rigged:physics-contains-mesh-group",
+        "rigged:physics-contains-cage",
         N_PHYSICS_TIP,
-        "mesh_group",
-        "a physics node contains a mesh group",
+        "cage",
+        "a physics node contains a cage",
     ),
     (
         "rigged:physics-contains-composite",
@@ -247,9 +247,148 @@ pub fn all() -> Vec<Fixture> {
     identifiers(&mut c);
     physics(&mut c);
     textures(&mut c);
+    cages(&mut c);
     containers(&mut c);
     c.0
 }
+
+// ------------------------------------------------------------------ the cage
+
+/// One cage carrying one defect, added beside `rigged`'s own.
+///
+/// **Added rather than imposed on `rigged`'s cage**, because `rigged` carries a
+/// deformation binding on that cage: changing its resolution would make the
+/// binding's stored grid disagree with it as well, and the fixture would carry
+/// two defects where the catalogue allows one. The same shape the forbidden
+/// containment pairs use.
+fn degenerate_cage(rows: u64, columns: u64, extent: [f64; 2]) -> impl FnOnce(&mut Doc) {
+    move |doc: &mut Doc| {
+        doc.push_node(puppet::cage_node(
+            SPARE,
+            "degenerate_cage",
+            N_ROOT,
+            rows,
+            columns,
+            extent,
+        ));
+    }
+}
+
+/// A cage's rest geometry, and the limits on its resolution.
+///
+/// `DEG-1`'s cage rows, one defect per fixture, plus the three load limits the
+/// resolution needs — the two factors and **their product**, which is a check
+/// of its own because two checked factors do not bound a multiplication.
+fn cages(c: &mut Catalogue) {
+    c.variant(
+        "rigged:cage-rows-below-two",
+        Expect::Rejected,
+        "a cage of one row, which is no cell at all on that axis",
+        degenerate_cage(1, CAGE_COLUMNS, CAGE_EXTENT),
+    );
+    c.variant(
+        "rigged:cage-columns-below-two",
+        Expect::Rejected,
+        "a cage of one column",
+        degenerate_cage(CAGE_ROWS, 1, CAGE_EXTENT),
+    );
+    // Non-finite and non-positive are **different defects naming different
+    // rules**: the first is the finiteness walk's, the second the cage's own.
+    // `1e400` is strict JSON that overflows on parse, which is how the other
+    // infinity fixtures express one — serde_json has no literal for it.
+    c.variant(
+        "rigged:cage-extent-nonfinite",
+        Expect::Rejected,
+        "a cage whose extent is not finite on one axis",
+        |doc| {
+            degenerate_cage(CAGE_ROWS, CAGE_COLUMNS, CAGE_EXTENT)(doc);
+            let placeholder = doc.raws.add("1e400");
+            doc.node(SPARE)
+                .get_mut("extent")
+                .and_then(Value::as_array_mut)
+                .expect("the cage's extent")[0] = placeholder;
+        },
+    );
+    c.variant(
+        "rigged:cage-extent-nonpositive",
+        Expect::Rejected,
+        "a cage whose extent is zero on one axis, so the cell size is zero",
+        degenerate_cage(CAGE_ROWS, CAGE_COLUMNS, [CAGE_EXTENT[0], 0.0]),
+    );
+
+    // The three just-over fixtures. Each clears every neighbouring limit, or
+    // it would be refused by whichever fired first and would assert nothing
+    // about the limit it names.
+    c.variant(
+        "rigged:cage-rows-over-limit",
+        Expect::Rejected,
+        "a cage one row past the provisional cage-row load limit",
+        degenerate_cage(PROVISIONAL_CAGE_ROWS + 1, 2, CAGE_EXTENT),
+    );
+    c.variant(
+        "rigged:cage-columns-over-limit",
+        Expect::Rejected,
+        "a cage one column past the provisional cage-column load limit",
+        degenerate_cage(2, PROVISIONAL_CAGE_COLUMNS + 1, CAGE_EXTENT),
+    );
+    // **The fixture the product check exists for.** Both factors are inside
+    // their own limits and the product is not, so a build checking only the
+    // two accepts it.
+    c.variant(
+        "rigged:cage-grid-over-limit",
+        Expect::Rejected,
+        "a cage inside both resolution limits whose rows times columns is past the \
+         grid-point limit",
+        degenerate_cage(
+            OVER_GRID_ROWS,
+            PROVISIONAL_CAGE_GRID_POINTS / OVER_GRID_ROWS + 1,
+            CAGE_EXTENT,
+        ),
+    );
+
+    // A cage deformation binding whose stored grid is a **different
+    // factorisation of the same point count** — twelve points either way, with
+    // no operation behind it. Stale, not malformed: a count-derived rule is
+    // silent on exactly this.
+    c.variant(
+        "rigged:cage-regrid",
+        Expect::Accepted,
+        "the cage binding's stored grid transposed, preserving its point count, and \
+         marked stale",
+        |doc| {
+            let binding = doc.binding(B_BODY_DEFORMATION);
+            binding.insert("grid".into(), json!([CAGE_COLUMNS, CAGE_ROWS]));
+            binding.insert("stale".into(), json!(true));
+        },
+    );
+
+    // The other half of `CAGE-6`: a value count disagreeing with the binding's
+    // **own** grid. A file contradicting itself, which is malformed rather
+    // than a rig whose subject moved.
+    c.variant(
+        "rigged:cage-binding-count",
+        Expect::Rejected,
+        "the cage binding one offset short of the grid it itself declares",
+        |doc| {
+            let binding = doc.binding(B_BODY_DEFORMATION);
+            let values = binding
+                .get_mut("values")
+                .and_then(Value::as_array_mut)
+                .expect("the binding's values");
+            values[0]
+                .as_array_mut()
+                .expect("one keypoint's offsets")
+                .pop();
+        },
+    );
+}
+
+/// The row count `rigged:cage-grid-over-limit` uses, chosen so that both
+/// factors sit under their own limits while the product does not.
+///
+/// 128 by 129 is 16512 grid points against a limit of 16384, with each factor
+/// half of its own limit.
+const OVER_GRID_ROWS: u64 = 128;
 
 // ------------------------------------------------------------------ the base
 
@@ -306,14 +445,14 @@ fn base(c: &mut Catalogue) {
         ),
     );
 
-    // A mesh group nested inside the first, carrying a part of its own which
-    // carries a binding.
+    // A cage nested inside the first, carrying a part of its own which carries
+    // a binding.
     c.variant(
         "rigged:deep",
         Expect::Accepted,
-        "a second mesh group inside the first, with a part and a binding of its own",
+        "a second cage inside the first, with a part and a binding of its own",
         |doc| {
-            doc.push_node(puppet::leaf_node(SPARE, "mesh_group", "inner_body", N_BODY));
+            doc.push_node(puppet::leaf_node(SPARE, "cage", "inner_body", N_BODY));
             doc.push_node(puppet::leaf_node(SPARE + 1, "part", "inner_part", SPARE));
             let binding = json!({
                 "id": SPARE + 2,
@@ -411,7 +550,7 @@ fn base(c: &mut Catalogue) {
                 let id = 1000 + index as u64;
                 doc.push_node(puppet::leaf_node(
                     id,
-                    "mesh_group",
+                    "cage",
                     &format!("filler_{index:03}"),
                     N_ROOT,
                 ));
@@ -756,19 +895,14 @@ fn tree(c: &mut Catalogue) {
 
     // Every pair the containment table permits, in one file. The permit half of
     // the same table-driven criterion the fixtures above drive the refuse half
-    // of. `rigged` already carries composite→mesh group, composite→part, mesh
-    // group→part, mesh group→physics and physics→physics.
+    // of. `rigged` already carries composite→cage, composite→part, cage→part,
+    // cage→physics and physics→physics.
     c.variant(
         "rigged:containment-permitted",
         Expect::Accepted,
         "every container-and-child pair the containment table permits, in one file",
         |doc| {
-            doc.push_node(puppet::leaf_node(
-                SPARE,
-                "mesh_group",
-                "nested_group",
-                N_BODY,
-            ));
+            doc.push_node(puppet::leaf_node(SPARE, "cage", "nested_cage", N_BODY));
             doc.push_node(puppet::leaf_node(
                 SPARE + 1,
                 "composite",

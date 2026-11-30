@@ -447,6 +447,7 @@ mod tests {
             target: Id(NODE),
             values: BindingValues::Transform(values),
             stale,
+            grid: None,
         }
     }
 
@@ -458,6 +459,7 @@ mod tests {
             target: Id(NODE),
             values: BindingValues::Deformation(values),
             stale: false,
+            grid: None,
         }
     }
 

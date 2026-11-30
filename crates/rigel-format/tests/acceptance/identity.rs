@@ -52,7 +52,7 @@ fn references(puppet: &Puppet) -> Vec<(&'static str, Id, Id)> {
                 out.push(("part.mask", node.id, part.mask));
             }
             NodeBody::Physics(physics) => out.push(("physics.output", node.id, physics.output)),
-            NodeBody::MeshGroup(_) | NodeBody::Composite => {}
+            NodeBody::Cage(_) | NodeBody::Composite => {}
         }
     }
     for binding in &puppet.bindings {

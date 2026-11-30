@@ -25,6 +25,19 @@ const VERSION_MINOR: u64 = 1;
 /// exercises a trigger rather than leaving the field untested.
 const EVENT_ON_LOAD: &str = "on_load";
 
+/// The resolution and extent every generated cage carries.
+///
+/// **Fixed here rather than declared**, because
+/// `docs/requirements/platform.md`'s dimension table has no cage row: it
+/// counts tree entries and never a deformer's resolution. A single modest
+/// grid keeps every generated workload a valid puppet at the shape the format
+/// now specifies, which is what the rename needs; **choosing the figures the
+/// budgets are stated against is a dimension question** and belongs with
+/// whatever adds that row.
+const CAGE_ROWS: u64 = 4;
+const CAGE_COLUMNS: u64 = 4;
+const CAGE_EXTENT: [f64; 2] = [400.0, 400.0];
+
 /// A built workload: the archive bytes, and what the declaration actually came
 /// to.
 pub struct Workload {
@@ -71,7 +84,7 @@ pub struct Achieved {
     /// Tree entries in total: the row above **plus** physics.
     pub tree_entries: usize,
     pub composites: usize,
-    pub mesh_groups: usize,
+    pub cages: usize,
     pub mask_references: usize,
     pub physics_nodes: usize,
     pub vertices: usize,
@@ -148,7 +161,7 @@ struct Tree {
     /// equals itself, and would print unchanged through a regression in the
     /// mesh builder or the tree walk.
     composites: usize,
-    mesh_groups: usize,
+    cages: usize,
     mask_references: usize,
     vertices: usize,
     triangles: usize,
@@ -225,7 +238,7 @@ impl<'a> Builder<'a> {
             nodes: tree.nodes.len() - tree.physics,
             tree_entries: tree.nodes.len(),
             composites: tree.composites,
-            mesh_groups: tree.mesh_groups,
+            cages: tree.cages,
             mask_references: tree.mask_references,
             physics_nodes: tree.physics,
             vertices: tree.vertices,
@@ -355,8 +368,8 @@ impl<'a> Builder<'a> {
     /// The node tree, in depth-first preorder with siblings in draw order.
     fn tree(&mut self, texture_ids: &[u64], sizes: &[[u32; 2]], plans: &[ParameterPlan]) -> Tree {
         let d = self.dimensions;
-        let mesh_groups = d.mesh_groups();
-        let container_count = d.composites + mesh_groups;
+        let cages = d.cages();
+        let container_count = d.composites + cages;
 
         // Containers first, as a four-way tree rather than one fan: a tree of
         // real depth is what a rigger builds, and tree depth is a load limit of
@@ -368,7 +381,7 @@ impl<'a> Builder<'a> {
             let kind = if index < d.composites {
                 "composite"
             } else {
-                "mesh_group"
+                "cage"
             };
             let parent_slot = if index == 0 {
                 None
@@ -526,6 +539,16 @@ impl<'a> Builder<'a> {
                             json!(texture_ids[index % texture_ids.len()]),
                         );
                     }
+                    "cage" => {
+                        // A resolution and an extent, and **no rest points**:
+                        // they are regular by construction. The resolution is
+                        // fixed here rather than drawn from the dimension
+                        // table because `platform.md` has no cage row yet —
+                        // see the note on `CAGE_ROWS`.
+                        object.insert("rows".into(), json!(CAGE_ROWS));
+                        object.insert("columns".into(), json!(CAGE_COLUMNS));
+                        object.insert("extent".into(), json!(CAGE_EXTENT));
+                    }
                     "physics" => {
                         object.insert("angle_damping".into(), json!(self.rng.real(0.2, 0.8)));
                         object.insert("frequency".into(), json!(self.rng.real(0.5, 3.0)));
@@ -550,7 +573,7 @@ impl<'a> Builder<'a> {
         // declaration, so that a tree which does not hold what was asked for
         // reports what it actually holds.
         let mut composites = 0usize;
-        let mut mesh_groups = 0usize;
+        let mut cages = 0usize;
         let mut physics = 0usize;
         let mut mask_references = 0usize;
         let mut vertices = 0usize;
@@ -558,7 +581,7 @@ impl<'a> Builder<'a> {
         for node in &nodes {
             match node.get("kind").and_then(Value::as_str) {
                 Some("composite") => composites += 1,
-                Some("mesh_group") => mesh_groups += 1,
+                Some("cage") => cages += 1,
                 Some("physics") => physics += 1,
                 _ => {}
             }
@@ -583,7 +606,7 @@ impl<'a> Builder<'a> {
             containers,
             physics,
             composites,
-            mesh_groups,
+            cages,
             mask_references,
             vertices,
             triangles,

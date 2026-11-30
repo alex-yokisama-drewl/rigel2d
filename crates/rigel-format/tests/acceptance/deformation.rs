@@ -782,9 +782,6 @@ fn cage_6_a_cage_binding_carries_its_grid_and_a_mesh_binding_does_not() {
 /// while every offset has re-attached to a different point, and the damage shows
 /// only when the parameter moves.
 #[test]
-#[ignore = "needs rigged:cage-regrid — a cage deformation binding whose stored grid \
-            is a different factorisation of the same point count, with no operation \
-            behind it. See CAGE-6"]
 fn cage_6_a_regridded_binding_is_stale_and_saves_unchanged() {
     let source = fixture("rigged:cage-regrid");
     assert!(
@@ -815,8 +812,6 @@ fn cage_6_a_regridded_binding_is_stale_and_saves_unchanged() {
 ///
 /// A file contradicting itself is not a rig whose subject moved.
 #[test]
-#[ignore = "needs rigged:cage-binding-count — a cage deformation binding whose value \
-            count disagrees with its own stored grid. See CAGE-6"]
 fn cage_6_a_binding_disagreeing_with_its_own_grid_is_malformed() {
     let rule = the_rule_named("rigged:cage-binding-count");
     assert!(!rule.is_empty(), "refused naming one rule: {rule}");

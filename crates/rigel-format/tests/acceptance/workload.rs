@@ -202,7 +202,7 @@ fn compare(declared: &Dimensions, loaded: &Puppet) {
     let kinds = kind_counts(loaded);
     let parts = *kinds.get("part").unwrap_or(&0);
     let composites = *kinds.get("composite").unwrap_or(&0);
-    let mesh_groups = *kinds.get("mesh_group").unwrap_or(&0);
+    let cages = *kinds.get("cage").unwrap_or(&0);
     let physics = *kinds.get("physics").unwrap_or(&0);
 
     row("parts", declared_parts, &parts);
@@ -213,7 +213,7 @@ fn compare(declared: &Dimensions, loaded: &Puppet) {
     row(
         "nodes (excluding physics)",
         declared_nodes,
-        &(parts + composites + mesh_groups),
+        &(parts + composites + cages),
     );
     row(
         "tree entries (nodes + physics)",
@@ -221,7 +221,7 @@ fn compare(declared: &Dimensions, loaded: &Puppet) {
         &(loaded.nodes.len() as i128),
     );
     row("composites", declared_composites, &composites);
-    row("mesh groups", &declared.mesh_groups(), &mesh_groups);
+    row("cages", &declared.cages(), &cages);
     row("physics nodes", declared_physics_nodes, &physics);
 
     row(
@@ -544,7 +544,7 @@ fn kind_counts(loaded: &Puppet) -> BTreeMap<&'static str, i128> {
     for node in &loaded.nodes {
         let kind = match node.body {
             NodeBody::Part(_) => "part",
-            NodeBody::MeshGroup(_) => "mesh_group",
+            NodeBody::Cage(_) => "cage",
             NodeBody::Composite => "composite",
             NodeBody::Physics(_) => "physics",
         };
@@ -562,15 +562,14 @@ fn count_nodes(loaded: &Puppet, mut matching: impl FnMut(&NodeBody) -> bool) -> 
 }
 
 /// Mesh vertices and triangles over the whole puppet, which is the unit both
-/// rows are stated in. Every kind that carries a mesh is counted, not only
-/// parts.
+/// rows are stated in. Every kind that carries a mesh is counted — which at
+/// format major 2 is the part alone, since a cage holds no mesh.
 fn geometry(loaded: &Puppet) -> (i128, i128) {
     let mut vertices = 0i128;
     let mut triangles = 0i128;
     for node in &loaded.nodes {
         let mesh = match &node.body {
             NodeBody::Part(part) => Some(&part.mesh),
-            NodeBody::MeshGroup(group) => Some(&group.mesh),
             _ => None,
         };
         if let Some(mesh) = mesh {

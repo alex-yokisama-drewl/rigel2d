@@ -56,9 +56,10 @@ pub(crate) struct ResolvedNode {
     pub(crate) id: Id,
     /// The containing node, or `None` for a root.
     pub(crate) parent: Option<NodeHandle>,
-    /// How many vertices this node's own mesh has. Zero for a kind that has
-    /// none, which is what makes a composite's or a physics node's deformation
-    /// an empty slice rather than a special case.
+    /// How many points this node **owns** — a part's mesh vertices, or a
+    /// cage's grid points. Zero for a kind that owns none, which is what makes
+    /// a composite's or a physics node's deformation an empty slice rather
+    /// than a special case.
     pub(crate) vertices: usize,
     /// The part this one is masked by, resolved from `Part::mask`.
     pub(crate) mask: Option<NodeHandle>,
@@ -542,7 +543,7 @@ impl Resolved {
                         find(&textures_by_id, part.texture),
                         None,
                     ),
-                    NodeBody::MeshGroup(group) => (group.mesh.vertices.len(), None, None, None),
+                    NodeBody::Cage(cage) => (cage.points() as usize, None, None, None),
                     NodeBody::Composite => (0, None, None, None),
                     NodeBody::Physics(physics) => (0, None, None, parameter_of(physics.output)),
                 };
@@ -869,26 +870,68 @@ fn rest_parameters(puppet: &Puppet) -> Vec<f32> {
     rest
 }
 
-/// Every node's mesh as authored, flat, one run per node.
+/// Every node's own points at rest, flat, one run per node.
 ///
-/// A part and a mesh group carry one; a composite and a physics node carry
-/// none, which is what makes their geometry an empty slice rather than a
-/// special case. The narrowing to `f32` happens here, which is the rule the
-/// rest of the pass follows: a stored number becomes an evaluated one at the
-/// boundary, once, rather than per frame.
+/// A part's are its mesh as authored. A cage's are **derived rather than
+/// stored**: regular by construction, evenly spaced across its extent and
+/// centred on the node's origin, row-major — `docs/format.md`, *A cage*. A
+/// composite and a physics node own none, which is what makes their geometry
+/// an empty slice rather than a special case.
+///
+/// The narrowing to `f32` happens here, which is the rule the rest of the pass
+/// follows: a stored number becomes an evaluated one at the boundary, once,
+/// rather than per frame.
+///
+/// **This is not influence.** How a point *beneath* a cage maps into it is
+/// derived at install and is S4c's; this is the cage's own geometry, read the
+/// way a part's mesh is.
 fn rest_vertices(puppet: &Puppet) -> Vec<[f32; 2]> {
     let mut rest = Vec::new();
     for node in &puppet.nodes {
-        let mesh = match &node.body {
-            NodeBody::Part(part) => Some(&part.mesh),
-            NodeBody::MeshGroup(group) => Some(&group.mesh),
-            NodeBody::Composite | NodeBody::Physics(_) => None,
-        };
-        if let Some(mesh) = mesh {
-            rest.extend(mesh.vertices.iter().map(|[x, y]| [*x as f32, *y as f32]));
+        match &node.body {
+            NodeBody::Part(part) => {
+                rest.extend(
+                    part.mesh
+                        .vertices
+                        .iter()
+                        .map(|[x, y]| [*x as f32, *y as f32]),
+                );
+            }
+            NodeBody::Cage(cage) => rest.extend(cage_rest_points(cage)),
+            NodeBody::Composite | NodeBody::Physics(_) => {}
         }
     }
     rest
+}
+
+/// A cage's rest grid, row-major, centred on the node's origin.
+///
+/// Tolerant, because install cannot fail ([I4](../../../docs/invariants.md)):
+/// a resolution below two, which `cage-resolution-at-least-two` refuses, would
+/// divide by zero here, so a single row or column sits on the centre line
+/// instead. Only a puppet nothing validated reaches that branch.
+fn cage_rest_points(cage: &rigel_format::Cage) -> Vec<[f32; 2]> {
+    let [width, height] = cage.extent;
+    // Interpolated from the two ends rather than accumulated from a step, so
+    // that the last point lands exactly on the extent and reflecting a point
+    // across either axis finds another point (`CAGE-1`).
+    let at = |span: f64, index: u64, count: u64| {
+        if count < 2 {
+            0.0
+        } else {
+            span * (index as f64 / (count - 1) as f64 - 0.5)
+        }
+    };
+    let mut points = Vec::with_capacity(cage.points() as usize);
+    for row in 0..cage.rows {
+        for column in 0..cage.columns {
+            points.push([
+                at(width, column, cage.columns) as f32,
+                at(height, row, cage.rows) as f32,
+            ]);
+        }
+    }
+    points
 }
 
 /// A parameter's derived keypoint grid.
@@ -1452,6 +1495,51 @@ mod tests {
         }
     }
 
+    /// A cage's rest grid is **regular, row-major and centred on the node's
+    /// origin** — derived from three numbers rather than stored, which is what
+    /// makes a grid that is not regular unreachable (`CAGE-1`).
+    #[test]
+    fn a_cages_rest_grid_is_regular_and_centred() {
+        let cage = rigel_format::Cage {
+            rows: 3,
+            columns: 2,
+            extent: [4.0, 10.0],
+        };
+        assert_eq!(
+            cage_rest_points(&cage),
+            vec![
+                [-2.0, -5.0],
+                [2.0, -5.0],
+                [-2.0, 0.0],
+                [2.0, 0.0],
+                [-2.0, 5.0],
+                [2.0, 5.0],
+            ],
+            "row-major, evenly spaced across the extent, centred on the origin"
+        );
+    }
+
+    /// The centring clause stated as the property it exists for: reflecting
+    /// any rest point across either axis of the node's own space finds another
+    /// rest point, which is what makes a mirrored cage map points onto points.
+    #[test]
+    fn reflecting_a_rest_point_across_either_axis_finds_another() {
+        let points = cage_rest_points(&rigel_format::Cage {
+            rows: 4,
+            columns: 5,
+            extent: [20.0, 6.0],
+        });
+        for [x, y] in &points {
+            for mirrored in [[-x, *y], [*x, -y], [-x, -y]] {
+                assert!(
+                    points.contains(&mirrored),
+                    "{mirrored:?} is the reflection of {:?} and is not a rest point",
+                    [x, y]
+                );
+            }
+        }
+    }
+
     fn part(mask: Id, vertices: usize) -> NodeBody {
         NodeBody::Part(Part {
             mesh: mesh(vertices),
@@ -1521,6 +1609,7 @@ mod tests {
             target: Id(target),
             values: BindingValues::Transform(vec![transform(0.0), transform(1.0)]),
             stale,
+            grid: None,
         }
     }
 

@@ -1004,9 +1004,16 @@ impl Writer<'_> {
         );
         match &node.body {
             NodeBody::Composite => out.text("kind", "composite"),
-            NodeBody::MeshGroup(group) => {
-                out.text("kind", "mesh_group");
-                self.mesh(&mut out, node.id, &group.mesh);
+            NodeBody::Cage(cage) => {
+                out.text("kind", "cage");
+                // All three always written: `docs/format.md`'s absent-when-
+                // default rule binds exactly the fields that document gives a
+                // default, and it gives none of these one. A cage's rest
+                // points are **not** here — they are regular by construction
+                // and derived from these three numbers.
+                out.integer("rows", cage.rows);
+                out.integer("columns", cage.columns);
+                out.put("extent", pair(cage.extent));
             }
             NodeBody::Part(part) => {
                 out.text("kind", "part");
@@ -1123,9 +1130,9 @@ impl Writer<'_> {
         out.into_json()
     }
 
-    /// The geometry a part or a mesh group carries. **Absent is an empty mesh**:
-    /// a mesh group that deforms nothing yet carries none, which is what
-    /// `rigged:containment-permitted` is built from.
+    /// The geometry a part carries. **Absent is an empty mesh**: a part with
+    /// no geometry yet carries none, which is what the containment fixtures'
+    /// added leaves are built from. A cage holds no mesh at all.
     fn mesh(&self, out: &mut Object, owner: Id, mesh: &Mesh) {
         if mesh.vertices.is_empty()
             && mesh.uvs.is_empty()
@@ -1259,6 +1266,19 @@ impl Writer<'_> {
         // Written only when set (`docs/format.md`, *Stale bindings are a state*).
         if binding.stale {
             out.put("stale", Json::Bool(true));
+        }
+        // A conditional member: the rows and columns a cage binding was
+        // authored against, **never their product**. Written back exactly as
+        // it was read, because it is the record a re-grid is judged against
+        // rather than anything derived from the cage now.
+        if let Some([rows, columns]) = binding.grid {
+            out.put(
+                "grid",
+                Json::Array(vec![
+                    Json::Number(rows.to_string()),
+                    Json::Number(columns.to_string()),
+                ]),
+            );
         }
         self.preserve(&mut out, binding.id, &[]);
         out.into_json()
@@ -1466,7 +1486,7 @@ impl Writer<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::puppet::{Axis, AxisPolarity, BindingKind, Keypoint, MeshGroup};
+    use crate::puppet::{Axis, AxisPolarity, BindingKind, Cage, Keypoint};
 
     fn transform() -> Transform {
         Transform {
@@ -1476,21 +1496,17 @@ mod tests {
         }
     }
 
-    fn empty_mesh() -> Mesh {
-        Mesh {
-            vertices: Vec::new(),
-            uvs: Vec::new(),
-            triangles: Vec::new(),
-        }
-    }
-
     fn node(id: u64, parent: u64) -> Node {
         Node {
             id: Id(id),
             parent: Id(parent),
             name: format!("n{id}"),
             transform: transform(),
-            body: NodeBody::MeshGroup(MeshGroup { mesh: empty_mesh() }),
+            body: NodeBody::Cage(Cage {
+                rows: 2,
+                columns: 2,
+                extent: [64.0, 64.0],
+            }),
             extensions: Extensions::default(),
         }
     }
@@ -1721,6 +1737,7 @@ mod tests {
             target: Id(11),
             values: BindingValues::Transform(vec![mark(1.0), mark(0.0), mark(-1.0)]),
             stale: false,
+            grid: None,
         });
 
         let ordered = canonicalise(&puppet);

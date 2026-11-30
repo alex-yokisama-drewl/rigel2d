@@ -55,6 +55,12 @@ const JUST_OVER: &[(LimitKind, &str)] = &[
         LimitKind::TotalKeyframeCount,
         "rigged:keyframes-over-aggregate",
     ),
+    (LimitKind::CageRowCount, "rigged:cage-rows-over-limit"),
+    (LimitKind::CageColumnCount, "rigged:cage-columns-over-limit"),
+    // The fixture that tells a product check apart from two factor checks: it
+    // sits inside both factor limits and over their product, so a build with
+    // two independent checks and no product one accepts it.
+    (LimitKind::CageGridPointCount, "rigged:cage-grid-over-limit"),
 ];
 
 /// A kind whose just-over fixture does not exist yet, and what stands between

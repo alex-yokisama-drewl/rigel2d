@@ -40,7 +40,7 @@ and that document is a defect in the crate.
 Both are reported in `docs/wip/s2-format.md`'s handoff. Neither is this crate's to settle.
 
 **`one-part`.** The fixture catalogue calls it "the smallest valid puppet: one root part, one
-texture, nothing else". `docs/format.md` says the root is a kind that contains — a mesh group or
+texture, nothing else". `docs/format.md` says the root is a kind that contains — a cage or
 a composite — and gives its reasoning in terms of what an import produces. A root part is
 therefore invalid, and the two claims cannot both hold. The fixture here keeps *valid*, which is
 the property the catalogue leans on, and wraps the part in a composite. `root-is-part` is the
@@ -81,6 +81,12 @@ The figures this crate still spells out for itself are the `PROVISIONAL_*` const
   — `rigged:triggers-over-limit`, `rigged:coordinates-over-limit` — and a unit test here pins the
   fixture to the constant, so the constant and the row in `limits.rs` can only drift if both are
   edited. `limits.rs` names the constant in its own note for the same reason.
+- `PROVISIONAL_CAGE_ROWS`, `PROVISIONAL_CAGE_COLUMNS` and `PROVISIONAL_CAGE_GRID_POINTS` are in
+  step the same way, with `rigged:cage-rows-over-limit`, `rigged:cage-columns-over-limit` and
+  `rigged:cage-grid-over-limit`. The third is the one worth reading: it is the fixture that tells
+  a **product** check apart from two independent factor checks, so it sits inside both factor
+  limits and over their product. A build checking only `rows` and only `columns` accepts it, and
+  `docs/concerns/security.md` names that shape as the defect the pair exists to catch.
 - `PROVISIONAL_NODE_LIMIT` is **stale**. It is 256; `limits.rs` sets `NodeCount` at 2160, so
   `rigged:near-limit` is nowhere near the node limit and no longer tests what its name says.
   Regenerating it means two thousand nodes in the committed corpus, which is a decision rather

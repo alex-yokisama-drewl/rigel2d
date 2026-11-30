@@ -21,7 +21,7 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum NodeKind {
     Part,
-    MeshGroup,
+    Cage,
     Composite,
     Physics,
 }
@@ -31,7 +31,7 @@ impl NodeKind {
     /// the square of this, so a kind added here is covered without a new test.
     pub const ALL: &'static [NodeKind] = &[
         NodeKind::Part,
-        NodeKind::MeshGroup,
+        NodeKind::Cage,
         NodeKind::Composite,
         NodeKind::Physics,
     ];
@@ -59,7 +59,7 @@ pub struct Declaration {
 /// | Kind | May be root | May contain |
 /// |---|---|---|
 /// | Part | no | nothing — a part is a leaf |
-/// | Mesh group | yes | any kind |
+/// | Cage | yes | any kind |
 /// | Composite | yes | any kind |
 /// | Physics | no | physics only |
 ///
@@ -72,11 +72,11 @@ pub const DECLARATIONS: &[Declaration] = &[
         may_contain: &[],
     },
     Declaration {
-        kind: NodeKind::MeshGroup,
+        kind: NodeKind::Cage,
         may_be_root: true,
         may_contain: &[
             NodeKind::Part,
-            NodeKind::MeshGroup,
+            NodeKind::Cage,
             NodeKind::Composite,
             NodeKind::Physics,
         ],
@@ -86,7 +86,7 @@ pub const DECLARATIONS: &[Declaration] = &[
         may_be_root: true,
         may_contain: &[
             NodeKind::Part,
-            NodeKind::MeshGroup,
+            NodeKind::Cage,
             NodeKind::Composite,
             NodeKind::Physics,
         ],
@@ -114,7 +114,7 @@ fn declaration(kind: NodeKind) -> Option<&'static Declaration> {
 /// check** rather than meaning *no*: a kind added later must arrive with a stated
 /// answer instead of inheriting a default nobody chose (`VAL-24`). A build that
 /// refuses every pair it has no rule for satisfies the rejection half of
-/// `VAL-23` and breaks a composite inside a mesh group, which is permitted.
+/// `VAL-23` and breaks a composite inside a cage, which is permitted.
 ///
 /// **Both kinds must have a row**, not only the parent. A row lists the kinds its
 /// own kind may contain, so a kind added to [`NodeKind::ALL`] with no row of its
@@ -184,14 +184,14 @@ mod tests {
             may_contain(NodeKind::Physics, NodeKind::Physics),
             Some(true)
         );
-        for child in [NodeKind::Part, NodeKind::MeshGroup, NodeKind::Composite] {
+        for child in [NodeKind::Part, NodeKind::Cage, NodeKind::Composite] {
             assert_eq!(may_contain(NodeKind::Physics, child), Some(false));
         }
     }
 
     #[test]
     fn the_kinds_that_contain_contain_every_kind() {
-        for parent in [NodeKind::MeshGroup, NodeKind::Composite] {
+        for parent in [NodeKind::Cage, NodeKind::Composite] {
             for child in NodeKind::ALL {
                 assert_eq!(
                     may_contain(parent, *child),
@@ -204,7 +204,7 @@ mod tests {
 
     /// *The root is a kind that contains* is a necessary condition, not the
     /// whole rule: physics contains physics and still may not be the root,
-    /// because `docs/format.md` names a mesh group or a composite. A kind that
+    /// because `docs/format.md` names a cage or a composite. A kind that
     /// contains nothing must never be rootable, which is the half that would
     /// reintroduce the re-rooting path on every import.
     #[test]
@@ -224,9 +224,9 @@ mod tests {
 
     /// The two kinds `docs/format.md` names, and no others.
     #[test]
-    fn the_root_is_a_mesh_group_or_a_composite() {
+    fn the_root_is_a_cage_or_a_composite() {
         for kind in NodeKind::ALL {
-            let expected = matches!(kind, NodeKind::MeshGroup | NodeKind::Composite);
+            let expected = matches!(kind, NodeKind::Cage | NodeKind::Composite);
             assert_eq!(may_be_root(*kind), Some(expected), "{kind:?} as root");
         }
     }

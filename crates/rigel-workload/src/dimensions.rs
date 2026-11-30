@@ -490,8 +490,8 @@ impl Dimensions {
         }
     }
 
-    /// Mesh groups: the nodes row less the parts and composites it covers.
-    pub fn mesh_groups(&self) -> usize {
+    /// Cages: the nodes row less the parts and composites it covers.
+    pub fn cages(&self) -> usize {
         self.nodes
             .saturating_sub(self.parts)
             .saturating_sub(self.composites)

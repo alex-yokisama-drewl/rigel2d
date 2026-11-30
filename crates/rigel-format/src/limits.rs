@@ -142,6 +142,25 @@ pub enum LimitKind {
     ResponseCurvePoints,
     /// Joints in one chain deformer.
     ChainJointCount,
+    /// Rows of grid points in one cage.
+    CageRowCount,
+    /// Columns of grid points in one cage.
+    CageColumnCount,
+    /// Grid points in one cage — **the product of its rows and its columns**.
+    ///
+    /// A kind of its own because two checked factors do not bound a
+    /// multiplication, and the product is what gets sized from: a deformation
+    /// binding on a cage stores one offset per grid point, and install derives
+    /// one influence per point beneath per enclosing cage. An unchecked
+    /// `rows * columns` in a sizing expression is the defect
+    /// `scripts/allocation-bounded.sh` is being extended to catch
+    /// (`docs/concerns/security.md`, *A product of two file-derived counts in a
+    /// sizing expression has its own limit check*).
+    ///
+    /// It sits **below** the product of the two factor limits, or it would
+    /// bound nothing they did not already bound — the same test
+    /// [`LimitKind::TotalKeyframeCount`] carries.
+    CageGridPointCount,
     /// Bytes in any stored string.
     StringBytes,
     /// Namespaces carried under **one object's** `x` marker — how many distinct
@@ -186,6 +205,9 @@ impl LimitKind {
         LimitKind::ChannelMappingCount,
         LimitKind::ResponseCurvePoints,
         LimitKind::ChainJointCount,
+        LimitKind::CageRowCount,
+        LimitKind::CageColumnCount,
+        LimitKind::CageGridPointCount,
         LimitKind::StringBytes,
         LimitKind::ExtensionNamespaceCount,
         LimitKind::ExtensionDataBytes,
@@ -218,6 +240,9 @@ impl LimitKind {
             LimitKind::ChannelMappingCount => "channel-mapping-count",
             LimitKind::ResponseCurvePoints => "response-curve-points",
             LimitKind::ChainJointCount => "chain-joint-count",
+            LimitKind::CageRowCount => "cage-row-count",
+            LimitKind::CageColumnCount => "cage-column-count",
+            LimitKind::CageGridPointCount => "cage-grid-point-count",
             LimitKind::StringBytes => "string-bytes",
             LimitKind::ExtensionNamespaceCount => "extension-namespace-count",
             LimitKind::ExtensionDataBytes => "extension-data-bytes",
@@ -481,6 +506,41 @@ pub const FIGURES: &[Figure] = &[
                one strand is far past any rig",
     },
     Figure {
+        kind: LimitKind::CageRowCount,
+        limit: Some(256),
+        basis: Basis::Provisional,
+        note: "no dimension: the table has no cage row. 256 rows across one \
+               region of art is far past any rig — a cage is a coarse frame over \
+               several parts, not a mesh. It must match PROVISIONAL_CAGE_ROWS in \
+               crates/rigel-fixtures, or rigged:cage-rows-over-limit is just over \
+               nothing",
+    },
+    Figure {
+        kind: LimitKind::CageColumnCount,
+        limit: Some(256),
+        basis: Basis::Provisional,
+        note: "no dimension: the same figure as CageRowCount, and for the same \
+               reason — the two axes of a cage's grid are the same quantity and \
+               nothing distinguishes them. It must match \
+               PROVISIONAL_CAGE_COLUMNS in crates/rigel-fixtures, or \
+               rigged:cage-columns-over-limit is just over nothing",
+    },
+    Figure {
+        kind: LimitKind::CageGridPointCount,
+        limit: Some(16_384),
+        basis: Basis::Derived,
+        note: "the product of a cage's rows and columns, which is what gets \
+               sized from — a deformation binding stores one offset per grid \
+               point. Below the 65536 the two factor limits permit together, \
+               deliberately: an aggregate at the product bounds nothing the \
+               factors did not. 16384 points is a 128-square grid over one \
+               region of art and far past any rig, and it stays under \
+               VertexCount so a cage binding's offsets meet this limit first. \
+               It must match PROVISIONAL_CAGE_GRID_POINTS in \
+               crates/rigel-fixtures, or rigged:cage-grid-over-limit is just \
+               over nothing",
+    },
+    Figure {
         kind: LimitKind::StringBytes,
         limit: Some(4096),
         basis: Basis::Provisional,
@@ -637,6 +697,45 @@ mod tests {
         assert!(
             declared_limit(LimitKind::TotalLoadMemory).expect("a figure") >= limit,
             "the whole load may hold at least one entry's worth"
+        );
+    }
+
+    /// A cage's grid-point limit binds tighter than its two factor limits
+    /// together, or it bounds nothing they did not already bound.
+    ///
+    /// The assertion [`LimitKind::TotalKeyframeCount`] carries against its own
+    /// per-item limits, applied to the one other product the format declares.
+    /// A figure raised to `rows * columns` would leave both factor checks green
+    /// and make the product check decorative.
+    #[test]
+    fn the_cage_grid_limit_binds_tighter_than_its_two_factors() {
+        let rows = declared_limit(LimitKind::CageRowCount).expect("a figure");
+        let columns = declared_limit(LimitKind::CageColumnCount).expect("a figure");
+        let points = declared_limit(LimitKind::CageGridPointCount).expect("a figure");
+        assert!(
+            points < rows * columns,
+            "the factor limits permit {} grid points and the product limit is \
+             {points}, which bounds nothing they did not",
+            rows * columns
+        );
+        assert!(
+            points >= rows.max(columns),
+            "a cage at the maximum on one axis and two on the other must still \
+             be admitted, or the factor limits can never fire"
+        );
+    }
+
+    /// A cage binding's offsets are one per grid point, so the grid limit has
+    /// to fire before the per-keypoint offset list meets `VertexCount`.
+    ///
+    /// Otherwise `rigged:cage-grid-over-limit` is refused by a mesh limit for a
+    /// node that carries no mesh, which is the just-over fixture testing the
+    /// wrong rule.
+    #[test]
+    fn a_cages_grid_is_bounded_below_the_vertex_limit() {
+        assert!(
+            declared_limit(LimitKind::CageGridPointCount).expect("a figure")
+                < declared_limit(LimitKind::VertexCount).expect("a figure")
         );
     }
 

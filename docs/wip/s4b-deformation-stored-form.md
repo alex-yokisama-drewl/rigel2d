@@ -15,7 +15,7 @@ new limit has its own rejected fixture; `joints` survives a canonical save in au
 
 ## Status
 
-**Current task:** 2 — a cage replaces the mesh group.
+**Current task:** 3 — a chain deformer becomes a node kind.
 **Blocked on:** nothing. **One answer is owed and does not block task 2:** the current version
 is **2.1**, and [format.md](../format.md) has been corrected to match. The minor is never zero:
 `VER-4` needs a fixture at an earlier version this build *upgrades*, a differing major is
@@ -23,10 +23,11 @@ refused rather than upgraded, so that fixture must share the current major — w
 no earlier minor of. The same rule held at 1.1. **The major is 2 either way**, and nothing
 about the break turns on the minor.
 
-**Starting state:** master at `e290d0f`, 486 tests passing, `docs-check` clean. S4 merged as
-PR #17. The documents describe format major 2 and **the code still carries the 1.x shape** —
-`NodeKind::MeshGroup` and a part that owns its chain deformer. That gap is deliberate and this
-subsystem is what closes it.
+**Starting state:** master at `e290d0f`, `docs-check` clean. S4 merged as PR #17. The documents
+described format major 2 and **the code still carried the 1.x shape** — `NodeKind::MeshGroup`
+and a part that owns its chain deformer. That gap is deliberate and this subsystem is what
+closes it. Task 2 closed the cage half; **a part still owns its chain deformer**, which is
+task 3's.
 
 ---
 
@@ -246,13 +247,25 @@ implements — the tests therefore assert the *structure* (one rule named, an of
 sibling defects naming distinct rules) rather than a spelling. `WORK-7`'s rows wait on the
 `LimitKind`s task 5 declares, the same way the others wait on fixtures.
 
-### 2. A cage replaces the mesh group — `todo`
+### 2. A cage replaces the mesh group — `done`
 
 `NodeKind::Cage`, carrying rows, columns and an extent. Validation rules for each, each with its
 own rejected fixture. The rename reaches every identifier, doc comment and fixture comment.
 
 **Done when:** section B's stored criteria pass, no occurrence of *mesh group* survives in
 `crates/` or `docs/`, and rows × columns has a limit check rather than two independent ones.
+
+**Done.** Section B's five stored criteria pass; `CAGE-6`'s two `#[ignore]`d rows are un-ignored
+and pass, because their fixtures now exist. The suite is red in seven places and **every one is
+named as task 3's or task 4's**: `def_1`, `def_3`, `chn_1` and
+`a_chain_deformer_stores_its_joints_and_nothing_else` wait on the chain-deformer node kind;
+`jnt_1`, `jnt_3` and `jnt_6` wait on the `joint` binding. Twelve red became seven, and fifteen
+ignored became thirteen.
+
+The one `mesh_group` left in `crates/` is in
+`crates/rigel-fixtures/src/puppet.rs`'s `superseded_part_deformer`, which writes it as a **value
+in a 1.x file**. It is not a name for anything this build has, and rewriting it would make the
+fixture a 1.x file carrying a 2.x kind — a shape nobody ever wrote. The function says so.
 
 ### 3. A chain deformer becomes a node kind — `todo`
 
@@ -328,6 +341,49 @@ than deleting it.
   *the reader accepts more than the writer emits*.
 - The corpus and the workload digests regenerate and match.
 
+*(task 2)*
+
+- **`NodeKind::Cage` and `NodeBody::Cage(Cage)`**, replacing `MeshGroup` across `rigel-format`,
+  `rigel-runtime`, `rigel-fixtures` and `rigel-workload`. A cage carries `rows`, `columns` and an
+  `extent` and **no mesh and no rest points**; `Cage::points()` is the row-major product, and it
+  saturates.
+- **The rename took the comments, the schema, the fixture names and the READMEs** — not only the
+  identifiers. `rigged:part-contains-mesh-group` and `rigged:physics-contains-mesh-group` became
+  `…-cage`, and their files are deleted rather than left beside the new ones.
+- **A `grid` on a `Binding`**, `Option<[u64; 2]>` — the rows and columns, never their product —
+  read, validated, written back and round-tripped.
+- **New validation rules**, each with a row in `schema/README.md`'s boundary table and a unit
+  test. `cage-resolution-at-least-two` and `cage-extent-positive` are `DEG-1`'s cage rows and
+  each has its own rejected fixture; `cage-binding-declares-its-grid` and
+  `cage-binding-values-match-its-own-grid` are the two halves `format.md` asks of a cage
+  binding.
+- **`VAL-5` now derives staleness per binding kind.** On a cage it is the stored `grid` against
+  the cage's resolution, so a re-grid preserving the product is stale and unmarked is invalid.
+  The rule is the existing `binding-value-count-agrees-with-stale-mark`, both directions intact.
+- **New load limits** — `CageRowCount`, `CageColumnCount` and `CageGridPointCount` — each with a
+  row in `FIGURES` and **each with a just-over fixture in `JUST_OVER`**, so nothing went into
+  `OWED`. A unit test asserts the product limit binds tighter than its two factors, the way
+  `TotalKeyframeCount` already does against its own.
+- **New fixtures, each refused by the rule or limit it was built for** and each verified through
+  `rigel-validate`:
+
+  | Fixture | Refused by |
+  |---|---|
+  | `rigged:cage-rows-below-two` | `cage-resolution-at-least-two` |
+  | `rigged:cage-columns-below-two` | `cage-resolution-at-least-two` |
+  | `rigged:cage-extent-nonfinite` | `numbers-finite` |
+  | `rigged:cage-extent-nonpositive` | `cage-extent-positive` |
+  | `rigged:cage-binding-count` | `cage-binding-values-match-its-own-grid` |
+  | `rigged:cage-rows-over-limit` | `limit.cage-row-count` |
+  | `rigged:cage-columns-over-limit` | `limit.cage-column-count` |
+  | `rigged:cage-grid-over-limit` | `limit.cage-grid-point-count` |
+  | `rigged:cage-regrid` | nothing — accepted, and reported stale |
+- **`rigged` carries a deformation binding on its cage with its `grid`**, which the catalogue now
+  requires, so cage-binding staleness has a subject.
+- **The runtime derives a cage's rest grid** rather than reading one: regular, row-major, centred
+  on the node's origin, from the closed form in `format.md`. Unit-tested, including the
+  reflection property `CAGE-1` names.
+
 **Decisions made:**
 
 - **2.1 rather than 2.0**, above in *Decisions*. Touches `[proposed]` — flagged.
@@ -346,6 +402,33 @@ than deleting it.
   `save::tests::the_manifest_carries_the_name_and_the_version`. The *shape* of the manifest is
   still a literal, which is what that test is about; the numbers made it the one test a version
   bump breaks for no reason.
+
+*(task 2)*
+
+- **`rigged`'s cage is three by four**, not square. A square grid has no second factorisation of
+  its point count that is a different shape, so a square cage could not carry
+  `rigged:cage-regrid` at all — which is the fixture for the whole of `CAGE-6`.
+- **The degenerate-cage and over-limit fixtures add a cage beside `rigged`'s** rather than
+  breaking `rigged`'s own. `rigged` now carries a deformation binding on its cage, so changing
+  that cage's resolution makes the binding's grid disagree too and the fixture carries two
+  defects. The forbidden-containment fixtures already use this shape.
+- **A non-finite extent is `numbers-finite` and not `cage-extent-positive`.** `DEG-1` asks for a
+  fixture per defect naming the rule that fired, and `security.md` asks that every stored number
+  be covered by the finiteness walk. Both are satisfied by letting the walk take finiteness and
+  the cage rule take the sign; the sign check is written so `NaN` falls to the walk rather than
+  to both.
+- **`CageGridPointCount` is `Basis::Derived` at 16384, below the 65536 its two factor limits
+  permit together.** An aggregate set at the product bounds nothing the factors did not — the
+  lesson `TotalKeyframeCount`'s note already carries — and it sits under `VertexCount` so a cage
+  binding's offsets meet the grid limit first rather than a mesh limit for a node with no mesh.
+- **The runtime derives a cage's rest points now rather than leaving the cage at zero points.**
+  The validator has to know a cage owns `rows * columns` points for `VAL-5` and `CAGE-8`, and the
+  runtime's node spans require the rest positions to agree with that count — a cage at zero would
+  make `pose.deformation(cage)` silently empty while the file carries one offset per grid point
+  per keypoint. This is the cage's **own** geometry, read the way a part's mesh is; **nothing
+  here derives influence or displaces anything**, which stays S4c's.
+- **`rigged`'s cage binding reads `body_lean`**, the parameter the transform binding on that same
+  cage already reads. The reason is in *Traps*.
 
 **Contradicts docs:**
 
@@ -370,6 +453,35 @@ than deleting it.
   rendered line tells a person their file is older, but it is the one thing a rigger reading it
   might want and does not get.
 
+*(task 2)*
+
+- **[deformation-acceptance.md](../requirements/deformation-acceptance.md)'s section H is in this
+  subsystem's acceptance criteria and has no test.** The assignment above brought `DEG-1` into
+  scope on 2026-11-30 — *refused at validation by a named rule, with its own rejected fixture*,
+  which is stored-form work start to finish. `crates/rigel-format/tests/acceptance/deformation.rs`
+  was commissioned before that and its header says H is excluded as needing evaluation, so
+  **nothing design-blind asserts `DEG-1`**. The cage half is covered here by unit tests and by
+  fixtures verified through `rigel-validate`, which is the implementer testing their own work —
+  the thing `docs/testing.md` forbids and task 1b existed to stop. Tasks 3 and 5 hit this again.
+- **[puppet-acceptance.md](../requirements/puppet-acceptance.md), `VAL-16`: "cages and composites
+  are the kinds that contain".** True as far as it goes and it will be wrong at task 3: a chain
+  deformer contains too. Worth a sweep for the same phrasing elsewhere once that kind lands.
+- **[format.md](../format.md), *A cage*, is silent on the type of `rows` and `columns`.** It says
+  *at least 2* and nothing about signedness or width. Read here as a non-negative whole number;
+  a third-party writer emitting `3.0` is refused, which nothing in the document sanctions either
+  way.
+- **[format.md](../format.md), *A binding*, does not say where `grid` sits in the stored order.**
+  It does not have to — members are sorted — but the sentence *also carries the `grid` it was
+  authored against* reads as positional and is not.
+- **[concerns/security.md](../concerns/security.md)'s entry — *a product of two file-derived
+  counts in a sizing expression has its own limit check* — now has a subject and the script half
+  is still owed.** `LimitKind::CageGridPointCount` is checked in `decode.rs`, but
+  `scripts/allocation-bounded.sh` was not extended to flag an unchecked multiplication, and its
+  own scope comment covers the decoder and the archive reader only — the runtime, where the
+  install derivation will size from this product, is outside it. The entry beneath it
+  (*every module that sizes an allocation from stored counts is inside the gate's scope*) is the
+  same gap read from the other side.
+
 **Traps:**
 
 - **A fixture for a superseded shape derived from the current base fixture is a time bomb.** It
@@ -386,13 +498,53 @@ than deleting it.
   only thing standing between that and a fixture changing shape unnoticed is
   `scripts/fixtures-check.sh` rebuilding from the builder.
 
+*(task 2)*
+
+- **Adding a binding to `rigged` is not a local change, and this cost most of the debugging.**
+  `crates/rigel-runtime/tests/acceptance/animation.rs`'s `moves_a_physics_anchor` reads *a
+  binding on a node at or above a physics node* as *a binding that moves that node's anchor*,
+  and uses it to choose which branch `TRACK-2` asserts. `rigged`'s cage is an ancestor of its
+  physics node, so putting the new cage binding on `head_turn` made that predicate true while a
+  **deformation** binding moves no transform and so no anchor — and `TRACK-2` failed on the
+  wrong branch. Putting it on `mouth_open` instead failed differently: `rigged:layered` adds a
+  keypoint to that parameter, so the binding's value count stopped matching. It reads
+  `body_lean`, whose transform binding already targets the cage, so every predicate's answer is
+  unchanged. **The predicate becomes right in S4c**, when a deformer displaces descendant
+  origins, so do not "fix" it here.
+- **A non-finite number cannot be written through `serde_json`.** `json!(f64::INFINITY)` is
+  `null`, silently. `rigged:cage-extent-nonfinite` goes through `Doc::raws` and the literal
+  `1e400`, the way the other infinity fixtures do, and its test reads the bytes rather than a
+  parsed tree.
+- **A deformation binding's offsets are bounded by `VertexCount` in the decoder**, whatever the
+  target kind, because the reader has no target to look at. The cage's own limits fire first on
+  a file that declares a `grid`, and `VertexCount` is what stands behind one that does not.
+
 **Assumptions:**
 
 - That section M's acceptance tests being implementer-written is acceptable for now, flagged
   rather than blocking. If it is not, they are four tests to re-derive and the fixture stands.
+- *(task 2)* That `DEG-1`'s cage rows being covered by implementer-written unit tests is
+  acceptable for now, on the same terms. Commissioning section H design-blind would re-derive
+  them.
+- *(task 2)* That the cage figures in `rigel-workload` — a four-by-four grid at 400 by 400 —
+  stand until task 6. `platform.md`'s dimension table has no cage row, so there is nothing to
+  derive them from, and choosing what the budgets are stated against is a dimension question.
 
 **Deferred:**
 
 - **Distinguishing *older* from *newer* in the version refusal.** No criterion asks for it. Noted
   above under *Contradicts docs* so it is a choice rather than an omission.
+- *(task 2)* **Extending `scripts/allocation-bounded.sh` to flag an unchecked product**, and
+  widening its scope past the decoder. Both are `script` entries in
+  [concerns/security.md](../concerns/security.md) and both want a planted-violation self-test,
+  which is a gate change rather than a format change. The limit itself is in place and checked.
+- *(task 2)* **The cage's resolution as a declared workload dimension.** Task 6's.
 - Everything the assignment's *Out of scope* lists, unchanged.
+
+**Tried and rejected:**
+
+- *(task 2)* **`rigged`'s cage binding on `head_turn`, and then on `mouth_open`.** Both are in
+  *Traps* above with what each broke. `body_lean` is the one that disturbs nothing.
+- *(task 2)* **Imposing the degenerate-cage defects on `rigged`'s own cage.** It carries a
+  deformation binding, so every resolution change is two defects and the rejection names two
+  rules.

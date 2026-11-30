@@ -40,7 +40,7 @@ use std::path::Path;
 
 use crate::containment::{may_be_root, may_contain};
 use crate::load::Rejection;
-use crate::puppet::{BindingValues, Id, Node, NodeBody, Parameter, Puppet, Transform};
+use crate::puppet::{BindingKind, BindingValues, Id, Node, NodeBody, Parameter, Puppet, Transform};
 
 /// A rule a puppet must satisfy, named so a rejection can be attributed.
 ///
@@ -204,6 +204,39 @@ pub enum Rule {
     /// A physics node's simulation constants are within their declared ranges
     /// (`VAL-25`, [`declared_range`]).
     PhysicsConstantWithinRange,
+    /// A cage's `rows` and `columns` are each **at least 2** — one cell
+    /// (`DEG-1`, `docs/format.md`).
+    ///
+    /// Below either, the cell size the install derivation divides by is zero.
+    /// One rule over both axes, with the field naming which one fell short:
+    /// they are the same quantity on two axes, the way the five physics
+    /// constants are one rule with five fields.
+    CageResolutionAtLeastTwo,
+    /// A cage's `extent` is **strictly positive** on both axes (`DEG-1`).
+    ///
+    /// Its *finite* half is [`Rule::NumbersFinite`]'s, which the finiteness
+    /// walk reaches without a rule of its own — and the two must stay apart,
+    /// because a non-finite extent and a zero one are different defects and a
+    /// rejection names one (`docs/concerns/security.md`).
+    CageExtentPositive,
+    /// A `deformation` binding carries a `grid` **exactly when** its target is
+    /// a cage.
+    ///
+    /// A conditional member present where its condition does not hold is a
+    /// defect (`docs/concerns/security.md`), and so is one absent where it
+    /// does: without the grid a cage binding's staleness has nothing to be
+    /// judged against, and `docs/format.md` makes a mesh's equivalent
+    /// meaningless rather than optional — a vertex count has no factorisation
+    /// that means anything.
+    CageBindingDeclaresItsGrid,
+    /// A cage binding's value count agrees with **its own** stored `grid`.
+    ///
+    /// **Malformed, and deliberately not staleness.** A binding whose grid
+    /// disagrees with its *cage* is a rig whose subject moved and is a state
+    /// ([`Rule::BindingValueCountAgreesWithStaleMark`]); one whose values
+    /// disagree with the grid it itself declares is a file contradicting
+    /// itself (`docs/format.md`, *Stale bindings are a state*; `CAGE-6`).
+    CageBindingValuesMatchItsOwnGrid,
 }
 
 impl Rule {
@@ -250,6 +283,10 @@ impl Rule {
             Rule::BezierControlTimeInsideSegment => "bezier-control-time-inside-segment",
             Rule::BezierControlValueFinite => "bezier-control-value-finite",
             Rule::PhysicsConstantWithinRange => "physics-constant-within-range",
+            Rule::CageResolutionAtLeastTwo => "cage-resolution-at-least-two",
+            Rule::CageExtentPositive => "cage-extent-positive",
+            Rule::CageBindingDeclaresItsGrid => "cage-binding-declares-its-grid",
+            Rule::CageBindingValuesMatchItsOwnGrid => "cage-binding-values-match-its-own-grid",
         }
     }
 }
@@ -429,6 +466,7 @@ pub fn validate(puppet: &Puppet) -> Result<(), Vec<Violation>> {
     checks.animations();
     checks.channel_mappings();
     checks.base_drivers();
+    checks.cages();
     checks.physics();
     checks.numbers();
 
@@ -796,7 +834,7 @@ impl<'a> Checks<'a> {
                         );
                     }
                 }
-                NodeBody::MeshGroup(_) | NodeBody::Composite => {}
+                NodeBody::Cage(_) | NodeBody::Composite => {}
             }
         }
 
@@ -935,20 +973,72 @@ impl<'a> Checks<'a> {
                 continue;
             };
 
+            let cage = cage_of(target);
+            let on_a_cage = cage.is_some() && binding.kind == BindingKind::Deformation;
+            match (on_a_cage, binding.grid) {
+                (true, None) => self.violate(
+                    Rule::CageBindingDeclaresItsGrid,
+                    vec![binding.id, target.id],
+                    Some("grid"),
+                    String::from(
+                        "deforms a cage and declares no grid, so nothing says which \
+                         resolution its offsets were authored against",
+                    ),
+                ),
+                (false, Some(_)) => self.violate(
+                    Rule::CageBindingDeclaresItsGrid,
+                    vec![binding.id, target.id],
+                    Some("grid"),
+                    String::from(
+                        "carries a grid and does not deform a cage, and a vertex \
+                         count has no factorisation that means anything",
+                    ),
+                ),
+                _ => {}
+            }
+
             let keypoints = parameter.keypoints.len();
             let mut agrees = binding.values.len() == keypoints;
             let mut detail = format!(
                 "{} values against {keypoints} keypoints",
                 binding.values.len()
             );
-            if let BindingValues::Deformation(values) = &binding.values
-                && let Some(vertices) = vertices_of(target)
-            {
-                let matched = values.iter().all(|offsets| offsets.len() == vertices);
-                if !matched {
-                    detail = format!("per-vertex offsets against a mesh of {vertices} vertices");
+            if let BindingValues::Deformation(values) = &binding.values {
+                // **What staleness is derived from is per binding kind**
+                // (`VAL-5`). On a cage it is the stored grid against the
+                // cage's resolution, because a re-grid preserving the point
+                // count leaves a count-only rule silent while every offset
+                // re-attaches to a different point. Everywhere else it is the
+                // count against the points the target owns.
+                if let (Some(cage), Some([rows, columns])) = (cage, binding.grid) {
+                    let stored = rows.saturating_mul(columns) as usize;
+                    if !values.iter().all(|offsets| offsets.len() == stored) {
+                        // Malformed, not stale: a file contradicting itself is
+                        // not a rig whose subject moved.
+                        self.violate(
+                            Rule::CageBindingValuesMatchItsOwnGrid,
+                            vec![binding.id, target.id],
+                            Some("values"),
+                            format!(
+                                "offsets against the {rows} by {columns} grid this \
+                                 binding itself declares, which is {stored} points"
+                            ),
+                        );
+                    }
+                    if [rows, columns] != [cage.rows, cage.columns] {
+                        detail = format!(
+                            "a grid of {rows} by {columns} against a cage of {} by {}",
+                            cage.rows, cage.columns
+                        );
+                        agrees = false;
+                    }
+                } else if let Some(points) = points_of(target) {
+                    let matched = values.iter().all(|offsets| offsets.len() == points);
+                    if !matched {
+                        detail = format!("per-point offsets against a target of {points} points");
+                    }
+                    agrees = agrees && matched;
                 }
-                agrees = agrees && matched;
             }
 
             match (agrees, binding.stale) {
@@ -1343,6 +1433,51 @@ impl<'a> Checks<'a> {
     /// the default of an **entry** — `angle`, and a gain of one — and not a
     /// value the field itself can hold, so *a defaulted field is absent when
     /// it holds its default* does not reach these two.
+    /// A cage's rest geometry is non-degenerate: at least one cell, and an
+    /// extent with a size on both axes (`DEG-1`, `docs/format.md`).
+    ///
+    /// Below either, the cell size the install derivation divides by is zero —
+    /// which is why these are refused at load rather than guarded at install:
+    /// install cannot fail ([I4](../../../docs/invariants.md)).
+    ///
+    /// **Finiteness is not here.** A non-finite extent is
+    /// [`Rule::NumbersFinite`]'s, reached by the finiteness walk over every
+    /// stored number, and keeping the two apart is what lets one fixture carry
+    /// one defect and name one rule.
+    fn cages(&mut self) {
+        for node in &self.puppet.nodes {
+            let Some(cage) = cage_of(node) else {
+                continue;
+            };
+            for (field, found) in [("rows", cage.rows), ("columns", cage.columns)] {
+                if found < 2 {
+                    self.violate(
+                        Rule::CageResolutionAtLeastTwo,
+                        vec![node.id],
+                        Some(field),
+                        format!("{found}, and a cage is at least one cell on both axes"),
+                    );
+                }
+            }
+            for (axis, found) in cage.extent.iter().enumerate() {
+                // A non-finite extent is the finiteness walk's, so it is not
+                // refused twice. `NaN <= 0.0` is false, which is what keeps
+                // this check silent on one.
+                if found.is_finite() && *found <= 0.0 {
+                    self.violate(
+                        Rule::CageExtentPositive,
+                        vec![node.id],
+                        Some("extent"),
+                        format!(
+                            "{found} on axis {axis}, and a cage's extent is strictly \
+                             positive on both axes"
+                        ),
+                    );
+                }
+            }
+        }
+    }
+
     fn physics(&mut self) {
         for node in &self.puppet.nodes {
             let NodeBody::Physics(physics) = &node.body else {
@@ -1443,7 +1578,7 @@ impl<'a> Checks<'a> {
                         }
                     }
                 }
-                NodeBody::MeshGroup(group) => self.mesh(node.id, &group.mesh),
+                NodeBody::Cage(cage) => self.pair(node.id, "extent", cage.extent),
                 NodeBody::Composite => {}
                 NodeBody::Physics(physics) => {
                     for constant in PhysicsConstant::ALL {
@@ -1606,12 +1741,26 @@ fn span(range: [f64; 2]) -> (f64, f64) {
     (range[0].min(range[1]), range[0].max(range[1]))
 }
 
-/// The vertex count of the mesh a node carries, or `None` for a node with none.
-fn vertices_of(node: &Node) -> Option<usize> {
+/// How many points a node **owns**, or `None` for a node that owns none.
+///
+/// The two kinds a `deformation` binding may target, and nothing else: a part's
+/// mesh vertices, and a cage's grid points — which are `rows * columns` and are
+/// derived from the resolution rather than stored (`docs/format.md`, *A
+/// binding*). A composite and a physics node own no points, which is what makes
+/// a `deformation` binding on either a kind mismatch rather than a count one.
+fn points_of(node: &Node) -> Option<usize> {
     match &node.body {
         NodeBody::Part(part) => Some(part.mesh.vertices.len()),
-        NodeBody::MeshGroup(group) => Some(group.mesh.vertices.len()),
+        NodeBody::Cage(cage) => Some(cage.points() as usize),
         NodeBody::Composite | NodeBody::Physics(_) => None,
+    }
+}
+
+/// The cage a node is, or `None` for a node of any other kind.
+fn cage_of(node: &Node) -> Option<&crate::puppet::Cage> {
+    match &node.body {
+        NodeBody::Cage(cage) => Some(cage),
+        _ => None,
     }
 }
 
@@ -1672,10 +1821,21 @@ mod tests {
 
     use crate::containment::NodeKind;
     use crate::puppet::{
-        Animation, Axis, AxisPolarity, Binding, BindingKind, ChannelMapping, CompositionMode,
-        Extensions, Keyframe, Keypoint, Mesh, MeshGroup, Node, OutputSource, Parameter, Part,
-        PhysicsNode, Preserved, ResponseCurve, TextureFlip, TextureRecord, Track,
+        Animation, Axis, AxisPolarity, Binding, Cage, ChannelMapping, CompositionMode, Extensions,
+        Keyframe, Keypoint, Mesh, Node, OutputSource, Parameter, Part, PhysicsNode, Preserved,
+        ResponseCurve, TextureFlip, TextureRecord, Track,
     };
+
+    /// The cage every test subject here carries: a three-by-four grid, which
+    /// is the one resolution with a second factorisation of the same point
+    /// count — the case `CAGE-6` exists for.
+    fn cage() -> Cage {
+        Cage {
+            rows: 3,
+            columns: 4,
+            extent: [128.0, 96.0],
+        }
+    }
 
     fn transform() -> Transform {
         Transform {
@@ -1785,6 +1945,7 @@ mod tests {
                 target: Id(3),
                 values: BindingValues::Transform(vec![transform(), transform(), transform()]),
                 stale: false,
+                grid: None,
             }],
             animations: vec![Animation {
                 end_behaviour: crate::puppet::EndBehaviour::Loop,
@@ -1865,6 +2026,148 @@ mod tests {
         assert_eq!(rules(&subject()), Vec::new());
     }
 
+    // ------------------------------------------------------- the cage
+
+    /// A subject whose node 3 is a cage, with the binding on it made a
+    /// deformation of the right shape — one offset per grid point, per
+    /// keypoint — and carrying the grid it was authored against.
+    fn with_a_cage() -> Puppet {
+        let mut puppet = subject();
+        puppet.nodes[1] = node(3, 2, NodeBody::Cage(cage()));
+        let points = cage().points() as usize;
+        let keypoints = puppet.parameters[0].keypoints.len();
+        puppet.bindings[0].kind = BindingKind::Deformation;
+        puppet.bindings[0].values =
+            BindingValues::Deformation(vec![vec![[0.0, 0.0]; points]; keypoints]);
+        puppet.bindings[0].grid = Some([cage().rows, cage().columns]);
+        puppet
+    }
+
+    #[test]
+    fn a_well_formed_cage_and_its_binding_are_valid() {
+        assert_eq!(rules(&with_a_cage()), Vec::new());
+    }
+
+    /// Below two on either axis, the cell size the install derivation divides
+    /// by is zero. One rule, with the field naming which axis fell short.
+    #[test]
+    fn a_cage_below_one_cell_is_refused() {
+        for axis in ["rows", "columns"] {
+            let mut puppet = with_a_cage();
+            let NodeBody::Cage(held) = &mut puppet.nodes[1].body else {
+                panic!("node 3 is a cage")
+            };
+            if axis == "rows" {
+                held.rows = 1;
+            } else {
+                held.columns = 1;
+            }
+            // The binding's grid follows, or the fixture carries two defects
+            // and the rule it names is ambiguous.
+            let (rows, columns) = match &puppet.nodes[1].body {
+                NodeBody::Cage(held) => (held.rows, held.columns),
+                _ => unreachable!(),
+            };
+            puppet.bindings[0].grid = Some([rows, columns]);
+            puppet.bindings[0].values =
+                BindingValues::Deformation(vec![
+                    vec![[0.0, 0.0]; (rows * columns) as usize];
+                    puppet.parameters[0].keypoints.len()
+                ]);
+            assert_names(&puppet, Rule::CageResolutionAtLeastTwo);
+        }
+    }
+
+    /// Zero and negative are both refused, and **finiteness is a different
+    /// rule** — keeping them apart is what lets one fixture name one rule.
+    #[test]
+    fn a_cages_extent_is_strictly_positive_on_both_axes() {
+        for extent in [[0.0, 96.0], [128.0, 0.0], [-128.0, 96.0]] {
+            let mut puppet = with_a_cage();
+            let NodeBody::Cage(held) = &mut puppet.nodes[1].body else {
+                panic!("node 3 is a cage")
+            };
+            held.extent = extent;
+            assert_names(&puppet, Rule::CageExtentPositive);
+        }
+    }
+
+    #[test]
+    fn a_non_finite_extent_is_the_finiteness_rule_and_not_the_sign_one() {
+        let mut puppet = with_a_cage();
+        let NodeBody::Cage(held) = &mut puppet.nodes[1].body else {
+            panic!("node 3 is a cage")
+        };
+        held.extent = [f64::INFINITY, 96.0];
+        let named = rules(&puppet);
+        assert!(named.contains(&Rule::NumbersFinite), "{named:?}");
+        assert!(
+            !named.contains(&Rule::CageExtentPositive),
+            "a non-finite extent must not be refused twice: {named:?}"
+        );
+    }
+
+    /// `grid` is a conditional member, refused in **both** directions: absent
+    /// where the condition holds, and present where it does not.
+    #[test]
+    fn a_grid_belongs_to_a_cage_binding_and_to_nothing_else() {
+        let mut absent = with_a_cage();
+        absent.bindings[0].grid = None;
+        assert_names(&absent, Rule::CageBindingDeclaresItsGrid);
+
+        let mut surplus = subject();
+        surplus.bindings[0].grid = Some([3, 4]);
+        assert_names(&surplus, Rule::CageBindingDeclaresItsGrid);
+    }
+
+    /// A value count disagreeing with the binding's **own** grid is malformed:
+    /// a file contradicting itself, not a rig whose subject moved.
+    #[test]
+    fn a_cage_binding_disagreeing_with_its_own_grid_is_malformed() {
+        let mut puppet = with_a_cage();
+        let BindingValues::Deformation(values) = &mut puppet.bindings[0].values else {
+            panic!("a deformation binding")
+        };
+        values[0].pop();
+        let named = rules(&puppet);
+        assert!(
+            named.contains(&Rule::CageBindingValuesMatchItsOwnGrid),
+            "{named:?}"
+        );
+        assert!(
+            !named.contains(&Rule::BindingValueCountAgreesWithStaleMark),
+            "self-contradiction is not staleness, and a rejection names one rule: {named:?}"
+        );
+    }
+
+    /// **The case a count-only rule is silent on.** Three by four becomes four
+    /// by three: twelve points either way, so the count still matches while
+    /// every offset has re-attached to a different point.
+    #[test]
+    fn a_regrid_preserving_the_point_count_is_still_stale() {
+        let mut puppet = with_a_cage();
+        puppet.bindings[0].grid = Some([cage().columns, cage().rows]);
+        assert_eq!(
+            cage().rows * cage().columns,
+            cage().columns * cage().rows,
+            "the premise: the product is preserved, so a count tells the validator nothing"
+        );
+        assert_names(&puppet, Rule::BindingValueCountAgreesWithStaleMark);
+
+        // With the mark it is a state, not a failure.
+        puppet.bindings[0].stale = true;
+        assert_eq!(rules(&puppet), Vec::new());
+    }
+
+    /// And the other direction: the mark without the disagreement is as
+    /// malformed as the disagreement without the mark (`VAL-5`).
+    #[test]
+    fn a_cage_binding_marked_stale_against_its_own_cage_is_refused() {
+        let mut puppet = with_a_cage();
+        puppet.bindings[0].stale = true;
+        assert_names(&puppet, Rule::BindingValueCountAgreesWithStaleMark);
+    }
+
     // --------------------------------------------------------- identity
 
     #[test]
@@ -1937,7 +2240,7 @@ mod tests {
     fn containment_is_read_from_the_declaration() {
         let body = |kind: NodeKind| match kind {
             NodeKind::Part => NodeBody::Part(part()),
-            NodeKind::MeshGroup => NodeBody::MeshGroup(MeshGroup { mesh: mesh(3) }),
+            NodeKind::Cage => NodeBody::Cage(cage()),
             NodeKind::Composite => NodeBody::Composite,
             NodeKind::Physics => NodeBody::Physics(physics()),
         };
@@ -2016,7 +2319,7 @@ mod tests {
         let mut puppet = subject();
         puppet.nodes = vec![
             node(2, 0, NodeBody::Composite),
-            node(3, 2, NodeBody::MeshGroup(MeshGroup { mesh: mesh(3) })),
+            node(3, 2, NodeBody::Cage(cage())),
             node(4, 3, NodeBody::Physics(physics())),
         ];
         if let NodeBody::Physics(driver) = &mut puppet.nodes[2].body {
@@ -3019,7 +3322,7 @@ mod tests {
     /// conditionals — and each branch must carry that kind's key set.
     #[test]
     fn the_schemas_node_branches_match_the_kinds_the_reader_knows() {
-        use crate::decode::{KNOWN_NODE_KINDS, MESH_GROUP_KEYS, PART_KEYS, PHYSICS_KEYS};
+        use crate::decode::{CAGE_KEYS, KNOWN_NODE_KINDS, PART_KEYS, PHYSICS_KEYS};
 
         let schema = schema();
         let node = schema
@@ -3049,7 +3352,7 @@ mod tests {
             .expect("one branch per kind");
         for (kind, keys) in [
             ("part", PART_KEYS),
-            ("mesh_group", MESH_GROUP_KEYS),
+            ("cage", CAGE_KEYS),
             ("composite", &[] as &[&str]),
             ("physics", PHYSICS_KEYS),
         ] {
@@ -3138,6 +3441,10 @@ mod tests {
         Rule::BezierControlTimeInsideSegment,
         Rule::BezierControlValueFinite,
         Rule::PhysicsConstantWithinRange,
+        Rule::CageResolutionAtLeastTwo,
+        Rule::CageExtentPositive,
+        Rule::CageBindingDeclaresItsGrid,
+        Rule::CageBindingValuesMatchItsOwnGrid,
     ];
 
     /// [`EVERY_RULE`] really is every rule: the `match` is exhaustive, so a
@@ -3181,6 +3488,10 @@ mod tests {
                 Rule::BezierControlTimeInsideSegment => "",
                 Rule::BezierControlValueFinite => "",
                 Rule::PhysicsConstantWithinRange => "",
+                Rule::CageResolutionAtLeastTwo => "",
+                Rule::CageExtentPositive => "",
+                Rule::CageBindingDeclaresItsGrid => "",
+                Rule::CageBindingValuesMatchItsOwnGrid => "",
             };
         }
         let mut names: Vec<&str> = EVERY_RULE.iter().map(|rule| rule.as_str()).collect();

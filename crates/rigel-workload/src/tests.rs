@@ -196,7 +196,7 @@ fn the_declared_dimensions_are_what_is_emitted() {
     };
     assert_eq!(kinds("part"), declared.parts, "parts");
     assert_eq!(kinds("composite"), declared.composites, "composites");
-    assert_eq!(kinds("mesh_group"), declared.mesh_groups(), "mesh groups");
+    assert_eq!(kinds("cage"), declared.cages(), "cages");
     assert_eq!(kinds("physics"), declared.physics_nodes, "physics nodes");
     // The trap: the Nodes row excludes physics, and the tree is the sum.
     assert_eq!(

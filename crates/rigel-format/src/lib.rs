@@ -50,11 +50,11 @@ pub use load::{
     ArchiveFault, ExtensionNotice, LoadReport, Loaded, Rejection, VersionGap, load, read_version,
 };
 pub use puppet::{
-    Animation, Axis, AxisPolarity, Binding, BindingKind, BindingValues, ChainDeformer,
+    Animation, Axis, AxisPolarity, Binding, BindingKind, BindingValues, Cage, ChainDeformer,
     ChannelMapping, CompositionMode, ControlPoint, EndBehaviour, ExtensionEntry, Extensions, Id,
-    Interpolation, Joint, Keyframe, Keypoint, Mesh, MeshGroup, Node, NodeBody, OpaqueNode,
-    OutputSource, Parameter, Part, PhysicsNode, Preserved, PreservedMembers, Provenance, Puppet,
-    ResponseCurve, TextureFlip, TextureRecord, Track, Transform, Trigger,
+    Interpolation, Joint, Keyframe, Keypoint, Mesh, Node, NodeBody, OpaqueNode, OutputSource,
+    Parameter, Part, PhysicsNode, Preserved, PreservedMembers, Provenance, Puppet, ResponseCurve,
+    TextureFlip, TextureRecord, Track, Transform, Trigger,
 };
 pub use save::{SaveError, SaveOutcome, SaveStep, save, save_as, save_with_injected_failure};
 pub use validate::{

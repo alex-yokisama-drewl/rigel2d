@@ -30,6 +30,20 @@
         }
       ]
     },
+    "cage_resolution": {
+      "description": "Rows or columns of a cage's grid. At least two \u2014 one cell \u2014 or the cell size the install derivation divides by is zero (Rule::CageResolutionAtLeastTwo).",
+      "type": "integer",
+      "minimum": 2
+    },
+    "cage_extent": {
+      "description": "A cage's width and height in its own node space, finite and strictly positive on both axes (Rule::CageExtentPositive, and numbers-finite for the other half).",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/above_zero"
+      },
+      "minItems": 2,
+      "maxItems": 2
+    },
     "point": {
       "type": "array",
       "items": {
@@ -230,7 +244,7 @@
           "description": "At this version these four are the whole list. A file declaring a later minor version may carry a kind this build has never heard of, which it preserves opaquely \u2014 see README.md.",
           "enum": [
             "part",
-            "mesh_group",
+            "cage",
             "composite",
             "physics"
           ]
@@ -281,7 +295,7 @@
           "if": {
             "properties": {
               "kind": {
-                "const": "mesh_group"
+                "const": "cage"
               }
             },
             "required": [
@@ -289,9 +303,21 @@
             ]
           },
           "then": {
+            "description": "A cage carries a resolution and an extent. Its rest points are regular by construction and are not stored, so there is no member for them here or anywhere else.",
+            "required": [
+              "rows",
+              "columns",
+              "extent"
+            ],
             "properties": {
-              "mesh": {
-                "$ref": "#/$defs/mesh"
+              "rows": {
+                "$ref": "#/$defs/cage_resolution"
+              },
+              "columns": {
+                "$ref": "#/$defs/cage_resolution"
+              },
+              "extent": {
+                "$ref": "#/$defs/cage_extent"
               }
             }
           }
@@ -484,8 +510,17 @@
           "$ref": "#/$defs/identifier"
         },
         "stale": {
-          "description": "Written only when set. A binding kept although the mesh it applies to no longer matches it \u2014 a state, never a failure.",
+          "description": "Written only when set. A binding kept although what it applies to no longer matches it \u2014 a state, never a failure.",
           "type": "boolean"
+        },
+        "grid": {
+          "description": "The rows and columns a cage deformation binding was authored against, never their product. A conditional member: whether it belongs here at all depends on the kind of the node `target` names, which this schema cannot follow.",
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "$ref": "#/$defs/cage_resolution"
+          }
         },
         "values": {
           "type": "array"

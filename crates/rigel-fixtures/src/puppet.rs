@@ -34,10 +34,10 @@ pub const PUPPET: u64 = 1;
 // The node tree. Depth-first preorder is the canonical order of `nodes`, and
 // order among siblings is draw order — the one thing order is allowed to decide.
 pub const N_ROOT: u64 = 10; // composite, the root
-pub const N_BODY: u64 = 11; // mesh group
-pub const N_FACE: u64 = 12; // part, under the mesh group
-pub const N_HAIR: u64 = 13; // part, under the mesh group
-pub const N_PHYSICS: u64 = 14; // physics, under the mesh group
+pub const N_BODY: u64 = 11; // cage
+pub const N_FACE: u64 = 12; // part, under the cage
+pub const N_HAIR: u64 = 13; // part, under the cage
+pub const N_PHYSICS: u64 = 14; // physics, under the cage
 pub const N_PHYSICS_TIP: u64 = 15; // physics, under the physics node
 pub const N_HAIR_BACK: u64 = 16; // part at root, sharing the hair texture
 pub const N_FACE_MASK: u64 = 17; // part at root, masking the hair
@@ -70,6 +70,10 @@ pub const B_FACE_TRANSFORM: u64 = 50;
 pub const B_FACE_DEFORMATION: u64 = 51;
 pub const B_BODY_TRANSFORM: u64 = 52;
 pub const B_BACK_TRANSFORM: u64 = 53;
+/// The deformation binding on the **cage**, carrying the `grid` it was
+/// authored against. Without it a cage binding's staleness has no subject and
+/// `CAGE-6` asserts nothing.
+pub const B_BODY_DEFORMATION: u64 = 54;
 
 pub const A_IDLE: u64 = 60;
 pub const TR_HEAD: u64 = 61;
@@ -86,8 +90,8 @@ pub const HIGH_WATER_MARK: u64 = 10000;
 /// colliding with anything `rigged` carries. Still under the high-water mark.
 pub const SPARE: u64 = 900;
 
-/// The second extension namespace, carried beside the wiggle one on the mesh
-/// group so that `rigged:ext-moved` has a pair to present in the other order.
+/// The second extension namespace, carried beside the wiggle one on the cage
+/// so that `rigged:ext-moved` has a pair to present in the other order.
 pub fn notes_extension() -> Value {
     extension(
         "0.4",
@@ -131,6 +135,48 @@ pub const PROVISIONAL_TRIGGERS_PER_ANIMATION: usize = 64;
 /// `crates/rigel-format/src/limits.rs` must match this one**, or
 /// `rigged:coordinates-over-limit` stops being just over anything.
 pub const PROVISIONAL_COORDINATE_COUNT: usize = 1024;
+
+/// `rigged`'s cage, which every criterion about a cage reads.
+///
+/// **Three by four, deliberately asymmetric.** A square grid has no second
+/// factorisation of its point count that is a different shape, so a square
+/// cage could not carry `rigged:cage-regrid` — the fixture for a re-grid
+/// preserving the product, which is the case a count-only staleness rule is
+/// silent on (`CAGE-6`). Three by four becomes four by three with twelve
+/// points either way.
+pub const CAGE_ROWS: u64 = 3;
+pub const CAGE_COLUMNS: u64 = 4;
+/// The cage's width and height in its own node space. Finite and strictly
+/// positive on both axes, and different on the two so that a build swapping
+/// them is visible.
+pub const CAGE_EXTENT: [f64; 2] = [128.0, 96.0];
+
+/// How many grid points `rigged`'s cage owns — row-major, and what the
+/// deformation binding on it stores one offset per.
+pub const CAGE_POINTS: usize = (CAGE_ROWS * CAGE_COLUMNS) as usize;
+
+/// The provisional limit on a cage's `rows`, and the same figure on its
+/// `columns`.
+///
+/// No `stress` dimension counts a cage's resolution, so this is a
+/// `Provisional` figure in `limits.rs`'s sense: far past any rig and far below
+/// anything that costs memory. **The figures in
+/// `crates/rigel-format/src/limits.rs` must match these**, or
+/// `rigged:cage-rows-over-limit` and `rigged:cage-columns-over-limit` stop
+/// being just over anything.
+pub const PROVISIONAL_CAGE_ROWS: u64 = 256;
+pub const PROVISIONAL_CAGE_COLUMNS: u64 = 256;
+
+/// The limit on a cage's grid points — **the product of its rows and its
+/// columns**, which is a check of its own rather than a consequence of the two
+/// above (`docs/concerns/security.md`).
+///
+/// `rigged:cage-grid-over-limit` is the fixture that tells the product check
+/// apart from the two factor checks: it sits over this figure while clearing
+/// both of them, so a build with two independent checks and no product one
+/// accepts it. **The figure in `crates/rigel-format/src/limits.rs` must match
+/// this one.**
+pub const PROVISIONAL_CAGE_GRID_POINTS: u64 = 16_384;
 
 /// The most keyframes one track may carry, from `docs/format.md` *Load limits*.
 ///
@@ -275,9 +321,33 @@ fn node(id: u64, kind: &str, name: &str, parent: u64, local: Value) -> Value {
     json!({"id": id, "kind": kind, "name": name, "parent": parent, "transform": local})
 }
 
+/// A cage node: a resolution and an extent, and **no rest points**. They are
+/// regular by construction and derived from these three numbers.
+pub fn cage_node(
+    id: u64,
+    name: &str,
+    parent: u64,
+    rows: u64,
+    columns: u64,
+    extent: [f64; 2],
+) -> Value {
+    let mut value = node(id, "cage", name, parent, identity());
+    {
+        let object = value.as_object_mut().expect("node is an object");
+        object.insert("rows".into(), json!(rows));
+        object.insert("columns".into(), json!(columns));
+        object.insert("extent".into(), json!(extent));
+    }
+    value
+}
+
 /// A leaf node of a given kind, for the containment fixtures. A part needs a
-/// texture and a mesh to be a part at all; the other kinds are complete empty.
+/// texture and a mesh to be a part at all, and a cage needs its resolution and
+/// extent; a composite and a physics node are complete empty.
 pub fn leaf_node(id: u64, kind: &str, name: &str, parent: u64) -> Value {
+    if kind == "cage" {
+        return cage_node(id, name, parent, CAGE_ROWS, CAGE_COLUMNS, CAGE_EXTENT);
+    }
     let mut value = node(id, kind, name, parent, identity());
     if kind == "part" {
         let object = value.as_object_mut().expect("node is an object");
@@ -298,16 +368,10 @@ fn nodes() -> Vec<Value> {
     // The root is a composite, which is a kind that contains.
     let root = node(N_ROOT, "composite", "root", 0, identity());
 
-    // A mesh group with two part children, and the physics subtree under it.
-    let mut body = node(N_BODY, "mesh_group", "body", N_ROOT, identity());
-    body.as_object_mut().unwrap().insert(
-        "mesh".into(),
-        json!({
-            "triangles": [[0, 1, 2], [0, 2, 3]],
-            "uvs": [[0.0, 0.0], [128.0, 0.0], [128.0, 128.0], [0.0, 128.0]],
-            "vertices": [[-64.0, -64.0], [64.0, -64.0], [64.0, 64.0], [-64.0, 64.0]],
-        }),
-    );
+    // A cage with two part children, and the physics subtree under it. Its
+    // rest points are not stored: they are regular by construction, evenly
+    // spaced across the extent and centred on the node's origin.
+    let mut body = cage_node(N_BODY, "body", N_ROOT, CAGE_ROWS, CAGE_COLUMNS, CAGE_EXTENT);
     // Extension data, site one of two: two namespaces, so `rigged:ext-moved` has
     // a pair to present in the other order.
     body.as_object_mut().unwrap().insert(
@@ -378,7 +442,7 @@ fn nodes() -> Vec<Value> {
         );
     }
 
-    // A physics node anchored under the mesh group, offset from its anchor,
+    // A physics node anchored under the cage, offset from its anchor,
     // driving one parameter nothing else drives, containing a second physics
     // node that drives nothing. Each carries its own gravity multiplier. Every
     // field at its default is absent, which is the stored-form rule.
@@ -558,6 +622,22 @@ fn delta(tx: f64, ty: f64, rotation: f64) -> Value {
     transform(tx, ty, rotation, 1.0, 1.0)
 }
 
+/// One keypoint's worth of offsets on the cage's grid: one per grid point,
+/// row-major, which is the index a cage binding stores values against.
+///
+/// Each offset is a small multiple of the point's row and column, so that a
+/// build which re-ordered or re-permuted them produces different numbers
+/// rather than the same ones in a different place (`CAGE-8`).
+pub fn cage_offsets(scale: f64) -> Value {
+    let mut offsets = Vec::with_capacity(CAGE_POINTS);
+    for row in 0..CAGE_ROWS {
+        for column in 0..CAGE_COLUMNS {
+            offsets.push(json!([scale * column as f64, scale * row as f64,]));
+        }
+    }
+    Value::Array(offsets)
+}
+
 /// Against one node — the face part — both a transform binding and a
 /// deformation binding. The deformation's value count matches its mesh, so it
 /// is not stale and carries no mark.
@@ -604,6 +684,36 @@ fn bindings() -> Vec<Value> {
             "parameter": P_HAIR_SWAY,
             "target": N_HAIR_BACK,
             "values": [delta(0.0, 0.0, 0.0)],
+        }),
+        // A deformation binding on the **cage**, carrying the `grid` it was
+        // authored against — the rows and columns, never their product. One
+        // offset per grid point, which is what a cage owns; nothing here grows
+        // with the art beneath it. Last, because `bindings` is in identifier
+        // order and this one's is the highest.
+        //
+        // **It reads `body_lean`, the parameter the transform binding on this
+        // same cage already reads**, and that is deliberate rather than
+        // arbitrary. The other three are each entangled with something:
+        // `head_turn` and `mouth_open` are read by variants that change what
+        // they carry, and `rigged`'s cage is an ancestor of its physics node,
+        // which `crates/rigel-runtime/tests/acceptance/animation.rs` reads as
+        // *this parameter moves that node's anchor*. `body_lean` already
+        // satisfies that reading through `B_BODY_TRANSFORM`, so adding this
+        // binding changes no answer anywhere.
+        json!({
+            "grid": [CAGE_ROWS, CAGE_COLUMNS],
+            "id": B_BODY_DEFORMATION,
+            "kind": "deformation",
+            "parameter": P_BODY_LEAN,
+            "target": N_BODY,
+            "values": [
+                cage_offsets(-2.0),
+                cage_offsets(-1.0),
+                cage_offsets(0.0),
+                cage_offsets(0.5),
+                cage_offsets(2.0),
+                cage_offsets(3.0),
+            ],
         }),
     ]
 }
@@ -731,8 +841,17 @@ pub fn one_part() -> Doc {
 /// `superseded-part-deformer`: the stored shape format 2 replaced, declaring the
 /// version that wrote it.
 ///
-/// A part carrying a `chain_deformer` of its own, beneath a `mesh_group` — the
-/// two shapes `docs/format.md` lists as what the major bump was for. A 2.x build
+/// A part carrying a `chain_deformer` of its own, beneath a node whose kind is
+/// spelled `mesh_group` — the two shapes `docs/format.md` lists as what the
+/// major bump was for.
+///
+/// **The `mesh_group` token below is the only one left in this repository, and
+/// it is deliberate.** It is a value in a superseded *file*, not a name for
+/// anything this build has: the node kind is a **cage** everywhere the current
+/// format reaches. Rewriting this token to `cage` would make the fixture a
+/// 1.x file carrying a 2.x kind, which is a shape nobody ever wrote.
+///
+/// A 2.x build
 /// refuses it on the major alone, before `puppet.json` is read at all, so what is
 /// inside it is never parsed by our loader; it is written faithfully anyway so
 /// that the file a person opens in a text editor is the shape its name claims

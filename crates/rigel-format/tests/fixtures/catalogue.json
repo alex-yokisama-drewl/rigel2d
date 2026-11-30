@@ -22,7 +22,7 @@
       "expect": "accepted",
       "file": "rigged.deep.rigel2d",
       "name": "rigged:deep",
-      "note": "a second mesh group inside the first, with a part and a binding of its own"
+      "note": "a second cage inside the first, with a part and a binding of its own"
     },
     {
       "expect": "accepted",
@@ -188,9 +188,9 @@
     },
     {
       "expect": "rejected",
-      "file": "rigged.part-contains-mesh-group.rigel2d",
-      "name": "rigged:part-contains-mesh-group",
-      "note": "a part contains a mesh group"
+      "file": "rigged.part-contains-cage.rigel2d",
+      "name": "rigged:part-contains-cage",
+      "note": "a part contains a cage"
     },
     {
       "expect": "rejected",
@@ -212,9 +212,9 @@
     },
     {
       "expect": "rejected",
-      "file": "rigged.physics-contains-mesh-group.rigel2d",
-      "name": "rigged:physics-contains-mesh-group",
-      "note": "a physics node contains a mesh group"
+      "file": "rigged.physics-contains-cage.rigel2d",
+      "name": "rigged:physics-contains-cage",
+      "note": "a physics node contains a cage"
     },
     {
       "expect": "rejected",
@@ -737,6 +737,60 @@
       "file": "rigged.flipped-pair.rigel2d",
       "name": "rigged:flipped-pair",
       "note": "three parts sharing one texture with none, one and both flip axes set"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.cage-rows-below-two.rigel2d",
+      "name": "rigged:cage-rows-below-two",
+      "note": "a cage of one row, which is no cell at all on that axis"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.cage-columns-below-two.rigel2d",
+      "name": "rigged:cage-columns-below-two",
+      "note": "a cage of one column"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.cage-extent-nonfinite.rigel2d",
+      "name": "rigged:cage-extent-nonfinite",
+      "note": "a cage whose extent is not finite on one axis"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.cage-extent-nonpositive.rigel2d",
+      "name": "rigged:cage-extent-nonpositive",
+      "note": "a cage whose extent is zero on one axis, so the cell size is zero"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.cage-rows-over-limit.rigel2d",
+      "name": "rigged:cage-rows-over-limit",
+      "note": "a cage one row past the provisional cage-row load limit"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.cage-columns-over-limit.rigel2d",
+      "name": "rigged:cage-columns-over-limit",
+      "note": "a cage one column past the provisional cage-column load limit"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.cage-grid-over-limit.rigel2d",
+      "name": "rigged:cage-grid-over-limit",
+      "note": "a cage inside both resolution limits whose rows times columns is past the grid-point limit"
+    },
+    {
+      "expect": "accepted",
+      "file": "rigged.cage-regrid.rigel2d",
+      "name": "rigged:cage-regrid",
+      "note": "the cage binding's stored grid transposed, preserving its point count, and marked stale"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.cage-binding-count.rigel2d",
+      "name": "rigged:cage-binding-count",
+      "note": "the cage binding one offset short of the grid it itself declares"
     },
     {
       "expect": "rejected",

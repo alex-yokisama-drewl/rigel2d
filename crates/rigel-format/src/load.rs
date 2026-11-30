@@ -686,7 +686,7 @@ mod tests {
         );
         assert_eq!(node(&puppet, 10).parent, Id::NONE, "the root has no parent");
         assert!(matches!(node(&puppet, 10).body, NodeBody::Composite));
-        assert!(matches!(node(&puppet, 11).body, NodeBody::MeshGroup(_)));
+        assert!(matches!(node(&puppet, 11).body, NodeBody::Cage(_)));
 
         let NodeBody::Part(hair) = &node(&puppet, 13).body else {
             panic!("node 13 is a part")
@@ -750,9 +750,26 @@ mod tests {
 
         assert_eq!(
             puppet.bindings.iter().map(|b| b.id.0).collect::<Vec<_>>(),
-            vec![50, 51, 52, 53]
+            vec![50, 51, 52, 53, 54]
         );
         assert!(puppet.bindings.iter().all(|b| !b.stale));
+        // `grid` is a conditional member: the cage's deformation binding
+        // carries it and no other binding does.
+        let with_grid: Vec<u64> = puppet
+            .bindings
+            .iter()
+            .filter(|b| b.grid.is_some())
+            .map(|b| b.id.0)
+            .collect();
+        assert_eq!(with_grid, vec![54], "one binding deforms the cage");
+        let NodeBody::Cage(cage) = &node(&puppet, 11).body else {
+            panic!("node 11 is a cage")
+        };
+        assert_eq!(
+            puppet.bindings[4].grid,
+            Some([cage.rows, cage.columns]),
+            "the rows and columns the binding was authored against, not their product"
+        );
         assert_eq!(puppet.animations.len(), 1);
         assert_eq!(puppet.animations[0].tracks.len(), 2);
         assert_eq!(puppet.channel_mappings.len(), 1);

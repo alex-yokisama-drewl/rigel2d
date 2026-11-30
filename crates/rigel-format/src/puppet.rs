@@ -291,8 +291,9 @@ pub struct Node {
 pub enum NodeBody {
     /// Draws a mesh with a texture. A leaf.
     Part(Part),
-    /// Deforms its children with its own mesh.
-    MeshGroup(MeshGroup),
+    /// Bends everything beneath it with a regular grid of points. One of the
+    /// two **deformer** node kinds (`docs/vocabulary.md`).
+    Cage(Cage),
     /// Renders its children to a buffer so blending and masking apply to the
     /// group. Carries nothing of its own.
     Composite,
@@ -305,7 +306,7 @@ impl NodeBody {
     pub fn kind(&self) -> NodeKind {
         match self {
             NodeBody::Part(_) => NodeKind::Part,
-            NodeBody::MeshGroup(_) => NodeKind::MeshGroup,
+            NodeBody::Cage(_) => NodeKind::Cage,
             NodeBody::Composite => NodeKind::Composite,
             NodeBody::Physics(_) => NodeKind::Physics,
         }
@@ -330,10 +331,40 @@ pub struct Part {
     pub chain_deformer: Option<ChainDeformer>,
 }
 
-/// A node that deforms its children with its own mesh.
-#[derive(Clone, Debug, PartialEq)]
-pub struct MeshGroup {
-    pub mesh: Mesh,
+/// A node that bends everything beneath it with a regular grid of points.
+///
+/// **Its rest points are not stored.** They are regular by construction —
+/// evenly spaced across [`Cage::extent`] and centred on the node's origin,
+/// derived from these three numbers — and the node's own transform is what
+/// positions, rotates and scales them (`docs/format.md`, *A cage*). Storing
+/// them would admit a file carrying a grid that is not regular, for which every
+/// division-based cell lookup is wrong (`CAGE-1`).
+///
+/// **Nothing here grows with what sits beneath it.** A point's cell and its
+/// bilinear coordinates within that cell are **influence**, derived from rest
+/// geometry at install and never stored (`INF-1`, `docs/vocabulary.md`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cage {
+    /// Rows of grid points. At least 2 — one cell — or the cell size the
+    /// derivation divides by is zero (`DEG-1`).
+    pub rows: u64,
+    /// Columns of grid points, under the same rule.
+    pub columns: u64,
+    /// A width and a height in the cage's own node space, finite and strictly
+    /// positive on both axes (`DEG-1`).
+    pub extent: [f64; 2],
+}
+
+impl Cage {
+    /// How many grid points this cage owns — **row-major**, which is the index
+    /// a deformation binding on it stores values against.
+    ///
+    /// Saturating rather than wrapping: [`crate::LimitKind::CageGridPointCount`]
+    /// bounds this product at load, and a puppet built in memory that has never
+    /// been through the reader must still not wrap here.
+    pub fn points(&self) -> u64 {
+        self.rows.saturating_mul(self.columns)
+    }
 }
 
 /// Simulated motion anchored in the tree.
@@ -390,7 +421,8 @@ pub struct Transform {
     pub scale: [f64; 2],
 }
 
-/// The geometry a part or a mesh group carries.
+/// The geometry a part carries. A cage holds no mesh and groups nothing
+/// (`docs/vocabulary.md`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Mesh {
     pub vertices: Vec<[f64; 2]>,
@@ -548,11 +580,21 @@ pub struct Binding {
     pub target: Id,
     /// One entry per keypoint of the parameter.
     pub values: BindingValues,
-    /// Written only when set. Authored data kept although the mesh it applies to
-    /// no longer matches it — a state, never a validation failure (`VAL-9`,
-    /// `ART-5`). The mark must agree with the value counts in **both**
+    /// Written only when set. Authored data kept although what it applies to no
+    /// longer matches it — a state, never a validation failure (`VAL-9`,
+    /// `ART-5`). The mark must agree with the derived staleness in **both**
     /// directions (`VAL-5`).
     pub stale: bool,
+    /// The cage resolution this binding was authored against — the rows and
+    /// columns, **not their product**.
+    ///
+    /// A **conditional member**: carried by a `deformation` binding on a cage
+    /// and by nothing else, because a vertex count has no factorisation that
+    /// means anything (`docs/format.md`, *A binding*). A re-grid preserving the
+    /// point count is the case it exists for — three by four to four by three
+    /// keeps twelve points, so a count tells the validator nothing while every
+    /// offset re-attaches to a different point.
+    pub grid: Option<[u64; 2]>,
 }
 
 /// Which of the two things a binding drives.
@@ -889,7 +931,11 @@ mod tests {
                     parent: Id(2),
                     name: "group".to_owned(),
                     transform: transform(),
-                    body: NodeBody::MeshGroup(MeshGroup { mesh: mesh() }),
+                    body: NodeBody::Cage(Cage {
+                        rows: 3,
+                        columns: 4,
+                        extent: [128.0, 96.0],
+                    }),
                     extensions: Extensions::default(),
                 },
                 Node {
@@ -953,6 +999,7 @@ mod tests {
                 target: Id(4),
                 values: BindingValues::Transform(vec![transform()]),
                 stale: false,
+                grid: None,
             }],
             animations: vec![Animation {
                 end_behaviour: crate::puppet::EndBehaviour::Loop,
@@ -1070,10 +1117,36 @@ mod tests {
             kinds,
             vec![
                 NodeKind::Composite,
-                NodeKind::MeshGroup,
+                NodeKind::Cage,
                 NodeKind::Part,
                 NodeKind::Physics
             ]
+        );
+    }
+
+    /// A cage's point count is the **product** of its two stored counts, and
+    /// saturates rather than wrapping: a puppet built in memory has not been
+    /// through the reader's limit checks.
+    #[test]
+    fn a_cages_points_are_its_rows_times_its_columns() {
+        assert_eq!(
+            Cage {
+                rows: 3,
+                columns: 4,
+                extent: [128.0, 96.0],
+            }
+            .points(),
+            12
+        );
+        assert_eq!(
+            Cage {
+                rows: u64::MAX,
+                columns: 2,
+                extent: [1.0, 1.0],
+            }
+            .points(),
+            u64::MAX,
+            "saturating, so nothing downstream sizes from a wrapped product"
         );
     }
 

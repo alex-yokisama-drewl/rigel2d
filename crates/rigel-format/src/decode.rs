@@ -33,11 +33,11 @@ use crate::json::Json;
 use crate::limits::LimitKind;
 use crate::load::{ExtensionNotice, Rejection};
 use crate::puppet::{
-    Animation, Axis, AxisPolarity, Binding, BindingKind, BindingValues, ChainDeformer,
+    Animation, Axis, AxisPolarity, Binding, BindingKind, BindingValues, Cage, ChainDeformer,
     ChannelMapping, CompositionMode, ControlPoint, EndBehaviour, ExtensionEntry, Extensions, Id,
-    Interpolation, Joint, Keyframe, Keypoint, Mesh, MeshGroup, Node, NodeBody, OpaqueNode,
-    OutputSource, Parameter, Part, Preserved, PreservedMembers, Provenance, Puppet, ResponseCurve,
-    TextureFlip, TextureRecord, Track, Transform, Trigger,
+    Interpolation, Joint, Keyframe, Keypoint, Mesh, Node, NodeBody, OpaqueNode, OutputSource,
+    Parameter, Part, Preserved, PreservedMembers, Provenance, Puppet, ResponseCurve, TextureFlip,
+    TextureRecord, Track, Transform, Trigger,
 };
 use crate::validate::{Rule, Violation};
 
@@ -154,7 +154,7 @@ pub(crate) const PART_KEYS: &[&str] = &[
     "provenance",
     "chain_deformer",
 ];
-pub(crate) const MESH_GROUP_KEYS: &[&str] = &["mesh"];
+pub(crate) const CAGE_KEYS: &[&str] = &["rows", "columns", "extent"];
 pub(crate) const PHYSICS_KEYS: &[&str] = &[
     "length",
     "gravity",
@@ -175,7 +175,15 @@ pub(crate) const PARAMETER_KEYS: &[&str] =
     &["id", "name", "axes", "keypoints", "order", "mappable"];
 pub(crate) const AXIS_KEYS: &[&str] = &["range", "polarity"];
 pub(crate) const KEYPOINT_KEYS: &[&str] = &["id", "position", "neutral"];
-pub(crate) const BINDING_KEYS: &[&str] = &["id", "kind", "parameter", "target", "values", "stale"];
+pub(crate) const BINDING_KEYS: &[&str] = &[
+    "id",
+    "kind",
+    "parameter",
+    "target",
+    "values",
+    "stale",
+    "grid",
+];
 pub(crate) const ANIMATION_KEYS: &[&str] = &["id", "name", "tracks", "end_behaviour", "triggers"];
 /// A trigger carries **one thing**: the name of the scene event it waits for.
 /// Anything beside it is unmarked data, which is what keeps a trigger from
@@ -194,7 +202,7 @@ pub(crate) const TEXTURE_KEYS: &[&str] = &["id", "name", "authored_size", "crop"
 pub(crate) const EXTENSION_KEYS: &[&str] = &["version", "name", "data"];
 
 /// The node kinds this build has code for.
-pub(crate) const KNOWN_NODE_KINDS: &[&str] = &["part", "mesh_group", "composite", "physics"];
+pub(crate) const KNOWN_NODE_KINDS: &[&str] = &["part", "cage", "composite", "physics"];
 
 // ------------------------------------------------------------- the helpers
 
@@ -291,6 +299,16 @@ impl Decoder {
                 value.kind()
             ))),
         }
+    }
+
+    /// A whole number that counts something, so never negative.
+    ///
+    /// Distinct from [`Decoder::identifier`], which reads the same JSON shape
+    /// and means something the format forbids arithmetic on.
+    fn count(&self, value: &Json, what: &str) -> Result<u64, Rejection> {
+        value
+            .as_u64()
+            .ok_or_else(|| malformed(format!("{what} is not a whole number")))
     }
 
     fn identifier(&self, value: &Json, what: &str) -> Result<Id, Rejection> {
@@ -698,12 +716,7 @@ impl Decoder {
 
         let (body, kind_keys): (NodeBody, &[&str]) = match kind {
             "composite" => (NodeBody::Composite, &[]),
-            "mesh_group" => (
-                NodeBody::MeshGroup(MeshGroup {
-                    mesh: self.mesh(id, fields)?,
-                }),
-                MESH_GROUP_KEYS,
-            ),
+            "cage" => (NodeBody::Cage(self.cage(fields)?), CAGE_KEYS),
             "part" => (NodeBody::Part(self.part(id, fields)?), PART_KEYS),
             "physics" => (NodeBody::Physics(self.physics(id, fields)?), PHYSICS_KEYS),
             other => return Err(malformed(format!("{other:?} is not a node kind"))),
@@ -720,6 +733,47 @@ impl Decoder {
             transform,
             body,
             extensions,
+        })
+    }
+
+    /// A cage: a resolution and an extent, and **no rest points**.
+    ///
+    /// The three figures are all required. `docs/format.md`'s *Canonical
+    /// serialisation* gives a default only to the fields it names, and it names
+    /// none of these, so an absent one has nothing to fall back on.
+    ///
+    /// # Why the product is checked as well as the factors
+    ///
+    /// `rows * columns` is what gets sized from — one stored offset per grid
+    /// point in a binding, one derived influence per point beneath at install —
+    /// and two checked factors do not bound a multiplication. The product check
+    /// is therefore its own [`LimitKind`] rather than a consequence of the two
+    /// (`docs/format.md`, *Load limits*; `docs/concerns/security.md`).
+    ///
+    /// The factors are checked **first**, so the multiplication below cannot
+    /// overflow and so a cage over one axis alone is refused by that axis's
+    /// limit rather than by the product's.
+    fn cage(&mut self, fields: &[(String, Json)]) -> Result<Cage, Rejection> {
+        let rows = self.count(self.required(fields, "rows", "a cage")?, "a cage's rows")?;
+        crate::archive::within(LimitKind::CageRowCount, rows, "a cage's rows")?;
+        let columns = self.count(
+            self.required(fields, "columns", "a cage")?,
+            "a cage's columns",
+        )?;
+        crate::archive::within(LimitKind::CageColumnCount, columns, "a cage's columns")?;
+        crate::archive::within(
+            LimitKind::CageGridPointCount,
+            rows.saturating_mul(columns),
+            "a cage's grid points",
+        )?;
+        let extent = self.pair(
+            self.required(fields, "extent", "a cage")?,
+            "a cage's extent",
+        )?;
+        Ok(Cage {
+            rows,
+            columns,
+            extent,
         })
     }
 
@@ -905,13 +959,13 @@ impl Decoder {
         })
     }
 
-    /// The geometry a part or a mesh group carries.
+    /// The geometry a part carries. A **cage** holds no mesh at all — it bends
+    /// what is beneath it with a grid derived from its resolution and extent.
     ///
-    /// **Absent is an empty mesh**, not a malformed node. A mesh group
-    /// deforms its children with its own mesh and a rig may carry one that
-    /// deforms nothing yet, which is what `rigged:containment-permitted` and
-    /// `rigged:near-limit` are made of; whether a *part* may be empty is a rule
-    /// about the puppet rather than about the encoding, and is the validator's.
+    /// **Absent is an empty mesh**, not a malformed node: a part whose
+    /// artwork has not arrived yet carries none. Whether a part may be empty
+    /// is a rule about the puppet rather than about the encoding, and is the
+    /// validator's.
     fn mesh(&mut self, owner: Id, object: &[(String, Json)]) -> Result<Mesh, Rejection> {
         let Some(value) = self.optional(object, "mesh") else {
             return Ok(Mesh {
@@ -1196,6 +1250,14 @@ impl Decoder {
             if stale {
                 self.stale_bindings.push(id);
             }
+            // A **conditional member**: whether it belongs here at all is the
+            // validator's, which needs the target resolved to know whether it
+            // is a cage. The reader's job is the shape — two counts, rows then
+            // columns, never their product.
+            let grid = match self.optional(fields, "grid") {
+                Some(value) => Some(self.grid(value)?),
+                None => None,
+            };
 
             out.push(Binding {
                 id,
@@ -1210,9 +1272,39 @@ impl Decoder {
                 )?,
                 values,
                 stale,
+                grid,
             });
         }
         Ok(out)
+    }
+
+    /// A cage binding's stored `grid`: the rows and columns it was authored
+    /// against, **not their product**.
+    ///
+    /// Bounded by the same three limits a cage's own resolution is, because the
+    /// same multiplication is sized from it — a re-grid that raised one of
+    /// these would otherwise be a way past the cage's own check.
+    fn grid(&mut self, value: &Json) -> Result<[u64; 2], Rejection> {
+        let items = self.array(value, "a binding's grid")?;
+        if items.len() != 2 {
+            return Err(malformed(String::from(
+                "a binding's grid is not a pair of rows and columns",
+            )));
+        }
+        let rows = self.count(&items[0], "a binding's grid rows")?;
+        crate::archive::within(LimitKind::CageRowCount, rows, "a binding's grid rows")?;
+        let columns = self.count(&items[1], "a binding's grid columns")?;
+        crate::archive::within(
+            LimitKind::CageColumnCount,
+            columns,
+            "a binding's grid columns",
+        )?;
+        crate::archive::within(
+            LimitKind::CageGridPointCount,
+            rows.saturating_mul(columns),
+            "a binding's grid points",
+        )?;
+        Ok([rows, columns])
     }
 
     fn binding_values(
