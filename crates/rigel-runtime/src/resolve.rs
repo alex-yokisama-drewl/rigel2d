@@ -45,6 +45,7 @@
 
 use rigel_format::{
     BindingKind, BindingValues, EndBehaviour, Id, Interpolation, NodeBody, OutputSource, Puppet,
+    Track,
 };
 
 use crate::handle::{AnimationHandle, ChannelHandle, NodeHandle, ParameterHandle};
@@ -303,6 +304,18 @@ pub(crate) struct ResolvedBinding {
     pub(crate) fill: Option<Fill>,
 }
 
+/// A track's blend duration, sanitised once at install.
+///
+/// See [`ResolvedTrack::blend`] for why the sanitising is here and not in the
+/// frame loop.
+fn blend_of(track: &Track) -> f64 {
+    if track.blend_duration.is_finite() && track.blend_duration > 0.0 {
+        track.blend_duration
+    } else {
+        0.0
+    }
+}
+
 /// One animation, with each of its tracks' parameters resolved.
 pub(crate) struct ResolvedAnimation {
     pub(crate) id: Id,
@@ -321,6 +334,17 @@ pub(crate) struct ResolvedAnimation {
     /// stops at. Zero for an animation whose tracks carry one keyframe or
     /// none, which is the zero-duration loop the security sweep names.
     pub(crate) length: f64,
+    /// How long a **released** animation goes on being played after its last
+    /// keyframe: the longest of its tracks' blend durations.
+    ///
+    /// The format defines no blend duration for an animation — only for a
+    /// track — so a released animation stops being played when the slowest of
+    /// its tracks has finished blending out, by which time every track has
+    /// reached nothing (`END-3`, `docs/format.md`, *How an animation ends*).
+    /// Zero where no track declares a blend, which is the cut-off this build
+    /// had before task 8b and is still what a file declaring no blend asks
+    /// for.
+    pub(crate) release_tail: f64,
 }
 
 /// One track: the part of an animation that drives one parameter.
@@ -337,6 +361,16 @@ pub(crate) struct ResolvedTrack {
     /// boundary (`UNF-1`, `docs/format.md`). Decided here so that the frame
     /// loop never walks a track's keyframes looking for one.
     pub(crate) inert: bool,
+    /// How long this track takes to blend out, in seconds.
+    ///
+    /// The stored `blend_duration`, **sanitised here rather than in the frame
+    /// loop**: negative and non-finite are refused by the validator
+    /// (`blend-duration-negative`, `numbers-finite`, `VAL-26`), so either can
+    /// only arrive through an install of a puppet nothing validated — and an
+    /// install cannot fail ([I4](../../../docs/invariants.md)). Zero is the
+    /// answer that blends over no time and cuts off at the last keyframe,
+    /// which is what the file would be asking for.
+    pub(crate) blend: f64,
 }
 
 /// One channel the installed puppet has a mapping for.
@@ -621,6 +655,7 @@ impl Resolved {
                         inert: track.keyframes.iter().any(|keyframe| {
                             matches!(keyframe.interpolation, Interpolation::Unfamiliar(_))
                         }),
+                        blend: blend_of(track),
                     })
                     .collect(),
                 startable: !matches!(animation.end_behaviour, EndBehaviour::Unfamiliar(_)),
@@ -630,6 +665,7 @@ impl Resolved {
                     .iter()
                     .filter_map(|track| track.keyframes.last().map(|keyframe| keyframe.time))
                     .fold(0.0f64, f64::max),
+                release_tail: animation.tracks.iter().map(blend_of).fold(0.0f64, f64::max),
             })
             .collect();
 

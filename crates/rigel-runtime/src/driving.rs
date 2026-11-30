@@ -30,7 +30,7 @@ use rigel_format::{EndBehaviour, Keyframe, Puppet, Track};
 use crate::clamp::{ClampReport, ClampState};
 use crate::handle::ParameterHandle;
 use crate::pose::Pose;
-use crate::resolve::Resolved;
+use crate::resolve::{Resolved, ResolvedAnimation};
 
 /// Where one animation's playhead is, and whether it is running.
 ///
@@ -53,11 +53,21 @@ pub(crate) struct Playback {
 /// Before the stages, so that a seek followed by a zero timestep samples
 /// exactly where the seek left the playhead.
 ///
-/// **The blend-out a release and a stop declare is not here.** A track blends
-/// over its own `blend_duration` and that ramp is `END-2`'s and `END-3`'s,
-/// which task 8 of `docs/wip/s4-evaluation-pass.md` owns; what is here is the
-/// playhead itself. Every fixture this task is measured against declares a
-/// blend duration of zero.
+/// **A released animation goes on being played while it blends out.** The
+/// playhead runs past the last keyframe for
+/// [`ResolvedAnimation::release_tail`] — the longest of its tracks' blend
+/// durations — and the animation stops only once the slowest track has
+/// reached nothing. Stopping it at the last keyframe is the pop `END-3` names
+/// as the wrong build, and it is what this did before task 8b.
+///
+/// **The blend is therefore a function of the playhead and of nothing else**,
+/// which is what lets a seek past the end evaluate the ramp without a frame
+/// having to be stepped through it — and what keeps the pass deterministic,
+/// since no stage carries a clock of its own. [`blend_weight`] is the
+/// function.
+///
+/// Where no track of a released animation declares a blend the tail is zero
+/// and this pins and stops exactly as before.
 pub(crate) fn advance_playheads(resolved: &Resolved, playback: &mut [Playback], seconds: f64) {
     for (at, state) in playback.iter_mut().enumerate() {
         if !state.playing {
@@ -82,8 +92,15 @@ pub(crate) fn advance_playheads(resolved: &Resolved, playback: &mut [Playback], 
             }
             EndBehaviour::Hold => state.playhead = state.playhead.min(animation.length),
             EndBehaviour::Release => {
-                if state.playhead >= animation.length {
-                    state.playhead = animation.length;
+                // The playhead runs on into the blend, so that every track
+                // reads its own ramp off it; the animation stops when the
+                // slowest of them has finished. Past that point it
+                // contributes nothing, so leaving it playing would be work
+                // per frame that no playing state accounts for
+                // (`docs/concerns/performance.md`, *The frame loop*).
+                let last = animation.length + animation.release_tail;
+                if state.playhead >= last {
+                    state.playhead = last;
                     state.playing = false;
                 }
             }
@@ -92,6 +109,57 @@ pub(crate) fn advance_playheads(resolved: &Resolved, playback: &mut [Playback], 
             EndBehaviour::Unfamiliar(_) => state.playing = false,
         }
     }
+}
+
+/// How much of a track's contribution the parameter takes, at a playhead.
+///
+/// `1.0` everywhere but across a **released** animation's blend-out, so a
+/// looping or holding animation, and a released one before its last keyframe,
+/// multiply by an exact one and are bit-identical to a build with no ramp at
+/// all. That exactness is load-bearing: every `DET` criterion and every
+/// committed fixture expectation is read off a track at full weight.
+///
+/// **The shape is the cubic smoothstep's complement, `1 − (3t² − 2t³)`.**
+/// `docs/evaluation.md` requires only that the transition be continuous and
+/// says nothing about the shape, so this is a decision rather than a reading
+/// — see `docs/wip/s4-evaluation-pass.md`. Linear satisfies the letter of it:
+/// the contribution has no step. It kinks twice, though, once where the
+/// animation ends and once where the blend completes, and a kink in a pose's
+/// path is a visible change of speed at exactly the moment the rigger asked
+/// for a graceful exit. Smoothstep's derivative vanishes at both ends, so the
+/// pose leaves the animation's last keyframe at the speed the animation left
+/// it and arrives at nothing with none.
+///
+/// **It is the same function `docs/evaluation.md` names for a chain
+/// deformer's within-link blend, and that is a coincidence of shape rather
+/// than a rule carried over.** That one blends a point's influence across two
+/// joints in space; this one blends a track's contribution across time, and
+/// nothing about the first implies the second. What does carry is the reason
+/// the document gives for choosing it there — *smoothstep's derivative
+/// vanishes at each end of a link, so the blend is smooth across a joint* —
+/// which is the same property wanted here, at the animation's end and at the
+/// blend's completion.
+pub(crate) fn blend_weight(animation: &ResolvedAnimation, playhead: f64, blend: f64) -> f32 {
+    if !matches!(animation.end_behaviour, EndBehaviour::Release) {
+        return 1.0;
+    }
+    let past = playhead - animation.length;
+    if !past.is_finite() || past <= 0.0 {
+        // Before the last keyframe, and at it. A non-finite playhead is
+        // already zeroed by [`advance_playheads`], so the guard is for a
+        // caller that reached this with one anyway; full weight is what every
+        // playhead got before this ramp existed.
+        return 1.0;
+    }
+    if blend <= 0.0 {
+        // A track declaring no blend cuts off at the last keyframe, which is
+        // what its file asks for.
+        return 0.0;
+    }
+    let t = (past / blend).clamp(0.0, 1.0);
+    // Exactly `1.0` at `t == 0` and exactly `0.0` at `t == 1`, in f64 and
+    // after the narrowing, so neither end of the blend leaves a residue.
+    (1.0 - t * t * (3.0 - 2.0 * t)) as f32
 }
 
 /// Stage 1: every parameter with a base driver takes its value, **per axis**.
@@ -212,10 +280,20 @@ pub(crate) fn driving(
             let Some(sampled) = sample(track, playback[animation_at].playhead) else {
                 continue;
             };
+            // **The weight multiplies the contribution and never the
+            // value**, so a track at its neutral pose still contributes a
+            // true zero at every point of its blend and a blend that has
+            // completed leaves the parameter exactly where no animation
+            // would (`ADD-2`, `END-3`).
+            let weight = blend_weight(
+                &resolved.animations[animation_at],
+                playback[animation_at].playhead,
+                resolved_track.blend,
+            );
             let run = pose.parameter_mut(handle);
             for (axis, value) in run.iter_mut().enumerate() {
                 let neutral = resolved.rest_parameters[start + axis];
-                *value += coordinate(track, &sampled, axis) as f32 - neutral;
+                *value += (coordinate(track, &sampled, axis) as f32 - neutral) * weight;
             }
         }
 
@@ -448,6 +526,107 @@ mod tests {
 
     fn value(track: &Track, time: f64) -> Option<f64> {
         sample(track, time).map(|sampled| coordinate(track, &sampled, 0))
+    }
+
+    /// An animation with no tracks of its own, for reading the ramp off.
+    ///
+    /// [`blend_weight`] reads only the end behaviour and the length; a
+    /// track's blend duration arrives as its own argument, which is the whole
+    /// of why two tracks of one animation release at different rates.
+    fn ending(end_behaviour: EndBehaviour, length: f64) -> ResolvedAnimation {
+        ResolvedAnimation {
+            id: Id(1),
+            tracks: Vec::new(),
+            startable: true,
+            end_behaviour,
+            length,
+            release_tail: 0.0,
+        }
+    }
+
+    /// Nothing but a released animation past its last keyframe is ever
+    /// weighted, and the weight there is an **exact** one — so a build with
+    /// the ramp and a build without it agree bit for bit everywhere else,
+    /// which is what every `DET` criterion and every committed fixture
+    /// expectation depends on.
+    #[test]
+    fn only_a_released_animation_past_its_end_is_weighted() {
+        for behaviour in [EndBehaviour::Loop, EndBehaviour::Hold] {
+            let animation = ending(behaviour.clone(), 1.5);
+            for playhead in [-9.0, 0.0, 0.75, 1.5, 3.0, 1.0e9] {
+                assert_eq!(
+                    blend_weight(&animation, playhead, 0.75),
+                    1.0,
+                    "{behaviour:?} was weighted at {playhead}"
+                );
+            }
+        }
+        let released = ending(EndBehaviour::Release, 1.5);
+        for playhead in [-9.0, 0.0, 0.75, 1.5] {
+            assert_eq!(
+                blend_weight(&released, playhead, 0.75),
+                1.0,
+                "a release was weighted at {playhead}, before its last keyframe"
+            );
+        }
+    }
+
+    /// The ramp runs from an exact one at the last keyframe to an exact zero
+    /// a blend duration later, monotonically and with no residue at either
+    /// end.
+    #[test]
+    fn a_released_track_falls_to_nothing_over_its_own_blend_duration() {
+        let animation = ending(EndBehaviour::Release, 1.5);
+        let blend = 0.75;
+        assert_eq!(blend_weight(&animation, 1.5, blend), 1.0);
+        assert_eq!(blend_weight(&animation, 1.5 + blend, blend), 0.0);
+        assert_eq!(blend_weight(&animation, 1.5 + blend * 9.0, blend), 0.0);
+
+        // The cubic smoothstep's complement, by hand: `1 - (3t^2 - 2t^3)`.
+        for (fraction, want) in [(0.25, 0.843_75f32), (0.5, 0.5), (0.75, 0.156_25)] {
+            assert_eq!(
+                blend_weight(&animation, 1.5 + blend * fraction, blend),
+                want,
+                "the ramp is not the cubic smoothstep's complement at {fraction}"
+            );
+        }
+
+        let mut previous = 1.0;
+        for step in 0..=64 {
+            let now = blend_weight(&animation, 1.5 + blend * f64::from(step) / 64.0, blend);
+            assert!(now <= previous, "the ramp rose at step {step}");
+            previous = now;
+        }
+    }
+
+    /// Two tracks of one animation release at different rates, because
+    /// `blend_duration` is the **track's** and the format defines no other
+    /// (`docs/format.md`, *How an animation ends*).
+    #[test]
+    fn two_tracks_of_one_animation_blend_out_at_their_own_rates() {
+        let animation = ending(EndBehaviour::Release, 1.5);
+        let (slow, quick) = (0.75, 0.2);
+        let at = 1.5 + quick;
+        assert_eq!(
+            blend_weight(&animation, at, quick),
+            0.0,
+            "the quick track had not finished at its own blend duration"
+        );
+        assert!(
+            blend_weight(&animation, at, slow) > 0.0,
+            "the slow track finished at the quick one's blend duration"
+        );
+    }
+
+    /// A track declaring no blend cuts off at the last keyframe, which is
+    /// what its file asks for — and is the behaviour every fixture carrying a
+    /// `blend_duration` of zero had before the ramp existed.
+    #[test]
+    fn a_track_declaring_no_blend_cuts_off_at_the_last_keyframe() {
+        let animation = ending(EndBehaviour::Release, 1.5);
+        assert_eq!(blend_weight(&animation, 1.5, 0.0), 1.0);
+        assert_eq!(blend_weight(&animation, 1.5 + f64::EPSILON, 0.0), 0.0);
+        assert_eq!(blend_weight(&animation, 90.0, 0.0), 0.0);
     }
 
     #[test]

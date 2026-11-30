@@ -20,12 +20,16 @@ contributes nothing; and the name-resolution counter is zero.
 
 ## Status
 
-**Current task:** 8b — the release blend-out, which is all that is left of task 8. Tasks 1 to 8a
-are done. **Blocked on:** nothing.
+**Current task:** 9 — review, route the handoff, move the plan on. Tasks 1 to 8b are done.
+**Blocked on:** nothing.
 
-**Animation over time was already implemented** by tasks 4 and 5, and task 8's premise that it
-was not is corrected at 8a. `END-3` is the one criterion in the subsystem still red, and the one
-piece of behaviour still missing.
+**The suite is green** — 483 tests, no failures. Gate 2 has been red since task 2 turned it red
+deliberately, and task 8b closed the last of it. **The branch may be pushed to a pull request
+now**, which task 2 forbade until this point.
+
+**One question is routed to the owner and blocks nothing:** whether a track blends *in*, which
+[evaluation.md](../evaluation.md) asserts and [format.md](../format.md) does not. Task 8b
+carries the evidence.
 **Task 6b is withdrawn** — see below.
 
 **Physics simulates** (task 7). The decision that will not be obvious from the code: the anchor
@@ -805,15 +809,86 @@ restart on `rigged:endings`.
 both tests drop the helper. It means regenerating the corpus and amending a `rigel-fixtures`
 comment that asserts those endpoints are sampleable — a decision rather than an edit.
 
-### 8b. `END-3`: the release blend-out — `todo`
+### 8b. `END-3`: the release blend-out — `done`, with blend-in deferred to the owner
 
-**All that is left of task 8.** `END-3` is **not** a test defect — it was checked for one and
-for the unobservability class, and its first assertion is satisfiable: at the last keyframe the
-releasing animation should still contribute its `-1.0` against a neutral of `0.0`. The build
-gives the resting value at and after the last keyframe, which is exactly the row's **wrong
-build** — *cuts off at the last keyframe, which is a visible pop*.
+**`END-3` passes and the whole suite is green** — 483 tests, no failures, the first time gate 2
+has been green since task 2 turned it red deliberately. Only `src/` changed: no acceptance test
+and no fixture was touched.
 
-**Done when** a released animation blends out over each track's own duration and `END-3` passes.
+A released animation now keeps playing through its blend. `driving::blend_weight` is a **pure
+function of the playhead** — no clock of its own — and `advance_playheads` stops the animation
+only once its slowest track has reached nothing, the tail being the max of its tracks' blends,
+derived at install so the frame loop never scans.
+
+**The ramp is `1 − (3t² − 2t³)`, the cubic smoothstep's complement.**
+[evaluation.md](../evaluation.md) requires only continuity, so the shape was the implementer's
+to choose. Linear meets the letter — no step — but kinks twice, at the end and at the blend's
+completion, and a kink is a visible change of speed exactly where the rigger asked for a
+graceful exit. **The shape coincides with the chain deformer's within-link blend and does not
+inherit from it** — that one blends influence across space, this one a contribution across time
+— and `blend_weight`'s doc comment says so as a coincidence rather than a rule.
+
+**Three properties hold the determinism together**, each a trap if disturbed:
+
+- **The weight is *exactly* `1.0` outside the blend**, so every other animation multiplies by a
+  true one and stays bit-identical to the build before this task. A ramp returning `0.9999999`
+  off the blend would pass most assertions and fail the bit-exact ones by a last bit.
+- **The weight multiplies `(value − neutral)`, never `value`.** Multiplying the value would make
+  a track at its neutral pose contribute `neutral × (w − 1)` throughout the blend, breaking
+  `ADD-2`'s true-zero claim.
+- **`END-3` samples through a fresh runtime, a seek and a *zero* timestep.** Any implementation
+  carrying its own clock reads zero at every sample and fails for a reason that looks nothing
+  like the cause. This is what will bite anyone who later "fixes" the ramp by moving it onto
+  state.
+
+**A stop takes effect at once and does not ramp.** `format.md` defines `blend_duration` for one
+thing — what a release blends out over — and says nothing about a stop; `END-2` asks only that
+a stopped animation contribute nothing *once any blend it declares has completed*, which an
+immediate stop satisfies. `Runtime::stop`'s doc comment had promised a ramp that was never
+there and now states the reason instead.
+
+#### Blend-in is unresolved, and it is the owner's **[open]**
+
+[evaluation.md](../evaluation.md)'s *A track adds to its parameter* says a track "blends **in**
+and out over its declared blend duration". **The out half is implemented and measured. The in
+half is implemented nowhere, and the documents do not agree that it should be.**
+
+Both readings were built, measured and reverted rather than argued about — the tree carries
+neither:
+
+| Reading | Currently-green tests it turns red |
+|---|---|
+| Blend-in keyed to the **playhead** | `INTERP-2`, `LONG-1`, `LONG-2` |
+| Blend-in keyed to **elapsed time since the animation started** | those three plus `INTERP-1`, `END-2` and `END-3` itself |
+
+Reading B fails everything sampled by *play, seek, advance a zero timestep*, which is the
+suite's standard route for a criterion with committed times.
+
+**What the documents say, and where they conflict:**
+
+- [format.md](../format.md), which *defines* the field, defines it as the release blend-out and
+  says nothing about blending in.
+- [evaluation.md](../evaluation.md) elsewhere says *before its first keyframe a track
+  contributes that keyframe's value*, settled on the record on 2026-11-29 with `LONG-2` named as
+  the reason. A blend-in keyed to the playhead contradicts it directly, and `LONG-2`'s
+  **criterion text** asks for that case by name.
+- Reading A makes a **looping** animation fade in again at every wrap — a dip once a second on
+  `rigged`'s idle. Nothing sanctions that, and restricting blend-in to non-looping animations is
+  stated nowhere either.
+
+**But blend-in has a purpose the implementer could not see**, because
+[requirements/performing.md](../requirements/performing.md) was not in its doc set and is what
+`evaluation.md`'s blend sentence actually cites: *What the puppet does when its source drops*
+requires that the transition **into** a fallback behaviour — including playing an idle animation
+— be continuous. A fallback idle that snaps on is exactly what that forbids. **That transition
+may belong to the scene rather than to a track's `blend_duration`**, and the scene is Live's and
+not this phase's — which is why nothing here is blocked on the answer.
+
+**Not decided here.** It is user-visible behaviour in a `[proposed]` section, and settling it
+either removes "in and" from `evaluation.md` or adds the three clauses it is missing — measured
+from what, multiplying what, and what a loop does — and then the conflicting criteria are
+restated by `acceptance-planner`, design-blind, as `TRACK-2` and `CLAMP-3` were at task 7b.
+**Routed to the owner at task 9.**
 
 ### 9. Review, route the handoff, move the plan on — `todo`
 

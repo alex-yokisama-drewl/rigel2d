@@ -416,14 +416,18 @@ impl Runtime {
         state.playhead = 0.0;
     }
 
-    /// Stops an animation, which then blends out over **each track's own**
-    /// `blend_duration` and contributes nothing after that (`END-2`).
+    /// Stops an animation, which then contributes nothing (`END-2`).
     ///
-    /// **The blend-out ramp is task 8's** — `END-2` and `END-3` are the
-    /// criteria that measure it, and this task owns only the addition of a
-    /// playing track's contribution. What is here stops the contribution at
-    /// once, which is what a `blend_duration` of zero means and what every
-    /// fixture this task is measured against declares.
+    /// **A stop takes effect at once, and does not ramp.** `END-2` asks that
+    /// a stopped animation contribute nothing *once any blend it declares has
+    /// completed*, which a stop taking effect immediately satisfies; and
+    /// `docs/format.md`'s `blend_duration` is defined for one thing only —
+    /// what a **release** blends out over at its last keyframe, which is
+    /// `driving::blend_weight` and `END-3`. Blending a stop would need a
+    /// clock counting from the stop, where the release ramp is a function of
+    /// the playhead and of nothing else, and no document says which the field
+    /// means here. Reported rather than guessed: see
+    /// `docs/wip/s4-evaluation-pass.md`, task 8b.
     pub fn stop(&mut self, animation: AnimationHandle) {
         self.playback[animation.0].playing = false;
     }
@@ -1012,6 +1016,16 @@ mod tests {
         const UNFAMILIAR_END: Id = Id(72);
         const UNFAMILIAR_MODE: Id = Id(74);
         const TRIGGERED: Id = Id(76);
+        const RELEASED: Id = Id(80);
+
+        /// The two blend durations of [`releasing`]'s one animation.
+        ///
+        /// Different deliberately: `blend_duration` is the **track's**, and
+        /// the format defines no duration for an animation, so two tracks of
+        /// one animation release at different rates
+        /// (`docs/format.md`, *How an animation ends*).
+        const SLOW_BLEND: f64 = 0.75;
+        const QUICK_BLEND: f64 = 0.2;
 
         fn axis(low: f64, high: f64) -> Axis {
             Axis {
@@ -1231,6 +1245,23 @@ mod tests {
             }
         }
 
+        /// The subject carrying one **released** animation and nothing
+        /// else, its two tracks declaring different blend durations.
+        ///
+        /// Every other animation is dropped rather than added to, so that
+        /// what the parameters read is the blend and nothing else.
+        fn releasing() -> Puppet {
+            let mut puppet = subject();
+            let mut slow = flat(Id(81), BASE, vec![1.0], Interpolation::Linear);
+            slow.blend_duration = SLOW_BLEND;
+            let mut quick = flat(Id(82), ORDER, vec![1.0], Interpolation::Linear);
+            quick.blend_duration = QUICK_BLEND;
+            let mut animation = animation(RELEASED, slow, EndBehaviour::Release);
+            animation.tracks.push(quick);
+            puppet.animations = vec![animation];
+            puppet
+        }
+
         /// A runtime over the subject, with a list of animations playing.
         fn playing(animations: &[Id]) -> Runtime {
             let mut runtime = Runtime::install(subject());
@@ -1244,6 +1275,70 @@ mod tests {
         fn value(runtime: &Runtime, parameter: Id) -> Vec<f32> {
             let handle = runtime.parameter(parameter).expect("the parameter");
             runtime.pose().parameter(handle).to_vec()
+        }
+
+        /// A released animation goes on being played while it blends out,
+        /// and stops once the **slowest** of its tracks has finished — not at
+        /// its last keyframe, which is the cut-off `END-3` names as the wrong
+        /// build.
+        ///
+        /// The sampling route is a seek and a zero timestep, which is the one
+        /// the blend has to answer to: the ramp is a function of the playhead
+        /// and of nothing else, so there is no clock to step through.
+        #[test]
+        fn a_released_animation_goes_on_playing_while_it_blends_out() {
+            let mut runtime = Runtime::install(releasing());
+            let handle = runtime.animation(RELEASED).expect("the animation");
+            runtime.play(handle);
+            let still = || Timestep::seconds(0.0).expect("a zero interval");
+
+            let resting = {
+                let mut other = Runtime::install(releasing());
+                other.advance(frame());
+                (value(&other, BASE), value(&other, ORDER))
+            };
+
+            // At the last keyframe, both tracks are at full contribution:
+            // the blend starts here rather than having already happened.
+            runtime.seek(handle, 1.0);
+            runtime.advance(still());
+            assert!(runtime.is_playing(handle));
+            let full = (value(&runtime, BASE), value(&runtime, ORDER));
+            assert_ne!(full.0, resting.0, "the slow track contributes nothing");
+            assert_ne!(full.1, resting.1, "the quick track contributes nothing");
+
+            // A quick blend duration past it, the quick track has finished
+            // and the slow one is partway down. **This is the whole of the
+            // criterion**: one playhead, two rates.
+            runtime.seek(handle, 1.0 + QUICK_BLEND);
+            runtime.advance(still());
+            assert!(
+                runtime.is_playing(handle),
+                "the animation stopped when its quickest track finished"
+            );
+            assert_eq!(
+                value(&runtime, ORDER),
+                resting.1,
+                "the quick track still contributed after its own blend duration"
+            );
+            let partway = value(&runtime, BASE)[0];
+            assert!(
+                partway > resting.0[0] && partway < full.0[0],
+                "the slow track is at {partway}, not partway between {} and {}",
+                resting.0[0],
+                full.0[0]
+            );
+
+            // Once the slowest has finished, the animation stops — leaving it
+            // playing would be per-frame work that no playing state accounts
+            // for (`docs/concerns/performance.md`, *The frame loop*).
+            runtime.seek(handle, 1.0 + SLOW_BLEND);
+            runtime.advance(still());
+            assert!(
+                !runtime.is_playing(handle),
+                "the animation went on playing after its slowest track had finished"
+            );
+            assert_eq!((value(&runtime, BASE), value(&runtime, ORDER)), resting);
         }
 
         #[test]
