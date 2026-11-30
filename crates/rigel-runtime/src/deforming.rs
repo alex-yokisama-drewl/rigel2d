@@ -1850,4 +1850,171 @@ mod tests {
              its own rest position"
         );
     }
+
+    // -------------------------------------------------------- nesting
+
+    /// **`NEST-1` and `NEST-2` across the two kinds.** A cage over a chain:
+    /// each contributes at the point's **rest** coordinates and the
+    /// contributions sum, and the outer cage does not follow the art the
+    /// inner chain moved across it.
+    ///
+    /// Hand-derived. The point rests at `[15, 0]`:
+    ///
+    /// - the chain's last joint turns a quarter about `[20, 0]` and the point
+    ///   is at half of that link, so it takes `½` of `rot(¼)[-5, 0] - [-5, 0]`
+    ///   — `[2.5, -2.5]`;
+    /// - the cage is forty units across, so the point sits at `u = ⅞`,
+    ///   `v = ½` of its one cell and takes `⅞ · ½` of the moved corner's
+    ///   `[16, 0]` — `[7, 0]`.
+    ///
+    /// **The relocating build is measurably different and that is the
+    /// point:** the chain moves the point to `[17.5, -2.5]`, where the cage's
+    /// weight is `0.9375 · 0.4375` and its contribution `[6.5625, 0]`. The
+    /// row exists so that a later build "fixing" this fails rather than
+    /// silently changing every rig authored against it.
+    #[test]
+    fn a_cage_over_a_chain_sums_two_rest_derived_contributions() {
+        const OUTER: u64 = 1;
+        const INNER: u64 = 2;
+        const UNDER: u64 = 3;
+        let subject = puppet(
+            vec![
+                cage(OUTER, 0, 2, 2, [40.0, 40.0]),
+                chain_node(INNER, OUTER, &[[0.0, 0.0], [10.0, 0.0], [20.0, 0.0]]),
+                part(UNDER, INNER, vec![[15.0, 0.0]]),
+            ],
+            vec![
+                deformation(
+                    300,
+                    OUTER,
+                    [2, 2],
+                    vec![[0.0, 0.0], [0.0, 0.0], [0.0, 0.0], [16.0, 0.0]],
+                ),
+                joint_binding(301, FIRST_JOINT + 2, QUARTER_TURN, None),
+            ],
+        );
+        let (resolved, pose, _) = evaluate(&subject, 1.0);
+        let placed = geometry(&resolved, &pose, UNDER)[0];
+        assert!(
+            close(placed, [15.0 + 2.5 + 7.0, -2.5]),
+            "a point beneath a cage over a chain is at {placed:?} and not the \
+             sum of the two rest-derived contributions"
+        );
+        // **`NEST-2` as a refusal.** The relocating build is a defensible
+        // model and is not this one, so the row asserts that its answer is
+        // *not* produced rather than only that ours is: the cage's weight at
+        // the moved position is `0.9375 * 0.4375` and its contribution
+        // `[6.5625, 0]`, which is nearly half a unit from the answer above.
+        assert!(
+            !close(placed, [15.0 + 2.5 + 6.5625, -2.5]),
+            "the outer cage followed the art the inner chain moved across it"
+        );
+    }
+
+    /// **`NEST-4`.** No influence is derived in the frame loop, under nesting,
+    /// across posing and scrubbing — neither for a point nor for a node
+    /// origin.
+    ///
+    /// Both counters are fixed at install and a difference across
+    /// [`crate::Runtime::advance`] is a defect rather than a regression: the
+    /// relocating build of `NEST-1` is caught here as a counter rather than as
+    /// a value, whatever geometry it happens to produce.
+    #[test]
+    fn nesting_derives_no_influence_in_the_frame_loop() {
+        const OUTER: u64 = 1;
+        const MIDDLE: u64 = 2;
+        const INNER: u64 = 3;
+        const UNDER: u64 = 4;
+        let subject = puppet(
+            vec![
+                cage(OUTER, 0, 2, 2, [40.0, 40.0]),
+                cage(MIDDLE, OUTER, 2, 2, [20.0, 20.0]),
+                chain_node(INNER, MIDDLE, &[[0.0, 0.0], [10.0, 0.0], [20.0, 0.0]]),
+                part(UNDER, INNER, vec![[15.0, 0.0], [5.0, 1.0]]),
+            ],
+            vec![
+                deformation(
+                    300,
+                    OUTER,
+                    [2, 2],
+                    vec![[0.0, 0.0], [0.0, 0.0], [0.0, 0.0], [16.0, 0.0]],
+                ),
+                deformation(
+                    301,
+                    MIDDLE,
+                    [2, 2],
+                    vec![[0.0, 0.0], [0.0, 0.0], [0.0, 0.0], [4.0, 8.0]],
+                ),
+                joint_binding(302, FIRST_JOINT + 2, QUARTER_TURN, None),
+            ],
+        );
+        let mut runtime = crate::Runtime::install(subject);
+        let installed = runtime.counters();
+        assert!(
+            installed.influence_derivations > 0 && installed.origin_derivations > 0,
+            "the fixture derived nothing, so the assertion below is vacuous"
+        );
+        let parameter = runtime.parameter(Id(PARAMETER)).expect("the parameter");
+        for held in [0.0, 0.25, 0.5, 1.0] {
+            runtime
+                .drive_parameter(parameter, &[held])
+                .expect("the parameter takes one coordinate");
+            runtime.advance(crate::Timestep::seconds(1.0 / 60.0).expect("a timestep"));
+            let now = runtime.counters();
+            assert_eq!(
+                (now.influence_derivations, now.origin_derivations),
+                (
+                    installed.influence_derivations,
+                    installed.origin_derivations
+                ),
+                "a frame at {held} derived influence"
+            );
+        }
+    }
+
+    /// **`NEST-3` again, with the stored order against it.** The sum is
+    /// outermost-last through the **ancestor chain**, which is not the order
+    /// the entries happen to sit in a file.
+    ///
+    /// The arithmetic is the one above — the point rests at `1`, the
+    /// innermost cage adds `1e8`, the middle takes it away and the outermost
+    /// adds `1`, so only one grouping gives `1`. What differs is that the
+    /// nodes are stored `MIDDLE, UNDER, OUTER, INNER`, an order that is
+    /// neither the tree's preorder nor its reverse: taking the deformers in
+    /// stored order gives `0` and taking them in reversed stored order gives
+    /// `0` as well.
+    ///
+    /// **Wrong build:** sums in whatever order the stored array produces,
+    /// which agrees with the specified one in every canonical file and
+    /// diverges the moment a writer that is not ours lays the entries out
+    /// differently.
+    #[test]
+    fn the_nested_sum_is_outermost_last_whatever_the_stored_order() {
+        const OUTER: u64 = 1;
+        const MIDDLE: u64 = 2;
+        const INNER: u64 = 3;
+        const UNDER: u64 = 4;
+        let corner = |value: f64| vec![[0.0, 0.0], [0.0, 0.0], [0.0, 0.0], [value, 0.0]];
+        let mut subject = puppet(
+            vec![
+                cage(MIDDLE, OUTER, 2, 2, [2.0, 2.0]),
+                part(UNDER, INNER, vec![[1.0, 1.0]]),
+                cage(OUTER, 0, 2, 2, [2.0, 2.0]),
+                cage(INNER, MIDDLE, 2, 2, [2.0, 2.0]),
+            ],
+            vec![
+                deformation(300, OUTER, [2, 2], corner(1.0)),
+                deformation(301, MIDDLE, [2, 2], corner(-1.0e8)),
+                deformation(302, INNER, [2, 2], corner(1.0e8)),
+            ],
+        );
+        // The helper takes the first entry as the root, and here it is not.
+        subject.root = Id(OUTER);
+        let (resolved, pose, _) = evaluate(&subject, 1.0);
+        assert_eq!(
+            geometry(&resolved, &pose, UNDER)[0][0],
+            1.0,
+            "the sum followed the stored order rather than the ancestor chain"
+        );
+    }
 }

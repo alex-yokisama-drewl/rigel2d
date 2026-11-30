@@ -17,6 +17,7 @@ rest coordinates, outermost-last; and nothing degenerate or non-finite reaches g
 ## Status
 
 **Current task:** 2b — a ceiling for the derived influence store, then 6 — the fallback table
+(tasks 4b and 5 are done; 8 is now unblocked)
 **Blocked on:** nothing
 
 ---
@@ -306,10 +307,28 @@ adds the contribution into the node's accumulated **translation** after stage 5 
 it, so each origin takes the map once at its own rest position and nothing cascades. `DEF-7` is
 a table-driven unit test over both kinds.
 
-### 5. Nesting sums displacements taken from rest coordinates — `todo`
+### 5. Nesting sums displacements taken from rest coordinates — `done`
 Outermost-last, siblings in tree order.
 **Done when:** section F passes whole, including a nested case whose grouping the sum order
 decides.
+
+**Section F, row by row, and where each is asserted** — all in `crates/rigel-runtime/src/deforming.rs`:
+
+| Row | Test |
+|---|---|
+| `NEST-1`, cages | `nested_cages_each_contribute_at_the_points_rest_coordinates_and_sum` |
+| `NEST-1`, chains | `nested_chains_sum_and_neither_blends_the_others_joints` |
+| `NEST-1`, the two kinds together | `a_cage_over_a_chain_sums_two_rest_derived_contributions` |
+| `NEST-2` | the same test, which also asserts the relocating build's answer is **not** produced |
+| `NEST-3` | `nested_contributions_sum_outermost_last`, and `the_nested_sum_is_outermost_last_whatever_the_stored_order` |
+| `NEST-4` | `nesting_derives_no_influence_in_the_frame_loop` |
+| `NEST-5` | `nested_chains_sum_and_neither_blends_the_others_joints` |
+
+Task 3 and task 4 had built reverse preorder and the two same-kind cases. What task 5 found
+missing was the mixed-kind sum, `NEST-2` as a refusal rather than as a remark, the frame-loop
+counter, and an order fixture whose **stored** layout is neither the tree's preorder nor its
+reverse — the existing `NEST-3` fixture stores its nodes in tree order, so a build summing in
+reversed stored order passes it.
 
 ### 6. Degenerate and non-finite: the fallback table — `todo`
 `evaluation.md`'s *Nothing non-finite reaches geometry*, and the composed-scale clamp decided
@@ -393,6 +412,10 @@ branch or blocks every merge. It belongs in task 10 or its own branch once S4c i
   beneath gets its position along the rest polyline, found by projecting it onto every link and
   taking the nearest, as the link it falls in and how far along that link it is.
 - Two counters on `Counters`: `influence_derivations` and `points_outside_a_cage`.
+- **Section F covered whole**, including the mixed-kind nested sum, `NEST-2` asserted as a
+  refusal of the relocating answer, `NEST-4`'s frame-loop counter over a `Runtime` across
+  posing and scrubbing, and an order fixture whose stored layout is neither preorder nor its
+  reverse.
 - **A deformer moves node origins** (`DEF-7`): the derivation walks every node, not only the
   ones that own points, and each node's own origin is one more point of its enclosing deformers'
   influences (`ResolvedDeformer::origins`). Stage 6 adds the contribution into the node's
@@ -495,6 +518,12 @@ branch or blocks every merge. It belongs in task 10 or its own branch once S4c i
   like a slightly stronger deformer rather than like a point carried through one deformer twice
   — the discriminating case needs two nested origins at *different* places in the map, which is
   what `a_displaced_origin_does_not_cascade_onto_its_children` builds.
+- **A nesting-order fixture only tests the order if its stored layout fights it.** The
+  `NEST-3` fixture stores its nodes in tree order, so a build summing in *reversed stored
+  order* produces the right answer on it and fails only on a file laid out some other way —
+  which is a file from a writer that is not ours. The second fixture stores
+  `MIDDLE, UNDER, OUTER, INNER` precisely so that neither stored order nor its reverse gives
+  the specified result.
 - **Walking only the nodes that own points is invisible in every hand-built fixture**, because
   the usual shape is a part directly beneath a deformer and a part's own origin is rarely the
   thing asserted. A composite between the two is what makes the gap show, and nothing in the
@@ -519,6 +548,10 @@ branch or blocks every merge. It belongs in task 10 or its own branch once S4c i
   guards only against a non-finite composed angle or scale, which contribute nothing rather
   than reaching geometry; the clamp against a product that collapses a link is the fallback
   table's.
+- **Fixtures and acceptance tests for section F.** `nested-rest-coords`, `nested-order-sensitive`
+  and `chain-nested` are named in the criteria and are not in the corpus, so every row above is
+  asserted by a unit test building the same geometry in code. The expectations are hand-derived
+  either way; the acceptance suite is still owed the rows, as it is for sections B and C below.
 - **Fixtures and acceptance tests for sections B and C.** `cage-one-cell`, `cage-outside`,
   `chain-straight`, `chain-overhang`, `chain-strip` and the rest are named in the criteria and
   are not in the corpus, so every criterion above is asserted by a unit test building the same
