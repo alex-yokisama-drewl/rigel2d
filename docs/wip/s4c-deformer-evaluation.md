@@ -302,11 +302,12 @@ From [deformation-acceptance.md](../requirements/deformation-acceptance.md): sec
   model is about. The acceptance was a real option and it is the worse one.
 - **The figure is 64 MiB on a `Basis::Memory` footing, set from the player's budget.** Under a
   tenth of 700 MB, and still under a fifth of it if the store's growing vectors hold twice their
-  length — which a doubling allocator permits and nothing here prevents. The stress workload
-  derives about 1.5 MB, so the figure is some forty times it, which is what *deliberately far
-  above any authored puppet* means for this basis. **A multiple of the workload would be the
-  wrong quantity**, the same argument `Basis::Memory` already carries: what decides this number
-  is the budget it has to leave room in, not what a rigger builds.
+  length — which a doubling allocator permits and nothing here prevents. Measured against the
+  generated workloads, `stress` derives **441,320 bytes** and `reference` **153,400**, so the
+  figure is some 150 times stress, which is what *deliberately far above any authored puppet*
+  means for this basis. **A multiple of the workload would be the wrong quantity**, the same
+  argument `Basis::Memory` already carries: what decides this number is the budget it has to
+  leave room in, not what a rigger builds.
 - **The memory charge is a second closed form and not a reading of the work charge.** They differ
   in exactly one place and it matters: a pass under a **chain** costs that chain's joints in work
   — the arc position is found by searching the polyline — and **one entry** in memory, because

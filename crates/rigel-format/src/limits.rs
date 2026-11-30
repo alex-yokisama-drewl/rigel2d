@@ -730,9 +730,10 @@ pub const FIGURES: &[Figure] = &[
         basis: Basis::Memory,
         note: "set from memory and not from the workload, and from the player's \
                budget rather than from any count a file states. The stress \
-               workload derives about 1.5 MB of influence -- some 65,000 \
-               point-passes at 20 bytes, plus its node-passes -- so 64 MiB is \
-               about forty times it and no authored rig approaches it. The \
+               workload derives 441,320 bytes of influence and the reference \
+               153,400 -- measured on 2026-12-01 by charging this function over \
+               the generated declarations -- so 64 MiB is some 150 times stress \
+               and no authored rig comes near it. The \
                ceiling it sits under is docs/requirements/platform.md's 700 MB \
                resident for the player, on a machine where RAM and GPU memory \
                are one pool and the stress workload already spends 300 MB of it \
