@@ -507,7 +507,10 @@ extrapolation. It is continuous across the boundary, needs no special case, and 
 
 Each joint's posed frame is found by walking the chain from its first joint, applying each
 joint's composed angle and length scale. **An angle is a bend relative to the previous link**,
-not an absolute direction, so a straight chain is all zeros whichever way it points. **That walk happens once per chain per frame, never per
+not an absolute direction, so a straight chain is all zeros whichever way it points. **The first
+joint has no previous link, and its angle bends the whole chain about it** — the cumulative sum
+starts there. That is the only reading under which a straight chain is all zeros *and* a
+first-joint angle does something, and it was unstated until a build had to walk one. **That walk happens once per chain per frame, never per
 point** — recomputing the prefix for each point is the obvious implementation and makes the cost
 the product of joints and points.
 

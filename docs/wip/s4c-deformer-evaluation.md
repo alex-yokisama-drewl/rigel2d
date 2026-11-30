@@ -243,6 +243,28 @@ arc-length positions proportionally **within the link it scales**.
 **Done when:** section C and the chain half of F pass, and a counter shows the walk runs once per
 chain per frame rather than once per point.
 
+### 4b. A deformer moves node origins, not only vertices — `todo`
+
+**`DEF-7` has nothing behind it and no task claimed it.** It asserts that a deformer containing a
+child node whose origin is offset from the deformer's centre displaces that child's evaluated
+**origin**, and that the child's rotation then happens about the displaced origin. Its named
+wrong build is exactly what this branch currently is: *passes vertices through the map and leaves
+node origins behind, so a rotation nested under a bent cage stays put while the art around it
+moves.*
+
+Install derivation covers only nodes that **own points** — a part's mesh vertices, a cage's grid
+points — so a node origin takes no influence at all today.
+
+**This blocks task 8.** [plan.md](plan.md) records `moves_a_physics_anchor` as knowingly wrong
+*until a deformer displaces descendant origins, which is S4c*. Until this exists, task 8 has
+nothing to become correct against.
+
+**Done when:** `DEF-7` passes over both deformer kinds, a node origin beneath a deformer is
+displaced by the map at its rest position, and a nested rotation happens about the displaced
+origin. If the answer turns out to be that `DEF-7` should be restated rather than implemented,
+that is a finding to raise, not a decision to take quietly — the criterion's wrong-build clause
+describes a visible defect.
+
 ### 5. Nesting sums displacements taken from rest coordinates — `todo`
 Outermost-last, siblings in tree order.
 **Done when:** section F passes whole, including a nested case whose grouping the sum order
