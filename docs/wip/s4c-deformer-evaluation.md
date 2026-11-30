@@ -16,7 +16,7 @@ rest coordinates, outermost-last; and nothing degenerate or non-finite reaches g
 
 ## Status
 
-**Current task:** 2 — install derivation for a chain
+**Current task:** 3 — stage 6, a cage deforms what is beneath it
 **Blocked on:** nothing
 
 ---
@@ -108,6 +108,16 @@ From [deformation-acceptance.md](../requirements/deformation-acceptance.md): sec
   gives the same relative transform with no divisor, so a collapsed scale anywhere in the tree is
   not a degenerate case here. An inverse would have been one per deformer per install **and** a
   fallback table entry.
+- **A chain position is held as a link and a fraction of it, not as one arc-length number.** They
+  are the same quantity and `ChainRest::arc` converts, but the pair is the form the quantity is
+  *used* in: the link is the two bracketing joints, and the fraction is what a driven length
+  re-maps proportionally within. Holding the single number instead would put the search that
+  recovers the link back into the frame loop, which is the whole of what deriving at install
+  avoids. Nothing stores both, so nothing can hold two readings that disagree.
+- **The within-link fraction is clamped and a cage's coordinates are not.** That asymmetry is
+  the documents' own — a cage extrapolates past its edge (*A cage*) and a chain clamps to the
+  nearer end joint (*A chain deformer*, `CHN-5`) — and doing the chain's clamp here rather than
+  at the blend means stage 6 needs no guard for a smoothstep of a negative.
 - **Two counters, `influence_derivations` and `points_outside_a_cage`.** `INF-7` asks for the
   second by name and `NEST-4`/`WORK-4` need the first to be able to assert zero across a frame.
   Both are install-time totals that never move again, which is what makes the frame assertion a
@@ -136,7 +146,7 @@ Each point beneath a cage gets its cell and its bilinear coordinates within that
 **Done when:** derivation is covered by unit tests including points outside the grid, and the
 derived values are not written to the puppet (`CANON-1` still holds).
 
-### 2. Install derivation for a chain — `todo`
+### 2. Install derivation for a chain — `done`
 Each point beneath a chain gets its position along the rest polyline in arc length, found by
 searching the polyline — which is why the install charge multiplies a point-pass by the chain's
 joint count.
@@ -227,7 +237,9 @@ branch or blocks every merge. It belongs in task 10 or its own branch once S4c i
 
 - `crates/rigel-runtime/src/influence.rs` — influence derived at install from rest geometry,
   reached through `Resolved::influence`. A cage's half: each point beneath gets its cell, clamped
-  into the grid, and its bilinear coordinates within it, unclamped.
+  into the grid, and its bilinear coordinates within it, unclamped. A chain's half: each point
+  beneath gets its position along the rest polyline, found by projecting it onto every link and
+  taking the nearest, as the link it falls in and how far along that link it is.
 - Two counters on `Counters`: `influence_derivations` and `points_outside_a_cage`.
 
 **Decisions made:** in *Decisions* above.
@@ -243,6 +255,13 @@ branch or blocks every merge. It belongs in task 10 or its own branch once S4c i
   time*, which is why the work limit exists), but the reason given for it does not, and a build
   written from the sentence alone would have no reason to expect the allocation at all.
   `crates/rigel-format/src/limits.rs`, `LimitKind::InstallWork`, repeats the claim verbatim.
+- **`docs/evaluation.md`, *A chain deformer*, never says what a point's arc-length position is
+  measured *from*.** A point beneath a chain is somewhere in the plane, not on the polyline, and
+  the document gives no projection rule — the nearest point on the polyline is the only reading
+  that satisfies `CHN-6` (*influence varies along the chain and not across it*), so that is what
+  this build does, but it is inferred from an acceptance criterion rather than stated in the
+  specification. The same sentence also leaves what happens at an exact tie between two links
+  undefined; ties go to the earlier link here, which keeps the result the data's.
 
 **Traps:**
 
@@ -253,6 +272,10 @@ branch or blocks every merge. It belongs in task 10 or its own branch once S4c i
 - **A rest point's position has to be carried into the deformer's node space before it means
   anything.** Deriving a cell from the vertex as stored passes every fixture whose part sits at
   the cage's origin with an identity transform, which is most hand-built ones.
+- **A chain's links are not one per joint and are not one per `windows(2)` either.** The last
+  joint leaves none, and a link below the floor is left out — so a link's index into `joints` has
+  to be carried on the link rather than inferred from its position in the list. Stage 6 reads
+  `ChainInfluence::link` as a position in `joints`, never as a position in `ChainRest::links`.
 
 **Assumptions:**
 
@@ -265,7 +288,8 @@ branch or blocks every merge. It belongs in task 10 or its own branch once S4c i
 **Deferred:**
 
 - The rest position of a point **in the deformer's node space** is recomputed rather than stored.
-  Stage 6 for a chain will want it; whether it is cheaper to keep than to recompute is that
-  task's measurement, not this one's guess.
+  Stage 6 for a chain will want it, to apply a blended joint frame to it; whether it is cheaper
+  to keep than to recompute is that task's measurement, not this one's guess.
+- The **joint walk** and the posed joint frames. Task 4's, and per frame rather than per install.
 
 **Tried and rejected:**

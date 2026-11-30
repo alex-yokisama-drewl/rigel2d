@@ -45,6 +45,8 @@
 //! | Degenerate | What happens |
 //! |---|---|
 //! | A cage with fewer than two rows or columns, or an extent that is not strictly positive | That cage derives nothing, and contributes nothing to anything beneath it |
+//! | A chain with fewer than two joints, or none of whose links is a normal positive length | The same: there is no polyline to measure a position along |
+//! | One link of a chain below that floor, a joint position that is not finite among them | That link is left out of the search, and the links either side of it are not |
 //! | A relative rest transform that overflows | The points of that node take nothing from that deformer, nor from any deformer further out |
 //! | A rest point that is not finite | That point takes nothing, and its neighbours are unaffected |
 //!
@@ -92,13 +94,14 @@ pub(crate) struct Beneath {
 ///
 /// **Two kinds and no third**, as `docs/vocabulary.md` declares: a kind added
 /// later arrives at this enum needing an answer, rather than inheriting one.
-/// The chain arm is task 2's.
 pub(crate) enum Influences {
     /// A cage: each point's cell and its bilinear coordinates within it.
     ///
     /// `None` where the point itself was not finite, which only a puppet
     /// nothing validated carries.
     Cage(Vec<Option<CageInfluence>>),
+    /// A chain: each point's position along the rest polyline.
+    Chain(Vec<Option<ChainInfluence>>),
 }
 
 /// What one point beneath a **cage** takes from it.
@@ -141,6 +144,39 @@ impl CageInfluence {
     }
 }
 
+/// What one point beneath a **chain deformer** takes from it: its position
+/// along the rest polyline, in arc length.
+///
+/// # Why a link and a fraction rather than one number
+///
+/// They are the same quantity — [`ChainRest::arc`] turns these into the arc
+/// length `docs/evaluation.md` names — and this is the form the quantity is
+/// *used* in. A point's contribution comes from the two joints bracketing it
+/// and no others, which is the link; and **a driven length re-maps arc-length
+/// positions proportionally within the link it scales**, which is the
+/// fraction, unchanged by the scaling. Storing the single number instead would
+/// put the search that recovers the link back into the frame loop, which is
+/// the whole of what deriving at install avoids.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ChainInfluence {
+    /// The link the point's position falls in, as the position in the chain's
+    /// `joints` of the joint it **leaves** — so the two joints bracketing the
+    /// point are this one and the next.
+    pub(crate) link: u32,
+    /// How far along that link, zero at the joint it leaves and one at the
+    /// joint it reaches.
+    ///
+    /// **Clamped**, which is where *past either end the blend is clamped to
+    /// the nearer end joint* comes from (`docs/evaluation.md`, *A chain
+    /// deformer*): art before the first joint reads as zero of the first link
+    /// and art past the last as one of the last, so a strand's root stays
+    /// pinned and its tip swings rigidly (`CHN-5`). The opposite of a cage's
+    /// coordinates, which are deliberately **not** clamped — a cage
+    /// extrapolates past its edge and a chain does not, and the two documents
+    /// say so in the same breath.
+    pub(crate) within: f32,
+}
+
 /// Every deformer's influence, and what deriving it counted.
 pub(crate) struct Derivation {
     pub(crate) deformers: Vec<ResolvedDeformer>,
@@ -175,22 +211,27 @@ pub(crate) fn derive(
     // any other kind bends nothing and has none.
     let mut which: Vec<Option<usize>> = vec![None; nodes.len()];
     let mut deformers: Vec<ResolvedDeformer> = Vec::new();
-    let mut rests: Vec<CageRest> = Vec::new();
+    let mut rests: Vec<Rest> = Vec::new();
     for (at, node) in puppet.nodes.iter().enumerate() {
-        let NodeBody::Cage(cage) = &node.body else {
-            continue;
+        // A deformer whose own rest geometry is degenerate derives nothing at
+        // all: there is nothing to locate a point against, and every figure
+        // the derivation would divide by is one the fallback exists for.
+        let rest = match &node.body {
+            NodeBody::Cage(cage) => CageRest::of(cage).map(Rest::Cage),
+            NodeBody::ChainDeformer(chain) => ChainRest::of(chain).map(Rest::Chain),
+            NodeBody::Part(_) | NodeBody::Composite | NodeBody::Physics(_) => None,
         };
-        // A cage whose rest grid is degenerate derives nothing at all: there
-        // is no cell to locate a point in, and the size the derivation would
-        // divide by is zero.
-        let Some(rest) = CageRest::of(cage) else {
+        let Some(rest) = rest else {
             continue;
         };
         which[at] = Some(deformers.len());
         deformers.push(ResolvedDeformer {
             node: NodeHandle(at),
             beneath: Vec::new(),
-            influences: Influences::Cage(Vec::new()),
+            influences: match rest {
+                Rest::Cage(_) => Influences::Cage(Vec::new()),
+                Rest::Chain(_) => Influences::Chain(Vec::new()),
+            },
         });
         rests.push(rest);
     }
@@ -243,31 +284,53 @@ pub(crate) fn derive(
     derived
 }
 
-/// One node's points, located in one enclosing cage.
+/// A deformer's own rest geometry, in the form locating a point against it
+/// needs. Built once per deformer, so the per-point work is the search and
+/// nothing else.
+enum Rest {
+    Cage(CageRest),
+    Chain(ChainRest),
+}
+
+/// One node's points, located in one enclosing deformer.
 fn take(
     derived: &mut Derivation,
     found: usize,
-    rest: &CageRest,
+    rest: &Rest,
     node: NodeHandle,
     points: &[[f32; 2]],
     relative: &AccumulatedTransform,
 ) {
     let deformer = &mut derived.deformers[found];
-    let Influences::Cage(influences) = &mut deformer.influences;
     deformer.beneath.push(Beneath {
         node,
-        at: influences.len(),
+        at: match &deformer.influences {
+            Influences::Cage(influences) => influences.len(),
+            Influences::Chain(influences) => influences.len(),
+        },
     });
     for point in points {
         derived.derivations += 1;
         let placed = place(relative, *point);
-        let influence = placed.and_then(|placed| rest.at(placed));
-        if let Some(influence) = influence
-            && outside(&influence)
-        {
-            derived.outside += 1;
+        match (rest, &mut deformer.influences) {
+            (Rest::Cage(rest), Influences::Cage(influences)) => {
+                let influence = placed.and_then(|placed| rest.at(placed));
+                if let Some(influence) = influence
+                    && outside(&influence)
+                {
+                    derived.outside += 1;
+                }
+                influences.push(influence);
+            }
+            (Rest::Chain(rest), Influences::Chain(influences)) => {
+                influences.push(placed.and_then(|placed| rest.at(placed)));
+            }
+            // Unreachable: the two lists are built in one pass and a
+            // deformer's influences are the arm its rest geometry chose. A
+            // mismatch would be this function's own defect rather than
+            // anything a file could cause, and install may not panic on one.
+            _ => {}
         }
-        influences.push(influence);
     }
 }
 
@@ -392,6 +455,155 @@ impl CageRest {
     }
 }
 
+/// A chain's rest polyline, as the arc-length search over it needs it.
+///
+/// Built once per chain, so that the per-point work is one projection per
+/// link — which is what the install-work charge prices a pass under a chain
+/// at: *a point beneath a chain does not cost one operation; its arc-length
+/// position is found by searching the polyline, so the cost is its chain's
+/// joint count* (`docs/evaluation.md`, *Install derivation*).
+struct ChainRest {
+    /// Every link of the polyline, in joint order.
+    ///
+    /// **Not one per joint**: the last joint leaves no link, and a link whose
+    /// rest length is not a normal positive number is left out rather than
+    /// divided by.
+    links: Vec<Link>,
+}
+
+/// One link of a chain's rest polyline.
+struct Link {
+    /// The joint this link leaves, as a position in the chain's `joints`.
+    from: u32,
+    /// That joint's rest position, in the chain's own node space.
+    at: [f32; 2],
+    /// Where this link starts, in rest arc length along the whole polyline.
+    ///
+    /// A link left out of [`ChainRest::links`] adds nothing to what follows
+    /// it: its length is zero, subnormal or not a number, and the first of
+    /// those is the only reading that makes the arc length of the rest of the
+    /// chain mean anything.
+    start: f32,
+    /// Its rest length — a **normal positive number** at the precision the
+    /// pass evaluates in, which is the test `rigel_format`'s validator
+    /// applies under `chain-link-above-floor` and for the same reason: below
+    /// it the reciprocal this divides by overflows.
+    length: f32,
+    /// Its direction, as a unit vector.
+    direction: [f32; 2],
+}
+
+impl ChainRest {
+    /// A chain's rest polyline, or `None` for one with no link to measure a
+    /// position along.
+    ///
+    /// `chain-at-least-two-joints` and `chain-link-above-floor` refuse both
+    /// cases at load, so only a puppet nothing validated reaches the `None`.
+    fn of(chain: &rigel_format::ChainDeformer) -> Option<ChainRest> {
+        let mut links = Vec::new();
+        let mut start = 0.0;
+        for (at, pair) in chain.joints.windows(2).enumerate() {
+            let from = [pair[0].position[0] as f32, pair[0].position[1] as f32];
+            let to = [pair[1].position[0] as f32, pair[1].position[1] as f32];
+            let span = [to[0] - from[0], to[1] - from[1]];
+            let length = span[0].hypot(span[1]);
+            // A link that is not a normal positive number here is one whose
+            // reciprocal overflows, which covers a joint position that is not
+            // finite as well as two joints too close together to tell apart —
+            // a rule written as an equality against zero would let `1e-300`
+            // through in a different spelling.
+            if !length.is_normal() {
+                continue;
+            }
+            // Bounded by `joints-per-chain`, and the conversion is the same
+            // one a cell index takes: a chain long enough to overflow it
+            // cannot be held in memory, and install may not panic on one that
+            // claims to be.
+            let Ok(from_at) = u32::try_from(at) else {
+                continue;
+            };
+            links.push(Link {
+                from: from_at,
+                at: from,
+                start,
+                length,
+                direction: [span[0] / length, span[1] / length],
+            });
+            start += length;
+        }
+        (!links.is_empty()).then_some(ChainRest { links })
+    }
+
+    /// Where one point sits along this polyline: the link its position falls
+    /// in, and how far along that link.
+    ///
+    /// **A search**, which is why the install charge multiplies a point-pass
+    /// by the chain's joint count. The point is projected onto every link and
+    /// takes the nearest; ties go to the earlier link, so the result is the
+    /// data's rather than a traversal's.
+    ///
+    /// **Influence varies along the chain and not across it** (`CHN-6`): the
+    /// perpendicular distance chooses the link and then leaves, so two points
+    /// on one cross-section take the same position whatever their distance
+    /// from the centre line.
+    fn at(&self, point: [f32; 2]) -> Option<ChainInfluence> {
+        let mut nearest: Option<(ChainInfluence, f32)> = None;
+        for link in &self.links {
+            let Some((influence, distance)) = link.projection(point) else {
+                continue;
+            };
+            // Strictly nearer, so a tie keeps the earlier link and a distance
+            // that is not a number never wins.
+            if nearest.is_none_or(|(_, found)| distance < found) {
+                nearest = Some((influence, distance));
+            }
+        }
+        nearest.map(|(influence, _)| influence)
+    }
+
+    /// A position's arc length along the rest polyline — the quantity
+    /// `docs/evaluation.md`'s *Install derivation* names, recovered from the
+    /// form it is held in.
+    fn arc(&self, influence: &ChainInfluence) -> Option<f32> {
+        let link = self.links.iter().find(|link| link.from == influence.link)?;
+        Some(link.start + influence.within * link.length)
+    }
+}
+
+impl Link {
+    /// This point projected onto this link: how far along it, clamped to the
+    /// link, and how far the point then is from it.
+    ///
+    /// The distance is squared, because nothing compares it to anything but
+    /// another of the same and a square root buys only its own rounding.
+    fn projection(&self, point: [f32; 2]) -> Option<(ChainInfluence, f32)> {
+        // Measured from the joint this link leaves, which is where its
+        // direction and its length were taken from.
+        let offset = [point[0] - self.at[0], point[1] - self.at[1]];
+        let along = offset[0] * self.direction[0] + offset[1] * self.direction[1];
+        // **Clamped to the link**, which is where a point past either end of
+        // the whole chain gets an end joint rather than an extrapolation.
+        let within = (along / self.length).clamp(0.0, 1.0);
+        if !within.is_finite() {
+            return None;
+        }
+        let reach = within * self.length;
+        let nearest = [
+            self.at[0] + self.direction[0] * reach,
+            self.at[1] + self.direction[1] * reach,
+        ];
+        let span = [point[0] - nearest[0], point[1] - nearest[1]];
+        let distance = span[0] * span[0] + span[1] * span[1];
+        distance.is_finite().then_some((
+            ChainInfluence {
+                link: self.from,
+                within,
+            },
+            distance,
+        ))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use rigel_format::{
@@ -411,6 +623,24 @@ mod tests {
                 rows,
                 columns,
                 extent,
+            }),
+        )
+    }
+
+    /// A chain whose joints sit at the stated rest positions, at the origin.
+    fn chain(id: u64, parent: u64, joints: Vec<[f64; 2]>) -> Node {
+        node(
+            id,
+            parent,
+            NodeBody::ChainDeformer(rigel_format::ChainDeformer {
+                joints: joints
+                    .into_iter()
+                    .enumerate()
+                    .map(|(at, position)| rigel_format::Joint {
+                        id: Id(500 + at as u64),
+                        position,
+                    })
+                    .collect(),
             }),
         )
     }
@@ -472,26 +702,53 @@ mod tests {
         }
     }
 
-    /// The influence of one node's points under one deformer, by node
+    /// Where one node's points start in what one deformer derived, by node
     /// identifier — which is what every assertion below reads.
+    fn run(derived: &Derivation, deformer: u64, node: u64) -> (&Influences, usize) {
+        let found = derived
+            .deformers
+            .iter()
+            .find(|deformer_| deformer_.node.0 == index(deformer))
+            .unwrap_or_else(|| panic!("node {deformer} is a deformer that derived something"));
+        let run = found
+            .beneath
+            .iter()
+            .find(|run| run.node.0 == index(node))
+            .unwrap_or_else(|| panic!("node {node} has points beneath node {deformer}"));
+        (&found.influences, run.at)
+    }
+
+    /// One node's points beneath a cage.
     fn beneath(
         derived: &Derivation,
         deformer: u64,
         node: u64,
         points: usize,
     ) -> Vec<Option<CageInfluence>> {
-        let found = derived
-            .deformers
-            .iter()
-            .find(|deformer_| deformer_.node.0 == index(deformer))
-            .unwrap_or_else(|| panic!("node {deformer} is a deformer that derived something"));
-        let Influences::Cage(influences) = &found.influences;
-        let run = found
-            .beneath
-            .iter()
-            .find(|run| run.node.0 == index(node))
-            .unwrap_or_else(|| panic!("node {node} has points beneath node {deformer}"));
-        influences[run.at..run.at + points].to_vec()
+        let (influences, at) = run(derived, deformer, node);
+        let Influences::Cage(influences) = influences else {
+            panic!("node {deformer} is a cage");
+        };
+        influences[at..at + points].to_vec()
+    }
+
+    /// One node's points beneath a chain.
+    fn along(
+        derived: &Derivation,
+        deformer: u64,
+        node: u64,
+        points: usize,
+    ) -> Vec<Option<ChainInfluence>> {
+        let (influences, at) = run(derived, deformer, node);
+        let Influences::Chain(influences) = influences else {
+            panic!("node {deformer} is a chain deformer");
+        };
+        influences[at..at + points].to_vec()
+    }
+
+    /// One point's position along a chain, as a link and a fraction of it.
+    fn at(link: u32, within: f32) -> Option<ChainInfluence> {
+        Some(ChainInfluence { link, within })
     }
 
     /// Nodes are pushed in identifier order in every fixture here, and the
@@ -844,5 +1101,248 @@ mod tests {
             coordinates: [0.0, 0.0],
         };
         assert_eq!(influence.corner(5), 17);
+    }
+
+    // ------------------------------------------------------- chain deformer
+
+    /// Three joints at four units' spacing along `+y`, which is puppet-down,
+    /// over a part whose vertices the test states. Every expectation below is
+    /// worked out by hand on it.
+    fn straight_chain(vertices: Vec<[f64; 2]>) -> Puppet {
+        puppet(vec![
+            chain(1, 0, vec![[0.0, 0.0], [0.0, 4.0], [0.0, 8.0]]),
+            part(2, 1, vertices),
+        ])
+    }
+
+    /// A point's position along the rest polyline is the link it falls in and
+    /// how far along that link — the arc length, in the form a driven length
+    /// re-maps proportionally.
+    #[test]
+    fn a_points_position_along_the_rest_polyline_is_a_link_and_a_fraction() {
+        let found = derivation(&straight_chain(vec![
+            [0.0, 0.0],
+            [0.0, 1.0],
+            [0.0, 4.0],
+            [0.0, 6.0],
+            [0.0, 8.0],
+        ]));
+        let influences = along(&found, 1, 2, 5);
+        assert_eq!(influences[0], at(0, 0.0), "the first joint");
+        assert_eq!(influences[1], at(0, 0.25));
+        assert_eq!(
+            influences[2],
+            at(0, 1.0),
+            "a point on a joint takes the earlier of the two links it bounds"
+        );
+        assert_eq!(influences[3], at(1, 0.5));
+        assert_eq!(influences[4], at(1, 1.0), "the last joint");
+    }
+
+    /// **Influence varies along the chain and not across it** (`CHN-6`): the
+    /// perpendicular distance chooses a link and then leaves.
+    #[test]
+    fn perpendicular_distance_does_not_enter_the_position() {
+        let found = derivation(&straight_chain(vec![[0.0, 2.0], [7.0, 2.0], [-7.0, 2.0]]));
+        let influences = along(&found, 1, 2, 3);
+        assert_eq!(influences[0], at(0, 0.5));
+        assert_eq!(
+            influences[1], influences[0],
+            "a point to one side of the centre line takes the same position"
+        );
+        assert_eq!(influences[2], influences[0]);
+    }
+
+    /// **Past either end the position is clamped to the nearer end joint**
+    /// (`CHN-5`), which is the opposite of a cage's unclamped coordinates:
+    /// art before the root stays pinned and art past the tip swings rigidly,
+    /// rather than being stretched by an extrapolated blend.
+    #[test]
+    fn past_either_end_the_position_is_clamped_to_the_nearer_end_joint() {
+        let found = derivation(&straight_chain(vec![
+            [0.0, -1.0],
+            [0.0, -1000.0],
+            [0.0, 9.0],
+            [0.0, 1000.0],
+            [3.0, -4.0],
+        ]));
+        let influences = along(&found, 1, 2, 5);
+        assert_eq!(influences[0], at(0, 0.0), "one unit before the first joint");
+        assert_eq!(influences[1], at(0, 0.0), "far before it, and no further");
+        assert_eq!(influences[2], at(1, 1.0), "one unit past the last joint");
+        assert_eq!(influences[3], at(1, 1.0), "far past it, and no further");
+        assert_eq!(
+            influences[4],
+            at(0, 0.0),
+            "off to one side and before the root is still the root"
+        );
+    }
+
+    /// Arc length is what the position means, and it is recovered rather than
+    /// stored twice.
+    #[test]
+    fn a_position_reads_back_as_an_arc_length_along_the_whole_polyline() {
+        let subject = straight_chain(vec![[0.0, 1.0], [0.0, 6.0], [0.0, 99.0]]);
+        let NodeBody::ChainDeformer(body) = &subject.nodes[0].body else {
+            unreachable!("the fixture's first node is the chain");
+        };
+        let rest = ChainRest::of(body).expect("the polyline has links");
+        let influences = along(&derivation(&subject), 1, 2, 3);
+        let arcs: Vec<Option<f32>> = influences
+            .iter()
+            .map(|influence| influence.and_then(|influence| rest.arc(&influence)))
+            .collect();
+        assert_eq!(arcs, vec![Some(1.0), Some(6.0), Some(8.0)]);
+    }
+
+    /// A bent chain: each point takes the link it is nearest to, and the
+    /// position within that link is measured along the link rather than along
+    /// either axis.
+    #[test]
+    fn a_bent_chain_gives_each_point_the_link_it_is_nearest() {
+        let subject = puppet(vec![
+            chain(1, 0, vec![[0.0, 0.0], [0.0, 4.0], [4.0, 4.0]]),
+            part(2, 1, vec![[0.0, 3.0], [2.0, 4.0], [3.5, 5.0]]),
+        ]);
+        let influences = along(&derivation(&subject), 1, 2, 3);
+        assert_eq!(influences[0], at(0, 0.75));
+        assert_eq!(influences[1], at(1, 0.5));
+        assert_eq!(influences[2], at(1, 0.875));
+    }
+
+    /// A point is located in the **chain's** own node space, so every
+    /// transform between it and the chain reaches it first.
+    #[test]
+    fn a_point_is_located_through_the_transforms_between_it_and_the_chain() {
+        let mut subject = straight_chain(vec![[0.0, 0.0]]);
+        subject.nodes[1].transform.translation = [0.0, 2.0];
+        assert_eq!(along(&derivation(&subject), 1, 2, 1)[0], at(0, 0.5));
+    }
+
+    /// The search is one projection per link, which is what the install-work
+    /// charge prices a pass under a chain at — and a point-pass is still one
+    /// derivation however many links it searched.
+    #[test]
+    fn a_point_beneath_a_chain_is_one_derivation_whatever_the_joint_count() {
+        let found = derivation(&straight_chain(vec![[0.0, 1.0], [0.0, 2.0]]));
+        assert_eq!(found.derivations, 2);
+        assert_eq!(
+            found.outside, 0,
+            "the out-of-extent counter is a cage's and a chain adds nothing to it"
+        );
+    }
+
+    /// A chain owns no points of its own, so one inside another takes nothing
+    /// from it — there is nothing to take.
+    #[test]
+    fn a_chain_inside_a_chain_derives_for_the_art_and_not_for_the_joints() {
+        let subject = puppet(vec![
+            chain(1, 0, vec![[0.0, 0.0], [0.0, 4.0], [0.0, 8.0]]),
+            chain(2, 1, vec![[0.0, 0.0], [0.0, 2.0]]),
+            part(3, 2, vec![[0.0, 1.0]]),
+        ]);
+        let found = derivation(&subject);
+        assert_eq!(
+            found.derivations, 2,
+            "one vertex under two chains, and no joint is a point"
+        );
+        assert_eq!(along(&found, 1, 3, 1)[0], at(0, 0.25));
+        assert_eq!(along(&found, 2, 3, 1)[0], at(0, 0.5));
+    }
+
+    /// **A degenerate chain derives nothing rather than dividing by a length
+    /// of zero.** Each is refused at load, so only a puppet nothing validated
+    /// reaches the fallback — and install cannot fail
+    /// ([I4](../../../docs/invariants.md)).
+    #[test]
+    fn a_degenerate_chain_derives_nothing() {
+        let degenerate = vec![
+            vec![],
+            vec![[0.0, 0.0]],
+            vec![[0.0, 0.0], [0.0, 0.0]],
+            // Finite, positive and not coincident, and its reciprocal
+            // overflows all the same: the case the link floor exists for.
+            vec![[0.0, 0.0], [0.0, 1.0e-300]],
+            vec![[0.0, 0.0], [0.0, f64::NAN]],
+            vec![[0.0, 0.0], [f64::INFINITY, 0.0]],
+        ];
+        for joints in degenerate {
+            let subject = puppet(vec![
+                chain(1, 0, joints.clone()),
+                part(2, 1, vec![[0.0, 1.0]]),
+            ]);
+            let found = derivation(&subject);
+            assert_eq!(
+                found.derivations, 0,
+                "joints at {joints:?} bound no link to measure a position along"
+            );
+            assert!(found.deformers.is_empty());
+        }
+    }
+
+    /// **One link below the floor is left out of the search, and the links
+    /// either side of it are not.** The fallback is per link, not per chain.
+    #[test]
+    fn a_single_degenerate_link_leaves_the_rest_of_the_polyline_searchable() {
+        let subject = puppet(vec![
+            chain(1, 0, vec![[0.0, 0.0], [0.0, 4.0], [0.0, 4.0], [0.0, 8.0]]),
+            part(2, 1, vec![[0.0, 2.0], [0.0, 6.0]]),
+        ]);
+        let influences = along(&derivation(&subject), 1, 2, 2);
+        assert_eq!(influences[0], at(0, 0.5));
+        assert_eq!(
+            influences[1],
+            at(2, 0.5),
+            "the link leaving the third joint, the coincident pair skipped"
+        );
+    }
+
+    /// A point that is not finite takes nothing, and its neighbours are
+    /// unaffected.
+    #[test]
+    fn a_non_finite_point_beneath_a_chain_takes_nothing() {
+        let found = derivation(&straight_chain(vec![
+            [0.0, 2.0],
+            [f64::NAN, 2.0],
+            [0.0, f64::INFINITY],
+            [0.0, 6.0],
+        ]));
+        let influences = along(&found, 1, 2, 4);
+        assert_eq!(influences[0], at(0, 0.5));
+        assert_eq!(influences[1], None);
+        assert_eq!(influences[2], None);
+        assert_eq!(influences[3], at(1, 0.5));
+    }
+
+    /// A point equidistant from two links takes the **earlier** one, so the
+    /// result is the data's rather than a traversal order's.
+    #[test]
+    fn a_tie_between_two_links_goes_to_the_earlier() {
+        let subject = puppet(vec![
+            chain(1, 0, vec![[-2.0, 0.0], [0.0, 0.0], [2.0, 0.0]]),
+            part(2, 1, vec![[0.0, 5.0]]),
+        ]);
+        assert_eq!(along(&derivation(&subject), 1, 2, 1)[0], at(0, 1.0));
+    }
+
+    /// A cage and a chain over one part each derive their own, in their own
+    /// form — the two kinds and no third.
+    #[test]
+    fn a_point_beneath_both_kinds_takes_one_influence_of_each() {
+        let subject = puppet(vec![
+            cage(1, 0, 3, 3, [2.0, 2.0]),
+            chain(2, 1, vec![[0.0, 0.0], [0.0, 4.0]]),
+            part(3, 2, vec![[0.0, 1.0]]),
+        ]);
+        let found = derivation(&subject);
+        assert_eq!(found.derivations, 2, "one vertex, two enclosing deformers");
+        assert_eq!(along(&found, 2, 3, 1)[0], at(0, 0.25));
+        assert_eq!(
+            beneath(&found, 1, 3, 1)[0],
+            Some(CageInfluence {
+                cell: [1, 1],
+                coordinates: [0.0, 1.0]
+            })
+        );
     }
 }
