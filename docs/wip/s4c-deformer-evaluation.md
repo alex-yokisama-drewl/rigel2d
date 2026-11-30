@@ -16,7 +16,7 @@ rest coordinates, outermost-last; and nothing degenerate or non-finite reaches g
 
 ## Status
 
-**Current task:** 3 — stage 6, a cage deforms what is beneath it
+**Current task:** 4 — stage 6, a chain deforms what is beneath it
 **Blocked on:** nothing
 
 ---
@@ -130,6 +130,25 @@ From [deformation-acceptance.md](../requirements/deformation-acceptance.md): sec
   obviously a placeholder rather than a measurement. **The `[open]` stays open** — this is a
   guard against collapse, not an answer to the question, and the section is not promoted.
 
+- **Stage 6 lives in `crates/rigel-runtime/src/deforming.rs` and runs after the geometry stage,
+  adding each contribution into the pose's own vertex buffer.** A contribution is a displacement
+  in the deformer's own node space, so it reaches puppet space through the **linear part** of
+  that deformer's accumulated transform — exact rather than an approximation, because
+  `Accum(node)` is `Accum(deformer) * relative` whatever sits between the two, and a
+  displacement takes no translation. Nothing is inverted and nothing is divided.
+- **A cage's contribution is the bilinear reconstruction of its grid *offsets*, not the
+  difference between two reconstructed positions.** The two are the same quantity — bilinear
+  weights sum to one at every coordinate, inside the cell or outside — but only the first is
+  exact in floating point. `DEF-6` asks for **exactly** zero from a cage nobody deformed, at
+  every parameter value and including points outside its extent; zero offsets reconstruct to
+  zero, while two nearly equal positions do not subtract to it. A cage used only to group art
+  would otherwise move what is beneath it by a rounding.
+- **Stage 6 evaluates deformers in reverse preorder, held as `Derivation::order`.** An ancestor
+  precedes its descendants in preorder, so reversing it puts every deformer before the ones
+  enclosing it; each contribution is added where it is computed, so the sum a point takes is
+  innermost first and **outermost last** with no per-point ordering work. Two sibling deformers
+  never enclose one point, so the order between them decides nothing, and it is the tree's own
+  regardless.
 - **A point's arc-length position is the nearest point on the rest polyline, ties to the earlier
   link.** `evaluation.md`'s *A chain deformer* never stated a projection rule — a point beneath a
   chain is in the plane, not on the polyline — so task 2 inferred it from `CHN-6`, which requires
@@ -182,7 +201,7 @@ a closed form over stored counts; **or** the ceiling is measured against the bud
 deliberately accepted, with the figure and the reasoning recorded. Picking the second is a real
 answer and must be written down as one, not reached by not doing the first.
 
-### 3. Stage 6: a cage deforms what is beneath it — `todo`
+### 3. Stage 6: a cage deforms what is beneath it — `done`
 The cage's own grid points move by the deformation bindings on it; each point beneath is
 reconstructed from its cell's four deformed corners by the derived bilinear coordinates, and the
 difference from its rest position is that cage's contribution. Outside the grid this is linear

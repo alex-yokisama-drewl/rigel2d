@@ -11,6 +11,7 @@ use rigel_format::{Id, Puppet};
 use crate::clamp::ClampReport;
 use crate::composing;
 use crate::counters::Counters;
+use crate::deforming;
 use crate::driving::{self, Playback};
 use crate::handle::{AnimationHandle, ChannelHandle, NodeHandle, ParameterHandle};
 use crate::input::{InputRefused, SceneEvent, Timestep};
@@ -146,6 +147,10 @@ impl Runtime {
         // rather than every vertex at the origin.
         tree::tree_transform(&resolved, &mut pose);
         tree::geometry(&resolved, &mut pose);
+        // Stage 6 over the rest state too, so that the installed pose is the
+        // one the first `advance` reproduces: at rest every deformer
+        // contributes exactly zero, and asserting that it does is `DEF-6`.
+        deforming::deforming(&resolved, &mut pose);
         Runtime {
             embedding,
             // Every bob at rest on its own arm, read off the transforms stage
@@ -625,10 +630,13 @@ impl Runtime {
         tree::tree_transform(&self.resolved, &mut self.pose);
 
         // The geometry stage 7 draws: rest vertices, stage 4's deformation and
-        // stage 5's transform. **Stage 6 — the displacement a deformer
-        // contributes to everything beneath it — is missing**: the stored
-        // form is S4b's and the evaluation half S4c's.
+        // stage 5's transform.
         tree::geometry(&self.resolved, &mut self.pose);
+
+        // Stage 6, deformer evaluation: each deformer's displacement, taken
+        // from a point's **rest** coordinates and added into everything
+        // beneath it, outermost-last. A chain's half is S4c's task 4.
+        deforming::deforming(&self.resolved, &mut self.pose);
 
         // The tail of stage 5: each physics node's **anchor**, for the next
         // frame's one backward read. Written here because it needs this

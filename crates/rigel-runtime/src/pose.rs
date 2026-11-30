@@ -186,9 +186,9 @@ pub struct Pose {
     /// deformation.
     ///
     /// Written whole every frame, from the rest vertices, stage 4's
-    /// deformation and stage 5's transform. **Stage 6 — the displacement a
-    /// deformer contributes to everything beneath it — is not in it**, and is
-    /// S4c's. See [`Pose::vertices`].
+    /// deformation and stage 5's transform; stage 6 then adds each enclosing
+    /// deformer's displacement into it, outermost-last. See
+    /// [`Pose::vertices`].
     vertices: Vec<[f32; 2]>,
     /// Where each node's run of vertices starts, with the total at the end.
     node_spans: Vec<usize>,
@@ -395,14 +395,13 @@ impl Pose {
     /// reaching geometry (`CLAMP-3`, `UNF-1`, the physics bounds). Every
     /// coordinate here is finite for every file, on every path.
     ///
-    /// **Stage 6 is not in it, and is owed.** A deformer contributes a
-    /// displacement taken from a point's rest coordinates to everything
-    /// beneath it; the stored form that displacement is derived from is
-    /// S4b's and the evaluation half is S4c's. Until it lands a deformer is
-    /// inert, and it is deliberately **not stubbed as a no-op**: a deformer
-    /// at rest contributes zero offset, so a no-op would make every fixture's
-    /// geometry correct at rest with nothing betraying that the model is
-    /// missing.
+    /// **Stage 6 is in it for a cage, and is owed for a chain deformer.** A
+    /// deformer contributes a displacement taken from a point's rest
+    /// coordinates to everything beneath it, and the contributions sum
+    /// outermost-last ([`crate::deforming`]). A chain is still inert, and is
+    /// deliberately **not stubbed as a no-op**: a chain at rest contributes
+    /// zero offset, so a no-op would make every fixture's geometry correct
+    /// at rest with nothing betraying that the walk is missing.
     ///
     /// Empty for a node with no mesh.
     pub fn vertices(&self, node: NodeHandle) -> &[[f32; 2]] {
@@ -419,6 +418,25 @@ impl Pose {
     pub(crate) fn geometry_mut(&mut self, node: NodeHandle) -> (&[[f32; 2]], &mut [[f32; 2]]) {
         let span = self.node_spans[node.0]..self.node_spans[node.0 + 1];
         (&self.deformation[span.clone()], &mut self.vertices[span])
+    }
+
+    /// A **cage's** own grid offsets and one node's geometry at once, for
+    /// stage 6.
+    ///
+    /// The two are different nodes and different buffers — a cage's own grid
+    /// points move by the deformation bindings on it, and what it displaces
+    /// is the geometry of everything beneath — so one borrow of each is what
+    /// the loop needs and reaching them through two accessors is what the
+    /// borrow checker refuses. [`Pose::geometry_mut`] is the same shape for
+    /// one node.
+    pub(crate) fn grid_and_geometry(
+        &mut self,
+        cage: NodeHandle,
+        node: NodeHandle,
+    ) -> (&[[f32; 2]], &mut [[f32; 2]]) {
+        let grid = self.node_spans[cage.0]..self.node_spans[cage.0 + 1];
+        let span = self.node_spans[node.0]..self.node_spans[node.0 + 1];
+        (&self.deformation[grid], &mut self.vertices[span])
     }
 }
 

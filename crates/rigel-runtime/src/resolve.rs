@@ -711,6 +711,7 @@ impl Resolved {
 
         let rest_vertices = rest_vertices(puppet);
         let node_spans = spans(nodes.iter().map(|node| node.vertices));
+        let preorder = preorder(&nodes);
         // Influence, last of the derivations and the one that reads the
         // others: a point is located in a deformer's own node space, so the
         // narrowed rest geometry and the nodes' own rest matrices have to
@@ -718,13 +719,14 @@ impl Resolved {
         let influence = influence::derive(
             puppet,
             &nodes,
+            &preorder,
             &rest_vertices,
             &node_spans,
             &rest_accumulated,
         );
 
         let resolved = Resolved {
-            preorder: preorder(&nodes),
+            preorder,
             mapping_targets: mapping_targets(puppet),
             rest_parameters: rest_parameters(puppet),
             parameter_spans: spans(parameters.iter().map(|parameter| parameter.axes)),

@@ -50,12 +50,12 @@
 //! | A relative rest transform that overflows | The points of that node take nothing from that deformer, nor from any deformer further out |
 //! | A rest point that is not finite | That point takes nothing, and its neighbours are unaffected |
 //!
-//! # Nothing here is read yet
+//! # What reads it
 //!
-//! Stage 6 consumes it and stage 6 is a later task, exactly as S4b left a
-//! deformer that loads and does nothing. A derivation that exists and is not
-//! yet read is the correct end state for this commit; the module-wide `allow`
-//! goes with the stage, as [`crate::resolve`]'s does.
+//! [`crate::deforming`], which is stage 6: a cage's half reads
+//! [`CageInfluence`] and a chain's — still owed — will read
+//! [`ChainInfluence`]. The module-wide `allow` covers what the second half
+//! will consume, as [`crate::resolve`]'s does.
 
 #![allow(dead_code)]
 
@@ -99,7 +99,16 @@ pub(crate) enum Influences {
     ///
     /// `None` where the point itself was not finite, which only a puppet
     /// nothing validated carries.
-    Cage(Vec<Option<CageInfluence>>),
+    Cage {
+        /// The cage's grid positions along axis zero, which is what turns a
+        /// cell into the row-major index a deformation binding on the cage
+        /// stores values against ([`CageInfluence::corner`]).
+        ///
+        /// Carried here so that stage 6 reads the grid's shape off the
+        /// derivation rather than out of the [`Puppet`] once per frame.
+        columns: u64,
+        points: Vec<Option<CageInfluence>>,
+    },
     /// A chain: each point's position along the rest polyline.
     Chain(Vec<Option<ChainInfluence>>),
 }
@@ -180,6 +189,22 @@ pub(crate) struct ChainInfluence {
 /// Every deformer's influence, and what deriving it counted.
 pub(crate) struct Derivation {
     pub(crate) deformers: Vec<ResolvedDeformer>,
+    /// Positions in [`Self::deformers`], in the order stage 6 evaluates them:
+    /// **reverse preorder**, which is what makes the per-point sum
+    /// outermost-last.
+    ///
+    /// An ancestor always precedes its descendants in preorder, so reversing
+    /// it puts every deformer before every deformer enclosing it. Stage 6 adds
+    /// each contribution into the point's geometry as it goes, so the sum a
+    /// point takes is innermost first and outermost last — the order
+    /// `docs/evaluation.md`'s *A deformer contributes a displacement taken
+    /// from rest coordinates* fixes, and summation is not associative
+    /// (`NEST-3`).
+    ///
+    /// Two sibling deformers never enclose one point, so the order between
+    /// them decides nothing; it is the tree's own regardless, because the
+    /// preorder it reverses is.
+    pub(crate) order: Vec<usize>,
     /// One per point per **enclosing** deformer — the point-passes
     /// `docs/evaluation.md` charges install by.
     ///
@@ -203,6 +228,7 @@ pub(crate) struct Derivation {
 pub(crate) fn derive(
     puppet: &Puppet,
     nodes: &[ResolvedNode],
+    preorder: &[NodeHandle],
     rest_vertices: &[[f32; 2]],
     node_spans: &[usize],
     own: &[AccumulatedTransform],
@@ -228,16 +254,27 @@ pub(crate) fn derive(
         deformers.push(ResolvedDeformer {
             node: NodeHandle(at),
             beneath: Vec::new(),
-            influences: match rest {
-                Rest::Cage(_) => Influences::Cage(Vec::new()),
+            influences: match &rest {
+                Rest::Cage(rest) => Influences::Cage {
+                    columns: rest.resolution[0],
+                    points: Vec::new(),
+                },
                 Rest::Chain(_) => Influences::Chain(Vec::new()),
             },
         });
         rests.push(rest);
     }
 
+    // Reverse preorder, taken over the deformers alone: stage 6's order.
+    let order = preorder
+        .iter()
+        .rev()
+        .filter_map(|node| which[node.0])
+        .collect();
+
     let mut derived = Derivation {
         deformers,
+        order,
         derivations: 0,
         outside: 0,
     };
@@ -305,7 +342,7 @@ fn take(
     deformer.beneath.push(Beneath {
         node,
         at: match &deformer.influences {
-            Influences::Cage(influences) => influences.len(),
+            Influences::Cage { points, .. } => points.len(),
             Influences::Chain(influences) => influences.len(),
         },
     });
@@ -313,14 +350,14 @@ fn take(
         derived.derivations += 1;
         let placed = place(relative, *point);
         match (rest, &mut deformer.influences) {
-            (Rest::Cage(rest), Influences::Cage(influences)) => {
+            (Rest::Cage(rest), Influences::Cage { points, .. }) => {
                 let influence = placed.and_then(|placed| rest.at(placed));
                 if let Some(influence) = influence
                     && outside(&influence)
                 {
                     derived.outside += 1;
                 }
-                influences.push(influence);
+                points.push(influence);
             }
             (Rest::Chain(rest), Influences::Chain(influences)) => {
                 influences.push(placed.and_then(|placed| rest.at(placed)));
@@ -726,10 +763,13 @@ mod tests {
         points: usize,
     ) -> Vec<Option<CageInfluence>> {
         let (influences, at) = run(derived, deformer, node);
-        let Influences::Cage(influences) = influences else {
+        let Influences::Cage {
+            points: derived, ..
+        } = influences
+        else {
             panic!("node {deformer} is a cage");
         };
-        influences[at..at + points].to_vec()
+        derived[at..at + points].to_vec()
     }
 
     /// One node's points beneath a chain.

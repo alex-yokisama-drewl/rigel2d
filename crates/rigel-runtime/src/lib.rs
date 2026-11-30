@@ -26,14 +26,14 @@
 //! composed down the tree — as an [`AccumulatedTransform`], the affine matrix
 //! stage 5 produces — into the geometry [`Pose::vertices`] returns.
 //!
-//! **Stage 6 is not built.** Both deformer kinds
-//! contribute a displacement to everything beneath them, taken from a point's
-//! rest coordinates: the stored form they are derived from is S4b's and the
-//! evaluation half is S4c's. It is deliberately **not stubbed as a no-op**: a
-//! deformer at rest contributes zero offset, so a no-op would make every
-//! fixture's geometry correct at rest with nothing betraying that the model
-//! does not exist. Where a type is shaped the way it is because a criterion
-//! demands it, the doc comment says which criterion.
+//! **Stage 6 is half built.** Both deformer kinds contribute a displacement
+//! to everything beneath them, taken from a point's rest coordinates, and
+//! the contributions sum outermost-last: a **cage**'s half is built, and a
+//! **chain deformer**'s is S4c's task 4. The missing half is deliberately
+//! **not stubbed as a no-op**: a chain at rest contributes zero offset, so a
+//! no-op would make every fixture's geometry correct at rest with nothing
+//! betraying that the walk does not exist. Where a type is shaped the way it
+//! is because a criterion demands it, the doc comment says which criterion.
 //!
 //! # The pass
 //!
@@ -50,11 +50,11 @@
 //! | 3 | Binding evaluation | Each binding's interpolated contribution |
 //! | 4 | Composition | Each node's own composed transform, and one accumulated deformation per node |
 //! | 5 | Tree transform | Each node's final transform, an affine matrix composed from its ancestors' |
-//! | 6 | Deformer evaluation | Each deformer's displacement, applied beneath it |
+//! | 6 | Deformer evaluation | Each deformer's displacement, applied beneath it — see [`crate::deforming`] |
 //! | 7 | Render | The frame — **S5's, and nothing here produces it** |
 //!
-//! [`Runtime::advance`] runs stages 1 to 5 and yields a [`Pose`]. It will run
-//! stage 6 when there is a deformation model for it to run.
+//! [`Runtime::advance`] runs stages 1 to 6 and yields a [`Pose`], with a
+//! chain deformer's half of stage 6 still owed.
 //!
 //! Physics sits either side of that list rather than in it: it reads its own
 //! anchor as the previous frame left it, before stage 1, because a physics
@@ -79,6 +79,7 @@
 pub mod clamp;
 mod composing;
 pub mod counters;
+mod deforming;
 mod driving;
 pub mod handle;
 mod influence;
