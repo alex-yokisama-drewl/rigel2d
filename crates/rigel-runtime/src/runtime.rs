@@ -649,6 +649,15 @@ impl Runtime {
         // composed with every ancestor's, root down, as an affine matrix.
         tree::tree_transform(&self.resolved, &mut self.pose);
 
+        // The tail of stage 5: the ancestors' half of each physics node's
+        // **anchor**, for the next frame's one backward read. **Here, and not
+        // after stage 6**, because the transform it composes with has to be
+        // the one stage 5 built this node's own matrix from — stage 6
+        // displaces each origin at its own rest position and does not
+        // cascade, so a parent whose origin it had already moved would carry
+        // that move down a second time.
+        physics::anchors(&self.resolved, &self.pose, &mut self.simulation);
+
         // The geometry stage 7 draws: rest vertices, stage 4's deformation and
         // stage 5's transform.
         tree::geometry(&self.resolved, &mut self.pose);
@@ -663,11 +672,13 @@ impl Runtime {
             &mut self.counters,
         );
 
-        // The tail of stage 5: each physics node's **anchor**, for the next
-        // frame's one backward read. Written here because it needs this
-        // frame's accumulated transforms and the node's own composed one
-        // before its displacement went on.
-        physics::anchors(&self.resolved, &self.pose, &mut self.simulation);
+        // The tail of stage 6: what a deformer did to a physics node's own
+        // origin joins that node's anchor. A deformer's displacement is not
+        // the node's own output, so reading it is not the self-reference the
+        // anchor exists to avoid — and a node whose anchor left it out hangs
+        // straight off a bent cage (`docs/evaluation.md`, *Physics reads
+        // backwards, once*).
+        physics::anchor_origins(&self.resolved, &self.pose, &mut self.simulation);
 
         &self.pose
     }

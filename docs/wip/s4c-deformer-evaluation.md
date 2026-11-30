@@ -17,7 +17,7 @@ rest coordinates, outermost-last; and nothing degenerate or non-finite reaches g
 ## Status
 
 **Current task:** 2b and 5b — the two halves of the limits conversation — then 10
-(tasks 4b, 5, 6, 7, 8 and 9 are done; the workspace carries no ignored test)
+(tasks 4b, 5, 6, 7, 8, 8b and 9 are done; the workspace carries no ignored test)
 **Blocked on:** nothing
 
 ---
@@ -276,6 +276,24 @@ From [deformation-acceptance.md](../requirements/deformation-acceptance.md): sec
   terminate on a cycle among them — the bound `preorder` and the influence derivation already
   take, for the same reason: a cycle is the validator's to name and the reader runs first.
 
+- **The anchor is assembled in two passes, one on each side of stage 6, rather than by undoing
+  stage 6 inside one.** The ancestors' half needs the accumulated transform **stage 5** produced
+  and the node's own half needs what **stage 6** applied, and no single point in the frame has
+  both: after stage 6 the parent's translation already carries its own origin displacement, and
+  recovering the stage-5 value by subtracting it back out is a rounding where an ordering is
+  free. Two passes cost one extra loop over the physics nodes, allocate nothing and iterate
+  nothing.
+- **`Pose` keeps each node's own origin displacement beside the accumulated transform it was
+  added to** (`Pose::origin_displacement`), rather than physics recovering it. The accumulated
+  translation is the one place that quantity is already mixed with the node's **own** simulated
+  displacement, which is the single thing an anchor must leave out — so the consumer that needs
+  it on its own needs it kept on its own. It records what was *applied*: a displacement stage 6
+  dropped for overflow contributes nothing here either.
+- **An origin displacement of exactly zero is skipped rather than added.** `DEF-6` asks a cage
+  nobody deformed for exactly zero, and `t + 0.0` turns a `-0.0` into a `+0.0` — so the skip is
+  what makes *a deformer nobody deformed changes nothing* true of an anchor to the bit, as it
+  already is of the geometry.
+
 ## Tried and rejected
 
 ## Caught at gate
@@ -490,7 +508,7 @@ carries two members and adding or dropping one would differ in a length as well 
 Both are refused by the one rule every binding's count takes, standalone and through the loader,
 and the acceptance test's `assert_eq!` on the rules named is what says so.
 
-### 8b. A physics node's own origin displacement reaches its anchor — `todo`
+### 8b. A physics node's own origin displacement reaches its anchor — `done`
 
 Task 8 measured this rather than inferring it: **a physics node whose parent *is* a deformer
 never gets its own origin displacement into the anchor.** `physics::anchors` rebuilds the anchor
@@ -510,6 +528,29 @@ composed transform **including** any deformer displacement of its origin and **e
 own physics displacement; a test over a shape with **one physics node directly beneath a
 deformer** fails against the current build (`rigged` hides the gap, because its two physics nodes
 sit one under the other); and the physics pass still never iterates.
+
+**The anchor is written in two pieces, because it is built out of two stages' output.**
+`physics::anchors` moved to **between stage 5 and stage 6** and composes the ancestors' half;
+`physics::anchor_origins` runs after stage 6 and adds what a deformer did to the node's own
+origin, read off `Pose::origin_displacement`. Neither iterates and the backward read is the same
+one frame old.
+
+**The composition had to move, and that is the half task 8 did not measure.** Composing with the
+parent's transform *after* stage 6 carries the parent's own origin displacement down as well —
+so a node beneath another beneath one cage would take that cage's map **twice**, which is what
+*taken from rest coordinates* refuses and what stage 6's own *it does not cascade* already
+forbids for an origin. It is invisible on `rigged`, whose two physics nodes sit close enough
+together that the cage's map barely differs between them. The install agreed with the new
+reading all along: `Simulation::at_rest` seeds the anchor straight off the installed accumulated
+transform, stage 6 included and nothing cascaded, so a frame now reproduces what an install
+produced.
+
+**`moves_a_physics_anchor` followed the pass**, as task 8 said it would: its two deformer rows
+ask whether the deformer is above the **physics node**, not above its parent, and
+`the_physics_anchor_predicate_agrees_with_the_pass` gained the fifth shape that tells the two
+readings apart — `rigged` with its second physics node hung from the root, so the only one left
+beneath the cage is the cage's direct child. That row fails against the parent-based reading,
+which was checked by putting it back.
 
 ### 10. The documents catch up, and the plan moves on — `todo`
 Including two items carried into this branch rather than left in a session: the **CI concurrency
@@ -590,6 +631,13 @@ branch or blocks every merge. It belongs in task 10 or its own branch once S4c i
 - **`rigged:joint-binding-count-surplus` and `rigged:joint-binding-count-deficit`**, which
   removes the **last `#[ignore]` in the workspace**: `DEG-5`'s joint row runs, and the suite
   reports zero ignored tests everywhere.
+- **A physics node's anchor carries its own deformer displacement** (task 8b):
+  `physics::anchors` composes the ancestors' half between stage 5 and stage 6, and
+  `physics::anchor_origins` adds stage 6's displacement of that node's own origin afterwards,
+  off a new `Pose::origin_displacement`. Three unit tests in `physics.rs` over a cage with one
+  pendulum hanging straight from it: the simulation moves when the cage bends, an undisplaced
+  anchor is **exactly** the origin stage 6 placed, and a second pendulum beneath the first takes
+  the cage's map once rather than twice.
 - **`moves_a_physics_anchor` has a row per binding kind** and no longer reads a `joint`
   binding's target as a node identifier. `the_physics_anchor_predicate_agrees_with_the_pass`,
   beside it, checks the predicate against the pass over four shapes — one binding kind on
@@ -620,8 +668,9 @@ branch or blocks every merge. It belongs in task 10 or its own branch once S4c i
   wherever the generic count rule is accepted. The two fixtures are also not in the fixture
   catalogue table, which is where `VAL-12` and `VAL-13`'s sweeps read from — `docs-check.sh`
   lists both as unlisted.
-- **`docs/evaluation.md` now says two things about a physics anchor that stopped agreeing when
-  stage 6 landed, and `physics::anchors` implements the older one.** *Physics reads backwards,
+- **Task 8b resolved this, and it is kept because the wording it names is still in the
+  document.** `docs/evaluation.md` now says two things about a physics anchor that stopped
+  agreeing when stage 6 landed, and `physics::anchors` implemented the older one. *Physics reads backwards,
   once* defines the anchor as *the ancestors' accumulated transform composed with the node's own
   undisplaced composed transform*, which is what `anchors` builds; the stage-6 section task 4b
   added says *the accumulated transform is what a physics anchor and a nested rotation's pivot
@@ -632,9 +681,8 @@ branch or blocks every merge. It belongs in task 10 or its own branch once S4c i
   cage: drive the cage's deformation binding alone and `hair_physics` does not move while
   `hair_physics_tip`, one level further down, does. The visible failure is the hair hanging
   straight off a bent cage, which is `DEF-7`'s own wrong-build clause one level down.
-  **Not fixed here**: it is a change to the physics pass and to what stage 6 has to hand it,
-  which is a task, not a predicate. Which of the two sentences is the rule is a question for
-  whoever takes it.
+  **Fixed by task 8b**, which settled it the way *Physics reads backwards, once* now states:
+  the anchor carries the node's own deformer displacement and excludes only its own simulation.
 - **`rigel_format::OpaqueNode::parent` says it is read *"to place the entry back in the canonical
   order, and to resolve a reference to the entry … never to interpret it"*, and that list is
   already short by one.** `rigel_format::install_work::Tree` reads it to walk *through* the
@@ -765,7 +813,34 @@ branch or blocks every merge. It belongs in task 10 or its own branch once S4c i
   criterion should say that a link has to survive narrowing *against the positions it is
   measured between*.
 
+- **`docs/evaluation.md`, *Physics reads backwards, once*, says *the ancestors' accumulated
+  transform* without saying which one, and the two readings differ.** A physics node's parent has
+  two accumulated transforms in a frame — the one stage 5 built the node's own matrix from, and
+  the one stage 6 left after displacing the parent's origin. Composing with the second carries
+  the parent's origin displacement down into the child's anchor **as well as** the child's own,
+  which is one point passed through one deformer twice and is what the same document's *It does
+  not cascade* forbids for an origin. The sentence needs the stage named: the ancestors'
+  accumulated transform **as stage 5 produced it**. Nothing else in the document chooses, and the
+  build that reads it the other way looks right on any rig whose physics nodes sit close
+  together.
+
+- **`crates/rigel-runtime/src/physics.rs`'s module documentation said *a physics node reads the
+  previous frame's **accumulated** transform of its own node*, and
+  `docs/wip/s4-evaluation-pass.md` is cited for the mismatch.** It is now a third thing again:
+  the anchor is neither the accumulated transform (which carries the node's own simulation) nor
+  the ancestors' alone (which misses the node's own origin displacement). The module's own text
+  was corrected here; whether `docs/evaluation.md`'s loose sentence is still worth keeping is
+  task 10's.
+
 **Traps:**
+
+- **An anchor that is wrong by a deformer's map does not look wrong.** Every anchor error this
+  task touched moves a pendulum by the same displacement the art around it took, so the hair
+  still hangs near the hair — a single physics node under a bent cage sits still while its
+  parent's art moves, and a cascading anchor overshoots by the map's difference across one link.
+  Both read as a slightly stiff or slightly loose rig. What tells them apart is an equality
+  against the node's **posed origin** with the simulation held at rest, which is what the two
+  unit tests in `physics.rs` assert.
 
 - **A chain's posed frames must be relative, not absolute.** Accumulating joint positions and
   subtracting the rest position gives a displacement that is not exactly zero for an undriven

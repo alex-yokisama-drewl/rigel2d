@@ -237,6 +237,20 @@ pub struct Pose {
     vertices: Vec<[f32; 2]>,
     /// Where each node's run of vertices starts, with the total at the end.
     node_spans: Vec<usize>,
+    /// Stage 6's other output: what each enclosing deformer added to each
+    /// node's **own origin** this frame, summed.
+    ///
+    /// The same quantity [`Pose::displace_origin`] put into the accumulated
+    /// transform's translation, kept beside it because one consumer needs it
+    /// on its own: a physics node's [anchor](../../../docs/vocabulary.md) is
+    /// rebuilt from its ancestors and its own *undisplaced* composed
+    /// transform, so the accumulated translation is the one place this
+    /// contribution is already mixed with the node's own simulation
+    /// ([`crate::physics::anchor_origins`]).
+    ///
+    /// **What was applied, not what was offered**: a displacement that
+    /// overflowed contributed nothing there and contributes nothing here.
+    origin_displacement: Vec<[f32; 2]>,
     /// Stage 4's third output: each joint's composed drive, flat, one run
     /// per chain in the layout [`crate::resolve::ResolvedChain::at`] fixes.
     ///
@@ -270,6 +284,7 @@ impl Pose {
             accumulated: vec![REST_ACCUMULATED; resolved.nodes.len()],
             deformation: vec![[0.0, 0.0]; vertices],
             vertices: vec![[0.0, 0.0]; vertices],
+            origin_displacement: vec![[0.0, 0.0]; resolved.nodes.len()],
             node_spans,
             joints: vec![UNDRIVEN; resolved.joints],
         };
@@ -305,6 +320,7 @@ impl Pose {
         // overwrites.
         self.accumulated.copy_from_slice(&resolved.rest_accumulated);
         self.deformation.fill([0.0, 0.0]);
+        self.origin_displacement.fill([0.0, 0.0]);
         self.joints.fill(UNDRIVEN);
         // The geometry buffer is not reset: stage 5's geometry writes every
         // node's whole run every frame, so a reset would be a copy nothing
@@ -496,7 +512,29 @@ impl Pose {
         let placed = [at.translation[0] + by[0], at.translation[1] + by[1]];
         if placed[0].is_finite() && placed[1].is_finite() {
             at.translation = placed;
+            // Kept on its own as well, for the one consumer that needs this
+            // node's share of its own origin without its ancestors' and
+            // without its own simulation: see
+            // [`Pose::origin_displacement`].
+            let held = &mut self.origin_displacement[node.0];
+            *held = [held[0] + by[0], held[1] + by[1]];
         }
+    }
+
+    /// What the deformers above this node added to its **own origin** this
+    /// frame.
+    ///
+    /// Zero for a node no deformer encloses, and zero for every node at rest
+    /// — a deformer nobody deformed contributes exactly zero (`DEF-6`), so
+    /// this is exactly zero rather than nearly it.
+    ///
+    /// Read by [`crate::physics::anchor_origins`], which is the one place a
+    /// node's origin displacement is wanted apart from the accumulated
+    /// transform that already carries it: an anchor is built from the node's
+    /// *undisplaced* composed transform, so it cannot take the translation
+    /// column, which carries the node's own simulated displacement too.
+    pub(crate) fn origin_displacement(&self, node: NodeHandle) -> [f32; 2] {
+        self.origin_displacement[node.0]
     }
 
     /// A node's accumulated per-vertex deformation, stage 4: every deformation
