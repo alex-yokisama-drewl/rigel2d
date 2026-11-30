@@ -2615,6 +2615,16 @@ const KS_UP: u64 = 1382;
 const KS_ACROSS: u64 = 1383;
 const BS_PUPIL: u64 = 1384;
 
+/// `rigged:sparse-grid-nonseparable`: the 3×2 parameter whose stored data no
+/// separable surface fits, and the binding that reads it.
+const PN_MOUTH_SHAPE: u64 = 1390;
+const KN_IN_SHUT: u64 = 1391;
+const KN_IN_OPEN: u64 = 1392;
+const KN_NEUTRAL: u64 = 1393;
+const KN_OPEN: u64 = 1394;
+const KN_OUT_SHUT: u64 = 1395;
+const BN_MOUTH_SHAPE: u64 = 1396;
+
 /// The large value, its negation and the small one, in the order the sum is
 /// specified to take them.
 ///
@@ -2894,6 +2904,273 @@ fn sparse_grid(doc: &mut Doc) {
                     "expected": hair_offsets(8.0, 2.0),
                     "identity": hair_offsets(4.0, 0.0),
                     "renormalised": hair_offsets(8.0, 0.0),
+                },
+            ],
+        }),
+    );
+}
+
+/// A per-vertex offset list for the hair part's quad carrying one value on the
+/// first vertex, with the second component the **negation** of the first.
+///
+/// One number per grid position, read twice with opposite signs: a build that
+/// evaluates one component and copies it to the other, or that loses a sign in
+/// one and not the other, fails on every case below. The zero cases are
+/// written as [`hair_offsets`] instead, so that no committed figure is `-0.0`.
+fn opposed_hair_offsets(x: f64) -> Value {
+    hair_offsets(x, -x)
+}
+
+/// `rigged:sparse-grid-nonseparable`: a 3×2 grid with its sixth position
+/// unstored, stored data **no separable surface fits**, and a declared range
+/// wider than its stored coordinates on both axes.
+///
+/// `rigged:sparse-grid` cannot reach any of what this fixture is for. Three
+/// stored positions on a two-by-two grid are fitted *exactly*, so on it the
+/// fit and the stored values agree everywhere and a build that evaluated the
+/// fit at a stored position would pass; and its declared range is its stored
+/// span, so nothing can be driven outside its stored coordinates.
+///
+/// The parameter is a mouth: how far the corners pull on one axis, how far it
+/// opens on the other. The two interact — a wide-open mouth is not the sum of
+/// a wide one and an open one — which is exactly the data a separable surface
+/// cannot reproduce.
+///
+/// # The stored grid
+///
+/// Coordinates are `-1, 0, 1` on the pull axis and `0, 1` on the openness
+/// axis, both declared over `[-2, 2]`. The grid is their cross product, six
+/// positions, and `(1, 1)` carries no keypoint.
+///
+/// | | openness `0` | openness `1` |
+/// |---|---|---|
+/// | pull `-1` | 4 | 12 |
+/// | pull `0` | 2 | 6 |
+/// | pull `1` | 10 | **nothing is stored** |
+///
+/// # The fit, by hand
+///
+/// Minimising `Σ (y − a(u) − b(v))²` over the five stored positions, with the
+/// gauge `b(0) = 0` — the gauge cancels out of every `a(u) + b(v)`, so fixing
+/// one costs nothing:
+///
+/// ```text
+/// b(1) = (y(-1,1) + y(0,1) − y(-1,0) − y(0,0)) / 2 = (12 + 6 − 4 − 2) / 2 = 6
+/// a(-1) = (y(-1,0) + y(-1,1) − b(1)) / 2 = (4 + 12 − 6) / 2 = 5
+/// a(0)  = (y(0,0)  + y(0,1)  − b(1)) / 2 = (2 +  6 − 6) / 2 = 1
+/// a(1)  =  y(1,0)                        = 10
+/// ```
+///
+/// The residuals are `+1, −1, −1, +1` over the four positions of the left-hand
+/// block and `0` at `(1, 0)`, which sum to zero along every row and every
+/// column — the normal equations, satisfied. Four of the five stored positions
+/// therefore differ from the fit, which is what `GRID-3` needs and what
+/// `rigged:sparse-grid` cannot offer.
+///
+/// **The unstored position** takes `a(1) + b(1) = 16`. Completing it from the
+/// three corners of its own cell instead gives `y(1,0) + y(0,1) − y(0,0) = 14`
+/// — the two differ by half the block's interaction, and that difference is
+/// the whole of `GRID-4`.
+///
+/// # The evaluated grid
+///
+/// Stored values where a keypoint exists, the fit only where none does:
+///
+/// | | openness `0` | openness `1` |
+/// |---|---|---|
+/// | pull `-1` | 4 | 12 |
+/// | pull `0` | 2 | 6 |
+/// | pull `1` | 10 | **16**, filled |
+///
+/// Every figure committed below is a bilinear interpolation of four of those,
+/// and every one of them is exactly representable in `f32`, so each criterion
+/// is an equality rather than a tolerance.
+///
+/// # What the alternatives are
+///
+/// - `fit` — the separable surface evaluated at a **stored** position, which
+///   is what a build that fits once and evaluates the fit everywhere gives.
+/// - `local` — the unstored position completed from the three corners of its
+///   own cell, which is right on every two-by-two grid and wrong here.
+/// - `identity` — the unstored position contributing nothing.
+/// - `renormalised` — the unstored position dropped and the remaining corners'
+///   weights rescaled to sum to one. `null` at the position itself, where the
+///   weights it would divide by are zero.
+/// - `extrapolated` — the last cell's bilinear surface continued past its
+///   edge, which is what a build that does not clamp the coordinate gives.
+fn sparse_grid_nonseparable(doc: &mut Doc) {
+    push_parameter(
+        doc,
+        json!({
+            "axes": [
+                {"polarity": "bilateral", "range": [-2.0, 2.0]},
+                {"polarity": "unipolar", "range": [-2.0, 2.0]},
+            ],
+            "id": PN_MOUTH_SHAPE,
+            "keypoints": [
+                {"id": KN_IN_SHUT, "position": [-1.0, 0.0]},
+                {"id": KN_IN_OPEN, "position": [-1.0, 1.0]},
+                {"id": KN_NEUTRAL, "neutral": true, "position": [0.0, 0.0]},
+                {"id": KN_OPEN, "position": [0.0, 1.0]},
+                {"id": KN_OUT_SHUT, "position": [1.0, 0.0]},
+            ],
+            "name": "mouth_shape",
+        }),
+    );
+    // On the hair part, which carries no other binding, so the deformation a
+    // test reads there is this binding's contribution and nothing else.
+    push_binding(
+        doc,
+        json!({
+            "id": BN_MOUTH_SHAPE,
+            "kind": "deformation",
+            "parameter": PN_MOUTH_SHAPE,
+            "target": N_HAIR,
+            "values": [
+                opposed_hair_offsets(4.0),
+                opposed_hair_offsets(12.0),
+                opposed_hair_offsets(2.0),
+                opposed_hair_offsets(6.0),
+                opposed_hair_offsets(10.0),
+            ],
+        }),
+    );
+
+    expect_evaluation(
+        doc,
+        json!({
+            "node": N_HAIR,
+            "parameter": PN_MOUTH_SHAPE,
+            // GRID-3: each stored position evaluates to its own stored value,
+            // beside what the fit would give there. Four of the five differ.
+            "stored": [
+                {
+                    "at": [-1.0, 0.0],
+                    "expected": opposed_hair_offsets(4.0),
+                    "fit": opposed_hair_offsets(5.0),
+                },
+                {
+                    "at": [-1.0, 1.0],
+                    "expected": opposed_hair_offsets(12.0),
+                    "fit": opposed_hair_offsets(11.0),
+                },
+                {
+                    "at": [0.0, 0.0],
+                    "expected": opposed_hair_offsets(2.0),
+                    "fit": opposed_hair_offsets(1.0),
+                },
+                {
+                    "at": [0.0, 1.0],
+                    "expected": opposed_hair_offsets(6.0),
+                    "fit": opposed_hair_offsets(7.0),
+                },
+                // The one position the fit reproduces: it is the only stored
+                // position in its row, so nothing pulls it off its own value.
+                {
+                    "at": [1.0, 0.0],
+                    "expected": opposed_hair_offsets(10.0),
+                    "fit": opposed_hair_offsets(10.0),
+                },
+            ],
+            // GRID-4: the unstored position and the inside of its cell.
+            "cases": [
+                {
+                    "name": "at_the_position_nobody_authored",
+                    "at": [1.0, 1.0],
+                    "expected": opposed_hair_offsets(16.0),
+                    "local": opposed_hair_offsets(14.0),
+                    "identity": hair_offsets(0.0, 0.0),
+                    "renormalised": null,
+                },
+                // (2 + 10 + 6 + 16) / 4 against (2 + 10 + 6 + 14) / 4, and
+                // against 18 / 4 for the identity. Renormalised, the three
+                // stored corners carry a quarter each out of three quarters,
+                // which is their plain mean, 6.
+                {
+                    "name": "at_the_centre_of_its_cell",
+                    "at": [0.5, 0.5],
+                    "expected": opposed_hair_offsets(8.5),
+                    "local": opposed_hair_offsets(8.0),
+                    "identity": opposed_hair_offsets(4.5),
+                    "renormalised": opposed_hair_offsets(6.0),
+                },
+                // Halfway along the edge the unstored position sits on, where
+                // it carries half the weight rather than a quarter.
+                {
+                    "name": "halfway_along_its_cells_open_edge",
+                    "at": [0.5, 1.0],
+                    "expected": opposed_hair_offsets(11.0),
+                    "local": opposed_hair_offsets(10.0),
+                    "identity": opposed_hair_offsets(3.0),
+                    "renormalised": opposed_hair_offsets(6.0),
+                },
+            ],
+            // GRID-4's other half: the cell whose four corners are all stored
+            // is plain bilinear interpolation, whatever rule a build uses for
+            // what is unstored in the cell next door.
+            "agrees": [
+                {
+                    "name": "the_centre_of_the_fully_stored_cell",
+                    "at": [-0.5, 0.5],
+                    "expected": opposed_hair_offsets(6.0),
+                },
+                {
+                    "name": "a_quarter_of_the_way_up_the_fully_stored_cell",
+                    "at": [-0.5, 0.25],
+                    "expected": opposed_hair_offsets(4.5),
+                },
+            ],
+            // GRID-5: outside the stored coordinates, per axis. `identity` is
+            // what a build that holds *the last stored keypoint's value*
+            // gives, and it is `null` wherever the held coordinate pair lands
+            // on a position that is stored — there the two agree.
+            "held": [
+                {
+                    "name": "below_the_first_pull",
+                    "at": [-1.5, 0.5],
+                    "expected": opposed_hair_offsets(8.0),
+                    "extrapolated": opposed_hair_offsets(10.0),
+                    "identity": null,
+                },
+                {
+                    "name": "above_the_last_pull",
+                    "at": [1.5, 0.5],
+                    "expected": opposed_hair_offsets(13.0),
+                    "extrapolated": opposed_hair_offsets(17.5),
+                    "identity": null,
+                },
+                {
+                    "name": "below_the_first_openness",
+                    "at": [0.5, -0.5],
+                    "expected": opposed_hair_offsets(6.0),
+                    "extrapolated": opposed_hair_offsets(3.5),
+                    "identity": null,
+                },
+                {
+                    "name": "above_the_last_openness",
+                    "at": [0.5, 1.5],
+                    "expected": opposed_hair_offsets(11.0),
+                    "extrapolated": opposed_hair_offsets(13.5),
+                    "identity": null,
+                },
+                // The sparse half: both coordinates held, landing on the
+                // position nobody authored. What is held there is that
+                // position's separable extension, and a build that held the
+                // last stored keypoint's value finds none and gives the
+                // identity.
+                {
+                    "name": "above_the_last_on_both_onto_the_unstored_position",
+                    "at": [1.5, 1.5],
+                    "expected": opposed_hair_offsets(16.0),
+                    "extrapolated": opposed_hair_offsets(24.5),
+                    "identity": hair_offsets(0.0, 0.0),
+                },
+                {
+                    "name": "below_the_first_on_both",
+                    "at": [-1.5, -0.5],
+                    "expected": opposed_hair_offsets(4.0),
+                    "extrapolated": hair_offsets(0.0, 0.0),
+                    "identity": null,
                 },
             ],
         }),
@@ -3264,5 +3541,12 @@ fn evaluation(c: &mut Catalogue) {
         "a two-dimensional parameter with one grid position unauthored, with what the \
          separable extension gives there committed beside what the two wrong rules give",
         sparse_grid,
+    );
+    c.variant(
+        "rigged:sparse-grid-nonseparable",
+        Expect::Accepted,
+        "a 3×2 grid with one position unstored, stored data no separable surface fits, and a \
+         declared range wider than its stored coordinates on both axes",
+        sparse_grid_nonseparable,
     );
 }

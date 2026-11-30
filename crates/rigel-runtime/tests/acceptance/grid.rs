@@ -200,7 +200,6 @@ fn grid_2_the_extension_is_additive_so_the_two_axes_do_not_interact() {
 /// — which is why the fixture this needs carries stored values that **no**
 /// separable surface reproduces.
 #[test]
-#[ignore = "needs rigged:sparse-grid-nonseparable — see puppet-acceptance.md section S"]
 fn grid_3_a_stored_position_is_never_refitted() {
     let puppet = support::puppet("rigged:sparse-grid-nonseparable");
     let expected = support::expectations(&puppet);
@@ -235,7 +234,6 @@ fn grid_3_a_stored_position_is_never_refitted() {
 /// of the fit rather than the rule: where the stored data is not separable the
 /// two differ, and the fixture commits both.
 #[test]
-#[ignore = "needs rigged:sparse-grid-nonseparable — see puppet-acceptance.md section S"]
 fn grid_4_the_fit_is_global_over_the_stored_positions_not_local_to_the_cell() {
     let puppet = support::puppet("rigged:sparse-grid-nonseparable");
     let expected = support::expectations(&puppet);
@@ -291,7 +289,6 @@ fn grid_4_the_fit_is_global_over_the_stored_positions_not_local_to_the_cell() {
 /// extension. A build holding *the last stored keypoint's* value instead
 /// agrees everywhere else and differs here.
 #[test]
-#[ignore = "needs rigged:sparse-grid-nonseparable — see puppet-acceptance.md section S"]
 fn grid_5_outside_the_stored_coordinates_each_axis_holds() {
     let puppet = support::puppet("rigged:sparse-grid-nonseparable");
     let expected = support::expectations(&puppet);

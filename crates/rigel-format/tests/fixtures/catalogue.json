@@ -601,6 +601,12 @@
       "note": "a two-dimensional parameter with one grid position unauthored, with what the separable extension gives there committed beside what the two wrong rules give"
     },
     {
+      "expect": "accepted",
+      "file": "rigged.sparse-grid-nonseparable.rigel2d",
+      "name": "rigged:sparse-grid-nonseparable",
+      "note": "a 3×2 grid with one position unstored, stored data no separable surface fits, and a declared range wider than its stored coordinates on both axes"
+    },
+    {
       "expect": "rejected",
       "file": "rigged.nan.rigel2d",
       "name": "rigged:nan",

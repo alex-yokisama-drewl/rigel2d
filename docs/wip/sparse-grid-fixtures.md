@@ -18,7 +18,7 @@ that is a finding about the build and is reported, not fixed here.
 
 ## Status
 
-**Current task:** 1 — `rigged:sparse-grid-nonseparable`
+**Current task:** 2 — `rigged:sparse-grid-diagonal`
 **Blocked on:** nothing
 
 ---
@@ -100,7 +100,7 @@ not change them.
 
 One commit each. Status: `todo` / `awaiting approval` / `done`.
 
-### 1. `rigged:sparse-grid-nonseparable` — `todo`
+### 1. `rigged:sparse-grid-nonseparable` — `done`
 
 A parameter whose axes declare a range **wider than their stored coordinates** on both, with
 five stored grid positions, a sixth unstored, and stored data **no separable surface fits**.
@@ -152,12 +152,42 @@ The scale question stays **open**; only its justification changes.
 
 **Built:**
 
+- `rigged:sparse-grid-nonseparable` — a 3×2 grid, five positions stored, `(1, 1)` unstored,
+  both axes declared over `[-2, 2]` against stored coordinates `-1, 0, 1` and `0, 1`. Its
+  deformation binding sits on the hair part, which carries no other binding. The fit, the
+  residuals and every committed figure are derived in the fixture's doc comment.
+  `GRID-3`, `GRID-4` and `GRID-5` run.
+
 **Decisions made:**
+
+- **The second offset component is the negation of the first**, on every committed figure.
+  One number per grid position read twice with opposite signs: a build that evaluates one
+  component and copies it to the other, or that loses a sign in one, fails every case.
+  Committed zeros are written as a plain `[0, 0]` so that no figure is `-0.0`, which would
+  compare equal to `0.0` and quietly weaken an `assert_ne!`.
+- **The grid is 3×2 with the missing position in the short row.** It is the smallest shape
+  that gives both a cell whose four corners are all stored — `GRID-4`'s `agrees` half — and a
+  cell holding the unstored one.
+- **`extrapolated` is the holding cell's bilinear surface continued past its edge.** The
+  criterion only asserts inequality, but a committed figure that nothing derives is worse than
+  none; this is what a build that interpolates without clamping the coordinate produces.
+- **The pull axis is bilateral and the openness axis unipolar**, one of each as `rigged`'s own
+  two-dimensional parameter has. Polarity says what reversing an axis would *mean*; it places
+  no constraint on the range, so a unipolar axis declared over `[-2, 2]` is well formed.
 
 **Contradicts docs:**
 
 **Traps:**
 
+- **The least-squares solve runs in `f64` and only the finished offset narrows to `f32`.** The
+  minimum-norm gauge for a 3×2 grid divides by five, so the fitted terms are not dyadic and the
+  `f64` result is not exactly the integer the hand derivation gives. It does not matter, and
+  the reason is worth keeping: the `f64` error is around `1e-16` relative, some nine orders
+  below the `f32` ulp at these magnitudes, so the narrowing lands on the exact value. A fixture
+  whose figures were compared in `f64` would not have that margin.
+
 **Assumptions:**
 
 **Deferred:**
+
+**Tried and rejected:**
