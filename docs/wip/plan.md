@@ -15,7 +15,7 @@ task 6b was withdrawn**: stage 6 had no deformation model to build against, that
 been agreed, and the work it creates is **S4b and S4c** rather than a task — see below. S4
 closed at stage 5.
 
-**The next subsystem is S4c** — deformer evaluation, stage 6. *What S4 onward inherit* below is
+**The next subsystem is S4c** — deformer evaluation, stage 6. **Nothing gates it any more**: the sparse-grid fixtures it was waiting on are built and section S runs whole. *What S4 onward inherit* below is
 what it and S5 are handed.
 
 **The deformation model was agreed on 2026-11-29** and reaches every layer:
