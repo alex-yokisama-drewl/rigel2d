@@ -574,15 +574,33 @@ type field**: looping is not a different kind of animation, it is one of the ans
 question of what happens at the end, and that is the thing that actually differs between a
 breathing idle, a one-off emote and a state a puppet moves into and stays in.
 
-**`[open]`: what `blend_duration` is measured from.** Here it is the
-ramp of the release end behaviour, which is a function of the playhead.
-[performing.md](requirements/performing.md#an-animation-is-started-by-a-trigger-and-triggers-are-puppet-data-proposed)
-says an animation released by a **clearing event** blends out over each track's own blend
-duration too — and that can happen at any playhead position, so it needs a clock counting from
-the stop. One field cannot serve both clocks without a statement of which. Nothing may
-assume either reading, and `END-2` in [puppet-acceptance.md](requirements/puppet-acceptance.md)
-inherits the question. Waiting on the owner; listed in
-[open-questions.md](wip/open-questions.md).
+**What `blend_duration` is measured from: the moment the track leaves the sum.** One clock,
+started by whichever thing released the track — the playhead reaching the last keyframe under
+the `release` end behaviour, or a clearing event, whichever comes first. The ramp is a function
+of how long ago the release began and of nothing else, and the playhead goes on running under
+the animation's own end behaviour throughout: **a release changes a track's weight, never its
+values.**
+
+**This section was standing behind
+[evaluation.md](evaluation.md#a-track-adds-to-its-parameter-proposed)**, which already says it —
+*the factor is keyed to the moment a track enters or leaves the sum and never to the playhead* —
+and settles it for the same reason the question is asked here. Keying to the playhead is not
+available as an answer, because a clearing event releases a **looping** animation too, and a
+loop has no region past its end for a playhead to measure into.
+
+**The release at the last keyframe is the case where the two coincide**, which is why a build
+measuring `playhead − length` is right there and needs no clock of its own: the release began
+when the playhead reached the length, so the distance past it *is* the elapsed time. The
+clearing-event release is the one that needs a clock, because it starts at a playhead position
+nothing else records.
+
+**A release that has begun is never restarted**, so an animation cleared mid-play and then
+reaching its last keyframe goes on with the blend it already started. It stops being played once
+the slowest of its tracks has finished blending — the same instant as `length + release_tail`
+only when the end behaviour is what released it.
+
+**A stop is not a release and still takes effect at once** (`END-2`): releasing is what an end
+behaviour and a clearing event do, and stopping is what a person does.
 
 ### A trigger **[proposed]**
 
