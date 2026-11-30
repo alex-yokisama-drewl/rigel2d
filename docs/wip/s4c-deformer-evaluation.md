@@ -16,7 +16,7 @@ rest coordinates, outermost-last; and nothing degenerate or non-finite reaches g
 
 ## Status
 
-**Current task:** 2b — a ceiling for the derived influence store, then 5 — nesting
+**Current task:** 2b — a ceiling for the derived influence store, then 6 — the fallback table
 **Blocked on:** nothing
 
 ---
@@ -184,6 +184,41 @@ From [deformation-acceptance.md](../requirements/deformation-acceptance.md): sec
   `evaluation.md` rather than left as an implementer's assumption. Touches a `[proposed]`
   section; nothing was promoted.
 
+- **A node origin is displaced in the accumulated transform's translation, after stage 5, and
+  does not cascade.** The alternative is to displace a node's origin *before* the tree transform
+  accumulates it, which is the shape that first suggests itself and is wrong: a child's
+  accumulated transform is built from its parent's, so a child would take the map once at its
+  own origin and again for every ancestor — a point carried through one deformer repeatedly,
+  which is what *taken from rest coordinates* refuses. Applied after the accumulation, each
+  origin takes exactly one contribution per enclosing deformer, at its own rest position, summed
+  in the same reverse-preorder pass the points take. The **linear** part is untouched, which is
+  what makes the node's rotation happen about the displaced origin.
+- **The origin influence is one more point of the deformer's own influences, derived by the same
+  code.** A node origin is a point in the deformer's space like any other, so it takes the same
+  arithmetic, the same degenerate table and the same fallback as a vertex; what is separate is
+  only which buffer the contribution lands in. `ResolvedDeformer::origins` indexes into the same
+  run `ResolvedDeformer::beneath` does, so there is one influence store and not two.
+- **The derivation now walks nodes that own no points**, which it did not before. A composite, a
+  physics node and a chain deformer own none and all three have origins; skipping them was
+  precisely `DEF-7`'s gap.
+- **Node-origin passes get a counter of their own, `origin_derivations`, rather than joining
+  `influence_derivations`.** The second number is the quantity `rigel_format::install_work`
+  prices an install by, and the charge walks only the nodes that own points — so folding origins
+  in would put the counter above a bound that is still correct about the work it priced, and
+  would hide which of the two grew. Both carry the same frame assertion: zero across a frame
+  (`NEST-4`).
+- **A node origin does not move `joint_contributions`.** `CHN-3` is a claim about how many
+  joints reach one point of the art — two, whatever the chain's length — and `NEST-5` reads it
+  as *two for each chain rather than four pooled across both*. A number that also counted node
+  origins would grow with the tree rather than with the blend, and neither criterion would be
+  legible on it.
+- **A node's accumulated matrix no longer reproduces its geometry, and that is the model rather
+  than a defect.** A vertex takes the map at the vertex's rest position and the origin takes it
+  at the origin's, so the two agree only where the map is constant between them. A consumer
+  placing geometry reads `Pose::vertices`; `Pose::transform` is the node's origin and its linear
+  part, which is what a physics anchor and a nested rotation's pivot need. Said on both
+  accessors.
+
 ## Tried and rejected
 
 ## Caught at gate
@@ -243,7 +278,7 @@ arc-length positions proportionally **within the link it scales**.
 **Done when:** section C and the chain half of F pass, and a counter shows the walk runs once per
 chain per frame rather than once per point.
 
-### 4b. A deformer moves node origins, not only vertices — `todo`
+### 4b. A deformer moves node origins, not only vertices — `done`
 
 **`DEF-7` has nothing behind it and no task claimed it.** It asserts that a deformer containing a
 child node whose origin is offset from the deformer's centre displaces that child's evaluated
@@ -264,6 +299,12 @@ displaced by the map at its rest position, and a nested rotation happens about t
 origin. If the answer turns out to be that `DEF-7` should be restated rather than implemented,
 that is a finding to raise, not a decision to take quietly — the criterion's wrong-build clause
 describes a visible defect.
+
+**Built as stated.** The derivation walks every node rather than only the ones that own points,
+and each node's own origin is one more point of its enclosing deformer's influences; stage 6
+adds the contribution into the node's accumulated **translation** after stage 5 has accumulated
+it, so each origin takes the map once at its own rest position and nothing cascades. `DEF-7` is
+a table-driven unit test over both kinds.
 
 ### 5. Nesting sums displacements taken from rest coordinates — `todo`
 Outermost-last, siblings in tree order.
@@ -352,6 +393,11 @@ branch or blocks every merge. It belongs in task 10 or its own branch once S4c i
   beneath gets its position along the rest polyline, found by projecting it onto every link and
   taking the nearest, as the link it falls in and how far along that link it is.
 - Two counters on `Counters`: `influence_derivations` and `points_outside_a_cage`.
+- **A deformer moves node origins** (`DEF-7`): the derivation walks every node, not only the
+  ones that own points, and each node's own origin is one more point of its enclosing deformers'
+  influences (`ResolvedDeformer::origins`). Stage 6 adds the contribution into the node's
+  accumulated **translation** through `Pose::displace_origin`, after stage 5 has accumulated it,
+  so nothing cascades and the linear part is untouched. A third counter, `origin_derivations`.
 
 **Decisions made:** in *Decisions* above.
 
@@ -373,14 +419,31 @@ branch or blocks every merge. It belongs in task 10 or its own branch once S4c i
   chain about that joint — the cumulative sum starts at it — which is the only reading under
   which a straight chain is all zeros *and* a first-joint angle does anything. Worth a sentence
   where the relative-angle rule is stated.
-- **`docs/evaluation.md`'s *A deformer contributes a displacement taken from rest coordinates*
-  says what a deformer does to a **point**, and `DEF-7` asserts it of a child node's
-  **origin**.** The install derivation covers the points of nodes that own points — a part's
-  mesh and a cage's grid — and a node's own origin is not among them, so `DEF-7`'s *the child's
-  evaluated origin is displaced by the map at that origin's rest position* has nothing behind
-  it and no task in this feature claims it. Either the derivation gains a per-node origin pass
-  or `DEF-7` is restated; it is a real gap rather than a wording one, because a rotation nested
-  under a bent cage currently stays put while the art around it moves.
+- **`docs/evaluation.md` never says a deformer moves a node's origin, and the whole of stage 6
+  follows that document.** *A deformer contributes a displacement taken from rest coordinates*,
+  *A cage* and *A chain deformer* each say what a deformer does to a **point**, and *Install
+  derivation* lists what is derived as *for each point beneath a cage* and *for each point
+  beneath a chain* — points of nodes that own points. The claim `DEF-7` traces to lives only in
+  `docs/requirements/deformation.md`'s *A deformer moves points, not only vertices*:
+  *everything beneath a deformer passes through its map: mesh vertices, **and each descendant
+  node's own origin***. Task 4b implemented the requirement; `evaluation.md` is the document
+  that is silent, and the silence is why the gap survived four tasks. It needs the sentence —
+  what an origin is derived against, that the contribution lands in the accumulated
+  translation, and that it does not cascade.
+- **`docs/evaluation.md`, *Install derivation*, states the install-work bound's point-pass term
+  as what the derivation costs, and `rigel_format::install_work` charges it that way — neither
+  prices a node-origin pass.** `point_passes` walks only the nodes with `points_owned(node) > 0`,
+  so a composite, a physics node and a chain deformer are charged nothing although each now has
+  an origin derived under every deformer above it, and a node that owns points is charged for
+  its points and not for its origin. The uncharged quantity is **node-passes** — nodes times
+  enclosing deformers, bounded transitively by the node-count and tree-depth limits and far
+  smaller than point-passes on any file near the figure — so nothing is unbounded, but the
+  charge under-charges, which `Install derivation`'s own *over-charging is safe and
+  under-charging is the hole the limit exists to close* names as the thing not to do. Left
+  alone deliberately: changing the charge moves the figure every existing fixture is measured
+  against, which is a limits conversation and not this task. `origin_derivations` is a separate
+  counter so the gap is visible rather than hidden inside a number that used to mean
+  point-passes.
 
 - **`docs/evaluation.md`, *Install derivation*: "It allocates almost nothing, so no memory limit
   sees a file that takes minutes to install."** The first clause is false of any build that
@@ -427,6 +490,16 @@ branch or blocks every merge. It belongs in task 10 or its own branch once S4c i
   to be carried on the link rather than inferred from its position in the list. Stage 6 reads
   `ChainInfluence::link` as a position in `joints`, never as a position in `ChainRest::links`.
 
+- **A node origin displaced before stage 5 cascades, and the symptom is a plausible number.** A
+  child under a displaced parent lands at the parent's contribution plus its own, which looks
+  like a slightly stronger deformer rather than like a point carried through one deformer twice
+  — the discriminating case needs two nested origins at *different* places in the map, which is
+  what `a_displaced_origin_does_not_cascade_onto_its_children` builds.
+- **Walking only the nodes that own points is invisible in every hand-built fixture**, because
+  the usual shape is a part directly beneath a deformer and a part's own origin is rarely the
+  thing asserted. A composite between the two is what makes the gap show, and nothing in the
+  corpus had one.
+
 **Assumptions:**
 
 - **A node whose parent is an entry of an unfamiliar kind resolves to no parent, so it takes
@@ -437,8 +510,8 @@ branch or blocks every merge. It belongs in task 10 or its own branch once S4c i
 
 **Deferred:**
 
-- **`DEF-7`, a deformer moving node origins and not only points** — see *Contradicts docs*. No
-  task in this feature covers it, and the derivation has no entry for a node's own origin.
+- **Charging a node-origin pass in `rigel_format::install_work`** — see *Contradicts docs*. It
+  moves a load limit's figure, which is a conversation rather than a task.
 - **`WORK-2`'s separate counters** for a deformer's own control points and the points beneath
   it. `joint_walks` and `joint_contributions` are the two the chain criteria name; the full
   per-term set belongs with the counter baseline, which `docs/runtime.md` puts in S6.

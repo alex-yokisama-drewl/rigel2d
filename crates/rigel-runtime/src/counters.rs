@@ -48,6 +48,22 @@ pub struct Counters {
     /// defect rather than a regression (`NEST-4`, `WORK-1`,
     /// `docs/vocabulary.md`, *Influence*).
     pub influence_derivations: u64,
+    /// How many **node origins'** influence has been derived — one per node
+    /// per enclosing deformer, which is node-passes and not point-passes.
+    ///
+    /// *Everything beneath a deformer passes through its map: mesh vertices,
+    /// and each descendant node's own origin*
+    /// (`docs/requirements/deformation.md`), so this is the same derivation
+    /// over a different set of points, and it carries the same assertion:
+    /// **zero across a frame** (`NEST-4`).
+    ///
+    /// Apart from [`Self::influence_derivations`] because that number is the
+    /// quantity `rigel_format`'s install-work charge prices an install by, and
+    /// **the charge walks only the nodes that own points** — it does not price
+    /// a node-origin pass at all. Folding the two together would put the
+    /// counter above a bound that is still correct about the work it priced,
+    /// and would hide which of the two grew.
+    pub origin_derivations: u64,
     /// How many points beneath a cage sit **outside its extent**, and so take
     /// bilinear coordinates outside the unit range.
     ///

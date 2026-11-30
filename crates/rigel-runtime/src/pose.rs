@@ -391,6 +391,23 @@ impl Pose {
     /// means anything. [`AccumulatedTransform`] says why the result cannot be
     /// a translate-rotate-scale triple.
     ///
+    /// **Stage 6 is in its translation column.** A node beneath a deformer
+    /// has its own origin displaced by the map at that origin's rest
+    /// position, summed over the deformers enclosing it
+    /// ([`Pose::displace_origin`], `DEF-7`) — so this is the node's origin
+    /// *after* the deformers above it, which is what a physics node's anchor
+    /// and a nested rotation's pivot both need. The linear part is stage 5's
+    /// and carries no deformer contribution: a deformer displaces points, and
+    /// what it would do to a direction is a derivative this model does not
+    /// take.
+    ///
+    /// It follows that **this matrix does not reproduce
+    /// [`Pose::vertices`]**, and a consumer placing geometry reads that
+    /// buffer rather than applying this to a rest vertex. Each is the posed
+    /// position of its own point: a vertex takes the map at the vertex's rest
+    /// position and the origin takes it at the origin's, and the two agree
+    /// only where the map is constant between them.
+    ///
     /// A caller that wants a node's **own** transform — what a binding and a
     /// physics displacement left on it, without its ancestors — wants
     /// [`Pose::composed_transform`], which is still the triple. Nothing
@@ -412,6 +429,36 @@ impl Pose {
     /// One node's accumulated transform, for stage 5 to write.
     pub(crate) fn set_transform(&mut self, node: NodeHandle, transform: AccumulatedTransform) {
         self.accumulated[node.0] = transform;
+    }
+
+    /// One node's **own origin**, displaced by an enclosing deformer: stage
+    /// 6's other output.
+    ///
+    /// *Everything beneath a deformer passes through its map: mesh vertices,
+    /// and each descendant node's own origin*
+    /// (`docs/requirements/deformation.md`), so a node's origin takes a
+    /// contribution exactly as a vertex does — at **its own** rest position,
+    /// summed over the deformers enclosing it, outermost-last.
+    ///
+    /// **The translation column alone, and no cascade.** The linear part is
+    /// untouched, which is what makes the node's rotation happen about the
+    /// displaced origin (`DEF-7`); and a child's accumulated transform was
+    /// composed at stage 5 from its parent's **undisplaced** one, so a child
+    /// takes the map once, at its own origin, rather than once for itself and
+    /// again for every ancestor. Displacing before the accumulation would be
+    /// the second reading, and it is a point carried through a deformer
+    /// several times — which is what *taken from rest coordinates* refuses.
+    ///
+    /// A displacement that overflows contributes nothing, for the reason the
+    /// geometry it parallels drops one: a non-finite origin is a node whose
+    /// whole subtree would reach the render surface as `NaN`
+    /// ([I2](../../../docs/invariants.md)).
+    pub(crate) fn displace_origin(&mut self, node: NodeHandle, by: [f32; 2]) {
+        let at = &mut self.accumulated[node.0];
+        let placed = [at.translation[0] + by[0], at.translation[1] + by[1]];
+        if placed[0].is_finite() && placed[1].is_finite() {
+            at.translation = placed;
+        }
     }
 
     /// A node's accumulated per-vertex deformation, stage 4: every deformation

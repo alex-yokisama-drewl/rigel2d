@@ -159,6 +159,7 @@ impl Runtime {
             // Install's, every one of them: the frame loop derives no
             // influence, so these never move again.
             influence_derivations: resolved.influence.derivations,
+            origin_derivations: resolved.influence.origin_derivations,
             points_outside_a_cage: resolved.influence.outside,
             joint_walks: 0,
             joint_contributions: 0,

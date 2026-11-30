@@ -83,7 +83,41 @@ pub(crate) struct ResolvedDeformer {
     /// relative rest transform that overflowed, and absence is what
     /// *contributes nothing* means to the stage that walks this.
     pub(crate) beneath: Vec<Beneath>,
+    /// Every descendant node's **own origin**, as one more point of
+    /// [`Self::influences`] each.
+    ///
+    /// *Everything beneath a deformer passes through its map: mesh vertices,
+    /// and each descendant node's own origin*
+    /// (`docs/requirements/deformation.md`, *A deformer moves points, not
+    /// only vertices*). An origin is a point in the deformer's own space like
+    /// any other, so it takes the same influence a vertex takes and is
+    /// derived by the same code; what is separate is only **which buffer the
+    /// contribution lands in**, since a node's origin is its accumulated
+    /// transform's translation column and not an entry of its geometry.
+    ///
+    /// A node owning no points — a composite, a physics node, a chain
+    /// deformer — is here and not in [`Self::beneath`], which is why the two
+    /// lists are not one.
+    pub(crate) origins: Vec<OriginBeneath>,
     pub(crate) influences: Influences,
+}
+
+/// One node's **own origin** beneath a deformer.
+pub(crate) struct OriginBeneath {
+    pub(crate) node: NodeHandle,
+    /// Where this origin's influence sits in the deformer's influences — one
+    /// entry, not a run.
+    pub(crate) at: usize,
+    /// The origin's **rest** position in the deformer's own node space, which
+    /// is the position the derivation located it at.
+    ///
+    /// Kept rather than recomputed because there is no transform to recompute
+    /// it from: [`Beneath::rest`] exists for a node's *mesh*, and a node with
+    /// no mesh has no entry there. One pair of coordinates per node-pass,
+    /// against a run per point-pass.
+    ///
+    /// A cage reads none of this, for the reason [`Beneath::rest`] gives.
+    pub(crate) rest: [f32; 2],
 }
 
 /// One node's points beneath a deformer.
@@ -235,6 +269,21 @@ pub(crate) struct Derivation {
     /// Counted here so that *no influence derivation happens in the frame
     /// loop* is a counter rather than a promise (`NEST-4`, `WORK-1`).
     pub(crate) derivations: u64,
+    /// One per **node origin** per enclosing deformer — node-passes, which
+    /// are not point-passes and are counted apart from them.
+    ///
+    /// Two different things are being asserted and one number cannot carry
+    /// both. [`Self::derivations`] is the quantity
+    /// `rigel_format::install_work` prices an install by, and a test comparing
+    /// the counter to that charge needs it to mean exactly what the charge
+    /// means. **The charge does not price a node-origin pass at all** — it
+    /// walks only the nodes that own points — so folding origins into that
+    /// number would put the counter above a bound that is still correct about
+    /// the work it priced.
+    ///
+    /// What both counters share is the assertion that matters in a frame:
+    /// each is fixed at install and **zero across a frame** (`NEST-4`).
+    pub(crate) origin_derivations: u64,
     /// Points whose bilinear coordinates fell outside the unit range, which
     /// is a point outside its cage's extent.
     ///
@@ -281,6 +330,7 @@ pub(crate) fn derive(
         deformers.push(ResolvedDeformer {
             node: NodeHandle(at),
             beneath: Vec::new(),
+            origins: Vec::new(),
             influences: match &rest {
                 Rest::Cage(rest) => Influences::Cage {
                     columns: rest.resolution[0],
@@ -306,13 +356,16 @@ pub(crate) fn derive(
         deformers,
         order,
         derivations: 0,
+        origin_derivations: 0,
         outside: 0,
     };
+    // **Every** node, not only the ones that own points: a node's own origin
+    // passes through the map of every deformer above it, and a composite, a
+    // physics node and a chain deformer own no points at all
+    // (`docs/requirements/deformation.md`, *A deformer moves points, not only
+    // vertices*). Skipping them was the gap `DEF-7` names.
     for at in 0..nodes.len() {
         let points = &rest_vertices[node_spans[at]..node_spans[at + 1]];
-        if points.is_empty() {
-            continue;
-        }
         // The point's node space, carried up one ancestor at a time. At each
         // deformer it is already the transform from that deformer's own space
         // down to this node, which is what a point has to be expressed in to
@@ -361,7 +414,12 @@ enum Rest {
     Chain(usize, ChainRest),
 }
 
-/// One node's points, located in one enclosing deformer.
+/// One node's points **and its own origin**, located in one enclosing
+/// deformer.
+///
+/// The origin goes in first and the mesh follows, so each is a contiguous run
+/// of the deformer's influences and the index recorded for either is the one
+/// the push gave it.
 fn take(
     derived: &mut Derivation,
     found: usize,
@@ -370,37 +428,72 @@ fn take(
     points: &[[f32; 2]],
     relative: &AccumulatedTransform,
 ) {
+    // The node's own origin, which in its own space is the origin and in the
+    // deformer's is this transform's translation column.
+    let origin = place(relative, [0.0, 0.0]);
     let deformer = &mut derived.deformers[found];
+    deformer.origins.push(OriginBeneath {
+        node,
+        at: length(&deformer.influences),
+        rest: origin.unwrap_or([0.0, 0.0]),
+    });
+    derived.origin_derivations += 1;
+    locate(derived, found, rest, origin);
+    let deformer = &mut derived.deformers[found];
+    // A node owning no points is in the origin list and not in this one:
+    // absence is what *contributes nothing* means to the stage that walks it,
+    // and an empty run would be a push per node per deformer for a loop that
+    // never runs.
+    if points.is_empty() {
+        return;
+    }
     deformer.beneath.push(Beneath {
         node,
         rest: *relative,
-        at: match &deformer.influences {
-            Influences::Cage { points, .. } => points.len(),
-            Influences::Chain { points, .. } => points.len(),
-        },
+        at: length(&deformer.influences),
     });
     for point in points {
         derived.derivations += 1;
-        let placed = place(relative, *point);
-        match (rest, &mut deformer.influences) {
-            (Rest::Cage(rest), Influences::Cage { points, .. }) => {
-                let influence = placed.and_then(|placed| rest.at(placed));
-                if let Some(influence) = influence
-                    && outside(&influence)
-                {
-                    derived.outside += 1;
-                }
-                points.push(influence);
+        locate(derived, found, rest, place(relative, *point));
+    }
+}
+
+/// How many influences one deformer has derived so far, which is where the
+/// next run starts.
+fn length(influences: &Influences) -> usize {
+    match influences {
+        Influences::Cage { points, .. } => points.len(),
+        Influences::Chain { points, .. } => points.len(),
+    }
+}
+
+/// One point, already in the deformer's own node space, located against its
+/// rest geometry and pushed onto its influences.
+///
+/// The one place a point becomes an influence, so a mesh vertex, a cage's own
+/// grid point and a node's origin all take the same arithmetic and the same
+/// degenerate table — which is the whole of what *everything beneath a
+/// deformer passes through its map* means.
+fn locate(derived: &mut Derivation, found: usize, rest: &Rest, placed: Option<[f32; 2]>) {
+    let deformer = &mut derived.deformers[found];
+    match (rest, &mut deformer.influences) {
+        (Rest::Cage(rest), Influences::Cage { points, .. }) => {
+            let influence = placed.and_then(|placed| rest.at(placed));
+            if let Some(influence) = influence
+                && outside(&influence)
+            {
+                derived.outside += 1;
             }
-            (Rest::Chain(_, rest), Influences::Chain { points, .. }) => {
-                points.push(placed.and_then(|placed| rest.at(placed)));
-            }
-            // Unreachable: the two lists are built in one pass and a
-            // deformer's influences are the arm its rest geometry chose. A
-            // mismatch would be this function's own defect rather than
-            // anything a file could cause, and install may not panic on one.
-            _ => {}
+            points.push(influence);
         }
+        (Rest::Chain(_, rest), Influences::Chain { points, .. }) => {
+            points.push(placed.and_then(|placed| rest.at(placed)));
+        }
+        // Unreachable: the two lists are built in one pass and a deformer's
+        // influences are the arm its rest geometry chose. A mismatch would be
+        // this function's own defect rather than anything a file could cause,
+        // and install may not panic on one.
+        _ => {}
     }
 }
 
@@ -1436,6 +1529,110 @@ mod tests {
                 cell: [1, 1],
                 coordinates: [0.0, 1.0]
             })
+        );
+    }
+
+    /// A node that owns no points, so a deformer above it has nothing but its
+    /// origin to derive.
+    fn composite(id: u64, parent: u64, at: [f64; 2]) -> Node {
+        let mut node = node(id, parent, NodeBody::Composite);
+        node.transform.translation = at;
+        node
+    }
+
+    /// One node's **own origin** beneath a cage.
+    fn origin(derived: &Derivation, deformer: u64, node: u64) -> Option<CageInfluence> {
+        let found = derived
+            .deformers
+            .iter()
+            .find(|deformer_| deformer_.node.0 == index(deformer))
+            .unwrap_or_else(|| panic!("node {deformer} is a deformer that derived something"));
+        let at = found
+            .origins
+            .iter()
+            .find(|origin| origin.node.0 == index(node))
+            .unwrap_or_else(|| panic!("node {node}'s origin is beneath node {deformer}"))
+            .at;
+        let Influences::Cage { points, .. } = &found.influences else {
+            panic!("node {deformer} is a cage");
+        };
+        points[at]
+    }
+
+    /// **Every** node beneath a deformer has its own origin derived, a node
+    /// owning no points included — *everything beneath a deformer passes
+    /// through its map: mesh vertices, and each descendant node's own origin*
+    /// (`docs/requirements/deformation.md`).
+    ///
+    /// The composite owns nothing and is not in `beneath` at all; without an
+    /// origin of its own it would take nothing from the cage above it, which
+    /// is `DEF-7`'s wrong build.
+    #[test]
+    fn every_node_beneath_a_deformer_has_its_own_origin_derived() {
+        let subject = puppet(vec![
+            cage(1, 0, 3, 3, [2.0, 2.0]),
+            composite(2, 1, [0.5, 0.0]),
+            part(3, 2, vec![[0.0, 0.0]]),
+        ]);
+        let found = derivation(&subject);
+        assert_eq!(
+            found.origin_derivations, 2,
+            "two nodes beneath the cage, so two node-passes"
+        );
+        assert_eq!(
+            found.derivations, 1,
+            "one vertex beneath one deformer, and an origin is not a point-pass"
+        );
+        assert_eq!(
+            origin(&found, 1, 2),
+            Some(CageInfluence {
+                cell: [1, 1],
+                coordinates: [0.5, 0.0],
+            }),
+            "the composite's own origin, which no point of the puppet shares"
+        );
+        assert!(
+            found.deformers[0]
+                .beneath
+                .iter()
+                .all(|run| run.node.0 != index(2)),
+            "the composite owns no points, so it is in the origin list alone"
+        );
+    }
+
+    /// A node's origin takes the **same** influence a vertex sitting there
+    /// takes: it is a point in the deformer's space like any other, derived
+    /// by the same code against the same rest geometry.
+    ///
+    /// The part's one vertex is at its own origin, so the two are one point
+    /// and any difference between them is the derivation disagreeing with
+    /// itself.
+    #[test]
+    fn a_node_origin_takes_the_same_influence_as_a_vertex_at_that_place() {
+        // The part sits half a cell further along axis one than the
+        // composite, so its origin is its own place in the grid and not an
+        // ancestor's.
+        let mut under = part(3, 2, vec![[0.0, 0.0]]);
+        under.transform.translation = [0.0, 0.5];
+        let subject = puppet(vec![
+            cage(1, 0, 3, 3, [2.0, 2.0]),
+            composite(2, 1, [0.5, 0.0]),
+            under,
+        ]);
+        let found = derivation(&subject);
+        assert_eq!(
+            origin(&found, 1, 3),
+            beneath(&found, 1, 3, 1)[0],
+            "the part's origin and the vertex standing on it were located \
+             differently"
+        );
+        assert_eq!(
+            origin(&found, 1, 3),
+            Some(CageInfluence {
+                cell: [1, 1],
+                coordinates: [0.5, 0.5],
+            }),
+            "and the hand-derived place both of them sit in"
         );
     }
 }

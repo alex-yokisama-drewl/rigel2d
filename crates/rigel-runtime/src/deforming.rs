@@ -21,6 +21,30 @@
 //! `Accum(D) * relative`, so moving the point by `δ` in `D`'s space moves it
 //! by `Accum(D).linear * δ` in puppet space, whatever sits between the two.
 //!
+//! # What it displaces: vertices **and node origins**
+//!
+//! `docs/requirements/deformation.md`, *A deformer moves points, not only
+//! vertices*: **everything beneath a deformer passes through its map — mesh
+//! vertices, and each descendant node's own origin.** An origin is a point in
+//! the deformer's space like any other, so it takes the same influence,
+//! derived by the same code at install ([`crate::influence::OriginBeneath`]);
+//! what differs is only where the contribution lands, which is the node's
+//! accumulated translation rather than its geometry.
+//!
+//! **Each origin takes the map once, at its own rest position.** The
+//! accumulation that produced those translations is stage 5's and has already
+//! run, so displacing one here cannot cascade into its descendants — a child
+//! takes the map at its own origin and not again at every ancestor's. That is
+//! the same rule the points take: a contribution is computed from rest
+//! coordinates and nothing is carried through a deformer twice. A node's
+//! **linear** part is untouched, which is what makes its rotation happen
+//! about the displaced origin (`DEF-7`).
+//!
+//! It follows that a node's geometry is not its matrix applied to its rest
+//! mesh: each vertex took the map at the vertex's rest position and the origin
+//! took it at the origin's. [`Pose::transform`] carries the consequence for a
+//! consumer.
+//!
 //! # The order of the sum
 //!
 //! [`crate::influence::Derivation::order`] — reverse preorder, so every
@@ -145,6 +169,7 @@ pub(crate) fn deforming(
         match &deformer.influences {
             Influences::Cage { columns, points } => {
                 cage(pose, deformer, *columns, points, &through);
+                cage_origins(pose, deformer, *columns, points, &through);
             }
             Influences::Chain { chain, points } => {
                 let Some(chain) = resolved.chains.get(*chain) else {
@@ -157,6 +182,7 @@ pub(crate) fn deforming(
                     through,
                 };
                 self::chain(pose, resolved, deformer, &posing, counters);
+                chain_origins(pose, deformer, &posing);
             }
         }
     }
@@ -365,6 +391,59 @@ fn contribution(
             + (frame.sin * offset[0] + (frame.cos - 1.0) * offset[1])
             + (frame.sin * added[0] + frame.cos * added[1]),
     ]
+}
+
+/// One chain, over the **origins** of every node beneath it.
+///
+/// The same blend the points beneath take, at the origin's own rest position
+/// in the chain's node space, landing in the node's accumulated translation
+/// rather than in its geometry ([`Pose::displace_origin`]).
+///
+/// **The joint-contribution counter does not move here.** `CHN-3` is a claim
+/// about how many joints reach one *point of the art* — two, whatever the
+/// chain's length — and `NEST-5` reads it as *two for each chain rather than
+/// four pooled across both*. A number that also counted node origins would
+/// grow with the tree rather than with the blend, and neither criterion would
+/// be legible on it.
+fn chain_origins(pose: &mut Pose, deformer: &ResolvedDeformer, posing: &Posing) {
+    for origin in &deformer.origins {
+        let Some(Some(influence)) = posing.points.get(origin.at) else {
+            continue;
+        };
+        let Some(blended) = blend(posing, influence, origin.rest) else {
+            continue;
+        };
+        pose.displace_origin(origin.node, posing.through.linear_at(blended));
+    }
+}
+
+/// One cage, over the **origins** of every node beneath it.
+///
+/// The cage half of the same pass: the bilinear reconstruction of the cage's
+/// own grid offsets at the coordinates the origin was derived with. A cage
+/// reads no position here, which is why this takes no rest point.
+fn cage_origins(
+    pose: &mut Pose,
+    deformer: &ResolvedDeformer,
+    columns: u64,
+    points: &[Option<CageInfluence>],
+    through: &AccumulatedTransform,
+) {
+    let Ok(columns) = usize::try_from(columns) else {
+        return;
+    };
+    for origin in &deformer.origins {
+        let Some(Some(influence)) = points.get(origin.at) else {
+            continue;
+        };
+        // The borrow of the cage's grid ends with the offset it produced, so
+        // the displacement below is a write to a different node's entry of a
+        // buffer this does not hold.
+        let Some(offset) = reconstruct(pose.deformation(deformer.node), columns, influence) else {
+            continue;
+        };
+        pose.displace_origin(origin.node, through.linear_at(offset));
+    }
 }
 
 /// One cage, over everything beneath it.
@@ -1625,6 +1704,150 @@ mod tests {
         assert!(
             placed[0][0].is_finite() && placed[0][1].is_finite(),
             "a non-finite composed angle reached geometry: {placed:?}"
+        );
+    }
+
+    // ------------------------------- a deformer moves node origins too
+
+    /// A node whose origin is offset from the deformer's centre and whose own
+    /// transform rotates, carrying one vertex **at its own origin** so that
+    /// the art and the origin are the same point of the map.
+    fn rotated_child(id: u64, parent: u64, at: [f64; 2]) -> Node {
+        let mut child = part(id, parent, vec![[0.0, 0.0]]);
+        child.transform.translation = at;
+        child.transform.rotation = QUARTER_TURN;
+        child
+    }
+
+    /// A node that owns no points, so its origin is the only thing a deformer
+    /// above it has to move.
+    fn composite(id: u64, parent: u64, at: [f64; 2]) -> Node {
+        let mut node = node(id, parent, NodeBody::Composite);
+        node.transform.translation = at;
+        node
+    }
+
+    /// **`DEF-7`, over both deformer kinds.** A deformer moves **points**,
+    /// and a descendant node's own origin is one: its evaluated origin is
+    /// displaced by the map at that origin's **rest** position, and the
+    /// node's rotation then happens about the displaced origin.
+    ///
+    /// The two hand-derived displacements:
+    ///
+    /// | Kind | The origin's rest position | The map there |
+    /// |---|---|---|
+    /// | Cage | `[0.5, 0.5]`, which is `u = v = ¾` of the one cell | `¾ · ¾` of the moved corner's `[4, 8]`, so `[2.25, 4.5]` |
+    /// | Chain | `[15, 0]`, half of the last link | `w(½) = ½` of `rot(¼)[-5, 0] - [-5, 0]`, so `[2.5, -2.5]` |
+    ///
+    /// Three assertions on each, and the first is the one the **wrong build**
+    /// fails: it passes vertices through the map and leaves node origins
+    /// behind, so the vertex at the child's own origin lands on the displaced
+    /// position while [`Pose::transform`] still reports the rest one — a
+    /// rotation nested under a bent cage staying put while the art around it
+    /// moves.
+    #[test]
+    fn a_deformer_displaces_a_descendant_nodes_own_origin() {
+        const CHILD: u64 = 2;
+        let cases: [(&str, Puppet, [f32; 2], [f32; 2]); 2] = [
+            (
+                "cage",
+                puppet(
+                    vec![
+                        cage(CAGE, 0, 2, 2, [2.0, 2.0]),
+                        rotated_child(CHILD, CAGE, [0.5, 0.5]),
+                    ],
+                    vec![deformation(
+                        300,
+                        CAGE,
+                        [2, 2],
+                        vec![[0.0, 0.0], [0.0, 0.0], [0.0, 0.0], [4.0, 8.0]],
+                    )],
+                ),
+                [0.5, 0.5],
+                [2.25, 4.5],
+            ),
+            (
+                "chain deformer",
+                puppet(
+                    vec![
+                        chain_node(CHAIN, 0, &[[0.0, 0.0], [10.0, 0.0], [20.0, 0.0]]),
+                        rotated_child(CHILD, CHAIN, [15.0, 0.0]),
+                    ],
+                    vec![joint_binding(300, FIRST_JOINT + 2, QUARTER_TURN, None)],
+                ),
+                [15.0, 0.0],
+                [2.5, -2.5],
+            ),
+        ];
+        for (kind, subject, rest, by) in cases {
+            let (resolved, pose, _) = evaluate(&subject, 1.0);
+            let transform = pose.transform(handle(&resolved, CHILD));
+            let origin = [rest[0] + by[0], rest[1] + by[1]];
+            assert!(
+                close(transform.translation, origin),
+                "the child's evaluated origin beneath a {kind} is \
+                 {:?} and not the hand-derived {origin:?}",
+                transform.translation
+            );
+            // The child's own vertex sits at its own origin, so it is the
+            // same point of the map and has to land in the same place.
+            assert!(
+                close(geometry(&resolved, &pose, CHILD)[0], origin),
+                "the art at the child's origin and the origin itself parted \
+                 beneath a {kind}"
+            );
+            // And the rotation happens **about** it: the child's own x axis
+            // is a quarter turn from the displaced origin, which is the
+            // linear part being untouched.
+            let placed = place(&transform, [1.0, 0.0]);
+            assert!(
+                close(placed, [origin[0], origin[1] + 1.0]),
+                "the child's rotation beneath a {kind} is about {placed:?} \
+                 rather than about the displaced origin"
+            );
+        }
+    }
+
+    /// An origin takes the map **once**, at its own rest position, and does
+    /// not inherit its parent's displacement on top.
+    ///
+    /// The composite's origin is at `[0.5, 0.5]` of the cage and takes
+    /// `¾ · ¾` of the moved corner; the part's own origin sits back at the
+    /// cage's centre and takes `½ · ½` of it, which is `[1, 2]`. A build that
+    /// displaced origins **before** stage 5 accumulated them would carry the
+    /// composite's `[2.25, 4.5]` down as well and land the part at
+    /// `[3.25, 6.5]` — a point carried through one deformer twice, which is
+    /// what *taken from rest coordinates* refuses.
+    #[test]
+    fn a_displaced_origin_does_not_cascade_onto_its_children() {
+        const MIDDLE: u64 = 2;
+        const UNDER: u64 = 3;
+        let subject = puppet(
+            vec![
+                cage(CAGE, 0, 2, 2, [2.0, 2.0]),
+                composite(MIDDLE, CAGE, [0.5, 0.5]),
+                composite(UNDER, MIDDLE, [-0.5, -0.5]),
+            ],
+            vec![deformation(
+                300,
+                CAGE,
+                [2, 2],
+                vec![[0.0, 0.0], [0.0, 0.0], [0.0, 0.0], [4.0, 8.0]],
+            )],
+        );
+        let (resolved, pose, _) = evaluate(&subject, 1.0);
+        assert!(
+            close(
+                pose.transform(handle(&resolved, MIDDLE)).translation,
+                [0.5 + 2.25, 0.5 + 4.5]
+            ),
+            "the composite's own origin was not displaced"
+        );
+        let under = pose.transform(handle(&resolved, UNDER)).translation;
+        assert!(
+            close(under, [1.0, 2.0]),
+            "the origin beneath it is at {under:?}, which is not the map at \
+             its own rest position"
         );
     }
 }
