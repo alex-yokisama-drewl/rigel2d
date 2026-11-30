@@ -632,7 +632,6 @@ fn deg_5_the_count_rule_fires_standalone() {
 /// parameter — so the count rule has a target on this kind too, in both
 /// directions.
 #[test]
-#[ignore = "needs rigged:joint-binding-count-surplus and …-deficit — see DEG-5"]
 fn deg_5_a_joint_binding_value_count_is_refused_in_both_directions() {
     let deficit = refused_fixture("rigged:joint-binding-count-deficit");
     let surplus = refused_fixture("rigged:joint-binding-count-surplus");

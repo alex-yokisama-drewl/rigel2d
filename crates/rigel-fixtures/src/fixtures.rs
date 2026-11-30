@@ -945,6 +945,51 @@ fn joint_bindings(c: &mut Catalogue) {
                 .insert("target".into(), json!(N_CHAIN));
         },
     );
+
+    // **A `joint` binding's stored value count, in both directions.** The
+    // third target kind the count rule reaches, and the one the corpus did not
+    // carry: `DEG-5`'s pair for a mesh and for a cage's own grid were already
+    // committed, and the joint pair was owed.
+    //
+    // **Counted against the parameter's keypoints**, which is the rule *every*
+    // binding carries and not one of this kind's own —
+    // [deformation-acceptance.md](../../../docs/requirements/deformation-acceptance.md)
+    // settled on 2026-11-30 that a `joint` binding has no *in both directions*
+    // story of its own, because its count is against keypoints and because it
+    // never goes stale: it names its joint by identifier, so inserting,
+    // removing or reordering joints leaves the reference valid.
+    //
+    // **The angle-only binding, not the one that also drives a length.** An
+    // entry of the second carries two members, so adding or dropping one would
+    // be a file differing in a length as well as in a count — one defect, told
+    // by the fewest bytes that can tell it.
+    c.variant(
+        "rigged:joint-binding-count-surplus",
+        Expect::Rejected,
+        "a joint binding carrying one entry more than its parameter has keypoints",
+        |doc| {
+            let values = joint_binding_values(doc);
+            let last = values.last().cloned().expect("at least one entry");
+            values.push(last);
+        },
+    );
+    c.variant(
+        "rigged:joint-binding-count-deficit",
+        Expect::Rejected,
+        "a joint binding carrying one entry fewer than its parameter has keypoints",
+        |doc| {
+            joint_binding_values(doc).pop().expect("at least one entry");
+        },
+    );
+}
+
+/// `rigged`'s angle-driving joint binding's stored values, to be lengthened or
+/// shortened by one.
+fn joint_binding_values(doc: &mut Doc) -> &mut Vec<Value> {
+    doc.binding(B_JOINT_ANGLE)
+        .get_mut("values")
+        .and_then(Value::as_array_mut)
+        .expect("the joint binding's values")
 }
 
 /// The row count `rigged:cage-grid-over-limit` uses, chosen so that both

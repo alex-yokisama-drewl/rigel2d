@@ -16,8 +16,8 @@ rest coordinates, outermost-last; and nothing degenerate or non-finite reaches g
 
 ## Status
 
-**Current task:** 2b and 5b — the two halves of the limits conversation — then 9
-(tasks 4b, 5, 6, 7 and 8 are done)
+**Current task:** 2b and 5b — the two halves of the limits conversation — then 10
+(tasks 4b, 5, 6, 7, 8 and 9 are done; the workspace carries no ignored test)
 **Blocked on:** nothing
 
 ---
@@ -477,10 +477,18 @@ predicate states what the pass does rather than what the model says, because a w
 would redden `TRACK-2` for something that is not `TRACK-2`'s. Left as a finding: it is a change
 to the physics pass, not to this predicate.
 
-### 9. `DEG-5`'s two fixtures — `todo`
+### 9. `DEG-5`'s two fixtures — `done`
 `rigged:joint-binding-count-surplus` and `…-deficit`. The one remaining `#[ignore]` in the
 workspace.
 **Done when:** `DEG-5` runs un-`#[ignore]`d and the workspace carries no ignored test.
+
+Both are `rigged` with its **angle-driving** joint binding one entry longer or one entry shorter
+than its parameter's keypoints, and neither adds a figure of its own — the surplus repeats the
+last entry and the deficit drops it — so nothing new had to be representable in `f32`. The
+angle-only binding rather than the one that also drives a length, because an entry of the second
+carries two members and adding or dropping one would differ in a length as well as in a count.
+Both are refused by the one rule every binding's count takes, standalone and through the loader,
+and the acceptance test's `assert_eq!` on the rules named is what says so.
 
 ### 10. The documents catch up, and the plan moves on — `todo`
 Including two items carried into this branch rather than left in a session: the **CI concurrency
@@ -558,6 +566,9 @@ branch or blocks every merge. It belongs in task 10 or its own branch once S4c i
   surface.
 - **The unit-test puppets in `deforming.rs` are files a loader accepts**, which they were not:
   they carried the puppet's identifier on a node as well and named a texture nothing held.
+- **`rigged:joint-binding-count-surplus` and `rigged:joint-binding-count-deficit`**, which
+  removes the **last `#[ignore]` in the workspace**: `DEG-5`'s joint row runs, and the suite
+  reports zero ignored tests everywhere.
 - **`moves_a_physics_anchor` has a row per binding kind** and no longer reads a `joint`
   binding's target as a node identifier. `the_physics_anchor_predicate_agrees_with_the_pass`,
   beside it, checks the predicate against the pass over four shapes — one binding kind on
@@ -576,6 +587,18 @@ branch or blocks every merge. It belongs in task 10 or its own branch once S4c i
 
 **Contradicts docs:**
 
+- **`docs/requirements/deformation-acceptance.md`'s `DEG-5` says *a `joint` binding is not in
+  scope here*, and section H's own acceptance module carries a `DEG-5` row for one.** The
+  criterion was amended on 2026-11-30 — *its count is against its parameter's keypoints, which
+  is the rule every binding already carries … a row here would duplicate the generic one* — and
+  `deg_5_a_joint_binding_value_count_is_refused_in_both_directions` was written in the same
+  commit and left `#[ignore]`d on two fixtures the corpus did not carry. Task 9 built the
+  fixtures and the row passes, so nothing is broken; what is wrong is the criterion saying the
+  row is out of scope while the suite asserts it. Either the sentence should say the joint case
+  is covered by the generic rule **and asserted on this kind too**, or the row should move to
+  wherever the generic count rule is accepted. The two fixtures are also not in the fixture
+  catalogue table, which is where `VAL-12` and `VAL-13`'s sweeps read from — `docs-check.sh`
+  lists both as unlisted.
 - **`docs/evaluation.md` now says two things about a physics anchor that stopped agreeing when
   stage 6 landed, and `physics::anchors` implements the older one.** *Physics reads backwards,
   once* defines the anchor as *the ancestors' accumulated transform composed with the node's own

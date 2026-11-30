@@ -1015,6 +1015,18 @@
       "note": "a joint binding whose target is a node rather than a joint, which has no link to bend"
     },
     {
+      "expect": "rejected",
+      "file": "rigged.joint-binding-count-surplus.rigel2d",
+      "name": "rigged:joint-binding-count-surplus",
+      "note": "a joint binding carrying one entry more than its parameter has keypoints"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.joint-binding-count-deficit.rigel2d",
+      "name": "rigged:joint-binding-count-deficit",
+      "note": "a joint binding carrying one entry fewer than its parameter has keypoints"
+    },
+    {
       "expect": "accepted",
       "file": "install-work-worst-case.rigel2d",
       "name": "install-work-worst-case",
