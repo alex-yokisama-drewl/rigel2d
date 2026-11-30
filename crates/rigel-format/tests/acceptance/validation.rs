@@ -668,8 +668,181 @@ fn val_27_two_tracks_for_one_parameter_are_rejected() {
         "the rejection names the animation the duplicate is in"
     );
     assert!(
-        offenders.len() >= 2,
+        offenders.difference(&animations).next().is_some(),
         "and the parameter or the tracks that collide, so it can be acted on"
+    );
+}
+
+/// VAL-30 — a keypoint's position, a keyframe's value and a Bézier control
+/// point's value each carry exactly one coordinate per axis of their
+/// parameter, refused in **both** directions at each of the three sites.
+///
+/// The wrong build zips the coordinates against the axes, which is what the
+/// validator did while the arity question was `[open]`: a surplus coordinate is
+/// then range-checked against nothing and an absent one against nothing at all,
+/// and evaluation indexes one stored array by a count taken from another with
+/// no rule making the two agree.
+///
+/// Each fixture is also asserted to name **only** this rule, which is what
+/// distinguishes a build that refuses the arity from one that merely refuses
+/// the file — a short position reads as out of order as well to a build that
+/// compares positions without one, and a control point has a `time` with a
+/// rule of its own that a careless fixture would break at the same moment.
+#[test]
+fn val_30_a_coordinate_list_carries_one_coordinate_per_axis() {
+    let base = load(&fixture("rigged")).expect("it loads").puppet;
+    let parameters: BTreeSet<Id> = base.parameters.iter().map(|p| p.id).collect();
+    let animations: BTreeSet<Id> = base.animations.iter().map(|a| a.id).collect();
+
+    for (name, field, owners) in [
+        (
+            "rigged:keypoint-coordinates-too-few",
+            "position",
+            &parameters,
+        ),
+        (
+            "rigged:keypoint-coordinates-too-many",
+            "position",
+            &parameters,
+        ),
+        ("rigged:keyframe-coordinates-too-few", "value", &animations),
+        ("rigged:keyframe-coordinates-too-many", "value", &animations),
+        (
+            "rigged:control-point-coordinates-too-few",
+            "control_points",
+            &animations,
+        ),
+        (
+            "rigged:control-point-coordinates-too-many",
+            "control_points",
+            &animations,
+        ),
+        // **The clause the other two cannot establish.** `VAL-30` requires
+        // that on a control point the rule is *not gated on the segment's
+        // mode*; both fixtures above install a well-formed Bézier segment, so
+        // a validator that gated the check on the mode would still pass every
+        // assertion they make. This one carries no `interpolation` member.
+        (
+            "rigged:control-point-coordinates-without-bezier",
+            "control_points",
+            &animations,
+        ),
+    ] {
+        assert_rejected_naming(name, Rule::OneCoordinatePerAxis);
+
+        let rejection = load(&fixture(name)).expect_err("the arity is wrong");
+        let violations = rejection.violations();
+        assert_eq!(
+            violations.len(),
+            1,
+            "{name} carries one defect and must name one rule: {violations:?}"
+        );
+        let named = &violations[0];
+        assert_eq!(named.field.as_deref(), Some(field));
+        let offenders: BTreeSet<Id> = named.offenders.iter().copied().collect();
+        assert!(
+            offenders.intersection(owners).next().is_some(),
+            "{name}'s rejection names the entity the defect is reached through"
+        );
+        // **The inner entity, not merely a second identifier.** `len() >= 2`
+        // is satisfied by two owners, which would not establish the clause:
+        // the criterion asks that the rejection name the keypoint, the track
+        // or the mapping *as well as* the entity it is reached through.
+        assert!(
+            offenders.difference(owners).next().is_some(),
+            "{name}'s rejection also names the keypoint or the track, so it can be acted on"
+        );
+    }
+}
+
+/// VAL-31 — a channel mapping carries one channel and one response curve per
+/// axis of the parameter it feeds, refused in **both** directions on **both**
+/// lists.
+///
+/// The wrong build accepts one channel against two axes and drives the first,
+/// which is the state that made a two-dimensional parameter undrivable from a
+/// tracker: *at most one base driver per parameter* forbids a second mapping
+/// alongside it, so the remaining axes had nothing that could reach them.
+///
+/// Each fixture is asserted to name **only** this rule, and to name the
+/// mapping and the parameter, which is what makes the defect actionable: a
+/// count is wrong against something, and the something is the parameter.
+#[test]
+fn val_31_a_channel_mapping_carries_one_entry_per_axis() {
+    let base = load(&fixture("rigged")).expect("it loads").puppet;
+    let parameters: BTreeSet<Id> = base.parameters.iter().map(|p| p.id).collect();
+
+    for (name, field) in [
+        ("rigged:mapping-channels-too-few", "channel"),
+        ("rigged:mapping-channels-too-many", "channel"),
+        ("rigged:mapping-curves-too-few", "response_curve"),
+        ("rigged:mapping-curves-too-many", "response_curve"),
+    ] {
+        assert_rejected_naming(name, Rule::OneEntryPerAxis);
+
+        let rejection = load(&fixture(name)).expect_err("the arity is wrong");
+        let violations = rejection.violations();
+        assert_eq!(
+            violations.len(),
+            1,
+            "{name} carries one defect and must name one rule: {violations:?}"
+        );
+        let named = &violations[0];
+        assert_eq!(named.field.as_deref(), Some(field));
+        let offenders: BTreeSet<Id> = named.offenders.iter().copied().collect();
+        assert!(
+            offenders.intersection(&parameters).next().is_some(),
+            "{name}'s rejection names the parameter the count is wrong against"
+        );
+        assert!(
+            offenders.difference(&parameters).next().is_some(),
+            "and the mapping itself, so it can be acted on"
+        );
+    }
+}
+
+/// VAL-32 — a response curve's points ascend strictly by input, and a curve
+/// carries at least two of them.
+///
+/// The wrong build sorts the points at load and evaluates whatever comes out,
+/// which turns a curve the rigger cannot have meant into one nobody can see
+/// in the file.
+///
+/// A non-finite input is `VAL-18`'s alone and must **not** also name the
+/// ordering rule: a non-finite number compares as neither before nor after,
+/// so one defect would otherwise name two rules.
+#[test]
+fn val_32_a_response_curve_is_a_function_over_a_domain() {
+    for (name, rule) in [
+        (
+            "rigged:curve-points-unordered",
+            Rule::ResponseCurvePointsOrdered,
+        ),
+        (
+            "rigged:curve-one-point",
+            Rule::ResponseCurveAtLeastTwoPoints,
+        ),
+    ] {
+        assert_rejected_naming(name, rule);
+
+        let rejection = load(&fixture(name)).expect_err("the curve is malformed");
+        let violations = rejection.violations();
+        assert_eq!(
+            violations.len(),
+            1,
+            "{name} carries one defect and must name one rule: {violations:?}"
+        );
+        assert_eq!(violations[0].field.as_deref(), Some("response_curve"));
+    }
+
+    // A non-finite input names the finiteness rule and nothing beside it.
+    let mut broken = load(&fixture("rigged")).expect("it loads").puppet;
+    broken.channel_mappings[0].response_curve[0].points[0] = [f64::NAN, 0.0];
+    let found = rigel_format::validate(&broken).expect_err("a non-finite input is refused");
+    assert_eq!(
+        found.iter().map(|v| v.rule).collect::<Vec<_>>(),
+        vec![Rule::NumbersFinite],
+        "a non-finite input must not also read as out of order"
     );
 }
 

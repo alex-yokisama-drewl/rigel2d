@@ -695,9 +695,11 @@ pub struct Keyframe {
     /// keyframe that opens it.
     ///
     /// Shaped like keyframes, so a control point's arity follows the
-    /// parameter's axes the way a keyframe's does. `None` on every other mode;
-    /// `None` **with** `Bezier` is a defect, because the cubic has no control
-    /// points to pass through.
+    /// parameter's axes the way a keyframe's does — enforced as
+    /// [`crate::Rule::OneCoordinatePerAxis`], on every control point a
+    /// keyframe carries and not only on a Bézier one. `None` on every other
+    /// mode; `None` **with** `Bezier` is a defect, because the cubic has no
+    /// control points to pass through.
     ///
     /// Each control time lies in the **closed** interval of its segment and
     /// each control value is finite, which the validator checks because Cubism
@@ -748,27 +750,48 @@ pub enum Interpolation {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ControlPoint {
     pub time: f64,
-    /// One coordinate per axis of the parameter, like a keyframe’s.
+    /// One coordinate per axis of the parameter, like a keyframe’s, and
+    /// refused otherwise ([`crate::Rule::OneCoordinatePerAxis`]).
     pub value: Vec<f64>,
 }
 
-/// A puppet's assignment of a channel to one of its parameters.
+/// A puppet's assignment of a channel to each axis of one of its parameters.
+///
+/// **One channel and one response curve per axis**, the shape
+/// [`PhysicsNode::output_source`] and [`PhysicsNode::output_scale`] already
+/// take for the other base driver the format defines: a curve takes one number
+/// to one number, so a mapping carrying one of each could not drive a
+/// two-dimensional parameter at all, and *at most one base driver per
+/// parameter* forbids a second mapping alongside it. One mapping still covers
+/// the **whole** parameter, which is what leaves that rule untouched.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChannelMapping {
     pub id: Id,
+    /// Per axis of the parameter this mapping feeds, the channel that drives
+    /// that axis, and refused at any other count
+    /// ([`crate::Rule::OneEntryPerAxis`]).
+    ///
     /// A channel is named, not identified: it is supplied by a source the puppet
     /// has never met. Outside what [I3](../../../docs/invariants.md) binds.
-    pub channel: String,
+    pub channel: Vec<String>,
     pub parameter: Id,
-    /// Optional, and empty in almost every puppet.
+    /// Optional, and empty in almost every puppet. **One per mapping and not
+    /// per axis**: qualifying each axis separately would be the niche case of
+    /// a niche case, and nothing asks for it.
     pub source: String,
-    /// The rigger's shaping, defined over the normalised channel.
-    pub response_curve: ResponseCurve,
+    /// Per axis, the rigger's shaping of that axis's channel onto it, defined
+    /// over the normalised channel. Refused at any other count
+    /// ([`crate::Rule::OneEntryPerAxis`]).
+    pub response_curve: Vec<ResponseCurve>,
 }
 
-/// The authored shaping a channel mapping applies.
+/// The authored shaping a channel mapping applies to one axis.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ResponseCurve {
+    /// At least two, ascending strictly by input
+    /// ([`crate::Rule::ResponseCurveAtLeastTwoPoints`],
+    /// [`crate::Rule::ResponseCurvePointsOrdered`]). Linear between them, and
+    /// outside them the first and last value are held — `docs/evaluation.md`.
     pub points: Vec<[f64; 2]>,
 }
 
@@ -950,12 +973,12 @@ mod tests {
             }],
             channel_mappings: vec![ChannelMapping {
                 id: Id(13),
-                channel: "head_turn".to_owned(),
+                channel: vec!["head_turn".to_owned()],
                 parameter: Id(8),
                 source: String::new(),
-                response_curve: ResponseCurve {
+                response_curve: vec![ResponseCurve {
                     points: vec![[0.0, 0.0], [1.0, 1.0]],
-                },
+                }],
             }],
             textures: vec![TextureRecord {
                 id: Id(7),

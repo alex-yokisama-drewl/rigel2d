@@ -474,8 +474,26 @@ fn rigged_carries_everything_the_catalogue_row_names() {
     // drives, with a response curve"
     let mappings = array(puppet, "channel_mappings");
     assert_eq!(mappings.len(), 1);
-    assert!(!mappings[0]["channel"].as_str().unwrap().is_empty());
-    assert!(mappings[0].get("response_curve").is_some());
+    // One channel and one response curve per axis of the parameter the
+    // mapping feeds, which here is one of each.
+    let channels = mappings[0]["channel"].as_array().expect("a channel list");
+    let curves = mappings[0]["response_curve"]
+        .as_array()
+        .expect("a curve list");
+    let axes = array(puppet, "parameters")
+        .iter()
+        .find(|p| p["id"] == mappings[0]["parameter"])
+        .expect("the parameter the mapping feeds")["axes"]
+        .as_array()
+        .expect("axes")
+        .len();
+    assert_eq!(channels.len(), axes);
+    assert_eq!(curves.len(), axes);
+    assert!(
+        channels
+            .iter()
+            .all(|name| !name.as_str().expect("a channel name").is_empty())
+    );
     let physics_outputs: BTreeSet<u64> = array(puppet, "nodes")
         .iter()
         .filter_map(|n| n.get("output").and_then(Value::as_u64))
@@ -884,20 +902,49 @@ fn a_trigger_carries_an_event_name_and_nothing_else() {
 #[test]
 fn the_triggered_fixture_carries_a_raised_a_lost_and_an_unraised_event() {
     let puppet = &parsed("rigged:triggered");
-    let events: Vec<&str> = array(puppet, "animations")
+    // Per animation, because triggers are ordered by event name **within the
+    // animation that owns them** and this fixture now carries two animations
+    // that have any.
+    let by_animation: Vec<Vec<&str>> = array(puppet, "animations")
         .iter()
         .filter_map(|a| a.get("triggers"))
-        .flat_map(|t| t.as_array().unwrap())
-        .map(|t| t["event"].as_str().unwrap())
+        .map(|t| {
+            t.as_array()
+                .unwrap()
+                .iter()
+                .map(|t| t["event"].as_str().unwrap())
+                .collect()
+        })
         .collect();
     assert_eq!(
-        events,
-        vec![EVENT_ON_LOAD, "plugin_ribbon_snapped", EVENT_SOURCE_LOST]
+        by_animation,
+        vec![
+            vec![EVENT_ON_LOAD, "plugin_ribbon_snapped", EVENT_SOURCE_LOST],
+            vec!["plugin_ribbon_snapped"],
+        ]
+    );
+    // The second animation waits on the unraised name and on nothing else,
+    // which is what makes *the animation behind the unraised name never
+    // starts* observable while the raised events start the first one. Without
+    // it `LOST-3` and `LOST-4` cannot both hold of this fixture.
+    let waiting_alone = by_animation
+        .iter()
+        .filter(|events| {
+            events
+                .iter()
+                .all(|event| ![EVENT_ON_LOAD, EVENT_SOURCE_LOST].contains(event))
+        })
+        .count();
+    assert_eq!(
+        waiting_alone, 1,
+        "exactly one animation waits on unraised names alone"
     );
     // Canonically, triggers are ordered by event name.
-    let mut sorted = events.clone();
-    sorted.sort_unstable();
-    assert_eq!(sorted, events, "the triggers are not in canonical order");
+    for events in &by_animation {
+        let mut sorted = events.clone();
+        sorted.sort_unstable();
+        assert_eq!(&sorted, events, "the triggers are not in canonical order");
+    }
     // And `rigged:triggers-unsorted` is the fixture that is deliberately not.
     let unsorted = &parsed("rigged:triggers-unsorted");
     let events: Vec<&str> = array(unsorted, "animations")
@@ -1000,6 +1047,260 @@ fn the_trigger_limit_fixture_is_one_over_the_declared_figure() {
         longest,
         "the fixture also duplicates an event"
     );
+}
+
+/// Each arity fixture disagrees with its parameter's axes by exactly one, in
+/// the direction its name says, and nothing else in the file disagrees at all.
+///
+/// Written here because the defect is a **relation between two collections**:
+/// reading the fixture alone cannot show it, and a builder edit that moved the
+/// change to another keypoint would still produce a rejected file — for the
+/// ordering rule rather than for the arity one, with every acceptance
+/// assertion still green. The control-point pair has the same hazard with a
+/// different neighbour: a control time outside its segment already has a
+/// fixture of its own, and a wrong-arity fixture that also moved a time would
+/// be attributable to either.
+#[test]
+fn each_arity_fixture_disagrees_with_its_parameters_axes_by_one() {
+    /// The axis count of every parameter, by identifier.
+    fn axes_by_parameter(puppet: &Value) -> std::collections::BTreeMap<u64, usize> {
+        array(puppet, "parameters")
+            .iter()
+            .map(|p| {
+                (
+                    p["id"].as_u64().expect("a parameter carries an identifier"),
+                    array(p, "axes").len(),
+                )
+            })
+            .collect()
+    }
+
+    /// Every stored coordinate list in the file, against the axis count of the
+    /// parameter it belongs to.
+    fn arities(puppet: &Value) -> Vec<(usize, usize)> {
+        let axes = axes_by_parameter(puppet);
+        let mut out = Vec::new();
+        for parameter in array(puppet, "parameters") {
+            let declared = axes[&parameter["id"].as_u64().unwrap()];
+            for keypoint in array(parameter, "keypoints") {
+                out.push((array(keypoint, "position").len(), declared));
+            }
+        }
+        for animation in array(puppet, "animations") {
+            for track in array(animation, "tracks") {
+                let declared = axes[&track["parameter"].as_u64().unwrap()];
+                for keyframe in array(track, "keyframes") {
+                    out.push((array(keyframe, "value").len(), declared));
+                    // A control point is in the same parameter space and
+                    // carries the same arity, whatever mode its keyframe
+                    // declares.
+                    if keyframe.get("control_points").is_some() {
+                        for control in array(keyframe, "control_points") {
+                            out.push((array(control, "value").len(), declared));
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    assert!(
+        arities(&parsed("rigged"))
+            .iter()
+            .all(|(held, declared)| held == declared),
+        "the control fixture must carry the arity every variant below departs from"
+    );
+
+    for (name, offset) in [
+        ("rigged:keypoint-coordinates-too-few", -1i64),
+        ("rigged:keypoint-coordinates-too-many", 1),
+        ("rigged:keyframe-coordinates-too-few", -1),
+        ("rigged:keyframe-coordinates-too-many", 1),
+        ("rigged:control-point-coordinates-too-few", -1),
+        ("rigged:control-point-coordinates-too-many", 1),
+    ] {
+        let departures: Vec<(usize, usize)> = arities(&parsed(name))
+            .into_iter()
+            .filter(|(held, declared)| held != declared)
+            .collect();
+        assert_eq!(departures.len(), 1, "{name} carries more than one defect");
+        let (held, declared) = departures[0];
+        assert_eq!(
+            held as i64 - declared as i64,
+            offset,
+            "{name} departs by {held} against {declared}, which its name does not say"
+        );
+    }
+}
+
+/// Each mapping-arity fixture disagrees with its parameter's axes by exactly
+/// one, on exactly one of the two per-axis lists, in the direction its name
+/// says.
+///
+/// Here for the reason the keypoint arity test above is: the defect is a
+/// relation between a mapping's lists and a parameter's axes, so reading the
+/// fixture alone cannot show it, and a builder edit that departed on both
+/// lists at once would still produce a rejected file naming the right rule —
+/// twice, from one fixture that is supposed to carry one defect.
+#[test]
+fn each_mapping_arity_fixture_disagrees_with_its_parameters_axes_by_one() {
+    /// Every mapping's two per-axis list lengths, against the axis count of
+    /// the parameter it feeds: `(channels, curves, axes)`.
+    fn arities(puppet: &Value) -> Vec<(usize, usize, usize)> {
+        let axes: std::collections::BTreeMap<u64, usize> = array(puppet, "parameters")
+            .iter()
+            .map(|p| {
+                (
+                    p["id"].as_u64().expect("an identifier"),
+                    array(p, "axes").len(),
+                )
+            })
+            .collect();
+        array(puppet, "channel_mappings")
+            .iter()
+            .map(|mapping| {
+                (
+                    array(mapping, "channel").len(),
+                    array(mapping, "response_curve").len(),
+                    axes[&mapping["parameter"].as_u64().expect("an identifier")],
+                )
+            })
+            .collect()
+    }
+
+    for control in ["rigged", "rigged:two-axis-mapping"] {
+        assert!(
+            arities(&parsed(control))
+                .iter()
+                .all(|(channels, curves, axes)| channels == axes && curves == axes),
+            "{control} must carry the arity every variant below departs from"
+        );
+    }
+
+    for (name, list, offset) in [
+        ("rigged:mapping-channels-too-few", "channel", -1i64),
+        ("rigged:mapping-channels-too-many", "channel", 1),
+        ("rigged:mapping-curves-too-few", "curve", -1),
+        ("rigged:mapping-curves-too-many", "curve", 1),
+    ] {
+        let departures: Vec<(i64, i64)> = arities(&parsed(name))
+            .into_iter()
+            .filter(|(channels, curves, axes)| channels != axes || curves != axes)
+            .map(|(channels, curves, axes)| {
+                (channels as i64 - axes as i64, curves as i64 - axes as i64)
+            })
+            .collect();
+        assert_eq!(departures.len(), 1, "{name} carries more than one defect");
+        let expected = if list == "channel" {
+            (offset, 0)
+        } else {
+            (0, offset)
+        };
+        assert_eq!(
+            departures[0], expected,
+            "{name} departs on a list or by an amount its name does not say"
+        );
+    }
+}
+
+/// Each physics arity fixture disagrees with its driven parameter's axes by
+/// one, on one of the two lists, and `rigged` itself agrees on both.
+///
+/// The same shape as the mapping test above, on the **other base driver the
+/// format defines**. An absent list counts as none, which is the whole of what
+/// the too-few fixtures carry: a writer that read the physics table's
+/// per-entry defaults as list-level ones would emit exactly that.
+#[test]
+fn each_physics_arity_fixture_disagrees_with_its_parameters_axes_by_one() {
+    /// Every physics node's two list lengths against the axis count of the
+    /// parameter it drives: `(sources, scales, axes)`, and nothing for a node
+    /// that drives no parameter.
+    fn arities(puppet: &Value) -> Vec<(usize, usize, usize)> {
+        let axes: std::collections::BTreeMap<u64, usize> = array(puppet, "parameters")
+            .iter()
+            .map(|p| {
+                (
+                    p["id"].as_u64().expect("an identifier"),
+                    array(p, "axes").len(),
+                )
+            })
+            .collect();
+        array(puppet, "nodes")
+            .iter()
+            .filter(|node| node["kind"] == "physics")
+            .filter_map(|node| {
+                let driven = node["output"].as_u64().filter(|id| *id != 0)?;
+                let list = |key: &str| node[key].as_array().map_or(0, Vec::len);
+                Some((list("output_source"), list("output_scale"), axes[&driven]))
+            })
+            .collect()
+    }
+
+    assert!(
+        arities(&parsed("rigged"))
+            .iter()
+            .all(|(sources, scales, axes)| sources == axes && scales == axes),
+        "rigged must carry the arity every variant below departs from"
+    );
+
+    for (name, list, offset) in [
+        ("rigged:physics-sources-too-few", "source", -1i64),
+        ("rigged:physics-sources-too-many", "source", 1),
+        ("rigged:physics-scales-too-few", "scale", -1),
+        ("rigged:physics-scales-too-many", "scale", 1),
+    ] {
+        let departures: Vec<(i64, i64)> = arities(&parsed(name))
+            .into_iter()
+            .filter(|(sources, scales, axes)| sources != axes || scales != axes)
+            .map(|(sources, scales, axes)| {
+                (sources as i64 - axes as i64, scales as i64 - axes as i64)
+            })
+            .collect();
+        assert_eq!(departures.len(), 1, "{name} carries more than one defect");
+        let expected = if list == "source" {
+            (offset, 0)
+        } else {
+            (0, offset)
+        };
+        assert_eq!(
+            departures[0], expected,
+            "{name} departs on a list or by an amount its name does not say"
+        );
+    }
+}
+
+/// The two curve-shape fixtures each break exactly one of the two curve rules,
+/// and the base fixture breaks neither.
+///
+/// A curve whose points descend is easy to build so that it also carries one
+/// point, or so that a second mapping drifted with it; this is what pins both.
+#[test]
+fn each_curve_shape_fixture_breaks_exactly_one_curve_rule() {
+    /// `(points below two, points not strictly ascending)`, over every curve
+    /// of every mapping.
+    fn broken(puppet: &Value) -> (usize, usize) {
+        let mut short = 0;
+        let mut unordered = 0;
+        for mapping in array(puppet, "channel_mappings") {
+            for curve in array(mapping, "response_curve") {
+                let points = array(curve, "points");
+                if points.len() < 2 {
+                    short += 1;
+                }
+                if points.windows(2).any(|pair| {
+                    pair[1][0].as_f64().expect("an input") <= pair[0][0].as_f64().expect("an input")
+                }) {
+                    unordered += 1;
+                }
+            }
+        }
+        (short, unordered)
+    }
+
+    assert_eq!(broken(&parsed("rigged")), (0, 0));
+    assert_eq!(broken(&parsed("rigged:curve-one-point")), (1, 0));
+    assert_eq!(broken(&parsed("rigged:curve-points-unordered")), (0, 1));
 }
 
 /// The coordinate-list fixture is one over its figure, and clear of every
@@ -1276,4 +1577,59 @@ fn the_marked_material_sits_beside_what_the_build_reads() {
         parameter.get("order").is_some(),
         "the annotated parameter carries no order, so a reordering would disturb nothing"
     );
+}
+
+/// `rigged:sparse-grid` exists to be the one fixture a complete grid cannot
+/// stand in for, so this holds it to being sparse — and to committing three
+/// answers no two of which agree anywhere.
+///
+/// Without this, a builder edit that authored the fourth keypoint would leave
+/// a fixture that loads, evaluates and asserts exactly nothing: every rule
+/// anyone has proposed for an unstored position agrees over a complete grid,
+/// which is why the corpus could not tell them apart before this fixture
+/// existed.
+#[test]
+fn the_sparse_grid_fixture_is_sparse_and_its_three_answers_differ() {
+    let puppet = parsed("rigged:sparse-grid");
+    let parameter = array(&puppet, "parameters")
+        .iter()
+        .find(|p| p["name"].as_str() == Some("pupil_position"))
+        .expect("the fixture carries the pupil parameter");
+
+    let axes = array(parameter, "axes").len();
+    let keypoints = array(parameter, "keypoints");
+    let mut along: Vec<Vec<String>> = vec![Vec::new(); axes];
+    for keypoint in keypoints {
+        for (axis, coordinate) in array(keypoint, "position").iter().enumerate() {
+            let coordinate = coordinate.to_string();
+            if !along[axis].contains(&coordinate) {
+                along[axis].push(coordinate);
+            }
+        }
+    }
+    let positions: usize = along.iter().map(Vec::len).product();
+    assert_eq!(axes, 2, "the parameter is no longer two-dimensional");
+    assert!(
+        keypoints.len() < positions,
+        "the grid is complete — {} keypoints over {positions} positions — so every rule for \
+         an unstored position agrees over this fixture",
+        keypoints.len()
+    );
+
+    let expectations = &puppet["x"]["com.rigel2d.fixture-expectations"]["data"];
+    let cases = array(expectations, "cases");
+    assert!(!cases.is_empty(), "the fixture commits no case");
+    for case in cases {
+        let name = case["name"].as_str().expect("a case names itself");
+        for other in ["identity", "renormalised"] {
+            if case[other].is_null() {
+                continue;
+            }
+            assert_ne!(
+                case["expected"], case[other],
+                "{name}: the separable extension and {other} agree here, so the case \
+                 distinguishes nothing"
+            );
+        }
+    }
 }

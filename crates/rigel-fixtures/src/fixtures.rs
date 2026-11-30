@@ -240,7 +240,9 @@ pub fn all() -> Vec<Fixture> {
     extensions(&mut c);
     tree(&mut c);
     parameters_and_tracks(&mut c);
+    channel_mappings(&mut c);
     animation_shape(&mut c);
+    evaluation(&mut c);
     numbers(&mut c);
     identifiers(&mut c);
     physics(&mut c);
@@ -638,7 +640,7 @@ fn extensions(c: &mut Catalogue) {
             doc.entity("animations", A_IDLE)
                 .insert("name".into(), json!(HOSTILE[3]));
             let mapping = doc.entity("channel_mappings", CM_MOUTH);
-            mapping.insert("channel".into(), json!(HOSTILE[2]));
+            mapping.insert("channel".into(), json!([HOSTILE[2]]));
             mapping.insert("source".into(), json!(HOSTILE[1]));
             for (index, id) in [N_FACE, N_HAIR, N_HAIR_BACK, N_FACE_MASK]
                 .iter()
@@ -806,6 +808,71 @@ fn parameters_and_tracks(c: &mut Catalogue) {
         },
     );
 
+    // `VAL-30`: one coordinate per axis, refused in both directions, on a
+    // keypoint and on a keyframe. Each of the four carries **one** defect, and
+    // which entity each defect sits on is chosen so that it stays one:
+    //
+    // - a short position goes on the **first** keypoint of the two-dimensional
+    //   parameter, and a long one on the **last** keypoint of a
+    //   one-dimensional parameter. Anywhere else the neighbouring comparison
+    //   reads as out of order as well, and the fixture would carry two;
+    // - a long value's surplus coordinate is range-checked against nothing,
+    //   which is the whole reason the rule exists, so no range rule fires with
+    //   it.
+    c.variant(
+        "rigged:keypoint-coordinates-too-few",
+        Expect::Rejected,
+        "a keypoint carrying one coordinate where its parameter declares two axes",
+        |doc| {
+            doc.keypoint(P_BODY_LEAN, K_LEAN_FIRST)
+                .insert("position".into(), json!([-1.0]));
+        },
+    );
+
+    c.variant(
+        "rigged:keypoint-coordinates-too-many",
+        Expect::Rejected,
+        "a keypoint carrying two coordinates where its parameter declares one axis",
+        |doc| {
+            doc.keypoint(P_HEAD_TURN, K_HEAD_RIGHT)
+                .insert("position".into(), json!([1.0, 0.0]));
+        },
+    );
+
+    c.variant(
+        "rigged:keyframe-coordinates-too-few",
+        Expect::Rejected,
+        "a keyframe carrying one value where the parameter its track drives declares two axes",
+        |doc| {
+            let keyframes = doc
+                .track(A_IDLE, TR_LEAN)
+                .get_mut("keyframes")
+                .and_then(Value::as_array_mut)
+                .expect("the track has keyframes");
+            keyframes[0]
+                .as_object_mut()
+                .unwrap()
+                .insert("value".into(), json!([0.0]));
+        },
+    );
+
+    c.variant(
+        "rigged:keyframe-coordinates-too-many",
+        Expect::Rejected,
+        "a keyframe carrying two values where the parameter its track drives declares one axis",
+        |doc| {
+            let keyframes = doc
+                .track(A_IDLE, TR_HEAD)
+                .get_mut("keyframes")
+                .and_then(Value::as_array_mut)
+                .expect("the track has keyframes");
+            keyframes[0]
+                .as_object_mut()
+                .unwrap()
+                .insert("value".into(), json!([0.0, 0.0]));
+        },
+    );
+
     c.variant(
         "rigged:no-neutral-keypoint",
         Expect::Rejected,
@@ -958,6 +1025,183 @@ fn parameters_and_tracks(c: &mut Catalogue) {
     );
 }
 
+// ------------------------------------------------ the channel mappings
+//
+// A mapping carries one channel and one response curve **per axis** of the
+// parameter it feeds, and a curve is a function over a domain: at least two
+// points, ascending strictly by input. `VAL-31` and `VAL-32`.
+
+/// The channel mapping onto `rigged`'s two-dimensional parameter.
+///
+/// Its identifier is above everything `rigged` carries and below the
+/// high-water mark, like every other identifier a variant allocates.
+const CM_LEAN: u64 = 1370;
+
+/// A mapping onto the two-dimensional body-lean parameter, with whatever
+/// channels and curves the caller wants in its two per-axis lists.
+///
+/// `P_BODY_LEAN` is the subject of all of these because the rule is about a
+/// count against a parameter's axes: on a one-dimensional parameter *too few*
+/// is no entries at all, which is a mapping naming no channel rather than a
+/// mapping whose arity is wrong. Against two axes each fixture departs by
+/// exactly one in the direction its name says, which is what task 1's
+/// keypoint fixtures do and for the same reason.
+///
+/// `P_BODY_LEAN` carries no base driver in `rigged` — the physics node drives
+/// `P_HAIR_SWAY` and the only mapping feeds `P_MOUTH_OPEN` — so adding this
+/// one breaks no other rule.
+fn lean_mapping(doc: &mut Doc, channels: Value, curves: Value) {
+    push_channel_mapping(
+        doc,
+        json!({
+            "channel": channels,
+            "id": CM_LEAN,
+            "parameter": P_BODY_LEAN,
+            "response_curve": curves,
+            "source": "",
+        }),
+    );
+}
+
+/// The two curves `rigged:two-axis-mapping` and its defect variants use.
+///
+/// Axis zero's spans the whole normalised channel and bends in the middle, so
+/// that a case at `0.5` reads `0.25` rather than the midpoint a two-point line
+/// would give. Axis one's spans `0.25..0.75` only, so a channel at `0.0` or
+/// `1.0` is **outside its stored domain** and the curve holds its first and
+/// last value there — which a build extrapolating instead would read as `0.15`
+/// and `1.15`, both of them distinguishable from the held values and the
+/// second only after the range clamp.
+fn lean_curves() -> Value {
+    json!([
+        {"points": [[0.0, -1.0], [0.5, 0.25], [1.0, 1.0]]},
+        {"points": [[0.25, 0.4], [0.75, 0.9]]},
+    ])
+}
+
+fn lean_channels() -> Value {
+    json!(["body_lean_x", "body_lean_y"])
+}
+
+fn channel_mappings(c: &mut Catalogue) {
+    c.variant(
+        "rigged:two-axis-mapping",
+        Expect::Accepted,
+        "a channel and a response curve per axis of a two-dimensional parameter, with the \
+         value each axis takes committed",
+        |doc| {
+            lean_mapping(doc, lean_channels(), lean_curves());
+            expect_evaluation(
+                doc,
+                json!({
+                    "parameter": P_BODY_LEAN,
+                    "channels": ["body_lean_x", "body_lean_y"],
+                    // What each axis rests at with nothing sending.
+                    "neutral": [0.0, 0.0],
+                    "cases": [
+                        {
+                            "name": "each_axis_takes_its_own_channel",
+                            "channel_values": [0.5, 0.25],
+                            "expected": [0.25, 0.4],
+                        },
+                        {
+                            "name": "and_moves_with_it_independently",
+                            "channel_values": [1.0, 0.75],
+                            "expected": [1.0, 0.9],
+                        },
+                        {
+                            "name": "below_a_curves_stored_domain_it_holds_its_first_value",
+                            "channel_values": [0.0, 0.0],
+                            "expected": [-1.0, 0.4],
+                        },
+                        {
+                            "name": "above_a_curves_stored_domain_it_holds_its_last_value",
+                            "channel_values": [0.5, 1.0],
+                            "expected": [0.25, 0.9],
+                        },
+                    ],
+                }),
+            );
+        },
+    );
+
+    // **Too few goes on the two-dimensional parameter and too many on the
+    // one-dimensional one**, which is where task 1's keypoint fixtures put
+    // the same pair and here for a second reason as well: `AxisCount` is two,
+    // because a parameter is one- or two-dimensional, so a third entry is
+    // refused by the **reader** before the validator sees it and the fixture
+    // would be attributable to the limit rather than to the rule.
+    c.variant(
+        "rigged:mapping-channels-too-few",
+        Expect::Rejected,
+        "a channel mapping naming one channel where its parameter declares two axes",
+        |doc| lean_mapping(doc, json!(["body_lean_x"]), lean_curves()),
+    );
+
+    c.variant(
+        "rigged:mapping-channels-too-many",
+        Expect::Rejected,
+        "a channel mapping naming two channels where its parameter declares one axis",
+        |doc| {
+            doc.entity("channel_mappings", CM_MOUTH)
+                .insert("channel".into(), json!(["mouth_open", "mouth_wide"]));
+        },
+    );
+
+    c.variant(
+        "rigged:mapping-curves-too-few",
+        Expect::Rejected,
+        "a channel mapping carrying one response curve where its parameter declares two axes",
+        |doc| {
+            lean_mapping(
+                doc,
+                lean_channels(),
+                json!([{"points": [[0.0, -1.0], [1.0, 1.0]]}]),
+            );
+        },
+    );
+
+    c.variant(
+        "rigged:mapping-curves-too-many",
+        Expect::Rejected,
+        "a channel mapping carrying two response curves where its parameter declares one axis",
+        |doc| {
+            doc.entity("channel_mappings", CM_MOUTH).insert(
+                "response_curve".into(),
+                json!([
+                    {"points": [[0.0, 0.0], [0.5, 0.7], [1.0, 1.0]]},
+                    {"points": [[0.0, 0.0], [1.0, 1.0]]},
+                ]),
+            );
+        },
+    );
+
+    // The two curve-shape defects go on the mapping `rigged` already carries,
+    // which is the smallest edit that carries one defect: a curve of the wrong
+    // shape says nothing about how many curves there are.
+    c.variant(
+        "rigged:curve-points-unordered",
+        Expect::Rejected,
+        "a response curve whose points descend by input",
+        |doc| {
+            doc.entity("channel_mappings", CM_MOUTH).insert(
+                "response_curve".into(),
+                json!([{"points": [[1.0, 1.0], [0.5, 0.7], [0.0, 0.0]]}]),
+            );
+        },
+    );
+
+    c.variant(
+        "rigged:curve-one-point",
+        Expect::Rejected,
+        "a response curve of one point, which is not a function over a domain",
+        |doc| {
+            doc.entity("channel_mappings", CM_MOUTH)
+                .insert("response_curve".into(), json!([{"points": [[0.5, 0.7]]}]));
+        },
+    );
+}
+
 // ------------------ the animation shape: modes, endings, triggers and order
 
 /// The committed expectations `rigged:mixed-interpolation` carries.
@@ -1036,17 +1280,26 @@ fn mixed_interpolation(doc: &mut Doc) {
 /// segment from 0.5 to 1.0 is a cubic. The defect fixtures below each break one
 /// thing about it and nothing else.
 fn install_bezier(doc: &mut Doc, controls: Value) {
+    install_bezier_on(doc, TR_HEAD, 1, controls);
+}
+
+/// The same, on a stated track and a stated keyframe of it.
+///
+/// `rigged:control-point-coordinates-too-few` needs the **two-dimensional**
+/// parameter's track, which is the only place a control point can carry one
+/// coordinate too few.
+fn install_bezier_on(doc: &mut Doc, track: u64, at: usize, controls: Value) {
     let keyframes = doc
-        .track(A_IDLE, TR_HEAD)
+        .track(A_IDLE, track)
         .get_mut("keyframes")
         .and_then(Value::as_array_mut)
         .expect("the track has keyframes");
-    let middle = keyframes[1]
+    let opening = keyframes[at]
         .as_object_mut()
         .expect("a keyframe is an object");
-    middle.insert("interpolation".into(), json!(INTERP_BEZIER));
+    opening.insert("interpolation".into(), json!(INTERP_BEZIER));
     if !controls.is_null() {
-        middle.insert("control_points".into(), controls);
+        opening.insert("control_points".into(), controls);
     }
 }
 
@@ -1075,8 +1328,32 @@ fn set_triggers(doc: &mut Doc, animation: u64, triggers: Value) {
 /// still opens.
 const EVENT_UNRAISED: &str = "plugin_ribbon_snapped";
 
+/// The animation that waits on the unraised event **and nothing else**.
+const A_RIBBON: u64 = 940;
+const TR_RIBBON: u64 = 941;
+
 /// An animation waiting on the load event, the source-lost event and one
-/// nothing raises. Canonically ordered by event name, which here is also
+/// nothing raises — and a second animation waiting on that unraised name
+/// alone.
+///
+/// # Why the second animation is there
+///
+/// `LOST-3` asserts that *the animation behind the unraised name never
+/// starts* while *the other triggers are unaffected*, and `LOST-4` asserts
+/// that raising the load event starts its own animation. With every trigger
+/// on one animation those two criteria cannot both hold of this fixture: the
+/// animation behind the unraised name is also the animation the load event
+/// starts, so it is playing, and `LOST-3` has nothing left to observe. The
+/// clause presumes an animation behind the unraised name **alone**, and this
+/// is it.
+///
+/// `A_IDLE` keeps all three triggers, so what the fixture already carried is
+/// unchanged: an animation naming one event twice is what is invalid, and two
+/// animations naming one event is ordinary. The second one is what makes the
+/// unraised name observable — a build firing every trigger whatever its name
+/// starts this animation, and nothing else in the corpus would catch it.
+///
+/// Triggers are canonically ordered by event name, which on `A_IDLE` is also
 /// alphabetical.
 fn triggered(doc: &mut Doc) {
     set_triggers(
@@ -1088,6 +1365,22 @@ fn triggered(doc: &mut Doc) {
             puppet::trigger(EVENT_SOURCE_LOST),
         ]),
     );
+    push_animation(
+        doc,
+        A_RIBBON,
+        "ribbon",
+        END_HOLD,
+        json!([{
+            "blend_duration": 0.25,
+            "id": TR_RIBBON,
+            "keyframes": [
+                puppet::keyframe(0.0, 0.0),
+                puppet::keyframe(1.0, 1.0),
+            ],
+            "parameter": P_MOUTH_OPEN,
+        }]),
+    );
+    set_triggers(doc, A_RIBBON, json!([puppet::trigger(EVENT_UNRAISED)]));
 }
 
 /// The rigger's order, differing from identifier order; `mappable: false` on
@@ -1225,7 +1518,8 @@ fn animation_shape(c: &mut Catalogue) {
     c.variant(
         "rigged:triggered",
         Expect::Accepted,
-        "an animation waiting on the load event, the source-lost event and one nothing raises",
+        "an animation waiting on the load event, the source-lost event and one nothing \
+         raises, and a second waiting on that unraised name alone",
         triggered,
     );
 
@@ -1494,6 +1788,47 @@ fn animation_shape(c: &mut Catalogue) {
         },
     );
 
+    // The arity rule reaches a control point's `value` as well, and the two
+    // fixtures below are the control-point half of `VAL-30`. Each installs a
+    // well-formed Bézier segment and departs from the arity on **one** of its
+    // two control points: the times stay inside the segment and the values
+    // stay finite, so neither fixture also breaks a neighbouring rule.
+    c.variant(
+        "rigged:control-point-coordinates-too-many",
+        Expect::Rejected,
+        "a Bézier control point carrying two values where the parameter its track drives \
+         declares one axis",
+        |doc| {
+            install_bezier(
+                doc,
+                json!([
+                    {"time": 0.625, "value": [0.5, 0.0]},
+                    puppet::keyframe(0.875, 0.5),
+                ]),
+            );
+        },
+    );
+
+    c.variant(
+        "rigged:control-point-coordinates-too-few",
+        Expect::Rejected,
+        "a Bézier control point carrying one value where the parameter its track drives \
+         declares two axes",
+        |doc| {
+            // The lean track's two keyframes span 0.0 to 1.0, so the first one
+            // opens the segment and both control times sit inside it.
+            install_bezier_on(
+                doc,
+                TR_LEAN,
+                0,
+                json!([
+                    {"time": 0.25, "value": [0.125, 0.0625]},
+                    {"time": 0.75, "value": [0.375]},
+                ]),
+            );
+        },
+    );
+
     c.variant(
         "rigged:control-value-nonfinite-without-bezier",
         Expect::Rejected,
@@ -1521,6 +1856,39 @@ fn animation_shape(c: &mut Catalogue) {
         },
     );
 
+    c.variant(
+        "rigged:control-point-coordinates-without-bezier",
+        Expect::Rejected,
+        "a Bézier control point carrying two values where the parameter its track drives \
+         declares one axis, on a keyframe that declares no Bézier segment",
+        |doc| {
+            // **The arity half of `rigged:control-value-nonfinite-without-bezier`,
+            // and the only fixture that can catch a mode-gated arity check.**
+            // Both control-point arity fixtures above install a well-formed
+            // Bézier segment, so wrapping the check in `if interpolation ==
+            // Bezier` leaves every one of their assertions passing — and
+            // `VAL-30` names the ungating as a requirement: *on a control
+            // point the rule is **not** gated on the segment's mode*.
+            //
+            // No `interpolation` member, so the segment is linear — the
+            // absent form. The values are finite and the times sit inside the
+            // segment, so this fixture breaks the arity rule and nothing
+            // else.
+            let keyframes = doc
+                .track(A_IDLE, TR_HEAD)
+                .get_mut("keyframes")
+                .and_then(Value::as_array_mut)
+                .expect("the track has keyframes");
+            keyframes[1].as_object_mut().unwrap().insert(
+                "control_points".into(),
+                json!([
+                    puppet::keyframe(0.625, 0.5),
+                    {"time": 0.875, "value": [0.5, 0.25]},
+                ]),
+            );
+        },
+    );
+
     // ------------------------------------------------------ just over a limit
 
     c.variant(
@@ -1529,11 +1897,13 @@ fn animation_shape(c: &mut Catalogue) {
         "a keyframe carrying one coordinate more than the declared limit on a stored \
          coordinate list",
         |doc| {
-            // The limit bounds the allocation sized from this array's length.
-            // It says nothing about how many coordinates a keyframe may
-            // legally carry against its parameter's axes — that question is
-            // `[open]` in `format.md` *Validation* — which is why the figure
-            // is three orders of magnitude above every answer it could have.
+            // The limit bounds the allocation sized from this array's length,
+            // and is reached by the reader before any parameter is resolved.
+            // How many coordinates a keyframe may legally carry against its
+            // parameter's axes is the arity rule, which the validator reaches
+            // later — which is why the figure is three orders of magnitude
+            // above what that rule admits. This fixture breaks both, and the
+            // limit is what refuses it, because the reader runs first.
             let coordinates: Vec<Value> = (0..=PROVISIONAL_COORDINATE_COUNT)
                 .map(|_| json!(0.0))
                 .collect();
@@ -1823,6 +2193,83 @@ fn physics(c: &mut Catalogue) {
             doc.node(N_PHYSICS).insert(field.into(), json!(value));
         });
     }
+
+    // `one-entry-per-axis` on the **other** base driver the format defines.
+    // `rigged`'s physics node drives `hair_sway`, which declares one axis and
+    // carries one entry in each list.
+    //
+    // **Too few goes on a two-dimensional parameter and too many on the
+    // one-dimensional one**, which is where the keypoint and channel-mapping
+    // fixtures put the same pair, and here for the same second reason:
+    // `AxisCount` is two, because a parameter is one- or two-dimensional, so a
+    // third entry is refused by the **reader** before the validator sees it
+    // and the fixture would be attributable to the limit rather than to the
+    // rule.
+    //
+    // Too few is the list **absent**, which is what a writer taking the
+    // physics table's defaults for list-level defaults would emit. Nothing
+    // else about the node changes, so the count is the whole defect.
+    for (name, field, note) in [
+        (
+            "rigged:physics-sources-too-few",
+            "output_source",
+            "a physics node naming one output source where the parameter it drives declares two \
+             axes",
+        ),
+        (
+            "rigged:physics-scales-too-few",
+            "output_scale",
+            "a physics node carrying one output scale where the parameter it drives declares two \
+             axes",
+        ),
+    ] {
+        c.variant(name, Expect::Rejected, note, move |doc| {
+            // Moved onto the two-dimensional parameter, which carries no base
+            // driver of its own, so the node still drives exactly one thing.
+            let node = doc.node(N_PHYSICS);
+            node.insert("output".into(), json!(P_BODY_LEAN));
+            node.insert(
+                "output_source".into(),
+                json!(if field == "output_source" {
+                    vec!["length"]
+                } else {
+                    vec!["length", "angle"]
+                }),
+            );
+            node.insert(
+                "output_scale".into(),
+                json!(if field == "output_scale" {
+                    vec![0.75]
+                } else {
+                    vec![0.75, 0.5]
+                }),
+            );
+        });
+    }
+
+    for (name, field, note) in [
+        (
+            "rigged:physics-sources-too-many",
+            "output_source",
+            "a physics node naming two output sources where the parameter it drives declares one \
+             axis",
+        ),
+        (
+            "rigged:physics-scales-too-many",
+            "output_scale",
+            "a physics node carrying two output scales where the parameter it drives declares one \
+             axis",
+        ),
+    ] {
+        c.variant(name, Expect::Rejected, note, move |doc| {
+            let node = doc.node(N_PHYSICS);
+            if field == "output_source" {
+                node.insert("output_source".into(), json!(["length", "angle"]));
+            } else {
+                node.insert("output_scale".into(), json!([0.75, 0.5]));
+            }
+        });
+    }
 }
 
 // --------------------------------------------------------------- textures
@@ -2060,5 +2507,762 @@ fn containers(c: &mut Catalogue) {
         Expect::Rejected,
         "a `textures/` entry carrying bytes, which is not a marker",
         archive::write_naming_a_directory(fat),
+    );
+}
+
+// ------------------------------------------------- the evaluation fixtures
+//
+// Six fixtures for the evaluation pass, added for S4. Each is `rigged` or
+// `rigged:layered` with the material one group of criteria needs, and each
+// carries its **committed expectation** as extension data under
+// [`EXPECTATIONS`], in the shape `rigged:mixed-interpolation` established:
+// derived by hand from `docs/evaluation.md`, never from an implementation,
+// which is what `DET-4` asks of every expectation in this corpus.
+//
+// # Why the numbers are the numbers
+//
+// Every expected value below is exact in binary, so an assertion can be an
+// equality rather than a tolerance. Where a criterion is about the **order** of
+// a sum — `DET-4`, `ADD-4` — the three contributions are a large value, a small
+// one and the large value's negation, chosen so that the sum differs by
+// grouping at the precision the pass evaluates in: `1e8 + 1.0` rounds back to
+// `1e8` in `f32`, so the specified order gives `1.0` and a build that pairs the
+// two large values first gives `0.0`. In `f64` both give `1.0` and the fixture
+// would assert nothing, which is the second place this corpus now depends on
+// the evaluation precision being `f32` — `rigged:float-range` is the first.
+
+/// `rigged:three-deform`: the brow parameter, whose only purpose is to be a
+/// third parameter with an identifier **above** the bindings', so that
+/// composing in parameter order and composing in binding order are different
+/// orders.
+const P3D_BROW: u64 = 1300;
+const K3D_BROW_NEUTRAL: u64 = 1301;
+const K3D_BROW_RAISED: u64 = 1302;
+/// The second and third deformation bindings on the face part. The first is
+/// `rigged`'s own `B_FACE_DEFORMATION`, repointed.
+const B3D_SECOND: u64 = 1303;
+const B3D_THIRD: u64 = 1304;
+
+/// `rigged:layered`: the mouth-open parameter's neutral keypoint, moved off
+/// zero.
+///
+/// *One parameter whose neutral keypoint is not zero* is the clause the
+/// catalogue row opens with, and it is the clause that makes `ADD-2` mean
+/// something: a track resting at the neutral pose contributes a true zero only
+/// if the subtraction is a subtraction of something.
+const KL_MOUTH_NEUTRAL: u64 = 1310;
+const AL_UP: u64 = 1311;
+const TL_UP: u64 = 1312;
+const AL_DOWN: u64 = 1313;
+const TL_DOWN: u64 = 1314;
+const AL_SMALL: u64 = 1315;
+const TL_SMALL: u64 = 1316;
+const AL_NEUTRAL: u64 = 1317;
+const TL_NEUTRAL: u64 = 1318;
+const AL_LONE: u64 = 1319;
+const TL_LONE: u64 = 1320;
+/// A parameter with **no base driver** and a neutral keypoint off zero, for
+/// `ADD-2`'s second half: a lone track evaluates to its authored value to
+/// within one rounding and is deliberately not required to be bit-identical.
+const PL_BROW_RAISE: u64 = 1321;
+const KL_BROW_LOW: u64 = 1322;
+const KL_BROW_NEUTRAL: u64 = 1323;
+const KL_BROW_HIGH: u64 = 1324;
+
+/// `rigged:order-sensitive`: a parameter whose range admits the large value,
+/// its negation and the small one.
+const PO_ORDER: u64 = 1330;
+const KO_LOW: u64 = 1331;
+const KO_NEUTRAL: u64 = 1332;
+const KO_HIGH: u64 = 1333;
+const CMO_ORDER: u64 = 1334;
+const AO_SMALL: u64 = 1335;
+const TO_SMALL: u64 = 1336;
+const AO_NEGATE: u64 = 1337;
+const TO_NEGATE: u64 = 1338;
+
+/// `rigged:saturating`: the animation that takes the sum past the range, and
+/// the binding that has to evaluate at the edge the clamp produced.
+const AS_OVER: u64 = 1340;
+const TS_OVER: u64 = 1341;
+const BS_AT_EDGE: u64 = 1342;
+
+/// `rigged:float-range`: a parameter whose declared range reaches the float
+/// limit.
+const PF_WIDE: u64 = 1350;
+const KF_LOW: u64 = 1351;
+const KF_NEUTRAL: u64 = 1352;
+const KF_HIGH: u64 = 1353;
+const BF_WIDE: u64 = 1354;
+const AF_OVERFLOW_A: u64 = 1355;
+const TF_OVERFLOW_A: u64 = 1356;
+const AF_OVERFLOW_B: u64 = 1357;
+const TF_OVERFLOW_B: u64 = 1358;
+const AF_CANCEL_A: u64 = 1359;
+const TF_CANCEL_A: u64 = 1360;
+const AF_CANCEL_B: u64 = 1361;
+const TF_CANCEL_B: u64 = 1362;
+const AF_CANCEL_C: u64 = 1363;
+const TF_CANCEL_C: u64 = 1364;
+const AF_CANCEL_D: u64 = 1365;
+const TF_CANCEL_D: u64 = 1366;
+
+/// `rigged:sparse-grid`: the two-dimensional parameter whose fourth corner
+/// nobody authored, and the binding that reads it.
+const PS_PUPIL: u64 = 1380;
+const KS_CENTRE: u64 = 1381;
+const KS_UP: u64 = 1382;
+const KS_ACROSS: u64 = 1383;
+const BS_PUPIL: u64 = 1384;
+
+/// The large value, its negation and the small one, in the order the sum is
+/// specified to take them.
+///
+/// `1e8` is exactly representable in `f32` and the spacing of the floats there
+/// is 8, so adding one to it rounds straight back. Both halves matter: exact,
+/// so the expectation is an equality; and coarse, so the grouping shows.
+const LARGE: f64 = 1.0e8;
+const SMALL: f64 = 1.0;
+
+/// How far `rigged:float-range` drives its wide parameter.
+///
+/// Finite in `f32` — the maximum is about `3.4028e38` — and two of them are
+/// not, which is the whole of the fixture.
+const NEAR_FLOAT_LIMIT: f64 = 3.0e38;
+
+/// A track that holds one value for a second, blending in over nothing.
+///
+/// `blend_duration` is zero deliberately: a track blends in over its declared
+/// duration, so any other figure would make every expectation below depend on
+/// how many frames had passed since the animation started. The blend itself is
+/// `END-3`'s, over `rigged:endings`, where it is the subject rather than a
+/// confound.
+fn flat_track(id: u64, parameter: u64, value: f64) -> Value {
+    json!({
+        "blend_duration": 0.0,
+        "id": id,
+        "keyframes": [puppet::keyframe(0.0, value), puppet::keyframe(1.0, value)],
+        "parameter": parameter,
+    })
+}
+
+/// An animation holding one flat track. **Holding**, so that its contribution
+/// stands for as long as a test plays it rather than restarting or releasing.
+fn flat_animation(
+    doc: &mut Doc,
+    animation: u64,
+    name: &str,
+    track: u64,
+    parameter: u64,
+    value: f64,
+) {
+    push_animation(
+        doc,
+        animation,
+        name,
+        END_HOLD,
+        json!([flat_track(track, parameter, value)]),
+    );
+}
+
+/// Append a parameter. New identifiers are above every one `rigged` carries,
+/// so appending keeps `parameters` in identifier order.
+fn push_parameter(doc: &mut Doc, parameter: Value) {
+    doc.obj()
+        .get_mut("parameters")
+        .and_then(Value::as_array_mut)
+        .expect("parameters is an array")
+        .push(parameter);
+}
+
+/// Append a binding, likewise in identifier order.
+fn push_binding(doc: &mut Doc, binding: Value) {
+    doc.obj()
+        .get_mut("bindings")
+        .and_then(Value::as_array_mut)
+        .expect("bindings is an array")
+        .push(binding);
+}
+
+/// Append a channel mapping, likewise.
+fn push_channel_mapping(doc: &mut Doc, mapping: Value) {
+    doc.obj()
+        .get_mut("channel_mappings")
+        .and_then(Value::as_array_mut)
+        .expect("channel_mappings is an array")
+        .push(mapping);
+}
+
+/// The committed expectation, on the puppet itself.
+///
+/// On the top-level object rather than on an entity, because these
+/// expectations are about what a **pass** produces rather than about one
+/// animation's curve: the plan names the parameters to drive, the animations
+/// to play and the value that must come out. Marked extension data, so it is
+/// inert, carried untouched through a save, and valid — unmarked, it would be
+/// core data the format does not define.
+fn expect_evaluation(doc: &mut Doc, data: Value) {
+    let block = crate::json::extension_block(doc.obj());
+    block.insert(
+        EXPECTATIONS.into(),
+        puppet::extension("1.0", "Fixture expectations", data),
+    );
+}
+
+/// A per-vertex offset list for the face part's four-vertex quad, carrying one
+/// x offset on the first vertex and another on the second.
+fn face_offsets(first_x: f64, second_x: f64) -> Value {
+    json!([[first_x, 0.0], [second_x, 0.0], [0.0, 0.0], [0.0, 0.0]])
+}
+
+fn zero_face_offsets() -> Value {
+    face_offsets(0.0, 0.0)
+}
+
+/// `rigged:three-deform`: one node, three deformations with known offsets.
+///
+/// The three bindings sit on three **different** parameters, and the
+/// parameters' identifiers are in a different order from the bindings'. That
+/// is the whole design: `docs/evaluation.md` fixes the order as ascending
+/// **binding** identifier, a stored collection is already in that order, and a
+/// build that walked parameters instead would agree with the specification on
+/// any fixture whose bindings happen to be in parameter order. Here they are
+/// not, and the two orders give different answers in the last bits.
+///
+/// | Binding | Parameter | Offset on vertex 0 | on vertex 1 |
+/// |---|---|---|---|
+/// | `B_FACE_DEFORMATION`, 51 | brow, 1300 | `+1e8` | `+3` |
+/// | 1303 | mouth open, 31 | `-1e8` | `+5` |
+/// | 1304 | head turn, 30 | `+1.0` | `+7` |
+///
+/// Ascending binding identifier gives `((1e8) - 1e8) + 1 = 1.0` on vertex 0.
+/// Ascending **parameter** identifier gives `((1.0) - 1e8) + 1e8 = 0.0`.
+/// Vertex 1 sums to 15 whatever the order, which is `ADD-5`'s half: a node is
+/// not clamped, and 15 is far outside the range of every parameter feeding it.
+fn three_deform(doc: &mut Doc) {
+    push_parameter(
+        doc,
+        json!({
+            "axes": [{"polarity": "unipolar", "range": [0.0, 1.0]}],
+            "id": P3D_BROW,
+            "keypoints": [
+                {"id": K3D_BROW_NEUTRAL, "neutral": true, "position": [0.0]},
+                {"id": K3D_BROW_RAISED, "position": [1.0]},
+            ],
+            "name": "brow",
+        }),
+    );
+
+    // The first of the three: `rigged`'s own deformation binding on the face,
+    // repointed at the brow parameter so that its two keypoints match.
+    let first = doc.binding(B_FACE_DEFORMATION);
+    first.insert("parameter".into(), json!(P3D_BROW));
+    first.insert(
+        "values".into(),
+        json!([zero_face_offsets(), face_offsets(LARGE, 3.0)]),
+    );
+
+    push_binding(
+        doc,
+        json!({
+            "id": B3D_SECOND,
+            "kind": "deformation",
+            "parameter": P_MOUTH_OPEN,
+            "target": N_FACE,
+            "values": [zero_face_offsets(), face_offsets(-LARGE, 5.0)],
+        }),
+    );
+    push_binding(
+        doc,
+        json!({
+            "id": B3D_THIRD,
+            "kind": "deformation",
+            "parameter": P_HEAD_TURN,
+            "target": N_FACE,
+            "values": [zero_face_offsets(), zero_face_offsets(), face_offsets(SMALL, 7.0)],
+        }),
+    );
+
+    expect_evaluation(
+        doc,
+        json!({
+            "node": N_FACE,
+            "drive": [
+                {"parameter": P_HEAD_TURN, "value": [1.0]},
+                {"parameter": P_MOUTH_OPEN, "value": [1.0]},
+                {"parameter": P3D_BROW, "value": [1.0]},
+            ],
+            "deformation": [[1.0, 0.0], [15.0, 0.0], [0.0, 0.0], [0.0, 0.0]],
+            "regrouped": [[0.0, 0.0], [15.0, 0.0], [0.0, 0.0], [0.0, 0.0]],
+        }),
+    );
+}
+
+/// A per-vertex offset list for the hair part's four-vertex quad, carrying one
+/// offset on the first vertex and nothing on the rest.
+fn hair_offsets(x: f64, y: f64) -> Value {
+    json!([[x, y], [0.0, 0.0], [0.0, 0.0], [0.0, 0.0]])
+}
+
+/// `rigged:sparse-grid`: a two-dimensional parameter whose fourth corner
+/// nobody authored, and the deformation binding that reads it.
+///
+/// **This is the fixture the corpus had no case for.** Every other
+/// two-dimensional parameter in it is a complete grid — `rigged`'s `body_lean`
+/// is a full 3×2 — so nothing in the corpus could tell *an unstored grid
+/// position contributes the identity* from *an unstored grid position is the
+/// separable extension of the stored ones*, and the first of those shipped.
+///
+/// The parameter is the case two-dimensional parameters exist for: a pupil,
+/// across on one axis and up on the other, with the across corner and the up
+/// corner authored and the diagonal one not. Under the identity rule the pupil
+/// slid back to dead centre as the eye looked diagonally; under the extension
+/// it goes to both at once.
+///
+/// | Grid position | Stored offset on vertex zero |
+/// |---|---|
+/// | `[0, 0]`, neutral | nothing |
+/// | `[0, 1]`, fully up | `[0, 4]` |
+/// | `[1, 0]`, fully across | `[8, 0]` |
+/// | `[1, 1]` | **nothing is stored** |
+///
+/// Three answers are committed per case, and **no two of them agree
+/// anywhere**: the separable extension, the identity rule this one replaced,
+/// and dropping the unstored position and renormalising over the three that
+/// are there — which is the more plausible wrong answer, because it agrees
+/// with both of the others over every complete grid. The last is `null` at the
+/// corner itself, where its weights sum to zero and it is singular rather than
+/// merely different.
+fn sparse_grid(doc: &mut Doc) {
+    push_parameter(
+        doc,
+        json!({
+            "axes": [
+                {"polarity": "unipolar", "range": [0.0, 1.0]},
+                {"polarity": "unipolar", "range": [0.0, 1.0]},
+            ],
+            "id": PS_PUPIL,
+            "keypoints": [
+                {"id": KS_CENTRE, "neutral": true, "position": [0.0, 0.0]},
+                {"id": KS_UP, "position": [0.0, 1.0]},
+                {"id": KS_ACROSS, "position": [1.0, 0.0]},
+            ],
+            "name": "pupil_position",
+        }),
+    );
+    // On the hair part rather than the face, which already carries a
+    // deformation binding: two of them on one node would sum, and the sum is
+    // not what this fixture is about.
+    push_binding(
+        doc,
+        json!({
+            "id": BS_PUPIL,
+            "kind": "deformation",
+            "parameter": PS_PUPIL,
+            "target": N_HAIR,
+            "values": [
+                hair_offsets(0.0, 0.0),
+                hair_offsets(0.0, 4.0),
+                hair_offsets(8.0, 0.0),
+            ],
+        }),
+    );
+
+    expect_evaluation(
+        doc,
+        json!({
+            "node": N_HAIR,
+            "parameter": PS_PUPIL,
+            "cases": [
+                {
+                    "name": "at_the_corner_nobody_authored",
+                    "at": [1.0, 1.0],
+                    "expected": hair_offsets(8.0, 4.0),
+                    "identity": hair_offsets(0.0, 0.0),
+                    "renormalised": null,
+                },
+                {
+                    "name": "at_the_centre_of_the_cell",
+                    "at": [0.5, 0.5],
+                    "expected": hair_offsets(4.0, 2.0),
+                    "identity": hair_offsets(2.0, 1.0),
+                    "renormalised": hair_offsets(8.0 / 3.0, 4.0 / 3.0),
+                },
+                {
+                    "name": "halfway_up_the_far_edge",
+                    "at": [1.0, 0.5],
+                    "expected": hair_offsets(8.0, 2.0),
+                    "identity": hair_offsets(4.0, 0.0),
+                    "renormalised": hair_offsets(8.0, 0.0),
+                },
+            ],
+        }),
+    );
+}
+
+/// `rigged:off-centre-curve`: a response curve that maps a channel value of
+/// zero to something other than the parameter's neutral keypoint.
+///
+/// The parameter's neutral keypoint is at `0.0` and the curve takes a channel
+/// at zero to `0.4`. So *all zeros* and *no data* are different poses, which
+/// is the distinction `LOST-1` exists for and the one a build feeding zeros
+/// through the curve cannot make.
+fn off_centre_curve(doc: &mut Doc) {
+    doc.entity("channel_mappings", CM_MOUTH).insert(
+        "response_curve".into(),
+        json!([{"points": [[0.0, 0.4], [0.5, 0.7], [1.0, 1.0]]}]),
+    );
+    expect_evaluation(
+        doc,
+        json!({
+            "channel": "mouth_open",
+            "channel_value": 0.0,
+            "parameter": P_MOUTH_OPEN,
+            "when_present": 0.4,
+            "when_lost": 0.0,
+        }),
+    );
+}
+
+/// `rigged:layered`: one parameter whose neutral keypoint is not zero, driven
+/// by a channel mapping at a known value and carrying a track in each of
+/// several animations playing together.
+///
+/// The mouth-open parameter's keypoints become `0.0`, `0.25` (neutral) and
+/// `1.0`, and its response curve becomes the identity, so a channel value is a
+/// base value and the arithmetic is all in eighths. Each layer animation holds
+/// one flat track, so a contribution is `value - 0.25` and does not move while
+/// a test reads it:
+///
+/// | Animation | Track value | Contribution |
+/// |---|---|---|
+/// | `layer_up`, 1311 | 0.5 | `+0.25` |
+/// | `layer_down`, 1313 | 0.0 | `-0.25` |
+/// | `layer_small`, 1315 | 0.375 | `+0.125` |
+/// | `layer_neutral`, 1317 | 0.25 | **exactly zero** |
+///
+/// `lone`, 1319, is on a different parameter — one with no base driver and a
+/// neutral keypoint at `0.3` — because `ADD-2`'s second half is about a track
+/// with nothing underneath it.
+fn layered(doc: &mut Doc) {
+    doc.parameter(P_MOUTH_OPEN).insert(
+        "keypoints".into(),
+        json!([
+            {"id": K_MOUTH_SHUT, "position": [0.0]},
+            {"id": KL_MOUTH_NEUTRAL, "neutral": true, "position": [0.25]},
+            {"id": K_MOUTH_OPEN, "position": [1.0]},
+        ]),
+    );
+    // Every channel value a committed case feeds is a **point of the curve**,
+    // deliberately: nothing in the documents states how a response curve
+    // behaves between its stored points, so a case landing between two of
+    // them would be asserting an answer to a question nobody has settled.
+    doc.entity("channel_mappings", CM_MOUTH).insert(
+        "response_curve".into(),
+        json!([{"points": [[0.0, 0.0], [0.5, 0.5], [0.75, 0.75], [1.0, 1.0]]}]),
+    );
+
+    push_parameter(
+        doc,
+        json!({
+            "axes": [{"polarity": "unipolar", "range": [0.0, 1.0]}],
+            "id": PL_BROW_RAISE,
+            "keypoints": [
+                {"id": KL_BROW_LOW, "position": [0.0]},
+                {"id": KL_BROW_NEUTRAL, "neutral": true, "position": [0.3]},
+                {"id": KL_BROW_HIGH, "position": [1.0]},
+            ],
+            "name": "brow_raise",
+        }),
+    );
+
+    flat_animation(doc, AL_UP, "layer_up", TL_UP, P_MOUTH_OPEN, 0.5);
+    flat_animation(doc, AL_DOWN, "layer_down", TL_DOWN, P_MOUTH_OPEN, 0.0);
+    flat_animation(doc, AL_SMALL, "layer_small", TL_SMALL, P_MOUTH_OPEN, 0.375);
+    flat_animation(
+        doc,
+        AL_NEUTRAL,
+        "layer_neutral",
+        TL_NEUTRAL,
+        P_MOUTH_OPEN,
+        0.25,
+    );
+    flat_animation(doc, AL_LONE, "lone", TL_LONE, PL_BROW_RAISE, 0.7);
+
+    expect_evaluation(
+        doc,
+        json!({
+            "channel": "mouth_open",
+            "neutral": 0.25,
+            "cases": [
+                {
+                    "name": "add_1",
+                    "channel_value": 0.5,
+                    "play": [AL_UP, AL_DOWN, AL_SMALL],
+                    "parameter": P_MOUTH_OPEN,
+                    "expected": 0.625,
+                    "exact": true,
+                },
+                {
+                    "name": "add_2_a_track_at_neutral_contributes_nothing",
+                    "channel_value": 0.5,
+                    "play": [AL_NEUTRAL],
+                    "parameter": P_MOUTH_OPEN,
+                    "expected": 0.5,
+                    "exact": true,
+                },
+                {
+                    "name": "add_3_base_low",
+                    "channel_value": 0.5,
+                    "play": [AL_SMALL],
+                    "parameter": P_MOUTH_OPEN,
+                    "expected": 0.625,
+                    "exact": true,
+                },
+                {
+                    "name": "add_3_base_high",
+                    "channel_value": 0.75,
+                    "play": [AL_SMALL],
+                    "parameter": P_MOUTH_OPEN,
+                    "expected": 0.875,
+                    "exact": true,
+                },
+                {
+                    "name": "clamp_2_the_clamp_is_the_last_step",
+                    "channel_value": 1.0,
+                    "play": [AL_UP, AL_DOWN],
+                    "parameter": P_MOUTH_OPEN,
+                    "expected": 1.0,
+                    "exact": true,
+                },
+                {
+                    "name": "add_2_a_lone_track_on_an_undriven_parameter",
+                    "play": [AL_LONE],
+                    "parameter": PL_BROW_RAISE,
+                    "expected": 0.7,
+                    "exact": false,
+                },
+            ],
+        }),
+    );
+}
+
+/// `rigged:order-sensitive`: `rigged:layered` with a base value, a small
+/// contribution and that base's negation on one parameter.
+///
+/// The specified order is the base driver, then tracks by animation identifier
+/// and then by track identifier — so `1e8`, then `+1.0`, then `-1e8`, which is
+/// `0.0`. Starting the two animations in the other order, or summing the
+/// collection in any order that pairs the two large values first, gives `1.0`.
+/// Both are finite, both are inside the parameter's range, and nothing but the
+/// order decides which one comes out.
+fn order_sensitive(doc: &mut Doc) {
+    layered(doc);
+    push_parameter(
+        doc,
+        json!({
+            "axes": [{"polarity": "bilateral", "range": [-1.0e9, 1.0e9]}],
+            "id": PO_ORDER,
+            "keypoints": [
+                {"id": KO_LOW, "position": [-1.0e9]},
+                {"id": KO_NEUTRAL, "neutral": true, "position": [0.0]},
+                {"id": KO_HIGH, "position": [1.0e9]},
+            ],
+            "name": "order_test",
+        }),
+    );
+    push_channel_mapping(
+        doc,
+        json!({
+            "channel": ["order_in"],
+            "id": CMO_ORDER,
+            "parameter": PO_ORDER,
+            "response_curve": [{"points": [[0.0, 0.0], [1.0, LARGE]]}],
+            "source": "",
+        }),
+    );
+    flat_animation(doc, AO_SMALL, "order_small", TO_SMALL, PO_ORDER, SMALL);
+    flat_animation(doc, AO_NEGATE, "order_negate", TO_NEGATE, PO_ORDER, -LARGE);
+
+    expect_evaluation(
+        doc,
+        json!({
+            "channel": "order_in",
+            "channel_value": 1.0,
+            "parameter": PO_ORDER,
+            "play": [AO_SMALL, AO_NEGATE],
+            "expected": 0.0,
+            "regrouped": 1.0,
+        }),
+    );
+}
+
+/// `rigged:saturating`: `rigged:layered` with contributions that together
+/// exceed the parameter's declared range, and a binding that has to evaluate
+/// at the edge the clamp produced.
+///
+/// The binding is on the hair part, which carries no other binding, so the
+/// transform a test reads there is the hair's **authored** transform plus this
+/// binding's contribution, and nothing else. `Pose::composed_transform` is a
+/// node's own composed transform rather than a delta: the frame's reset puts
+/// the authored transform there and stage 4 composes onto it.
+fn saturating(doc: &mut Doc) {
+    layered(doc);
+    flat_animation(doc, AS_OVER, "over", TS_OVER, P_MOUTH_OPEN, 1.0);
+    push_binding(
+        doc,
+        json!({
+            "id": BS_AT_EDGE,
+            "kind": "transform",
+            "parameter": P_MOUTH_OPEN,
+            "target": N_HAIR,
+            "values": [
+                {"rotation": 0.0, "scale": [1.0, 1.0], "translation": [0.0, 0.0]},
+                {"rotation": 0.0, "scale": [1.0, 1.0], "translation": [0.0, 0.0]},
+                {"rotation": 0.0, "scale": [1.0, 1.0], "translation": [0.0, -10.0]},
+            ],
+        }),
+    );
+
+    expect_evaluation(
+        doc,
+        json!({
+            "channel": "mouth_open",
+            "parameter": P_MOUTH_OPEN,
+            "binding": BS_AT_EDGE,
+            // 0.5 from the channel, +0.25 from `layer_up` and +0.75 from
+            // `over` is 1.5, against a range ending at 1.0.
+            "clamping": {"channel_value": 0.5, "play": [AL_UP, AS_OVER], "expected": 1.0},
+            // The hair part's authored translation, `[0.0, -40.0]`, plus the
+            // binding's value at the keypoint the clamp lands on, `-10.0`.
+            "translation_at_edge": [0.0, -50.0],
+            // Nothing playing and the channel low: the same parameter, not
+            // clamping, for the other edge of `CLAMP-5`'s pair.
+            "free": {"channel_value": 0.0, "play": [], "expected": 0.0},
+        }),
+    );
+}
+
+/// `rigged:float-range`: a parameter whose declared range reaches the float
+/// limit, with contributions that overflow to infinity in one animation pair
+/// and that a build regrouping the sum turns into `inf - inf` in another.
+///
+/// Both cases must rest the parameter at its **neutral keypoint**, exactly,
+/// and not at a range edge: an edge is a value somebody might have meant.
+///
+/// # The second case says something about the specified order
+///
+/// Summed strictly in the specified order — base, then tracks by animation
+/// identifier — four finite contributions can reach `+inf` and never `NaN`,
+/// because `NaN` needs an infinity of each sign and no single contribution is
+/// infinite. The quartet here is `+3e38, +3e38, -3e38, -3e38`, which is `+inf`
+/// left to right and `inf - inf` to a build that sums the positives and the
+/// negatives separately or pairwise. So the fixture catches the regrouping
+/// build, and the criterion's `inf - inf` case is reachable only by one. This
+/// is reported as a finding against `docs/evaluation.md`, which reads as
+/// though the conforming path produces it.
+fn float_range(doc: &mut Doc) {
+    push_parameter(
+        doc,
+        json!({
+            "axes": [{"polarity": "bilateral", "range": [-NEAR_FLOAT_LIMIT, NEAR_FLOAT_LIMIT]}],
+            "id": PF_WIDE,
+            "keypoints": [
+                {"id": KF_LOW, "position": [-NEAR_FLOAT_LIMIT]},
+                {"id": KF_NEUTRAL, "neutral": true, "position": [0.0]},
+                {"id": KF_HIGH, "position": [NEAR_FLOAT_LIMIT]},
+            ],
+            "name": "wide",
+        }),
+    );
+    // A deformation on the back-hair part, so that a non-finite parameter that
+    // escaped the rule would have a route into geometry to be caught on.
+    push_binding(
+        doc,
+        json!({
+            "id": BF_WIDE,
+            "kind": "deformation",
+            "parameter": PF_WIDE,
+            "target": N_HAIR_BACK,
+            "values": [
+                [[-5.0, 0.0], [-5.0, 0.0], [-5.0, 0.0], [-5.0, 0.0]],
+                [[0.0, 0.0], [0.0, 0.0], [0.0, 0.0], [0.0, 0.0]],
+                [[5.0, 0.0], [5.0, 0.0], [5.0, 0.0], [5.0, 0.0]],
+            ],
+        }),
+    );
+
+    for (animation, track, name, value) in [
+        (AF_OVERFLOW_A, TF_OVERFLOW_A, "overflow_a", NEAR_FLOAT_LIMIT),
+        (AF_OVERFLOW_B, TF_OVERFLOW_B, "overflow_b", NEAR_FLOAT_LIMIT),
+        (AF_CANCEL_A, TF_CANCEL_A, "cancel_a", NEAR_FLOAT_LIMIT),
+        (AF_CANCEL_B, TF_CANCEL_B, "cancel_b", NEAR_FLOAT_LIMIT),
+        (AF_CANCEL_C, TF_CANCEL_C, "cancel_c", -NEAR_FLOAT_LIMIT),
+        (AF_CANCEL_D, TF_CANCEL_D, "cancel_d", -NEAR_FLOAT_LIMIT),
+    ] {
+        flat_animation(doc, animation, name, track, PF_WIDE, value);
+    }
+
+    expect_evaluation(
+        doc,
+        json!({
+            "parameter": PF_WIDE,
+            "binding": BF_WIDE,
+            "neutral": 0.0,
+            "overflow": [AF_OVERFLOW_A, AF_OVERFLOW_B],
+            "cancelling": [AF_CANCEL_A, AF_CANCEL_B, AF_CANCEL_C, AF_CANCEL_D],
+        }),
+    );
+}
+
+fn evaluation(c: &mut Catalogue) {
+    c.variant(
+        "rigged:three-deform",
+        Expect::Accepted,
+        "three deformation bindings on one node, on three parameters whose identifiers run \
+         the other way, with the composed offsets committed",
+        three_deform,
+    );
+    c.variant(
+        "rigged:off-centre-curve",
+        Expect::Accepted,
+        "a response curve taking a channel value of zero to something other than the \
+         parameter's neutral keypoint",
+        off_centre_curve,
+    );
+    c.variant(
+        "rigged:layered",
+        Expect::Accepted,
+        "a parameter with a neutral keypoint off zero, a base driver and four layered \
+         tracks, with the sums committed",
+        layered,
+    );
+    c.variant(
+        "rigged:order-sensitive",
+        Expect::Accepted,
+        "a large base, a small contribution and the base's negation on one parameter, \
+         summing differently by grouping",
+        order_sensitive,
+    );
+    c.variant(
+        "rigged:saturating",
+        Expect::Accepted,
+        "layered contributions that together exceed the parameter's range, with a binding \
+         on it to evaluate at the edge",
+        saturating,
+    );
+    c.variant(
+        "rigged:float-range",
+        Expect::Accepted,
+        "a parameter whose range reaches the float limit, with contributions that overflow \
+         and contributions that cancel",
+        float_range,
+    );
+    c.variant(
+        "rigged:sparse-grid",
+        Expect::Accepted,
+        "a two-dimensional parameter with one grid position unauthored, with what the \
+         separable extension gives there committed beside what the two wrong rules give",
+        sparse_grid,
     );
 }

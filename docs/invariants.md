@@ -73,8 +73,14 @@ resolves; plus the validator rejecting name-based and index-based references.
 `docs/concerns/data.md`.
 
 **In memory this does not apply, and must not.** Resolving identifiers down to handles or
-indices once at load is required, because nothing in the frame loop may resolve by name
+indices once at install is required, because nothing in the frame loop may resolve by name
 (`docs/concerns/performance.md`). This invariant is about what is written to disk.
+
+Install, not load: `rigel-format` returns a puppet whose references are still identifiers, and
+resolving them is the runtime's ([runtime.md](runtime.md)). Corrected 2026-11-29, when S4 built
+the resolution and found this clause and four other documents naming the wrong moment. What the
+invariant requires is unchanged — resolve once, before the frame loop, and never by name inside
+it.
 
 **What it binds is references to things the file contains.** Two stored references point outward
 instead, and neither is an exception to the rule so much as outside what the rule is about.

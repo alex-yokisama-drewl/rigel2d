@@ -8,3 +8,15 @@ license.workspace = true
 
 [dependencies]
 rigel-format.workspace = true
+
+# Used only by the acceptance suite.
+[dev-dependencies]
+# The committed expectations a fixture carries ride as marked extension data,
+# which the loader hands back as the bytes it read. Same version the fixture
+# builder and `rigel-format`'s own suite lock, so the graph gains nothing.
+serde_json = "1.0.154"
+# `LONG-1` and `LONG-2` are asserted over `long-animation`, which is generated
+# rather than committed — a minute of keyframes is why a generator is
+# committed instead. The generator shares no code with this crate, which is
+# what makes the file one from outside.
+rigel-workload = { path = "../rigel-workload" }

@@ -27,6 +27,15 @@ The same pass runs in Studio and in Live. Studio differs only in what drives sta
 dragging a parameter rather than a tracker — and in drawing gizmos **outside** the render
 surface, never into it ([I2](invariants.md)).
 
+**Every stage evaluates in 32-bit floating point**, which is the precision
+[format.md](format.md#validation-proposed)'s finiteness rule is already judged at and the one
+the renderer consumes. Stated here because it was load-bearing before it was written down:
+`VAL-18` judges finiteness *at the precision the runtime evaluates in* and no document said what
+that was, and two acceptance fixtures assert nothing at all under a wider one — `1e8 + 1.0`
+rounds back to `1e8` in `f32` and does not in `f64`, and `3e38 + 3e38` overflows in `f32` and
+does not. **A build evaluating in `f64` would satisfy `DET-4` and `ADD-4` vacuously** and fail
+`CLAMP-3` outright. Settled 2026-11-29.
+
 ## 1. Input **[proposed]**
 
 A channel value passes through four steps, in this order, and the order is the whole content of
@@ -36,8 +45,17 @@ this stage:
 |---|---|---|
 | 1 | **Finite check** | Reject anything that is not a finite number, as it arrives |
 | 2 | **Normalisation** | The source's own calibration, from Live's configuration, onto the channel's specified range |
-| 3 | **Response curve** | The mapping's authored shaping, from the normalised channel onto the parameter's axis |
+| 3 | **Response curve** | The mapping's authored shaping, from the normalised channel onto one axis of the parameter |
 | 4 | **Clamp** | To the parameter's range |
+
+**The stage runs per axis.** A channel mapping carries a channel and a response curve **per
+axis** of the parameter it feeds ([format.md](format.md#a-channel-mapping-proposed)), so a
+two-dimensional parameter takes one value on each axis from the one mapping *at most one base
+driver per parameter* permits it. An axis whose own channel is sending nothing is left at its
+neutral coordinate while its neighbour is driven, which is the per-axis reading of *a parameter
+whose base driver has no data rests at its neutral keypoint* below — and the reading everything
+else here already takes, since the clamp, the clamp report and the non-finite rest are all per
+axis.
 
 **The first and last positions are the load-bearing ones.** The finite check is first because
 a NaN entering normalisation propagates through everything after it and arrives as geometry.
@@ -45,6 +63,21 @@ The clamp is last because normalisation and the curve are both transformations t
 the range — so clamping earlier would protect raw input and nothing else. Between them, a
 source cannot deform a puppet past its authored extremes however it is calibrated or shaped,
 and a NaN never reaches the renderer.
+
+**A response curve is linear between its stored points**, as a parameter's keypoints are.
+Settled 2026-11-29: nothing stated it, and the format defines no other mode between stored
+points anywhere else either. Another mode here would be a format addition, exactly as it is for
+keypoints.
+
+**Outside its stored domain a curve holds its first and last value**, which is the rule a track
+already takes before its first keyframe and after its last. Settled 2026-11-29 with the shape
+rules in [format.md](format.md#a-channel-mapping-proposed) — the points ascend strictly by
+input, and a curve too short to span a domain is refused — so a curve always has a first and a
+last value to hold, and they are distinct. **Because** extrapolating the end segment puts the puppet at a pose the rigger never
+authored, at exactly the moment an uncalibrated source is sending past the channel's specified
+range; and the clamp that follows would hide the overshoot at whichever end the range happens
+to bound, making the error visible on one side of the face and not the other. A curve stored
+over part of the channel is an authored statement that the rest of it changes nothing.
 
 Every step happens **before stage 2 and therefore before any binding sees anything**, once, rather
 than defensively at each later stage. Steps 2 and 3 are defined in
@@ -91,8 +124,13 @@ cancel. Demanding exactness would mean special-casing a lone track, which is mac
 guarantee nothing needs. A track at neutral contributing exactly zero is the claim that does
 have to hold, and it does, because the subtraction is exact when the operands are equal.
 
-A track blends in and out over its declared
-blend duration, which keeps every transition into and out of a fallback behaviour continuous
+**A track's blend factor scales its contribution and never moves the curve.** Before its first
+keyframe a track contributes that keyframe's value, which is a fact about the curve; the factor
+applies to what the curve yields, after it. The factor is keyed to **the moment a track enters or
+leaves the sum** and never to the playhead, so **a loop does not re-blend** — a wrap does not
+re-enter the sum. **Absent is zero**: a track that declares no blend enters and leaves at full
+strength, and nothing blends in unless asked. This is what lets an author keep every transition
+into and out of a fallback behaviour continuous
 ([performing.md](requirements/performing.md#what-the-puppet-does-when-its-source-drops-is-a-scene-setting-decided)).
 
 **This is the price: an animation can push a parameter but never force it to a value.** *Head
@@ -133,9 +171,13 @@ one: that bounds a mapped channel, this bounds the total.
 
 **A non-finite sum rests the parameter at its neutral keypoint**, not at a range edge. Every
 contribution is finite and inside range, but a range may reach the float limit, so a sum can
-overflow to infinity and `inf - inf` is NaN. A NaN passes straight through the obvious clamp —
-Rust's `f32::clamp` propagates it — and would reach geometry, which [I2](invariants.md)
-forbids on every failure path. An edge is a value somebody might have meant; neutral is the
+overflow to infinity. **Summed strictly in the order above, an infinity is the only non-finite
+value a conforming build can reach**: once a partial sum has overflowed, no finite contribution
+cancels it. `inf - inf` is NaN, and reaching it needs a build that **regroups** the sum, so that
+two contributions overflow separately, to opposite signs, before they meet. `CLAMP-3` is the
+catch for such a build, not a case a correct one visits. A NaN passes straight through the
+obvious clamp — Rust's `f32::clamp` propagates it — and would reach geometry, which
+[I2](invariants.md) forbids on every failure path. An edge is a value somebody might have meant; neutral is the
 one value every parameter declares as rest.
 
 **The clamp is derived and never stored.** **Reporting it is edge-triggered and coalesced** —
@@ -149,6 +191,13 @@ Per-frame cost is one curve evaluation **per playing track**, not per keyframe. 
 storage plus the cost of finding the active one, by a cursor or a binary search and never a
 scan.
 
+**Before its first keyframe a track contributes that keyframe's value, and after its last it
+contributes that one** — subject to the track's end behaviour, which decides what happens after
+the end rather than before the beginning. Settled 2026-11-29 because `LONG-2` asks for the
+before-the-start case by name and nothing stated it. Contributing nothing instead would put a
+step at the first keyframe, which is a visible pop at the one moment a rigger is least
+expecting one.
+
 **A Bézier segment is cubic in time as well as in value**, so evaluating at a time means solving
 for the curve parameter. The iteration count is **fixed**, never convergence-based, because the
 bit-exact claim would otherwise depend on the arithmetic. **A fixed count is not enough**: a
@@ -161,10 +210,14 @@ the curve a function of time.
 
 ### Physics reads backwards, once **[proposed]**
 
-Physics reads the previous frame's accumulated transform **of its own node**, which is what
-makes hair follow a head turn. That is the one backward read, it is a frame old deliberately,
-and it is why the pass never iterates. A physics node reads no node but its own, so physics adds
-no reference kind and leaves a deletion nothing to dangle.
+Physics reads the previous frame's **anchor** — its ancestors' accumulated transform composed
+with the node's own *undisplaced* composed transform, as [vocabulary.md](vocabulary.md) defines
+it — which is what makes hair follow a head turn. That is the one backward read, it is a frame
+old deliberately, and it is why the pass never iterates. **The anchor is not the node's own
+accumulated transform**: that carries the node's own displacement, so reading it would be
+self-referential and the simulation would feed on its output and run away. A physics node reads
+no node by reference — the ancestors' transform is where the tree puts it, not something stored
+— so physics adds no reference kind and leaves a deletion nothing to dangle.
 
 **A physics node's simulation also displaces its own node's transform**, and that displacement
 joins the componentwise sum at stage 4 like any other contribution. This is what makes a chain
@@ -205,8 +258,9 @@ equivalent, because a child never influences its parent — a chain is a cascade
 **What these bounds buy is the severity of a bad rig, not its absence.** A node whose constants
 are unstable at the fixed step still buzzes against its clamp. It does not produce a non-finite
 transform, it never reaches the render surface ([I2](invariants.md)), and it cannot cost
-unbounded time. That is why the upper bounds on the constants themselves can stay `[open]` in
-[format.md](format.md) without holding anything up.
+unbounded time. That is why the constants carry no upper bound in the file:
+[format.md](format.md#what-the-simulation-drives-proposed) settled on none, the frontier being a
+property of this fixed step and not of the file.
 
 **The pattern this forces, named because it is what riggers will reach for.** Inertia on a
 tracked value — a head turn that overshoots and settles — is not physics modulating the tracked
@@ -217,12 +271,110 @@ origin.
 
 ## 3. Binding evaluation **[proposed]**
 
-A binding stores values at its parameter's keypoints. Evaluating it means finding the keypoints
+A binding stores values at its parameter's keypoints. **A binding's n-th value belongs to its
+parameter's n-th stored keypoint.** A keypoint carries an identifier and a binding's entries
+name none, so positional correspondence is the only reading there is, and everything in this
+stage rests on it. Evaluating a binding means finding the keypoints
 bracketing the parameter's current value and interpolating — two on a one-dimensional axis, four
-bilinearly on a two-dimensional one. Linear is the only mode the format defines between
+bilinearly on a two-dimensional one. **Outside a parameter's stored coordinates the behaviour
+holds the first and last value**, the rule a track's keyframes and a response curve already
+follow; nothing extrapolates. Linear is the only mode the format defines between
 keypoints; another is a format addition and does not change anything in this document. That
 is a different question from how a track interpolates between keyframes, which is per segment
 and answered under [driving](#a-tracks-value-at-a-time-proposed).
+
+**A two-dimensional parameter's keypoints lie on a grid, and the grid is derived rather than
+declared.** Each axis's coordinate set is the distinct coordinates the stored keypoints carry on
+that axis, and the grid is their cross product. Nothing in the file declares it, nothing
+validates it, and *four bilinearly* is satisfiable only because of it — nothing else made four
+keypoints exist around a value. Settled 2026-11-29. Both incumbents work this way:
+[the deformation-model research](research/2026-11-26-deformation-models.md) has it from Live2D's
+own documentation, and the corpus records inochi2d's keypoint count as the product of its axis
+lengths.
+
+**A grid position with no stored keypoint is legal.** A derived grid means an absence is an
+absence rather than a violation, so **the format adds no completeness rule and the validator
+refuses no sparse parameter** — an author is not made to record intersections that do nothing.
+Bilinear always has four corners, and the interpolation is over four values rather than over
+however many happen to be there.
+
+**A stored position is used exactly as stored, and an unstored one is the separable extension of
+the stored ones** — the value they imply if the two axes do not interact. Precisely: per
+component, the least-squares fit of `f(u, v) = a(u) + b(v)` over that parameter's stored
+positions. For the case riggers meet, a grid whose fourth corner nobody authored, that is
+`f(1, 0) + f(0, 1) − f(0, 0)` — **a consequence of the fit on that grid, and not a second rule**.
+The fit is over the whole parameter's stored positions, never over one cell's corners: the two
+agree on every grid small enough to hold a single cell, and diverge wherever the stored data
+interacts, so a build that completes each unstored position from its own cell is right on every
+fixture that existed before `GRID-4` and wrong on a rig. **It is derived at install and never in
+the frame loop**, like the grid itself.
+
+**Because the alternative is visibly wrong on the case two-dimensional parameters exist for.** An
+unstored corner contributing the identity — which is what this section said between 2026-11-29
+and the same day's correction — gives `offsetX = u(1 − v)` on a `pupil_position` grid with the
+corner unauthored, so the further the eye looks up the less it can look sideways and **the pupil
+returns to dead centre at full diagonal**. An unauthored corner means *these two axes do not
+interact*, which is both what a rigger means by not authoring it and what the arithmetic should
+say.
+
+**Scale is extended additively, like every other component**, because interpolation within a
+binding is a weighted sum in every component including scale, and an extension of a weighted sum
+is one too. A multiplicative reading is arguable; it is recorded rather than settled, because
+nothing distinguishes them — no fixture carries a scale delta other than `1.0`, and an additive
+fit over values that are all `1.0` is `1.0` everywhere.
+
+**The fit fills absences and never moves a stored position.** A least-squares fit does not in
+general reproduce the points it was fitted to, so the evaluated grid is a mixture: stored values
+wherever a keypoint exists, fitted ones only where none does. The alternative — evaluating the
+fit everywhere — discards authored data and silently smooths away every interaction a rigger
+put in. The consequence worth stating, because it is easy to read the other way: *the two axes
+do not interact* is a claim about **the filled position**, not about the grid. Where the stored
+data interacts, the evaluated surface interacts too.
+
+**Holding outside a parameter's stored coordinates is a clamp on the coordinate**, per axis,
+applied before evaluation — not a lookup of the last stored keypoint's value. On a grid the two
+differ: the held coordinate pair may itself land on an unstored position, and what is held there
+is that position's separable extension like any other. Clamping the coordinate is one rule for
+both cases; holding a value needs the extension special-cased and gives the identity at a held
+position nobody authored.
+
+**Where nothing is stored there is nothing to extend from, and the contribution is the
+identity**: `0` for translation, rotation and a deformation offset, and `1` for scale, which is
+the contribution that changes nothing as
+[stage 4](#4-composition-is-additive-and-the-order-of-every-sum-is-fixed-proposed) defines it.
+A literal zero in the scale slot is not a non-contribution at all — an absent corner of weight
+*w* would multiply the node's scale by `1 - w` and collapse it, the exact failure the argument
+against summing scale names.
+
+**Where the stored positions leave the fit underdetermined the minimum-norm one is taken —
+minimum norm of the coefficient vector `(a, b)`**, not of the fitted values. The distinction is
+invisible on a diagonal pair, where both give the plain mean, and matters on any larger
+disconnected grid; and it is the coefficient reading that produces the symmetry this rule is
+justified by. Two stored positions on a diagonal tie neither of the other corners to anything:
+each has its row fitted from one of them and its column from the other, with nothing relating
+the two halves. The minimum-norm fit is the one choice symmetric between the two axes, and it
+puts both corners at the mean of what the two imply.
+
+**The identity above is a definition, not a branch a frame reaches.** A grid is the cross product
+of the coordinates its stored keypoints carry, so every row and every column holds at least one
+stored position by construction and the fit never runs out of data. The clause says what the
+contribution *would* be, which is what makes `1` rather than `0` the right value in the scale
+slot; no evaluation arrives there.
+
+**Dropping the unstored position and renormalising over the stored ones is the other wrong
+answer**, and the more plausible one: it agrees with every other rule over a complete grid, which
+is most of any corpus, and it divides by a weight that goes to zero exactly at the missing
+position — so it is singular there rather than merely different.
+
+**All of this is about contributions because a binding's values are contributions.** A
+deformation binding's value is a per-vertex offset from the [rest pose](vocabulary.md); a
+transform binding's is a delta on each component, which is what
+[stage 4](#4-composition-is-additive-and-the-order-of-every-sum-is-fixed-proposed)
+then combines. Absolute transforms could not be summed at all — two bindings each storing a 10°
+rotation would give 20° — so composition forces this, and it is what makes an extension of the
+stored values mean something rather than beg the question. A **keyframe** is the opposite
+and [driving](#a-track-adds-to-its-parameter-proposed) says why: it stores a pose, and its
+contribution is derived by subtracting the neutral keypoint.
 
 ## 4. Composition is additive, and the order of every sum is fixed **[proposed]**
 
@@ -230,8 +382,16 @@ Several bindings routinely touch one node — head roll, pitch and yaw at once i
 rather than an edge case. They combine by **summation**:
 
 - **Deformations** are per-vertex offsets from the [rest pose](vocabulary.md). Offsets add.
-- **Transforms sum componentwise** — translation, rotation angle and scale each accumulated on
-  their own — and the matrix is built once, afterwards, from the accumulated components.
+- **Transforms accumulate componentwise** — each of translation, rotation angle and scale on its
+  own — and the matrix is built once, afterwards, from the accumulated components.
+- **Translation and rotation sum; scale multiplies.** A contribution that changes nothing is
+  therefore `0` for translation and rotation and `1` for scale. Settled 2026-11-29, against the
+  alternative of summing all three: a scale that accumulates by addition has `0` for *no change*,
+  so a rigger's accumulated `-1` collapses the node and `-2` mirrors it, and nobody authoring a
+  rig thinks of scale that way. **The order argument does not distinguish them** — this section's
+  reason for refusing matrix composition is order-dependence, and multiplying scalars per
+  component is commutative and associative exactly as summing them is. What it costs is this
+  carve-out and nothing else.
 
 **Transforms are never composed by multiplying matrices at this stage.** Matrix multiplication
 is order-dependent, so two bindings rotating one node would give a different result depending on
@@ -265,9 +425,37 @@ defers that rather than ruling it out.
 
 ## 5–6. Tree transform and deformer evaluation **[proposed]**
 
-Transforms accumulate from the root down. Both deformer kinds then act on everything beneath
-them, after the composition stage — so a node beneath a deformer has finished composing its own
-deformations before the deformer is applied to the result.
+**Transforms accumulate from the root down by composing matrices**, each node's own matrix being
+the one stage 4 built for it. This is a different question from how several bindings on *one*
+node combine, and takes the opposite answer: stage 4 refuses matrix composition because two
+bindings rotating one node have no order a rigger can see, while a parent and a child *do* have
+one — the tree states it. Composing components down the tree instead would be wrong rather than
+merely different, because a child's local translation has to be rotated and scaled by its parent
+before it means anything, and adding the two would leave a rotated parent failing to carry its
+child around with it.
+
+**The matrix convention, which the render stage needs as much as this one does.** A node's
+accumulated transform is an affine matrix: a **column-major** linear part and a translation. A
+child's is `above * own` — the ancestor's accumulated matrix applied to the node's own — and a
+root's accumulated matrix is its own. Stated here because the stage that consumes it is in a
+different crate, and a renderer that assumes the other handedness or the other multiplication
+order produces a puppet that is subtly wrong everywhere rather than obviously wrong anywhere.
+
+An unrotated node's matrix carries **`-0.0`** where a hand-written identity carries `0.0`, because
+the entry is computed as `scale × -sin`. The two compare equal under `==` and differ under a
+bit-wise comparison, which is a trap for a test that digests a matrix against a literal rather
+than against the same code path.
+
+**The axis convention.** Puppet space has **`+y` downward**, and a gravity multiplier of one
+means `980` puppet pixels per second squared. Both are read off the reference puppet's own
+geometry rather than declared anywhere in a file, and both bind the whole runtime — if the
+first is wrong, gravity pulls every rig's hair upward, and the fix is one constant.
+[runtime.md](runtime.md)'s *The frame has one convention* is about colour and alpha and is a
+different rule.
+
+Both deformer kinds then act on everything beneath them, after the composition stage — so a node
+beneath a deformer has finished composing its own deformations before the deformer is applied to
+the result.
 
 Nesting is evaluated outermost-last, and the order among siblings is the tree's own — stable,
 stored, and part of what canonical serialisation pins.
@@ -358,6 +546,39 @@ clean load rejection. [format.md](format.md#load-limits-proposed) carries the li
 puppet into a running scene is additive ([I4](invariants.md)), and a hostile one must not be able
 to stall the render loop while it is refused.
 
+**A transform's own components apply scale, then rotation, then translation**, and a deformation
+offset applies in its node's **own space**, so the node's scale and rotation reach it. Neither was
+stated until something had to evaluate one, and both change the result rather than merely the
+wording: offsets applied after the transform would ignore it, and a different component order
+places a rotated, scaled node somewhere else.
+
+**The accumulated form must hold a matrix product, and a translation-rotation-scale triple does
+not.** An ancestor with **non-uniform** scale composed with a **rotated** descendant produces a
+shear, which no combination of a translation, one angle and a per-axis scale can represent. The
+two readings agree wherever an ancestor's scale is uniform or its descendants are unrotated, and
+diverge otherwise — so a posed form carrying a triple silently approximates exactly the case
+*composing matrices* was chosen for. The translation is the product's either way.
+
+## Nothing non-finite reaches geometry **[proposed]**
+
+[I2](invariants.md) is a cliff, and stages 3 to 6 had no rule until something evaluated them. The
+clamp at [stage 2](#2-driving-one-base-driver-tracks-added-one-clamp-proposed) guards a
+*parameter*; it does not guard what bindings, composition and the tree do afterwards, and a
+binding may store values that overflow on their own.
+
+Each fallback is finite by construction, and each prefers a pose a person can recognise as wrong
+over one that cannot be drawn:
+
+| Where | What happens |
+|---|---|
+| A node's composed transform is non-finite | That node rests at its authored transform |
+| Composing down the tree overflows anyway | That node collapses onto its parent |
+| A vertex overflows | It falls back to the node's origin |
+| A deformation offset is non-finite | It contributes nothing |
+
+**Resting rather than refusing**, because a load that has already succeeded cannot be undone
+mid-frame, and [I4](invariants.md) binds the load rather than the pose.
+
 ## 7. Render **[proposed]**
 
 Draw order is the tree's order. A composite renders its children to an offscreen buffer so that
@@ -374,7 +595,7 @@ These are the rules that make the budget achievable, and each is counted rather 
 
 | Rule | Why |
 |---|---|
-| **Nothing resolves by name.** Channel and parameter names resolve to handles when a source connects and when a puppet loads | A name resolution per frame is work that grows with the rig and buys nothing. The counter being zero is the enforcement ([I3](invariants.md)) |
+| **Nothing resolves by name.** A channel name resolves to a handle at install and when a source connects — and a channel name is the only name there is to resolve, because everything a puppet stores about itself it stores by identifier ([I3](invariants.md)) | A name resolution per frame is work that grows with the rig and buys nothing. The counter being zero is the enforcement ([I3](invariants.md)) |
 | **No GPU resource creation and no pipeline compilation** | [I5](invariants.md). Every render state a puppet can reach is prepared before the first presented frame |
 | **No CPU allocation** | A budget rather than an invariant, settled as one in [invariants.md](invariants.md) under I5: this is a slope, and invariants are for cliffs |
 | **Animation lookup seeks; it does not scan** | The same shape as the name rule — cost that grows with the content for no gain |

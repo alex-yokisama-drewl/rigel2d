@@ -199,9 +199,18 @@ whitespace, a fixed number format, UTF-8.
 
 **Ordering is part of the canonical form.** `nodes` is in depth-first preorder, and order among
 siblings is draw order — the one thing order is allowed to decide. Every other collection is
-ordered by identifier, with these exceptions: keypoints by position along their axis, keyframes
+ordered by identifier, with these exceptions: keypoints by position, **compared coordinate by
+coordinate with the first axis major** — a parameter may declare two axes, so *along their axis*
+would name no order for a two-dimensional one, and a writer choosing the other major order
+produces a file this one's validator refuses by name (`VAL-4`) rather than a file that loads
+with every binding value attached to the wrong keypoint. The comparison is **strict**: two
+keypoints at one position are out of order as well, because interpolating between them has no
+defined result. Then keyframes
 by time, an animation's triggers by event name, because a trigger has no identifier, and **a
-chain deformer's `joints`, which are not sorted at all**.
+chain deformer's `joints`, which are not sorted at all**. **A per-axis list is positional**
+and is never sorted either: its entries are matched to the parameter's axes by position, so a
+sort would change which axis an entry belongs to. A channel mapping's channels and response
+curves and a physics node's `output_source` and `output_scale` are such lists.
 
 **`joints` is the second collection whose order is its meaning rather than a sort.** The order is
 the polyline, so a canonical sort by identifier would rewire the chain into a different shape
@@ -436,17 +445,44 @@ Two outputs, and the first is what makes a chain work with no chain mechanism in
   naming the source per axis covers every ordering, covers a one-dimensional parameter without a
   special case, and does not grow when a fifth quantity is wanted.
 
+**Lower bounds are declared; no constant carries an upper one.** The validator requires `length`
+and `frequency` above zero, `gravity` and both dampings at or above zero, and every value finite,
+and nothing above that. Settled 2026-11-30 by the integrator-stability sweep this section had
+been left open for, which answered the question by moving it: the frontier is real, and it
+belongs to the runtime rather than to the file.
 
-**Ranges are `[open]` beyond sign and finiteness.** The validator requires `length` and
-`frequency` above zero, `gravity` and both dampings at or above zero, and every value finite.
-Upper bounds are a question about integrator stability at the fixed timestep, and neither
-incumbent declares any — a sweep over frequency, damping and length settles them, which is a
-measurement due with the evaluation pass rather than more research.
+*What was measured, and how.* One pendulum, unrotated so that gravity acts along its arm and its
+resting place has a closed form — gravity over the spring's stiffness, which is the square of
+`2π·frequency`. Twenty seconds of frames at a sixtieth of a second each, with the settled stretch
+compared against that closed form; frequency, damping, length and gravity swept in turn, each
+across the representable range. The sweep is
+`a_pendulum_settles_where_its_closed_form_says_below_the_frontier` and
+`past_the_frontier_the_simulation_stays_bounded_and_repeatable`, both in
+`crates/rigel-runtime/src/physics.rs`, so the figures below are
+re-derived on every run rather than recorded once here.
 
-**That they are open blocks nothing**, because the runtime bounds the simulation itself rather
-than trusting the constants: see
-[evaluation.md](evaluation.md#physics-cannot-run-away-proposed). A constant outside any range we
-would have set produces an ugly rig, not a crash.
+| Swept | Where the simulation stops tracking the closed form |
+|---|---|
+| **Frequency**, undamped | about 76 Hz |
+| **Frequency**, at the default damping | between 46 and 48 Hz |
+| **Damping × frequency** | about 38 |
+| **Length** | nowhere. Bounded below by the bob-distance clamp, where the sag would exceed three times `length`, and above at about 10⁷ puppet pixels, where a sag is finer than the last bit of the arm it sits on |
+| **Gravity** | nowhere. Bounded by the bob-distance clamp |
+
+**Each frontier is a property of the runtime's fixed step and not of the file.** Both are the
+condition that one step of an explicitly damped spring not overshoot — `2π·f·h < 2` for the
+spring and `2ζ·2π·f·h < 2` for the damping — so every figure above moves when the step does. A
+figure like that written into the validator would make a file's validity depend on a runtime
+constant nobody can see from the file, and a rig that loaded on one build would be refused by
+the next. What a frontier is good for is a **warning in Studio**, where the rigger can see the
+knob they are turning.
+
+**Past the frontier the simulation is bounded, finite and repeatable rather than right**, which
+is what makes declining an upper bound safe and is asserted to the float limit by
+`past_the_frontier_the_simulation_stays_bounded_and_repeatable`. The runtime bounds the simulation itself rather than trusting the constants:
+see [evaluation.md](evaluation.md#physics-cannot-run-away-proposed). A constant outside any range
+we would have set produces an ugly rig, not a crash — which is what the open question turned out
+to have been about.
 
 ## An animation and its tracks **[proposed]**
 
@@ -511,6 +547,16 @@ type field**: looping is not a different kind of animation, it is one of the ans
 question of what happens at the end, and that is the thing that actually differs between a
 breathing idle, a one-off emote and a state a puppet moves into and stays in.
 
+**`[open]`: what `blend_duration` is measured from.** Here it is the
+ramp of the release end behaviour, which is a function of the playhead.
+[performing.md](requirements/performing.md#an-animation-is-started-by-a-trigger-and-triggers-are-puppet-data-proposed)
+says an animation released by a **clearing event** blends out over each track's own blend
+duration too — and that can happen at any playhead position, so it needs a clock counting from
+the stop. One field cannot serve both clocks without a statement of which. Nothing may
+assume either reading, and `END-2` in [puppet-acceptance.md](requirements/puppet-acceptance.md)
+inherits the question. Waiting on the owner; listed in
+[open-questions.md](wip/open-questions.md).
+
 ### A trigger **[proposed]**
 
 **An animation carries a list of triggers, and a trigger carries one thing: the name of the scene
@@ -542,6 +588,14 @@ puppet assembled in memory saves canonically rather than depending on how it was
 nothing the first did not, and this format refuses meaningless duplication wherever a reader
 would have to decide what it meant.
 
+**A trigger only starts; stopping is a rule outside the format.** An animation started by an
+event that can clear is **released when it clears**, so *source regained* needs no trigger of its
+own and a fallback idle never outlives the loss it answers. *On load* does not clear, so what it
+starts runs to its end behaviour. No field stores any of this: the rule belongs to the event, not
+to the trigger, and
+[performing.md](requirements/performing.md#an-animation-is-started-by-a-trigger-and-triggers-are-puppet-data-proposed)
+carries the argument.
+
 **A scene event carries no payload**, so a puppet file cannot learn which trackers or ports a person
 has. That is a property of the event the scene raises rather than of anything stored.
 
@@ -571,9 +625,50 @@ see [runtime.md](runtime.md).
 
 ## A channel mapping **[proposed]**
 
-A mapping stores the channel's name, the identifier of the parameter it feeds, and a response
-curve. It may also name a source, and that field is empty in almost every puppet. See
+A mapping stores the identifier of the parameter it feeds, and **per axis of that parameter, a
+channel's name and a response curve**. It may also name a source, and that field is empty in
+almost every puppet. See
 [performing.md](requirements/performing.md#channels-have-default-names-and-those-names-are-what-travels-proposed).
+
+**Per axis, because a curve takes one number to one number and a parameter may declare two.**
+A mapping carrying one of each could drive only one axis, and *every parameter carrying at most
+one base driver* — below, under [Validation](#validation-proposed) — forbids a second mapping
+alongside it, so the remaining axis had nothing that could reach it: **a two-dimensional
+parameter was not drivable from a tracker at all**, which is the case two-dimensional parameters
+exist for. The shape is the one a physics node already uses for the other base driver the format
+defines — `output_source` and `output_scale`, one entry each per axis of the parameter it drives
+— so this is the format's existing answer to its own problem rather than a new idea. *At most
+one base driver per parameter* is unchanged: one mapping still covers the whole parameter.
+
+The alternative considered and rejected was moving the driver into the parameter's axis, so that
+two drivers on one axis become unrepresentable. It is the better shape in the abstract and it
+does not pay: physics drives per axis from the node, so the validation rule survives unless
+physics inverts too, which reopens the deletion cascade and the rest of the node-side design.
+
+**One entry per axis in each list, and anything else refused** — `one-entry-per-axis`, a
+*sibling* of the coordinate rule rather than the same rule. `one-coordinate-per-axis` is about a
+coordinate, a number in the parameter's own space, which is why one rule covers a keypoint's
+position, a keyframe's value and a control point's value alike; a channel's name is neither a
+number nor in that space. The two lists are positional, like a keypoint's coordinates: **never
+sorted**, since position *is* which axis an entry belongs to.
+
+**The source is one per mapping, not one per axis.** Taking two axes of one parameter from two
+different sources is the niche case of a niche case — renaming a channel is already *an
+experiment rather than a setup*
+([performing.md](requirements/performing.md#channels-have-default-names-and-those-names-are-what-travels-proposed))
+— and the field is cheap to split later if anything ever asks.
+
+**A response curve carries at least two points, ascending strictly by input.** Fewer is not a
+function over a domain, and two points at one input have no defined value between them — the
+rule a parameter's keypoints already take along an axis. `response-curve-at-least-two-points`
+and `response-curve-points-ordered`. Settled 2026-11-29; before that the validator required only
+that each pair be finite, and the runtime sorted the points at load because nothing said a
+writer ordered them, which silently turned a curve the rigger cannot have meant into one nobody
+could see in the file.
+
+**Between its stored points a curve is linear, and outside them it holds its first and last
+value** — the rule a track already takes before its first keyframe
+([evaluation.md](evaluation.md#1-input-proposed)).
 
 **A channel is referenced by name, which is outside what [I3](invariants.md) binds rather than
 an exception to it.** Everything *inside* a puppet is referenced by identifier; a channel is not
@@ -656,6 +751,26 @@ the edit rather than marked in the file — there is no count mismatch to derive
 storing the rest length a binding was authored against would put derived data in the file to
 create one.
 
+**Those values are contributions, not absolutes.** A deformation binding's entry is a per-vertex
+offset from the [rest pose](vocabulary.md); a transform binding's is a delta on each component of
+the transform. **Because** [evaluation.md](evaluation.md#4-composition-is-additive-and-the-order-of-every-sum-is-fixed-proposed)
+combines the bindings on one node by summation, and absolute transforms cannot be summed — two
+bindings each storing a 10° rotation would give 20° rather than 10°. It is also what makes a
+**grid position the binding stores nothing at** well defined: it is the **separable extension**
+of the positions it does store — the value they imply if the parameter's two axes do not
+interact, which for an unauthored fourth corner is `f(1, 0) + f(0, 1) − f(0, 0)`. Where there is
+nothing stored to extend from, the contribution is the **identity**: zero for a deformation
+offset and for translation and rotation, and `1` for scale, because scale multiplies where the
+others sum. [evaluation.md](evaluation.md#3-binding-evaluation-proposed) carries the rule, why
+the identity alone was wrong, and why a literal zero collapses the node. The deformation half of
+*values are contributions* was already settled in [vocabulary.md](vocabulary.md); the transform
+half was stated nowhere until here, and was found when something first tried to evaluate one.
+
+**A keyframe is the opposite, and says so above**: it stores an absolute value, because a track's
+contribution is derived by subtracting the parameter's neutral keypoint rather than stored. The
+two are not inconsistent — one is indexed by a keypoint and sums with its siblings, the other is
+indexed by time and is converted to a contribution before it sums with anything.
+
 ## Validation **[proposed]**
 
 The same validator gates loading and saving, and it must be runnable against the specification
@@ -669,6 +784,15 @@ rules it cannot:
 - keypoints ordered and within their parameter's range;
 - **every parameter carrying at most one base driver** — a channel mapping, a physics output, or
   none. Two is the validation failure [evaluation.md](evaluation.md) relies on;
+- **a channel mapping carrying one channel and one response curve per axis** of the parameter it
+  feeds, and anything else refused, in both directions on both lists. Settled 2026-11-29 with
+  the per-axis mapping itself — see [A channel mapping](#a-channel-mapping-proposed) for why
+  it is a rule of its own and not the coordinate rule below. Like that one it is the
+  validator's rather than the reader's, since it needs the parameter resolved;
+- **a response curve carrying at least two points**, and **its points ascending strictly by
+  input** — separate rules, because a one-point curve and a descending one are different
+  defects and a rejection names one. Neither reaches a physics node's per-axis lists, which
+  carry no curve;
 - a track's keyframes ordered in time, with values within the parameter's range;
 - **a Bézier segment's control times inside the segment, endpoints included.** The reader checks it because Cubism
   guarantees it and a stranger's writer need not. This rule is gated on the mode, deliberately: a
@@ -702,10 +826,19 @@ rules it cannot:
   silently makes the file mean less than it appears to;
 - **a chain deformer not being the root**, which the root rule above states as a positive;
 - every number finite;
-- **the arity of a keypoint's coordinates and a keyframe's values against the parameter's axes —
-  `[open]`, and no rule exists.** Nothing relates the counts, and the validator today zips the
-  two: coordinates beyond the axes are validated against no range, and a keypoint with none is
-  validated against nothing. Nothing may assume an answer;
+- **a keypoint's `position`, a keyframe's `value` and a control point's `value` each carrying
+  exactly one coordinate per axis of their parameter**, and anything else refused. Settled
+  2026-11-29, closing the question this list carried open from the first draft. Refused in
+  **both** directions, because the two failures are the same failure: every coordinate now has
+  an axis to range-check against, where a surplus one was checked against no range and an absent
+  one against nothing at all. **One rule over all three sites**, because a control point's value
+  is a value in the same parameter space as a keyframe's. On a control point it is **not gated
+  on the segment's mode**, for the reason the finiteness rule below is not — a reader reads
+  `control_points` whatever the mode says — and for one of its own: a rigger changing a segment
+  to Bézier would otherwise turn a valid file into one whose solve indexes past an array,
+  without touching the control point. The rule is the validator's rather than the reader's,
+  since it needs the parameter resolved — [`CoordinateCount`](#load-limits-proposed) is a
+  separate figure doing a separate job;
 - enumerated values known, or under `x`, or unfamiliar in a file declaring a later minor version
   — see [an unfamiliar value in a field this build knows](#an-unfamiliar-value-in-a-field-this-build-knows-proposed).
 
@@ -798,11 +931,17 @@ than a property of `stress`. The per-track and aggregate figures therefore disag
 hold, and **the aggregate wins**: it is the one bounding what is actually held.
 
 **`CoordinateCount` bounds a keypoint's `position`, a keyframe's `value` and a control point's
-`value`, at 1024, `Provisional`.** Its figure is chosen so as **not** to answer the keypoint and
-keyframe arity question [Validation](#validation-proposed) marks `[open]`: it sits three orders
-of magnitude clear of anything that question could decide, so it refuses only a file no arity
-rule would admit. It is not slack to be tightened toward the stress workload — tightening it
-would quietly assume an answer to the arity question.
+`value`, at 1024, `Provisional`.** The figure was chosen so as not to answer the arity question
+[Validation](#validation-proposed) then carried open. That question is now answered — one
+coordinate per axis — and the figure stands, for a reason the original wording did not give:
+**the limit and the arity rule are enforced at different moments and neither can do the other's
+job.** The limit is the reader's, checked before the list is allocated, where nothing has
+resolved the parameter and no axis count is in hand; the arity rule is the validator's and needs
+a whole puppet in memory. So the figure cannot be tightened onto the axis count, and it is not
+slack to be tightened toward the stress workload either. What it keeps is the attribution:
+every list it refuses is one the arity rule would refuse too — the two cover the same three sites — and
+the reader runs first, which is why `rigged:coordinates-over-limit` is refused by this limit
+rather than by that rule.
 
 **The deformation model adds limits in two shapes, and only one of them is about memory.**
 

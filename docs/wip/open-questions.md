@@ -23,6 +23,9 @@ needs and survives this file being deleted. This file adds only the grouping.
 | What form crash recovery takes — a prompt, an autosave journal, or both | `requirements/authoring.md`, inline |
 | Whether Live yields or holds under contention, and whether it degrades, warns or refuses over budget | `requirements/platform.md` — *Behaviour under contention and over budget*. Live's behaviour, and not needed until Live is built |
 | Whether Windows code signing is funded, and whether macOS notarisation follows | `requirements/platform.md` — *Windows code signing* |
+| What a track's `blend_duration` is measured from, given that a release at the end and a release by a clearing event need different clocks | `format.md` — *How an animation ends*. `requirements/performing.md` — *An animation is started by a trigger* — points at it |
+| Whether *play an idle* survives as a separate scene setting, once a trigger starts the idle and a clearing event ends it | `requirements/performing.md` — *Losing a source, and scene events*. The two genuinely distinct settings are *ease* and *hold*; collapsing the third changes a `[decided]` section |
+| Whether a channel mapping carries damping, so a parameter settles rather than jumping when its input does | `requirements/performing.md` — *Normalisation is the recipient's*. Mapping-side and Live's; no runtime implication, and nothing in the evaluation pass assumes either answer |
 | Whether the local diagnostics report may carry a content-free deformation summary | `requirements/deformation.md` — *Open*. The report is content-free by rule, and this is the only route by which a bug report could inform the model's remaining open figures. A privacy call, not an engineering one |
 
 ## Waiting on design work, not on an answer
@@ -35,7 +38,7 @@ needs and survives this file being deleted. This file adds only the grouping.
 | Composition modes for deformations | `requirements/puppet.md`. Waits on evidence about which are wanted |
 | Randomness, and first run | `requirements/authoring.md` |
 | How `ART-19` is restated now that its premise is gone | `requirements/puppet-acceptance.md` — ART-19. Belongs to the phase that owns Studio editing |
-| What relates a keypoint's coordinate count to its parameter's axis count, and a keyframe's value count to the same | `format.md` — *Validation*. No rule exists, so the validator zips the two and a surplus coordinate is checked against no range at all. **The memory question is closed and the arity one is not**: `CoordinateCount` bounds every such list at a figure chosen far above anything an arity rule could decide, so a stranger's file cannot exhaust memory here while the question stays open |
+| What a response curve's stored points must cover, and whether a curve may carry fewer than two | `format.md` — *Validation*. Ordering is closed — `VAL-32` requires strict ascent by input — and the emptiness and the input domain are not. The code works around both rather than assuming either |
 | What textual form the writer spells a number in | `format.md` — *Canonical serialisation*. Unstated, so byte-identical round-tripping is checkable only against our own writer's choices |
 
 ## Waiting on a signal, not a decision

@@ -246,10 +246,11 @@ impl Decoder {
     ///
     /// [`LimitKind::CoordinateCount`] is deliberately **not**
     /// [`LimitKind::AxisCount`]. How a coordinate count relates to the
-    /// parameter's axes is `[open]` in `docs/format.md` *Validation*, and
-    /// bounding these by the axis limit would assert an answer to it. This
-    /// bounds the allocation and decides nothing else; the validator still
-    /// zips coordinates against axes exactly as before.
+    /// parameter's axes is the arity rule, which is the validator's
+    /// ([`crate::Rule::OneCoordinatePerAxis`]) and is reachable only once a
+    /// whole puppet is in memory: here there is no parameter to resolve and no
+    /// axis count to compare against. This bounds the allocation and decides
+    /// nothing else.
     fn coordinate_list(
         &self,
         value: &Json,
@@ -1570,34 +1571,64 @@ impl Decoder {
             self.extensions_preserved(id, &[], fields)?;
             self.sweep(id, &[], fields, MAPPING_KEYS);
 
-            let curve_fields = self.object(
-                self.required(fields, "response_curve", "a channel mapping")?,
-                "a response curve",
-            )?;
-            self.extensions_preserved(id, &["response_curve"], curve_fields)?;
-            self.sweep(id, &["response_curve"], curve_fields, CURVE_KEYS);
-            let point_items = self.array(
-                self.required(curve_fields, "points", "a response curve")?,
-                "a response curve's points",
+            // One channel and one response curve **per axis** of the parameter
+            // this mapping feeds, which is the shape a physics node's
+            // `output_source` and `output_scale` already take. Both lists are
+            // bounded here by [`LimitKind::AxisCount`], for the reason those
+            // are: the allocation is sized from the file, before any parameter
+            // is resolved, and the rule that makes the two agree with the
+            // parameter is the validator's ([`Rule::OneEntryPerAxis`]).
+            let channel_items = self.array(
+                self.required(fields, "channel", "a channel mapping")?,
+                "a channel mapping's channels",
             )?;
             crate::archive::within(
-                LimitKind::ResponseCurvePoints,
-                point_items.len() as u64,
-                "response curve points",
+                LimitKind::AxisCount,
+                channel_items.len() as u64,
+                "a channel mapping's channels",
             )?;
-            let mut points = Vec::with_capacity(point_items.len());
-            for point in point_items {
-                points.push(self.pair(point, "a response curve point")?);
+            let mut channels = Vec::with_capacity(channel_items.len());
+            for name in channel_items {
+                channels.push(self.text(name, "a channel name")?);
+            }
+
+            let curve_items = self.array(
+                self.required(fields, "response_curve", "a channel mapping")?,
+                "a channel mapping's response curves",
+            )?;
+            crate::archive::within(
+                LimitKind::AxisCount,
+                curve_items.len() as u64,
+                "a channel mapping's response curves",
+            )?;
+            let mut curves = Vec::with_capacity(curve_items.len());
+            for (axis, curve) in curve_items.iter().enumerate() {
+                let curve_fields = self.object(curve, "a response curve")?;
+                let step = axis.to_string();
+                let path = ["response_curve", step.as_str()];
+                self.extensions_preserved(id, &path, curve_fields)?;
+                self.sweep(id, &path, curve_fields, CURVE_KEYS);
+                let point_items = self.array(
+                    self.required(curve_fields, "points", "a response curve")?,
+                    "a response curve's points",
+                )?;
+                crate::archive::within(
+                    LimitKind::ResponseCurvePoints,
+                    point_items.len() as u64,
+                    "response curve points",
+                )?;
+                let mut points = Vec::with_capacity(point_items.len());
+                for point in point_items {
+                    points.push(self.pair(point, "a response curve point")?);
+                }
+                curves.push(ResponseCurve { points });
             }
 
             out.push(ChannelMapping {
                 id,
                 // A channel is named, not identified: it is supplied by a
                 // source the puppet has never met ([I3]).
-                channel: self.text(
-                    self.required(fields, "channel", "a channel mapping")?,
-                    "a channel name",
-                )?,
+                channel: channels,
                 parameter: self.identifier(
                     self.required(fields, "parameter", "a channel mapping")?,
                     "a mapping's parameter",
@@ -1606,7 +1637,7 @@ impl Decoder {
                     Some(value) => self.text(value, "a source name")?,
                     None => String::new(),
                 },
-                response_curve: ResponseCurve { points },
+                response_curve: curves,
             });
         }
         Ok(out)

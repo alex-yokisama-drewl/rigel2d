@@ -236,6 +236,30 @@
     },
     {
       "expect": "rejected",
+      "file": "rigged.keypoint-coordinates-too-few.rigel2d",
+      "name": "rigged:keypoint-coordinates-too-few",
+      "note": "a keypoint carrying one coordinate where its parameter declares two axes"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.keypoint-coordinates-too-many.rigel2d",
+      "name": "rigged:keypoint-coordinates-too-many",
+      "note": "a keypoint carrying two coordinates where its parameter declares one axis"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.keyframe-coordinates-too-few.rigel2d",
+      "name": "rigged:keyframe-coordinates-too-few",
+      "note": "a keyframe carrying one value where the parameter its track drives declares two axes"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.keyframe-coordinates-too-many.rigel2d",
+      "name": "rigged:keyframe-coordinates-too-many",
+      "note": "a keyframe carrying two values where the parameter its track drives declares one axis"
+    },
+    {
+      "expect": "rejected",
       "file": "rigged.no-neutral-keypoint.rigel2d",
       "name": "rigged:no-neutral-keypoint",
       "note": "a parameter with no neutral keypoint"
@@ -314,6 +338,48 @@
     },
     {
       "expect": "accepted",
+      "file": "rigged.two-axis-mapping.rigel2d",
+      "name": "rigged:two-axis-mapping",
+      "note": "a channel and a response curve per axis of a two-dimensional parameter, with the value each axis takes committed"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.mapping-channels-too-few.rigel2d",
+      "name": "rigged:mapping-channels-too-few",
+      "note": "a channel mapping naming one channel where its parameter declares two axes"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.mapping-channels-too-many.rigel2d",
+      "name": "rigged:mapping-channels-too-many",
+      "note": "a channel mapping naming two channels where its parameter declares one axis"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.mapping-curves-too-few.rigel2d",
+      "name": "rigged:mapping-curves-too-few",
+      "note": "a channel mapping carrying one response curve where its parameter declares two axes"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.mapping-curves-too-many.rigel2d",
+      "name": "rigged:mapping-curves-too-many",
+      "note": "a channel mapping carrying two response curves where its parameter declares one axis"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.curve-points-unordered.rigel2d",
+      "name": "rigged:curve-points-unordered",
+      "note": "a response curve whose points descend by input"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.curve-one-point.rigel2d",
+      "name": "rigged:curve-one-point",
+      "note": "a response curve of one point, which is not a function over a domain"
+    },
+    {
+      "expect": "accepted",
       "file": "rigged.mixed-interpolation.rigel2d",
       "name": "rigged:mixed-interpolation",
       "note": "one track carrying every interpolation mode, a symmetric Bézier and a degenerate one, with the sample expectations committed as extension data"
@@ -328,7 +394,7 @@
       "expect": "accepted",
       "file": "rigged.triggered.rigel2d",
       "name": "rigged:triggered",
-      "note": "an animation waiting on the load event, the source-lost event and one nothing raises"
+      "note": "an animation waiting on the load event, the source-lost event and one nothing raises, and a second waiting on that unraised name alone"
     },
     {
       "expect": "accepted",
@@ -452,9 +518,27 @@
     },
     {
       "expect": "rejected",
+      "file": "rigged.control-point-coordinates-too-many.rigel2d",
+      "name": "rigged:control-point-coordinates-too-many",
+      "note": "a Bézier control point carrying two values where the parameter its track drives declares one axis"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.control-point-coordinates-too-few.rigel2d",
+      "name": "rigged:control-point-coordinates-too-few",
+      "note": "a Bézier control point carrying one value where the parameter its track drives declares two axes"
+    },
+    {
+      "expect": "rejected",
       "file": "rigged.control-value-nonfinite-without-bezier.rigel2d",
       "name": "rigged:control-value-nonfinite-without-bezier",
       "note": "a non-finite control value on a keyframe that declares no Bézier segment"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.control-point-coordinates-without-bezier.rigel2d",
+      "name": "rigged:control-point-coordinates-without-bezier",
+      "note": "a Bézier control point carrying two values where the parameter its track drives declares one axis, on a keyframe that declares no Bézier segment"
     },
     {
       "expect": "rejected",
@@ -473,6 +557,48 @@
       "file": "rigged.keyframes-over-aggregate.rigel2d",
       "name": "rigged:keyframes-over-aggregate",
       "note": "one keyframe more than the whole-puppet aggregate limit, with every per-track and per-animation count inside its own"
+    },
+    {
+      "expect": "accepted",
+      "file": "rigged.three-deform.rigel2d",
+      "name": "rigged:three-deform",
+      "note": "three deformation bindings on one node, on three parameters whose identifiers run the other way, with the composed offsets committed"
+    },
+    {
+      "expect": "accepted",
+      "file": "rigged.off-centre-curve.rigel2d",
+      "name": "rigged:off-centre-curve",
+      "note": "a response curve taking a channel value of zero to something other than the parameter's neutral keypoint"
+    },
+    {
+      "expect": "accepted",
+      "file": "rigged.layered.rigel2d",
+      "name": "rigged:layered",
+      "note": "a parameter with a neutral keypoint off zero, a base driver and four layered tracks, with the sums committed"
+    },
+    {
+      "expect": "accepted",
+      "file": "rigged.order-sensitive.rigel2d",
+      "name": "rigged:order-sensitive",
+      "note": "a large base, a small contribution and the base's negation on one parameter, summing differently by grouping"
+    },
+    {
+      "expect": "accepted",
+      "file": "rigged.saturating.rigel2d",
+      "name": "rigged:saturating",
+      "note": "layered contributions that together exceed the parameter's range, with a binding on it to evaluate at the edge"
+    },
+    {
+      "expect": "accepted",
+      "file": "rigged.float-range.rigel2d",
+      "name": "rigged:float-range",
+      "note": "a parameter whose range reaches the float limit, with contributions that overflow and contributions that cancel"
+    },
+    {
+      "expect": "accepted",
+      "file": "rigged.sparse-grid.rigel2d",
+      "name": "rigged:sparse-grid",
+      "note": "a two-dimensional parameter with one grid position unauthored, with what the separable extension gives there committed beside what the two wrong rules give"
     },
     {
       "expect": "rejected",
@@ -563,6 +689,30 @@
       "file": "rigged.physics-length-damping-negative.rigel2d",
       "name": "rigged:physics-length-damping-negative",
       "note": "`length_damping` negative"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.physics-sources-too-few.rigel2d",
+      "name": "rigged:physics-sources-too-few",
+      "note": "a physics node naming one output source where the parameter it drives declares two axes"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.physics-scales-too-few.rigel2d",
+      "name": "rigged:physics-scales-too-few",
+      "note": "a physics node carrying one output scale where the parameter it drives declares two axes"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.physics-sources-too-many.rigel2d",
+      "name": "rigged:physics-sources-too-many",
+      "note": "a physics node naming two output sources where the parameter it drives declares one axis"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.physics-scales-too-many.rigel2d",
+      "name": "rigged:physics-scales-too-many",
+      "note": "a physics node carrying two output scales where the parameter it drives declares one axis"
     },
     {
       "expect": "accepted",

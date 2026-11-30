@@ -1,0 +1,446 @@
+//! The posed tree: what one pass produced, and the only thing stage 7 reads.
+//!
+//! Every quantity here is `f32` — the precision the pass evaluates in, which
+//! the crate documentation explains and `VAL-18` already enforces on the stored
+//! form.
+//!
+//! **A pose is evaluated, never stored.** Nothing here is written back into the
+//! puppet: `PHYS-2` and `CLAMP-4` both assert that, from opposite ends — a
+//! simulated displacement that reached the authored transform would make a
+//! moment of a simulation permanent the first time the puppet was saved, and a
+//! clamp that reached the file would make a puppet churn with the last
+//! performance it was in.
+
+use rigel_format::Transform;
+
+use crate::handle::{NodeHandle, ParameterHandle};
+use crate::resolve::Resolved;
+
+/// One node's **own** transform, in the componentwise form stage 4 composes
+/// in.
+///
+/// **Not a matrix, and it must not become one.** `docs/evaluation.md` section
+/// 4 composes the bindings on one node componentwise — translation, rotation
+/// angle and scale **each accumulated on its own**, translation and rotation
+/// summing and **scale multiplying**. Matrix multiplication is
+/// order-dependent, so two bindings rotating one node would give a different
+/// result depending on which applied first, and the rigger's
+/// adjust-look-adjust loop would sit on top of something they cannot predict.
+/// `docs/decisions.md` carries why, and names it as the one most likely to be
+/// "fixed" by somebody who knows graphics.
+///
+/// **Where the matrix is built is stage 5**, one node at a time, out of these
+/// accumulated components: see [`AccumulatedTransform`], which is what that
+/// stage composes down the tree and what [`Pose::transform`] returns. The two
+/// stages take opposite answers to what looks like one question, and
+/// `docs/evaluation.md` gives the reason for each — the bindings on one node
+/// have no order a rigger can see, and a parent and a child do.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PosedTransform {
+    pub translation: [f32; 2],
+    /// Radians, accumulated as an angle rather than as a matrix.
+    pub rotation: f32,
+    pub scale: [f32; 2],
+}
+
+impl PosedTransform {
+    /// A stored transform, narrowed to the precision the pass evaluates in.
+    ///
+    /// The one conversion from the stored `f64` form, and it happens where a
+    /// node's authored transform becomes the thing stage 4 composes onto.
+    pub(crate) fn of(stored: &Transform) -> PosedTransform {
+        PosedTransform {
+            translation: [stored.translation[0] as f32, stored.translation[1] as f32],
+            rotation: stored.rotation as f32,
+            scale: [stored.scale[0] as f32, stored.scale[1] as f32],
+        }
+    }
+}
+
+/// One node's **accumulated** transform: stage 5's output, an affine matrix.
+///
+/// `docs/evaluation.md` section 5–6 accumulates transforms from the root down
+/// **by composing matrices**, and this is the form that holds the result. A
+/// [`PosedTransform`] cannot: the product of an unevenly scaled ancestor with
+/// a rotated descendant is a **shear**, and a translate-rotate-scale triple
+/// has no slot for one. The triple agreed with the product wherever an
+/// ancestor's scale is uniform or its descendants are unrotated, and
+/// approximated it otherwise — which is exactly the case matrix composition
+/// was chosen for.
+///
+/// # The layout, and what reads it
+///
+/// The linear part is held **by column**, as two images of the basis vectors,
+/// and the translation is the third column kept beside it. A point is placed
+/// by `linear[0] * x + linear[1] * y + translation`, which is one multiply-add
+/// per component and no decomposition — nothing in the frame loop ever needs
+/// an angle or a scale back out of this, and under a shear there is none to
+/// give.
+///
+/// The translation column is a node's **origin in puppet space**, so
+/// `.translation` still answers directly what physics asks of its
+/// [anchor](../../../docs/vocabulary.md) and what a vertex falls back to.
+///
+/// Every component is a plain `f32` and the whole value is `Copy`, so
+/// `DET-1`'s digest hashes it the same way it hashed the triple: component by
+/// component, over the bits.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AccumulatedTransform {
+    /// The linear part, **by column**: `linear[0]` is where the x basis vector
+    /// lands and `linear[1]` where the y one does.
+    ///
+    /// A shear is representable here and is the whole reason this is two
+    /// columns rather than an angle and a scale.
+    pub linear: [[f32; 2]; 2],
+    /// The translation column: the node's origin, in puppet space.
+    pub translation: [f32; 2],
+}
+
+impl AccumulatedTransform {
+    /// A node's own composed transform, as the matrix stage 5 composes.
+    ///
+    /// Scale, then rotate, then translate — the order a translate-rotate-scale
+    /// transform is read in, and what makes this matrix the one the authored
+    /// and composed forms have always meant.
+    ///
+    /// **Finite whenever its argument is:** each column component is a scale
+    /// multiplied by a sine or a cosine, so its magnitude never exceeds that
+    /// scale's. That is what lets stage 5's first fallback — resting a node at
+    /// its authored transform — be finite by construction.
+    pub(crate) fn of(composed: &PosedTransform) -> AccumulatedTransform {
+        let (sin, cos) = composed.rotation.sin_cos();
+        AccumulatedTransform {
+            linear: [
+                [composed.scale[0] * cos, composed.scale[0] * sin],
+                [composed.scale[1] * -sin, composed.scale[1] * cos],
+            ],
+            translation: composed.translation,
+        }
+    }
+
+    /// This matrix applied to a point, without the translation: the linear
+    /// part alone.
+    pub(crate) fn linear_at(&self, point: [f32; 2]) -> [f32; 2] {
+        [
+            self.linear[0][0] * point[0] + self.linear[1][0] * point[1],
+            self.linear[0][1] * point[0] + self.linear[1][1] * point[1],
+        ]
+    }
+
+    /// Whether every component of the matrix is a finite number.
+    pub(crate) fn finite(&self) -> bool {
+        self.linear[0][0].is_finite()
+            && self.linear[0][1].is_finite()
+            && self.linear[1][0].is_finite()
+            && self.linear[1][1].is_finite()
+            && self.translation[0].is_finite()
+            && self.translation[1].is_finite()
+    }
+}
+
+/// What one evaluation pass produced.
+///
+/// Borrowed from the [`crate::Runtime`] that produced it and valid until the
+/// next [`crate::Runtime::advance`]. Handles are that runtime's.
+///
+/// # Every buffer here is sized once, at install
+///
+/// A pose is the storage the pass writes into, and it is allocated when the
+/// puppet is installed rather than when a frame needs it. A frame **resets**
+/// it — to the rest state the install derived — and the stages then write over
+/// that, so no frame grows a collection and no frame allocates
+/// (`docs/concerns/performance.md`, *The frame loop*). The per-node and
+/// per-parameter runs are flat, with a span per entity, because a vector of
+/// vectors is one allocation per node and the thing most likely to be grown
+/// inside a frame by accident.
+///
+/// Private fields throughout, so the only route to a `Pose` is
+/// [`crate::Runtime::advance`] or [`crate::Runtime::pose`] — a pose assembled
+/// by a caller would be a frame nothing evaluated.
+pub struct Pose {
+    frame: u64,
+    /// Stage 2's output: one run of coordinates per parameter, in handle
+    /// order.
+    parameters: Vec<f32>,
+    /// Where each parameter's run starts, with the total at the end, so a span
+    /// is a pair of neighbours.
+    parameter_spans: Vec<usize>,
+    /// Stage 4's output: each node's own composed transform.
+    composed: Vec<PosedTransform>,
+    /// Stage 5's output: each node's transform accumulated from its
+    /// ancestors, as an affine matrix.
+    ///
+    /// Written whole every frame, in the tree's preorder.
+    ///
+    /// **Physics does not read this buffer.** What a physics node reads a
+    /// frame late is its own *anchor* — its origin after its ancestors'
+    /// transforms, with its own displacement left out — which is a separate,
+    /// per-physics-node store in [`crate::physics`]. The two differ exactly on
+    /// a physics node, and reading this one there is the self-reference that
+    /// module documents.
+    accumulated: Vec<AccumulatedTransform>,
+    /// Stage 4's other output: per-vertex offsets from the rest pose, one run
+    /// per node.
+    deformation: Vec<[f32; 2]>,
+    /// Each node's evaluated geometry, one run per node, the same spans as the
+    /// deformation.
+    ///
+    /// Written whole every frame, from the rest vertices, stage 4's
+    /// deformation and stage 5's transform. **Stage 6 — the displacement a
+    /// deformer contributes to everything beneath it — is not in it**, and is
+    /// S4c's. See [`Pose::vertices`].
+    vertices: Vec<[f32; 2]>,
+    /// Where each node's run of vertices starts, with the total at the end.
+    node_spans: Vec<usize>,
+}
+
+impl Pose {
+    /// The pose an install produces: every buffer sized, holding the rest
+    /// state.
+    ///
+    /// Frame 0, which is what every physics node reads when there is no
+    /// previous frame (`docs/evaluation.md`, *Physics reads backwards, once*).
+    ///
+    /// The accumulated transforms and the geometry are the one part of it an
+    /// install **evaluates** rather than copies: [`crate::Runtime::install_for`]
+    /// runs stage 5 over this once, so a caller that renders before the first
+    /// [`crate::Runtime::advance`] draws the puppet at rest rather than every
+    /// vertex at the origin.
+    pub(crate) fn at_rest(resolved: &Resolved) -> Pose {
+        let parameter_spans = resolved.parameter_spans.clone();
+        let node_spans = resolved.node_spans.clone();
+        let vertices = *node_spans.last().expect("spans end with the total");
+        let mut pose = Pose {
+            frame: 0,
+            parameters: vec![0.0; *parameter_spans.last().expect("a total")],
+            parameter_spans,
+            composed: vec![REST; resolved.nodes.len()],
+            accumulated: vec![REST_ACCUMULATED; resolved.nodes.len()],
+            deformation: vec![[0.0, 0.0]; vertices],
+            vertices: vec![[0.0, 0.0]; vertices],
+            node_spans,
+        };
+        pose.reset(resolved);
+        pose
+    }
+
+    /// Starts a frame: the rest state back in every buffer, and the frame
+    /// counted.
+    ///
+    /// Each stage then writes its own contribution over this, which is why
+    /// the reset is a copy out of the install-time rest values rather than a
+    /// recomputation — nothing here reads the puppet, and nothing allocates.
+    pub(crate) fn begin_frame(&mut self, resolved: &Resolved) {
+        self.reset(resolved);
+        self.frame += 1;
+    }
+
+    /// The rest state, in every buffer the stages write.
+    fn reset(&mut self, resolved: &Resolved) {
+        self.parameters.copy_from_slice(&resolved.rest_parameters);
+        self.composed.copy_from_slice(&resolved.rest_transforms);
+        // Stage 5 writes every node's accumulated transform from its own
+        // composed one, so this copy is read only where that stage reaches a
+        // node before its parent — which needs a cycle, and a cycle is a file
+        // `reference-resolves` refuses and install cannot. The copy is what
+        // makes that case the authored transform rather than whatever two
+        // frames ago left behind.
+        //
+        // The matrices are built at install rather than here: a frame's reset
+        // is a copy, and turning five components into six would put a sine and
+        // a cosine per node inside the frame loop for a value every node then
+        // overwrites.
+        self.accumulated.copy_from_slice(&resolved.rest_accumulated);
+        self.deformation.fill([0.0, 0.0]);
+        // The geometry buffer is not reset: stage 5's geometry writes every
+        // node's whole run every frame, so a reset would be a copy nothing
+        // reads.
+    }
+
+    /// How many frames have been advanced since the puppet was installed.
+    ///
+    /// Counted in **frames** rather than in seconds, because that is the unit
+    /// the physics claim is made in: a physics node responds exactly one frame
+    /// after its input, at any output rate (`PHYS-3`,
+    /// `docs/concerns/performance.md`). The first [`crate::Runtime::advance`]
+    /// after an install produces frame 1; frame 0 is the installed rest state,
+    /// which is what every physics node reads when there is no previous frame.
+    pub fn frame(&self) -> u64 {
+        self.frame
+    }
+
+    /// A parameter's value after stage 2 — base driver, every playing track
+    /// added, then **one** clamp.
+    ///
+    /// One coordinate per axis, so one or two (`docs/format.md`, the arity
+    /// rule). A non-finite sum rests the parameter at its neutral keypoint
+    /// exactly, never at a range edge (`CLAMP-3`).
+    pub fn parameter(&self, parameter: ParameterHandle) -> &[f32] {
+        &self.parameters[self.parameter_spans[parameter.0]..self.parameter_spans[parameter.0 + 1]]
+    }
+
+    /// The same run, for the stage that writes it.
+    ///
+    /// Stages 1 and 2 accumulate in place: the reset leaves each parameter at
+    /// its neutral keypoint, stage 1 writes the base driver over it and
+    /// stage 2 adds each playing track's contribution and then clamps. There
+    /// is no second buffer, because a second buffer is a copy per frame of
+    /// something nothing else reads.
+    pub(crate) fn parameter_mut(&mut self, parameter: ParameterHandle) -> &mut [f32] {
+        &mut self.parameters
+            [self.parameter_spans[parameter.0]..self.parameter_spans[parameter.0 + 1]]
+    }
+
+    /// A node's **own** composed transform: stage 4's sum of the bindings on
+    /// it, in ascending binding identifier, with a physics node's own
+    /// simulated displacement joining after them.
+    ///
+    /// Separate from [`Pose::transform`] because `PHYS-2` asks what the physics
+    /// node's own transform became — *differs from its authored transform by
+    /// the bob's offset* — which the accumulated form cannot answer without
+    /// the caller undoing its ancestors.
+    /// **This value is not guarded, and [`Pose::transform`] is.** Stage 5
+    /// substitutes the node's rest transform for a non-finite composition,
+    /// and the geometry stage drops a non-finite offset — both at the point
+    /// where the fallback is knowable, which is why neither guard can move
+    /// to this accessor: the rest transform lives in the resolved puppet and
+    /// not in the pose.
+    ///
+    /// So a consumer that feeds the render surface reads [`Pose::transform`]
+    /// and [`Pose::vertices`], never this. Reading this one and placing
+    /// geometry with it would walk around
+    /// [I2](../../../docs/invariants.md), which binds **every** failure path.
+    /// `docs/concerns/security.md` carries the entry that checks it once
+    /// there is a consumer to check.
+    pub fn composed_transform(&self, node: NodeHandle) -> PosedTransform {
+        self.composed[node.0]
+    }
+
+    /// The same transform, for the stage that writes it.
+    ///
+    /// Stage 4 composes **in place**, onto the authored transform the frame's
+    /// reset put here: translation and rotation sum onto it and scale
+    /// multiplies into it (`docs/evaluation.md`, section 4). There is no
+    /// second buffer, for the reason [`Pose::parameter_mut`] gives.
+    pub(crate) fn composed_mut(&mut self, node: NodeHandle) -> &mut PosedTransform {
+        &mut self.composed[node.0]
+    }
+
+    /// The same run of offsets, for the stage that writes it.
+    ///
+    /// Zero after the frame's reset, which is the [rest
+    /// pose](../../../docs/vocabulary.md) offsets are offsets *from*.
+    pub(crate) fn deformation_mut(&mut self, node: NodeHandle) -> &mut [[f32; 2]] {
+        &mut self.deformation[self.node_spans[node.0]..self.node_spans[node.0 + 1]]
+    }
+
+    /// A node's final transform, stage 5: its own composed transform
+    /// accumulated with every ancestor's, root down, as an affine matrix.
+    ///
+    /// **Accumulated by composing matrices** (`docs/evaluation.md`, section
+    /// 5–6), which is the opposite answer to stage 4's and for a stated
+    /// reason: a parent and a child have an order the tree states, so a
+    /// child's local translation is rotated and scaled by its parent before it
+    /// means anything. [`AccumulatedTransform`] says why the result cannot be
+    /// a translate-rotate-scale triple.
+    ///
+    /// A caller that wants a node's **own** transform — what a binding and a
+    /// physics displacement left on it, without its ancestors — wants
+    /// [`Pose::composed_transform`], which is still the triple. Nothing
+    /// decomposes this one.
+    ///
+    /// Always finite, on every path — a non-finite state never reaches
+    /// geometry ([I2](../../../docs/invariants.md)), and this is what the
+    /// geometry is built from.
+    pub fn transform(&self, node: NodeHandle) -> AccumulatedTransform {
+        self.accumulated[node.0]
+    }
+
+    /// The accumulated transforms, for the stage that writes them and for the
+    /// install that seeds the previous-frame store from the rest pose.
+    pub(crate) fn accumulated(&self) -> &[AccumulatedTransform] {
+        &self.accumulated
+    }
+
+    /// One node's accumulated transform, for stage 5 to write.
+    pub(crate) fn set_transform(&mut self, node: NodeHandle, transform: AccumulatedTransform) {
+        self.accumulated[node.0] = transform;
+    }
+
+    /// A node's accumulated per-vertex deformation, stage 4: every deformation
+    /// binding on it summed in ascending binding identifier.
+    ///
+    /// Offsets from the [rest pose](../../../docs/vocabulary.md), one per
+    /// vertex of that node's own mesh, in the mesh's own space. Empty for a
+    /// node with no mesh.
+    ///
+    /// **This is what `DET-4` asserts against its hand-derived expectation.**
+    /// The sum is exposed rather than only the geometry it feeds, because the
+    /// criterion is about the composition order and a vertex position would
+    /// carry the node's transform as well — which is not what was derived by
+    /// hand.
+    /// **Not guarded**, for the reason [`Pose::composed_transform`] gives: a
+    /// non-finite offset is dropped where it is applied, by the geometry
+    /// stage, so what is stored here is what stage 4 summed. A consumer
+    /// placing geometry reads [`Pose::vertices`].
+    pub fn deformation(&self, node: NodeHandle) -> &[[f32; 2]] {
+        &self.deformation[self.node_spans[node.0]..self.node_spans[node.0 + 1]]
+    }
+
+    /// A node's evaluated geometry: its rest vertices with stage 4's
+    /// deformation and stage 5's transform applied, in puppet space.
+    ///
+    /// What `DET-1` digests, and what
+    /// [I2](../../../docs/invariants.md) means by a non-finite state never
+    /// reaching geometry (`CLAMP-3`, `UNF-1`, the physics bounds). Every
+    /// coordinate here is finite for every file, on every path.
+    ///
+    /// **Stage 6 is not in it, and is owed.** A deformer contributes a
+    /// displacement taken from a point's rest coordinates to everything
+    /// beneath it; the stored form that displacement is derived from is
+    /// S4b's and the evaluation half is S4c's. Until it lands a deformer is
+    /// inert, and it is deliberately **not stubbed as a no-op**: a deformer
+    /// at rest contributes zero offset, so a no-op would make every fixture's
+    /// geometry correct at rest with nothing betraying that the model is
+    /// missing.
+    ///
+    /// Empty for a node with no mesh.
+    pub fn vertices(&self, node: NodeHandle) -> &[[f32; 2]] {
+        &self.vertices[self.node_spans[node.0]..self.node_spans[node.0 + 1]]
+    }
+
+    /// One node's deformation and its geometry at once, for the stage that
+    /// reads the first to write the second.
+    ///
+    /// Returned as a pair because they are two buffers and a borrow of each
+    /// is what the geometry loop needs; reaching them through
+    /// [`Pose::deformation`] and a mutable slice separately is what the
+    /// borrow checker refuses.
+    pub(crate) fn geometry_mut(&mut self, node: NodeHandle) -> (&[[f32; 2]], &mut [[f32; 2]]) {
+        let span = self.node_spans[node.0]..self.node_spans[node.0 + 1];
+        (&self.deformation[span.clone()], &mut self.vertices[span])
+    }
+}
+
+/// A node with nothing applied to it: the identity every buffer is sized with
+/// before the install writes the authored transforms over it.
+///
+/// A contribution that changes nothing is `0` for translation and rotation and
+/// `1` for scale, because **translation and rotation sum and scale multiplies**
+/// (`docs/evaluation.md`, section 4).
+const REST: PosedTransform = PosedTransform {
+    translation: [0.0, 0.0],
+    rotation: 0.0,
+    scale: [1.0, 1.0],
+};
+
+/// The identity, which is what the accumulated buffer is **sized** with.
+///
+/// Only a size: the frame's reset copies `Resolved::rest_accumulated` over
+/// every entry before any stage reads one, so this value never reaches a pose.
+/// It is written out rather than taken from [`AccumulatedTransform::of`]
+/// because a `const` cannot call `sin_cos`.
+const REST_ACCUMULATED: AccumulatedTransform = AccumulatedTransform {
+    linear: [[1.0, 0.0], [0.0, 1.0]],
+    translation: [0.0, 0.0],
+};

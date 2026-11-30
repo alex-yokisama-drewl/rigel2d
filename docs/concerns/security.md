@@ -94,8 +94,8 @@ Record the threat model, the roles, and anything exempt here on the first planni
   Harvested at the S2b review, 2026-11-28. Retagged at the S3 review, 2026-11-29, when the entry
   was found claiming a test that does not exist.
 - **Evaluation never indexes one stored array by a count taken from another without a rule making them agree** — `test`
-  *Catches:* a keyframe's `value` or a keypoint's `position` disagreeing with the parameter's axes. Validation zips them today, so a surplus coordinate is range-checked against nothing and an empty one against nothing at all. Ties to the arity `[open]` in `docs/format.md`, which nothing may assume an answer to.
-  Harvested at the S2b review, 2026-11-28.
+  → **`one-coordinate-per-axis` in `crates/rigel-format/src/validate.rs`**, asserted by `VAL-30`. A keypoint's `position`, a keyframe's `value` and a Bézier control point's `value` each carry exactly one coordinate per axis of their parameter, and both directions are refused at load. The control-point check is **ungated** — it runs whatever mode the keyframe declares — for the reason the entry below this one gives, and because gating it would let a rigger turn a valid file into one whose Bézier solve indexes past an array by changing a segment's mode and nothing else. *Caught, before the rule existed:* the validator zipped the two, so a surplus coordinate was range-checked against nothing and an empty one against nothing at all.
+  Harvested at the S2b review, 2026-11-28. The arity question it waited on was settled by the owner and the rule written in S4 task 1, 2026-11-29.
 - **Every stored number the format defines is covered by the finiteness walk, wherever it sits** — `test`
   *Catches:* a numeric field reachable only through a conditional branch that the walk never visits. A Bézier control point's value was exactly this: checked only inside a mode-gated branch, so a keyframe with no mode, or the last in its track, carried a non-finite value through validation to the writer, which in a release build substituted `0.0` — altering a stranger's file on save.
   Harvested at the S2b review, 2026-11-28.
@@ -219,6 +219,24 @@ Record the threat model, the roles, and anything exempt here on the first planni
 - **A product of two file-derived counts in a sizing expression has its own limit check** — `script`
   Extend `scripts/allocation-bounded.sh` to flag a multiplication of two file-derived names in a sizing expression unless the product itself appears in a limit check, with a self-test planting the shape.
   Seeded at planning, deformation model, 2026-11-29.
+- **Every module that sizes an allocation from stored counts is inside the allocation gate's scope** — `script`
+  `scripts/allocation-bounded.sh` declares its scope in its own SCOPE comment, and that scope is the decoder and the archive reader. The runtime sizes allocations from products of file-derived counts at install and is outside it, so the entry above has no subject where the products actually are. Assert the scope covers every crate that sizes from stored counts, and keep the planted-violation self-test. *Catches:* a gate that passes because it is not looking.
+  Caught at review, 2026-11-30, on the S4 evaluation-pass review.
+- **A range validated at the stored precision is still valid after narrowing to the evaluation precision** — `test`
+  Driven over the validator's declared ranges: for each strictly positive constant, a value that is positive as `f64` and zero as `f32` must be refused, or shown harmless with the reason stated. *Catches:* a physics length or frequency validated above zero and then narrowing to exactly zero, which is `VAL-18`'s reasoning applied in the opposite direction — the same trap, on the other side of the conversion.
+  Caught at review, 2026-11-30, on the S4 evaluation-pass review.
+- **Finiteness at an input boundary is judged at the precision the pass evaluates in** — `test`
+  Assert that driving a parameter with a value that is finite as `f64` and infinite as `f32` is refused, rather than clamped onto a range edge. *Catches:* the edge standing in for a value somebody might have meant, where `CLAMP-3` requires rest at the neutral keypoint.
+  Caught at review, 2026-11-30, on the S4 evaluation-pass review.
+- **Every store written one frame and read the next is finite after the write** — `test`
+  Overflow a binding on a **root** physics node and assert the anchor store is finite at the end of that frame. *Catches:* a non-finite value surviving into the next frame because the guard sits on the read rather than the write — safe today only because a second guard happens to catch it, and bounded only by a clamp that was protecting something else.
+  Caught at review, 2026-11-30, on the S4 evaluation-pass review.
+- **No consumer outside the runtime reads a pose value from before its guard** — `script`
+  A node's composed transform and its deformation offsets are **not** guarded; the substitutions happen where the fallback is knowable, in the tree and geometry stages, so only the accumulated transform and the evaluated vertices are safe to place geometry with. Assert that the render stage and Studio's gizmos read those two. *Catches:* a consumer walking around [I2](../invariants.md), which binds every failure path — today prevented only by a doc comment.
+  Caught at review, 2026-11-30, on the S4 evaluation-pass review.
+- **A conditional member is rejected when its condition does not hold** — `test`
+  Driven from the schema. Two cases exist today: a Bézier control point's `time` on a keyframe that declares no Bézier segment, which the finiteness walk does not visit; and a physics node's per-axis output lists on a node whose output names nothing, whose arity nothing checks. *Catches:* a stored number that no rule reaches because the member it lives on is only sometimes meaningful — the same shape as the control-point arity defect `VAL-30` exists for.
+  Caught at review, 2026-11-30, on the S4 evaluation-pass review.
 - **A deformer binding's stored value count equals what its target implies, in both directions, and a stale binding is skipped before any index is taken** — `test`
   Fixtures with too many values, too few, and a stale binding whose count disagrees with a resized cage or a shortened chain.
   Seeded at planning, deformation model, 2026-11-29.

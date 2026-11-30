@@ -80,23 +80,31 @@ pub enum LimitKind {
     TreeDepth,
     /// Parameters in one puppet.
     ParameterCount,
-    /// Axes on one parameter, and so also the length of a physics node's
-    /// `output_source` and `output_scale`, which `docs/format.md` states are
-    /// *per axis of that parameter*.
+    /// Axes on one parameter, and so also the length of every list the format
+    /// states is *per axis of that parameter*: a physics node's
+    /// `output_source` and `output_scale`, and a channel mapping's `channel`
+    /// and `response_curve`.
+    ///
+    /// Bounding those four here rather than by the arity rule is the same
+    /// division [`LimitKind::CoordinateCount`]'s note draws: this figure
+    /// bounds an allocation sized from the file, before any parameter is
+    /// resolved. It happens to equal the axis maximum because a parameter is
+    /// one- or two-dimensional, which is a fact about the format rather than
+    /// the rule being enforced here.
     AxisCount,
     /// Keypoints on one parameter.
     KeypointCount,
     /// Numbers in **one stored coordinate list**: a keypoint's `position`, a
     /// keyframe's `value`, a Bézier control point's `value`.
     ///
-    /// **This is not an arity rule and must not be read as one.**
-    /// `docs/format.md` *Validation* marks how these counts relate to the
-    /// parameter's axes `[open]` and says nothing may assume an answer, so
-    /// this figure is deliberately far above every answer that question could
-    /// have — it bounds an allocation sized from the file and decides nothing
-    /// about what a reader should then accept. Bounding these by
-    /// [`LimitKind::AxisCount`] would assert the arity rule by implication,
-    /// which is why it is a kind of its own.
+    /// **This is not the arity rule and must not be mistaken for it.** The
+    /// arity rule — one coordinate per axis, `Rule::OneCoordinatePerAxis` —
+    /// was settled on 2026-11-29 and lives in the validator, which reaches it
+    /// only once a whole puppet is in memory and a parameter can be resolved.
+    /// This figure bounds the allocation **before** that, where no axis count
+    /// is known, so it cannot be the axis count and is deliberately far above
+    /// it. Bounding these by [`LimitKind::AxisCount`] would move an arity
+    /// decision into the reader, which is why it is a kind of its own.
     CoordinateCount,
     /// Bindings in one puppet.
     BindingCount,
@@ -381,14 +389,15 @@ pub const FIGURES: &[Figure] = &[
         limit: Some(1024),
         basis: Basis::Provisional,
         note: "no dimension: the table counts keypoints and keyframes, never the \
-               numbers inside one. Deliberately far above anything the [open] \
-               arity question in docs/format.md could settle on — a parameter is \
-               one- or two-dimensional, so every candidate answer is at most \
-               AxisCount, and 1024 is three orders of magnitude clear of it. The \
-               figure exists to bound an allocation sized from the file, and a \
-               smaller one would start asserting the arity rule by implication. \
-               It must match PROVISIONAL_COORDINATE_COUNT in crates/rigel-fixtures, \
-               or rigged:coordinates-over-limit is just over nothing",
+               numbers inside one. Deliberately far above the arity rule — a \
+               parameter is one- or two-dimensional, so one coordinate per axis \
+               is at most AxisCount, and 1024 is three orders of magnitude clear \
+               of it. The two are enforced at different moments and cannot be \
+               merged: this bounds an allocation sized from the file, before any \
+               parameter is resolved, while the arity rule needs a whole puppet \
+               in memory. It must match PROVISIONAL_COORDINATE_COUNT in \
+               crates/rigel-fixtures, or rigged:coordinates-over-limit is just \
+               over nothing",
     },
     Figure {
         kind: LimitKind::BindingCount,

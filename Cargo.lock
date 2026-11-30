@@ -235,6 +235,8 @@ name = "rigel-runtime"
 version = "0.0.0"
 dependencies = [
  "rigel-format",
+ "rigel-workload",
+ "serde_json",
 ]
 
 [[package]]

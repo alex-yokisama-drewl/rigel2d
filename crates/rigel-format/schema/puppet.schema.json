@@ -658,16 +658,19 @@
       "additionalProperties": false
     },
     "response_curve": {
+      "description": "The authored shaping of one axis's channel onto that axis. Linear between its stored points, holding its first and last value outside them.",
       "type": "object",
       "required": [
         "points"
       ],
       "properties": {
         "points": {
+          "description": "At least two, which response-curve-at-least-two-points states: fewer is not a function over a domain. That they ascend strictly by input is response-curve-points-ordered, an order over elements and so outside a schema.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/point"
-          }
+          },
+          "minItems": 2
         },
         "x": {
           "$ref": "#/$defs/extensions"
@@ -688,17 +691,25 @@
           "$ref": "#/$defs/entity_identifier"
         },
         "channel": {
-          "description": "A channel is named rather than identified: it is supplied by a source the puppet has never met, so a shared name is the only thing the two ends can agree on in advance. Outside what I3 binds.",
-          "type": "string"
+          "description": "One channel per axis of the parameter this mapping feeds, in axis order. A channel is named rather than identified: it is supplied by a source the puppet has never met, so a shared name is the only thing the two ends can agree on in advance. Outside what I3 binds. That the count equals the parameter's axes is one-entry-per-axis, which is the validator's because the parameter is reached through a reference.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         },
         "parameter": {
           "$ref": "#/$defs/identifier"
         },
         "source": {
+          "description": "One per mapping and not per axis: qualifying each axis with its own source is the niche case of a niche case.",
           "type": "string"
         },
         "response_curve": {
-          "$ref": "#/$defs/response_curve"
+          "description": "One response curve per axis, in axis order, counted by one-entry-per-axis like the channels beside it.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/response_curve"
+          }
         },
         "x": {
           "$ref": "#/$defs/extensions"
@@ -836,7 +847,7 @@
       "additionalProperties": false
     },
     "control_point": {
-      "description": "One control point of a Bezier segment, shaped like a keyframe so that its arity follows the parameter's axes the way a keyframe's does. That its time lies in the closed interval of its own segment is a relation between array elements and stays in the validator.",
+      "description": "One control point of a Bezier segment, shaped like a keyframe. Its value carries one coordinate per axis of the parameter, which is enforced as one-coordinate-per-axis: the axes are declared elsewhere in the document, so like the time rule it is a relation this schema cannot express and stays in the validator. That its time lies in the closed interval of its own segment stays there for the same reason.",
       "type": "object",
       "required": [
         "time",

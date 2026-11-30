@@ -730,11 +730,11 @@ impl<'a> Builder<'a> {
     /// One track's keyframes: ordered in time, values inside the parameter's
     /// range, one coordinate per axis.
     ///
-    /// **One coordinate per axis because that is what a sensible writer does**,
-    /// not because a rule says so: `docs/format.md` *Validation* marks the
-    /// arity of a keyframe's values against its parameter's axes `[open]` and
-    /// says nothing may assume an answer. Nothing here does — this writer picks
-    /// the obvious arity and the file would be no less valid at another.
+    /// **One coordinate per axis because `docs/format.md` *Validation* now
+    /// requires it**, settled 2026-11-29. It was already what this writer
+    /// emitted while the question was `[open]`, so the rule cost the generated
+    /// workloads no change — but it is a rule now rather than a convention,
+    /// and a file at another arity is refused at load.
     fn keyframes(&mut self, count: usize, seconds: f64, ranges: &[(f64, f64)]) -> Value {
         let last = count.saturating_sub(1).max(1);
         let step = seconds / last as f64;
@@ -795,19 +795,42 @@ impl<'a> Builder<'a> {
             .collect()
     }
 
+    /// One mapping per declared channel mapping, each carrying a channel and
+    /// a response curve **per axis** of the parameter it feeds.
+    ///
+    /// The per-axis lists are what `one-entry-per-axis` counts, and the
+    /// generated corpus reaches the two-axis case on its own: the parameters a
+    /// mapping lands on are the first ones built, which are the
+    /// two-dimensional ones.
     fn channel_mappings(&mut self, plans: &[ParameterPlan]) -> Vec<Value> {
         (0..self.dimensions.channel_mappings)
             .map(|index| {
-                json!({
+                let axes = plans[index].ranges.len();
+                let channels: Vec<Value> = (0..axes)
                     // A channel is named outward, never identified: it is
                     // supplied by a source the puppet has never met. The names
                     // a source actually supplies belong to
                     // docs/requirements/performing.md, and a generated workload
                     // has no business inventing one.
-                    "channel": format!("channel_{index}"),
+                    .map(|axis| json!(format!("channel_{index}_{axis}")))
+                    .collect();
+                let curves: Vec<Value> = (0..axes)
+                    .map(|_| {
+                        // Three points ascending strictly by input, which
+                        // `response-curve-points-ordered` and
+                        // `response-curve-at-least-two-points` both require.
+                        json!({"points": [
+                            [0.0, 0.0],
+                            [0.5, self.rng.real(0.2, 0.8)],
+                            [1.0, 1.0],
+                        ]})
+                    })
+                    .collect();
+                json!({
+                    "channel": channels,
                     "id": self.ids.next(),
                     "parameter": plans[index].id,
-                    "response_curve": {"points": [[0.0, 0.0], [0.5, self.rng.real(0.2, 0.8)], [1.0, 1.0]]},
+                    "response_curve": curves,
                     "source": "",
                 })
             })

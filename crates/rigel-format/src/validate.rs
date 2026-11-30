@@ -74,6 +74,64 @@ pub enum Rule {
     /// Every parameter has exactly one neutral keypoint — none and more than one
     /// are both invalid (`VAL-15`).
     ExactlyOneNeutralKeypoint,
+    /// A keypoint's `position`, a keyframe's `value` and a control point's
+    /// `value` each carry **exactly one coordinate per axis** of the parameter
+    /// they belong to (`VAL-30`).
+    ///
+    /// Settled 2026-11-29, closing the arity question `docs/format.md`
+    /// *Validation* had marked `[open]` since the format was written, and
+    /// extended to control points in the same round. Refused in **both**
+    /// directions: with the rule in force every coordinate has an axis to
+    /// range-check against, where before a surplus one was checked against
+    /// nothing and an absent one against nothing at all.
+    ///
+    /// **One rule over three sites**, because a control point's `value` is a
+    /// value in the same parameter space as a keyframe's and the reason
+    /// reaches it unchanged. It is checked on every control point a keyframe
+    /// carries, whatever mode that keyframe declares — the same ungated
+    /// treatment [`Rule::BezierControlValueFinite`] has, and for the same
+    /// reason: a mode-gated check is what let a bad control point through
+    /// once already, and a rigger changing a segment to Bézier must not be
+    /// able to turn a valid file into one whose solve indexes past an array.
+    OneCoordinatePerAxis,
+    /// A **base driver** carries one entry per axis of the parameter it drives
+    /// in each of its per-axis lists, and anything else is refused, in both
+    /// directions.
+    ///
+    /// Both base drivers the format defines are covered, because
+    /// `docs/format.md` gives both the same shape: a channel mapping's
+    /// `channel` and `response_curve` (`VAL-31`), and a physics node's
+    /// `output_source` and `output_scale`. The physics half joined at task 7
+    /// of `docs/wip/s4-evaluation-pass.md`, which is where something first
+    /// read those two lists; until then the document said they were per axis
+    /// and nothing counted them.
+    ///
+    /// **A sibling of [`Rule::OneCoordinatePerAxis`] and deliberately not the
+    /// same rule.** That one is about a *coordinate*: a number in the
+    /// parameter's own space, which is why one rule reaches a keypoint's
+    /// position, a keyframe's value and a control point's value alike. A
+    /// channel name is not a coordinate and neither is a curve, so the reason
+    /// that rule gives for covering three sites does not reach these two, and
+    /// a rejection naming `one-coordinate-per-axis` for a missing channel
+    /// would be naming the wrong thing. The same holds of an output source,
+    /// which names a simulated quantity.
+    ///
+    /// Named for *entry* rather than for the mapping, which is what let the
+    /// physics half join it without a rename.
+    OneEntryPerAxis,
+    /// A response curve's points ascend **strictly by input** (`VAL-32`).
+    ///
+    /// The rule a parameter's keypoints already take along an axis: two points
+    /// at one input have no defined value between them, and a curve whose
+    /// points descend is not a function of its input at all. Stage 1 finds the
+    /// bracketing pair by binary search, which a scan would silently answer
+    /// wrongly rather than fail on.
+    ResponseCurvePointsOrdered,
+    /// A response curve carries **at least two points** (`VAL-32`).
+    ///
+    /// Fewer is not a function over a domain: one point is a constant wearing
+    /// a curve's shape, and none produces nothing at all.
+    ResponseCurveAtLeastTwoPoints,
     /// Each of a parameter's axes **declares** a polarity. An absence is not the
     /// value *unknown* (`VAL-17`, `VAL-21`).
     AxisPolarityDeclared,
@@ -167,6 +225,10 @@ impl Rule {
             Rule::KeypointsOrdered => "keypoints-ordered",
             Rule::KeypointWithinDeclaredRange => "keypoint-within-declared-range",
             Rule::ExactlyOneNeutralKeypoint => "exactly-one-neutral-keypoint",
+            Rule::OneCoordinatePerAxis => "one-coordinate-per-axis",
+            Rule::OneEntryPerAxis => "one-entry-per-axis",
+            Rule::ResponseCurvePointsOrdered => "response-curve-points-ordered",
+            Rule::ResponseCurveAtLeastTwoPoints => "response-curve-at-least-two-points",
             Rule::AxisPolarityDeclared => "axis-polarity-declared",
             Rule::EnumeratedValueKnown => "enumerated-value-known",
             Rule::UnmarkedData => "unmarked-data",
@@ -250,17 +312,24 @@ impl PhysicsConstant {
 /// The range a physics constant is validated against, before anything is
 /// allocated for it.
 ///
-/// `docs/format.md` leaves upper bounds `[open]` beyond sign and finiteness, so
-/// [`ValidRange::max`] is `None` today for every constant. The lower bound is
-/// not open and is what `VAL-25`'s fixtures carry.
+/// `docs/format.md` declares a lower bound for every constant and an upper
+/// bound for none, so [`ValidRange::max`] is `None` throughout. The lower
+/// bound is what `VAL-25`'s fixtures carry.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ValidRange {
     pub min: f64,
     /// `false` for `length` and `frequency`, which must be **above** zero;
     /// `true` for `gravity` and the dampings, which may be zero.
     pub min_inclusive: bool,
-    /// `None` while upper bounds are `[open]` in `docs/format.md`, pending the
-    /// integrator-stability sweep due with the evaluation pass.
+    /// `None` for every constant, which is an upper bound nobody has stated
+    /// and not an upper bound of infinity.
+    ///
+    /// **Settled**, rather than pending: the integrator-stability sweep
+    /// `docs/format.md` was waiting on found that the frontier is a property
+    /// of the runtime's fixed step and not of the file, so a figure here
+    /// would make a rig's validity depend on a runtime constant and refuse on
+    /// one build what loaded on another. The runtime bounds the simulation
+    /// itself instead.
     pub max: Option<f64>,
 }
 
@@ -277,9 +346,8 @@ pub struct RangeDeclaration {
 ///
 /// `docs/format.md`, *What the simulation drives*: `length` and `frequency`
 /// above zero, `gravity` and both dampings at or above zero, every value finite.
-/// Upper bounds are `[open]` there pending the integrator-stability sweep due
-/// with the evaluation pass, so every [`ValidRange::max`] is `None` — which is
-/// an upper bound nobody has stated, not an upper bound of infinity. Finiteness
+/// **No constant carries an upper bound** and every [`ValidRange::max`] is
+/// `None`, which [`ValidRange::max`] says why of. Finiteness
 /// is [`Rule::NumbersFinite`]'s and is enforced for every number in the file
 /// rather than only for these five.
 pub const RANGES: &[RangeDeclaration] = &[
@@ -359,6 +427,7 @@ pub fn validate(puppet: &Puppet) -> Result<(), Vec<Violation>> {
     checks.parameters();
     checks.bindings();
     checks.animations();
+    checks.channel_mappings();
     checks.base_drivers();
     checks.physics();
     checks.numbers();
@@ -781,12 +850,24 @@ impl<'a> Checks<'a> {
 
     // --------------------------------------------------- parameters
 
-    /// Keypoints ordered and within the range their parameter declares, and
-    /// exactly one of them neutral (`VAL-4`, `VAL-15`).
+    /// Keypoints ordered, one coordinate per axis, within the range their
+    /// parameter declares, and exactly one of them neutral (`VAL-4`, `VAL-15`,
+    /// `VAL-30`).
     fn parameters(&mut self) {
         for parameter in &self.puppet.parameters {
+            let axes = parameter.axes.len();
             let mut previous: Option<&[f64]> = None;
             for keypoint in &parameter.keypoints {
+                if keypoint.position.len() != axes {
+                    let found = keypoint.position.len();
+                    self.violate(
+                        Rule::OneCoordinatePerAxis,
+                        vec![parameter.id, keypoint.id],
+                        Some("position"),
+                        arity_detail(found, axes),
+                    );
+                }
+
                 if let Some(before) = previous
                     && !ascends(before, &keypoint.position)
                 {
@@ -930,6 +1011,16 @@ impl<'a> Checks<'a> {
                     let Some(parameter) = self.parameters.get(&track.parameter).copied() else {
                         continue;
                     };
+                    let axes = parameter.axes.len();
+                    if keyframe.value.len() != axes {
+                        let found = keyframe.value.len();
+                        self.violate(
+                            Rule::OneCoordinatePerAxis,
+                            vec![animation.id, track.id],
+                            Some("value"),
+                            arity_detail(found, axes),
+                        );
+                    }
                     for (axis, coordinate) in parameter.axes.iter().zip(&keyframe.value) {
                         let (low, high) = span(axis.range);
                         if *coordinate < low || *coordinate > high {
@@ -989,27 +1080,62 @@ impl<'a> Checks<'a> {
     /// keyframe carries none. Each Bézier segment's control times lie in the
     /// **closed** interval between its two keyframes — the endpoints count,
     /// because a control point coincident with a keyframe is the only way to
-    /// express a degenerate curve — and every control value is finite.
+    /// express a degenerate curve — and every control value is finite and
+    /// carries one coordinate per axis.
     ///
-    /// **The two control-point rules are gated differently, deliberately.** A
+    /// **The control-point rules are gated differently, deliberately.** A
     /// control *time* is meaningless without a segment to sit inside, so it is
     /// checked only where one exists: a Bézier mode on a keyframe that is not
-    /// the track's last. A control *value* has no such dependence, and
-    /// [`crate::decode`] reads `control_points` on **every** keyframe whatever
-    /// its mode, so every keyframe carrying them is checked. Gating the value
-    /// on the mode let a non-finite number through `validate` and into the
-    /// writer, which has nothing to spell it with (`docs/format.md`,
-    /// *Validation*, *every number finite*).
+    /// the track's last. The two rules about a control *value* — that it is
+    /// finite ([`Rule::BezierControlValueFinite`]) and that it carries one
+    /// coordinate per axis ([`Rule::OneCoordinatePerAxis`]) — have no such
+    /// dependence, and [`crate::decode`] reads `control_points` on **every**
+    /// keyframe whatever its mode, so every keyframe carrying them is checked.
+    /// Gating the value on the mode let a non-finite number through `validate`
+    /// and into the writer, which has nothing to spell it with
+    /// (`docs/format.md`, *Validation*, *every number finite*); the arity rule
+    /// is ungated for the same reason, plus one of its own — a rigger changing
+    /// a segment to Bézier would otherwise make a valid file invalid without
+    /// touching the control point.
     ///
     /// Control points stay out of [`Self::numbers`] rather than being folded
     /// into [`Rule::NumbersFinite`], so that one defect names one rule.
     fn segments(&mut self, animation: Id, track: &crate::puppet::Track) {
         use crate::puppet::Interpolation;
 
+        let axes = self
+            .parameters
+            .get(&track.parameter)
+            .map(|parameter| parameter.axes.len());
+
         let last = track.keyframes.len().saturating_sub(1);
         for (at, keyframe) in track.keyframes.iter().enumerate() {
             if let Some(controls) = keyframe.control_points.as_ref() {
-                for control in controls {
+                for (which, control) in controls.iter().enumerate() {
+                    // A reference that does not resolve is `references`'s to
+                    // report, and there is no axis count to compare against.
+                    if let Some(axes) = axes
+                        && control.value.len() != axes
+                    {
+                        let found = control.value.len();
+                        let detail = arity_detail(found, axes);
+                        // The pair is the handle **leaving** the earlier
+                        // keyframe and the handle **arriving at** the later
+                        // one, which is what each one means and what locates
+                        // it: the two are not sorted and cannot be exchanged.
+                        let at_time = keyframe.time;
+                        let position = if which == 0 {
+                            format!("leaving the keyframe at {at_time}")
+                        } else {
+                            format!("arriving at the keyframe after the one at {at_time}")
+                        };
+                        self.violate(
+                            Rule::OneCoordinatePerAxis,
+                            vec![animation, track.id],
+                            Some("control_points"),
+                            format!("{detail}, on the control point {position}"),
+                        );
+                    }
                     for coordinate in &control.value {
                         if !finite(*coordinate) {
                             let found = *coordinate;
@@ -1106,18 +1232,141 @@ impl<'a> Checks<'a> {
         }
     }
 
+    // ---------------------------------------------- channel mappings
+
+    /// One channel and one response curve per axis, and each curve a function
+    /// over a domain (`VAL-31`, `VAL-32`).
+    ///
+    /// The arity half needs the parameter resolved, so it is here rather than
+    /// in the reader, exactly as [`Rule::OneCoordinatePerAxis`] is. A mapping
+    /// naming a parameter the puppet does not carry is already
+    /// [`Rule::ReferenceResolves`]'s, and is skipped here so that one defect
+    /// names one rule.
+    ///
+    /// The curve rules are checked on **every** stored curve, including one
+    /// the arity rule has already refused: a surplus curve is still a curve
+    /// somebody wrote, and the two rules are about different things.
+    fn channel_mappings(&mut self) {
+        for mapping in &self.puppet.channel_mappings {
+            let Some((parameter, axes)) = self
+                .parameters
+                .get(&mapping.parameter)
+                .map(|parameter| (parameter.id, parameter.axes.len()))
+            else {
+                continue;
+            };
+            let counts = [
+                ("channel", mapping.channel.len()),
+                ("response_curve", mapping.response_curve.len()),
+            ];
+            for (field, found) in counts {
+                if found != axes {
+                    self.violate(
+                        Rule::OneEntryPerAxis,
+                        vec![mapping.id, parameter],
+                        Some(field),
+                        entry_detail(found, axes),
+                    );
+                }
+            }
+        }
+
+        for mapping in &self.puppet.channel_mappings {
+            for (axis, curve) in mapping.response_curve.iter().enumerate() {
+                if curve.points.len() < 2 {
+                    let found = curve.points.len();
+                    self.violate(
+                        Rule::ResponseCurveAtLeastTwoPoints,
+                        vec![mapping.id],
+                        Some("response_curve"),
+                        format!(
+                            "the curve on axis {axis} carries {found} points, and a function \
+                             over a domain needs two"
+                        ),
+                    );
+                    continue;
+                }
+                for pair in curve.points.windows(2) {
+                    // A non-finite input is [`Rule::NumbersFinite`]'s and only
+                    // its: it compares as neither before nor after, so without
+                    // this guard one defect would name two rules, which is the
+                    // opposite of what the one-defect corpus is for.
+                    if !finite(pair[0][0]) || !finite(pair[1][0]) {
+                        continue;
+                    }
+                    if !follows(pair[0][0], pair[1][0]) {
+                        let (before, after) = (pair[0][0], pair[1][0]);
+                        self.violate(
+                            Rule::ResponseCurvePointsOrdered,
+                            vec![mapping.id],
+                            Some("response_curve"),
+                            format!(
+                                "on axis {axis} an input of {after} does not come after {before}"
+                            ),
+                        );
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
     // ----------------------------------------------------- physics
 
     /// A physics node's simulation constants are within their declared ranges,
-    /// and a constant with **no stated range** fails the check (`VAL-25`).
+    /// and a constant with **no stated range** fails the check (`VAL-25`);
+    /// and its two per-axis lists carry **one entry per axis** of the
+    /// parameter it drives ([`Rule::OneEntryPerAxis`]).
     ///
-    /// Driven over [`PhysicsConstant::ALL`], so a constant added to the format
-    /// arrives needing a stated range rather than being silently unchecked.
+    /// The range half is driven over [`PhysicsConstant::ALL`], so a constant
+    /// added to the format arrives needing a stated range rather than being
+    /// silently unchecked.
+    ///
+    /// The arity half is the same rule a channel mapping's `channel` and
+    /// `response_curve` take, on the **other base driver the format defines**,
+    /// and it is here for the same reason it is not in the reader: it needs
+    /// the parameter resolved. `docs/format.md` states both lists are per axis
+    /// of the parameter the node drives; nothing counted them until the
+    /// evaluation pass had something to read them with, and a node driving a
+    /// two-dimensional parameter through one entry drove one axis and left the
+    /// other at neutral.
+    ///
+    /// **Checked only where the node drives a parameter that resolves.** A
+    /// node driving nothing has no axis count to be wrong against — driving
+    /// nothing is ordinary and never a defect (`PHYS-4`) — and a node naming a
+    /// parameter the puppet does not carry is already
+    /// [`Rule::ReferenceResolves`]'s, skipped here so that one defect names
+    /// one rule.
+    ///
+    /// **An absent list is an empty one**, and a node that drives a parameter
+    /// is refused for it. The *default* `docs/format.md` gives each field is
+    /// the default of an **entry** — `angle`, and a gain of one — and not a
+    /// value the field itself can hold, so *a defaulted field is absent when
+    /// it holds its default* does not reach these two.
     fn physics(&mut self) {
         for node in &self.puppet.nodes {
             let NodeBody::Physics(physics) = &node.body else {
                 continue;
             };
+            if physics.output != Id::NONE
+                && let Some(parameter) = self.parameters.get(&physics.output)
+            {
+                let (parameter, axes) = (parameter.id, parameter.axes.len());
+                let counts = [
+                    ("output_source", physics.output_source.len()),
+                    ("output_scale", physics.output_scale.len()),
+                ];
+                for (field, found) in counts {
+                    if found != axes {
+                        self.violate(
+                            Rule::OneEntryPerAxis,
+                            vec![node.id, parameter],
+                            Some(field),
+                            entry_detail(found, axes),
+                        );
+                    }
+                }
+            }
             for constant in PhysicsConstant::ALL {
                 let held = match constant {
                     PhysicsConstant::Length => physics.length,
@@ -1255,8 +1504,10 @@ impl<'a> Checks<'a> {
         }
 
         for mapping in &puppet.channel_mappings {
-            for point in &mapping.response_curve.points {
-                self.pair(mapping.id, "response_curve", *point);
+            for curve in &mapping.response_curve {
+                for point in &curve.points {
+                    self.pair(mapping.id, "response_curve", *point);
+                }
             }
         }
     }
@@ -1295,6 +1546,23 @@ impl<'a> Checks<'a> {
     }
 }
 
+/// The detail [`Rule::OneCoordinatePerAxis`] carries.
+///
+/// Worded around the counts rather than with them, so that it reads at a count
+/// of one as well as at any other.
+fn arity_detail(found: usize, axes: usize) -> String {
+    format!("a coordinate count of {found} against an axis count of {axes}")
+}
+
+/// The detail [`Rule::OneEntryPerAxis`] carries.
+///
+/// Worded around the counts for the reason [`arity_detail`] is, and saying
+/// *entry* rather than *coordinate* because a channel name is not a number in
+/// the parameter's space.
+fn entry_detail(found: usize, axes: usize) -> String {
+    format!("an entry count of {found} against an axis count of {axes}")
+}
+
 /// Whether one keypoint position comes strictly after another.
 ///
 /// Compared coordinate by coordinate, which is the order
@@ -1302,6 +1570,14 @@ impl<'a> Checks<'a> {
 /// axis* — and which gives a two-dimensional parameter a total order without a
 /// second rule. Strict, so two keypoints at one position are out of order as
 /// well: interpolating between them has no defined result.
+///
+/// **The differing-length branch is unreachable from a valid file and stays
+/// anyway.** [`Rule::OneCoordinatePerAxis`] gives every keypoint of one
+/// parameter the same length, so no valid file reaches it. An *invalid* one
+/// does, because [`validate`] collects every violation rather than stopping at
+/// the first, and a keypoint short of a coordinate would otherwise read as out
+/// of order as well — two violations from one defect, which is the opposite of
+/// what the one-defect corpus is for.
 fn ascends(before: &[f64], after: &[f64]) -> bool {
     for (held, next) in before.iter().zip(after) {
         if next > held {
@@ -1397,8 +1673,8 @@ mod tests {
     use crate::containment::NodeKind;
     use crate::puppet::{
         Animation, Axis, AxisPolarity, Binding, BindingKind, ChannelMapping, CompositionMode,
-        Extensions, Keyframe, Keypoint, Mesh, MeshGroup, Node, Parameter, Part, PhysicsNode,
-        Preserved, ResponseCurve, TextureFlip, TextureRecord, Track,
+        Extensions, Keyframe, Keypoint, Mesh, MeshGroup, Node, OutputSource, Parameter, Part,
+        PhysicsNode, Preserved, ResponseCurve, TextureFlip, TextureRecord, Track,
     };
 
     fn transform() -> Transform {
@@ -1436,8 +1712,12 @@ mod tests {
             angle_damping: 0.5,
             length_damping: 0.5,
             output: Id::NONE,
-            output_source: Vec::new(),
-            output_scale: Vec::new(),
+            // One entry each, for the subject's one-axis parameter, so that a
+            // test pointing `output` at it breaks the one thing it means to
+            // break: both lists empty is itself an `one-entry-per-axis`
+            // violation the moment the node drives anything.
+            output_source: vec![OutputSource::Angle],
+            output_scale: vec![1.0],
         }
     }
 
@@ -1533,12 +1813,12 @@ mod tests {
             }],
             channel_mappings: vec![ChannelMapping {
                 id: Id(50),
-                channel: String::from("head_turn"),
+                channel: vec![String::from("head_turn")],
                 parameter: Id(20),
                 source: String::new(),
-                response_curve: ResponseCurve {
+                response_curve: vec![ResponseCurve {
                     points: vec![[0.0, 0.0], [1.0, 1.0]],
-                },
+                }],
             }],
             textures: vec![TextureRecord {
                 id: Id(10),
@@ -1776,6 +2056,272 @@ mod tests {
         assert!(ascends(&[0.0, 0.0], &[0.0, 1.0]));
         assert!(!ascends(&[0.0, 1.0], &[0.0, 0.0]));
         assert!(!ascends(&[0.0, 0.0], &[0.0, 0.0]), "equal is not after");
+    }
+
+    /// `VAL-30` — a keypoint's `position` carries exactly one coordinate per
+    /// axis, refused in **both** directions.
+    ///
+    /// Each case asserts the verdict names *only* this rule: a keypoint short
+    /// of a coordinate would read as out of order too if [`ascends`] had no
+    /// differing-length branch, and a surplus one is the case that used to be
+    /// range-checked against nothing.
+    #[test]
+    fn a_keypoint_carries_one_coordinate_per_axis() {
+        let mut short = subject();
+        short.parameters[0].keypoints[0].position = Vec::new();
+        assert_eq!(rules(&short), vec![Rule::OneCoordinatePerAxis]);
+
+        let mut long = subject();
+        long.parameters[0].keypoints[2].position = vec![1.0, 0.0];
+        assert_eq!(rules(&long), vec![Rule::OneCoordinatePerAxis]);
+    }
+
+    /// `VAL-30` counts the parameter's **axes**, not a fixed number: the same
+    /// position that is right on a one-dimensional parameter is short on a
+    /// two-dimensional one.
+    #[test]
+    fn the_coordinate_count_is_read_from_the_parameters_axes() {
+        let two_dimensional = || {
+            let mut puppet = subject();
+            puppet.parameters[0].axes.push(Axis {
+                range: [0.0, 1.0],
+                polarity: AxisPolarity::Unipolar,
+            });
+            for keypoint in &mut puppet.parameters[0].keypoints {
+                keypoint.position.push(0.0);
+            }
+            for keyframe in &mut puppet.animations[0].tracks[0].keyframes {
+                keyframe.value.push(0.0);
+            }
+            // The mapping onto this parameter carries one channel and one
+            // curve per axis, so a second axis needs a second of each
+            // ([`Rule::OneEntryPerAxis`]) — otherwise this subject is invalid
+            // for a reason that has nothing to do with coordinate counts.
+            for mapping in &mut puppet.channel_mappings {
+                if mapping.parameter == Id(20) {
+                    mapping.channel.push(String::from("head_tilt"));
+                    mapping.response_curve.push(ResponseCurve {
+                        points: vec![[0.0, 0.0], [1.0, 1.0]],
+                    });
+                }
+            }
+            puppet
+        };
+        assert_eq!(rules(&two_dimensional()), Vec::new());
+
+        let mut short = two_dimensional();
+        short.parameters[0].keypoints[1].position.pop();
+        assert_eq!(rules(&short), vec![Rule::OneCoordinatePerAxis]);
+    }
+
+    /// `VAL-30` — a keyframe's `value` carries one coordinate per axis of the
+    /// parameter its track drives, named against the animation and the track
+    /// the way every other keyframe rule is.
+    #[test]
+    fn a_keyframes_value_carries_one_coordinate_per_axis() {
+        let mut short = subject();
+        short.animations[0].tracks[0].keyframes[0].value = Vec::new();
+        assert_eq!(rules(&short), vec![Rule::OneCoordinatePerAxis]);
+
+        let mut long = subject();
+        long.animations[0].tracks[0].keyframes[1].value = vec![1.0, 0.0];
+        let found = validate(&long).expect_err("one coordinate too many is refused");
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].rule, Rule::OneCoordinatePerAxis);
+        assert_eq!(
+            found[0].offenders,
+            vec![Id(40), Id(41)],
+            "the animation and the track, as VAL-26's rules are named"
+        );
+        assert_eq!(found[0].field.as_deref(), Some("value"));
+    }
+
+    /// `VAL-30` reaches a **control point's** `value` too, on the same rule —
+    /// and ungated, the way [`Rule::BezierControlValueFinite`] is.
+    ///
+    /// The ungated half is the one worth asserting: a keyframe that declares
+    /// no Bézier segment still carries control points the reader reads and the
+    /// writer writes back, and a rigger changing that segment to Bézier must
+    /// not be able to make a valid file invalid without touching the control
+    /// point.
+    #[test]
+    fn a_control_points_value_carries_one_coordinate_per_axis() {
+        use crate::puppet::{ControlPoint, Interpolation};
+
+        let with_controls = |mode: Interpolation, value: Vec<f64>| {
+            let mut puppet = subject();
+            let keyframe = &mut puppet.animations[0].tracks[0].keyframes[0];
+            keyframe.interpolation = mode;
+            keyframe.control_points = Some([
+                ControlPoint {
+                    time: 0.25,
+                    value: vec![0.25],
+                },
+                ControlPoint { time: 0.75, value },
+            ]);
+            puppet
+        };
+
+        // The well-formed Bézier segment the two below depart from.
+        assert_eq!(
+            rules(&with_controls(Interpolation::Bezier, vec![0.75])),
+            Vec::new()
+        );
+
+        let long = with_controls(Interpolation::Bezier, vec![0.75, 0.0]);
+        assert_eq!(rules(&long), vec![Rule::OneCoordinatePerAxis]);
+
+        let short = with_controls(Interpolation::Bezier, Vec::new());
+        assert_eq!(rules(&short), vec![Rule::OneCoordinatePerAxis]);
+
+        // Ungated: the same control point on a segment that declares no mode
+        // at all, which is the linear — absent — form.
+        let unstated = with_controls(Interpolation::Linear, vec![0.75, 0.0]);
+        assert_eq!(rules(&unstated), vec![Rule::OneCoordinatePerAxis]);
+
+        let found = validate(&long).expect_err("one coordinate too many is refused");
+        assert_eq!(found[0].field.as_deref(), Some("control_points"));
+        assert_eq!(
+            found[0].offenders,
+            vec![Id(40), Id(41)],
+            "the animation and the track, as every other control-point rule names them"
+        );
+        assert!(
+            found[0].detail.contains("arriving at"),
+            "and the detail locates which of the pair: {}",
+            found[0].detail
+        );
+    }
+
+    // ---------------------------------------------- channel mappings
+
+    /// A puppet whose one mapping feeds a parameter of `axes` axes, with the
+    /// channels and curves the caller names.
+    ///
+    /// The parameter's keypoints, and the keyframes of the track on it, are
+    /// widened with it, so that the only thing a case departs from is the
+    /// mapping's own arity.
+    fn mapped(axes: usize, channels: usize, curves: usize) -> Puppet {
+        let mut puppet = subject();
+        while puppet.parameters[0].axes.len() < axes {
+            puppet.parameters[0].axes.push(Axis {
+                range: [0.0, 1.0],
+                polarity: AxisPolarity::Unipolar,
+            });
+            for keypoint in &mut puppet.parameters[0].keypoints {
+                keypoint.position.push(0.0);
+            }
+            for keyframe in &mut puppet.animations[0].tracks[0].keyframes {
+                keyframe.value.push(0.0);
+            }
+        }
+        let mapping = &mut puppet.channel_mappings[0];
+        mapping.channel = (0..channels).map(|at| format!("channel_{at}")).collect();
+        mapping.response_curve = (0..curves)
+            .map(|_| ResponseCurve {
+                points: vec![[0.0, 0.0], [1.0, 1.0]],
+            })
+            .collect();
+        puppet
+    }
+
+    /// `VAL-31` — a channel mapping carries one channel and one response
+    /// curve per axis of the parameter it feeds, in both directions and on
+    /// both lists.
+    #[test]
+    fn a_channel_mapping_carries_one_entry_per_axis() {
+        assert_eq!(rules(&mapped(1, 1, 1)), Vec::new());
+        assert_eq!(rules(&mapped(2, 2, 2)), Vec::new());
+
+        for (axes, channels, curves, field) in [
+            (2, 1, 2, "channel"),
+            (2, 3, 2, "channel"),
+            (2, 2, 1, "response_curve"),
+            (2, 2, 3, "response_curve"),
+            (1, 0, 1, "channel"),
+        ] {
+            let subject = mapped(axes, channels, curves);
+            let found = validate(&subject).expect_err("the arity is wrong");
+            assert_eq!(
+                found.len(),
+                1,
+                "{channels}/{curves} against {axes}: {found:?}"
+            );
+            assert_eq!(found[0].rule, Rule::OneEntryPerAxis);
+            assert_eq!(found[0].field.as_deref(), Some(field));
+            assert_eq!(
+                found[0].offenders,
+                vec![Id(50), Id(20)],
+                "the mapping and the parameter, so the rejection can be acted on"
+            );
+            assert!(
+                found[0].detail.contains("entry count"),
+                "the detail says entries rather than coordinates: {}",
+                found[0].detail
+            );
+        }
+    }
+
+    /// The arity rule reads the **axis count**, not a fixed number: the same
+    /// pair of entries is right against two axes and wrong against one.
+    #[test]
+    fn the_entry_count_is_read_from_the_parameters_axes() {
+        assert_eq!(rules(&mapped(2, 2, 2)), Vec::new());
+        assert_eq!(
+            rules(&mapped(1, 2, 2)),
+            vec![Rule::OneEntryPerAxis, Rule::OneEntryPerAxis],
+            "both lists are counted, and both are wrong here"
+        );
+    }
+
+    /// `VAL-32` — a response curve carries at least two points.
+    #[test]
+    fn a_response_curve_carries_at_least_two_points() {
+        for points in [Vec::new(), vec![[0.5, 0.5]]] {
+            let mut subject = subject();
+            subject.channel_mappings[0].response_curve[0].points = points;
+            let found = validate(&subject).expect_err("a curve of fewer than two points");
+            assert_eq!(found.len(), 1, "{found:?}");
+            assert_eq!(found[0].rule, Rule::ResponseCurveAtLeastTwoPoints);
+            assert_eq!(found[0].offenders, vec![Id(50)]);
+            assert_eq!(found[0].field.as_deref(), Some("response_curve"));
+        }
+    }
+
+    /// `VAL-32` — a response curve's points ascend **strictly** by input, so
+    /// two at one input are as wrong as two in the wrong order.
+    #[test]
+    fn a_response_curves_points_ascend_strictly_by_input() {
+        for points in [
+            vec![[1.0, 1.0], [0.0, 0.0]],
+            vec![[0.0, 0.0], [0.5, 0.5], [0.5, 0.9], [1.0, 1.0]],
+        ] {
+            let mut subject = subject();
+            subject.channel_mappings[0].response_curve[0].points = points;
+            let found = validate(&subject).expect_err("the points do not ascend");
+            assert_eq!(found.len(), 1, "{found:?}");
+            assert_eq!(found[0].rule, Rule::ResponseCurvePointsOrdered);
+            assert_eq!(found[0].offenders, vec![Id(50)]);
+        }
+
+        let mut ascending = subject();
+        ascending.channel_mappings[0].response_curve[0].points =
+            vec![[0.0, 1.0], [0.5, 0.0], [1.0, 1.0]];
+        assert_eq!(
+            rules(&ascending),
+            Vec::new(),
+            "the rule is about the input, and an output may go either way"
+        );
+    }
+
+    /// A non-finite input is [`Rule::NumbersFinite`]'s alone: it compares as
+    /// neither before nor after, and without the guard in
+    /// [`Checks::channel_mappings`] one defect would name two rules.
+    #[test]
+    fn a_non_finite_curve_input_names_only_the_finiteness_rule() {
+        let mut subject = subject();
+        subject.channel_mappings[0].response_curve[0].points[0] = [f64::NAN, 0.0];
+        assert_eq!(rules(&subject), vec![Rule::NumbersFinite]);
     }
 
     #[test]
@@ -2103,6 +2649,72 @@ mod tests {
         }
     }
 
+    /// A puppet whose physics node drives a parameter of `axes` axes through
+    /// the per-axis lists the caller names.
+    ///
+    /// The channel mapping goes, so the node is that parameter's only base
+    /// driver and a case departs in its arity and nothing else.
+    fn driven(axes: usize, sources: usize, scales: usize) -> Puppet {
+        let mut puppet = mapped(axes, axes, axes);
+        puppet.channel_mappings.clear();
+        if let NodeBody::Physics(node) = &mut puppet.nodes[2].body {
+            node.output = Id(20);
+            node.output_source = (0..sources).map(|_| OutputSource::Angle).collect();
+            node.output_scale = (0..scales).map(|_| 1.0).collect();
+        }
+        puppet
+    }
+
+    /// A physics node's `output_source` and `output_scale` carry one entry per
+    /// axis of the parameter it drives, in both directions on both lists.
+    ///
+    /// The **other base driver the format defines**, under the same rule as a
+    /// channel mapping's two lists and for the same reason: the shape is the
+    /// one physics had first and the mapping copied.
+    #[test]
+    fn a_physics_node_carries_one_entry_per_axis() {
+        assert_eq!(rules(&driven(1, 1, 1)), Vec::new());
+        assert_eq!(rules(&driven(2, 2, 2)), Vec::new());
+
+        for (axes, sources, scales, field) in [
+            (2, 1, 2, "output_source"),
+            (2, 3, 2, "output_source"),
+            (2, 2, 1, "output_scale"),
+            (2, 2, 3, "output_scale"),
+            (1, 0, 1, "output_source"),
+            (1, 1, 0, "output_scale"),
+        ] {
+            let subject = driven(axes, sources, scales);
+            let found = validate(&subject).expect_err("the arity is wrong");
+            assert_eq!(
+                found.len(),
+                1,
+                "{sources}/{scales} against {axes}: {found:?}"
+            );
+            assert_eq!(found[0].rule, Rule::OneEntryPerAxis);
+            assert_eq!(found[0].field.as_deref(), Some(field));
+            assert_eq!(
+                found[0].offenders,
+                vec![Id(4), Id(20)],
+                "the node and the parameter, so the rejection can be acted on"
+            );
+        }
+    }
+
+    /// A physics node driving **nothing** is not counted against anything.
+    ///
+    /// Driving no parameter is ordinary and never a defect (`PHYS-4`), and
+    /// with no parameter there is no axis count for a list to disagree with —
+    /// so the rule is silent rather than demanding the lists be empty.
+    #[test]
+    fn a_physics_node_driving_nothing_is_not_counted() {
+        let mut puppet = driven(1, 2, 2);
+        if let NodeBody::Physics(node) = &mut puppet.nodes[2].body {
+            node.output = Id::NONE;
+        }
+        assert_eq!(rules(&puppet), Vec::new());
+    }
+
     /// Turning gravity off for one strand is the documented way to make a spike,
     /// so zero must be admitted where the format admits it.
     #[test]
@@ -2135,7 +2747,7 @@ mod tests {
         assert_names(&keyframe, Rule::NumbersFinite);
 
         let mut curve = subject();
-        curve.channel_mappings[0].response_curve.points[0] = [f64::INFINITY, 0.0];
+        curve.channel_mappings[0].response_curve[0].points[0] = [f64::INFINITY, 0.0];
         assert_names(&curve, Rule::NumbersFinite);
     }
 
@@ -2503,6 +3115,10 @@ mod tests {
         Rule::KeypointsOrdered,
         Rule::KeypointWithinDeclaredRange,
         Rule::ExactlyOneNeutralKeypoint,
+        Rule::OneCoordinatePerAxis,
+        Rule::OneEntryPerAxis,
+        Rule::ResponseCurvePointsOrdered,
+        Rule::ResponseCurveAtLeastTwoPoints,
         Rule::AxisPolarityDeclared,
         Rule::EnumeratedValueKnown,
         Rule::UnmarkedData,
@@ -2542,6 +3158,10 @@ mod tests {
                 Rule::KeypointsOrdered => "",
                 Rule::KeypointWithinDeclaredRange => "",
                 Rule::ExactlyOneNeutralKeypoint => "",
+                Rule::OneCoordinatePerAxis => "",
+                Rule::OneEntryPerAxis => "",
+                Rule::ResponseCurvePointsOrdered => "",
+                Rule::ResponseCurveAtLeastTwoPoints => "",
                 Rule::AxisPolarityDeclared => "",
                 Rule::EnumeratedValueKnown => "",
                 Rule::UnmarkedData => "",

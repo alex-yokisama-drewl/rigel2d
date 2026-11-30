@@ -349,6 +349,55 @@ fn no_parameter_carries_two_base_drivers() {
     assert_eq!(count, driven.len(), "a parameter carries two base drivers");
 }
 
+/// Every generated mapping carries one channel and one response curve per
+/// axis of the parameter it feeds, and every curve is a function over a
+/// domain: at least two points, ascending strictly by input.
+///
+/// Worth asserting here rather than relying on the validator alone, because
+/// the parameters a mapping lands on are the first ones built — which are the
+/// **two-dimensional** ones — so the generator reaches the two-axis case on
+/// every workload and would otherwise be where a one-entry generator hid.
+#[test]
+fn every_mapping_carries_one_entry_per_axis_and_a_curve_over_a_domain() {
+    let built = crate::build(&Dimensions::probe()).expect("buildable");
+    let puppet = structure(&built.bytes);
+    let axes: std::collections::BTreeMap<u64, usize> = array(&puppet, "parameters")
+        .iter()
+        .map(|p| {
+            (
+                p["id"].as_u64().expect("an identifier"),
+                array(p, "axes").len(),
+            )
+        })
+        .collect();
+
+    let mut two_dimensional = 0;
+    for mapping in array(&puppet, "channel_mappings") {
+        let declared = axes[&mapping["parameter"].as_u64().expect("a parameter")];
+        if declared == 2 {
+            two_dimensional += 1;
+        }
+        assert_eq!(array(mapping, "channel").len(), declared);
+        let curves = array(mapping, "response_curve");
+        assert_eq!(curves.len(), declared);
+        for curve in curves {
+            let points = array(curve, "points");
+            assert!(points.len() >= 2, "a curve of fewer than two points");
+            assert!(
+                points.windows(2).all(|pair| {
+                    pair[1][0].as_f64().expect("an input") > pair[0][0].as_f64().expect("an input")
+                }),
+                "a curve's points do not ascend strictly by input"
+            );
+        }
+    }
+    assert!(
+        two_dimensional > 0,
+        "no generated mapping feeds a two-dimensional parameter, so this asserts \
+         nothing about the case the per-axis shape exists for"
+    );
+}
+
 /// An animation carries at most one track per parameter — which is also why a
 /// track count can never exceed a parameter count.
 #[test]

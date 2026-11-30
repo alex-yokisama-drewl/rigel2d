@@ -1395,15 +1395,39 @@ impl Writer<'_> {
         out.integer("id", mapping.id.0);
         // A channel is named, not identified: it is supplied by a source the
         // puppet has never met ([I3](../../../docs/invariants.md)).
-        out.text("channel", &mapping.channel);
+        // One entry per axis, in axis order: positional like a keypoint's
+        // coordinates and like a physics node's `output_source`, never sorted.
+        out.put(
+            "channel",
+            Json::Array(
+                mapping
+                    .channel
+                    .iter()
+                    .map(|name| Json::String(name.clone()))
+                    .collect(),
+            ),
+        );
         out.integer("parameter", mapping.parameter.0);
         // The document gives `source` no default, so it is written whether or
         // not it is empty — which it is in almost every puppet.
         out.text("source", &mapping.source);
-        let mut curve = Object::new();
-        curve.put("points", pairs(&mapping.response_curve.points));
-        self.preserve(&mut curve, mapping.id, &["response_curve"]);
-        out.put("response_curve", curve.into_json());
+        out.put(
+            "response_curve",
+            Json::Array(
+                mapping
+                    .response_curve
+                    .iter()
+                    .enumerate()
+                    .map(|(at, held)| {
+                        let mut curve = Object::new();
+                        curve.put("points", pairs(&held.points));
+                        let step = at.to_string();
+                        self.preserve(&mut curve, mapping.id, &["response_curve", step.as_str()]);
+                        curve.into_json()
+                    })
+                    .collect(),
+            ),
+        );
         self.preserve(&mut out, mapping.id, &[]);
         out.into_json()
     }

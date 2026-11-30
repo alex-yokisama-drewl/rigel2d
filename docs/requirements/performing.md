@@ -261,7 +261,9 @@ name another animation cannot sequence one, so a state machine is inexpressible 
 forbidden by a sentence someone later reads as advice.
 
 **Stopping is a rule, not a trigger.** An animation started by an event that can clear is
-released when it clears, blending out over each track's own blend duration. *Source regained* therefore
+released when it clears, blending out over each track's own blend duration — **`[open]`:** what
+that duration is measured from, since the format defines it only for a release at the end
+([format.md](../format.md#how-an-animation-ends-proposed)). *Source regained* therefore
 needs no trigger of its own, and a tracker that recovers never leaves an idle layered over live
 tracking. *On load* does not clear, so what it starts runs to its end behaviour.
 
@@ -327,8 +329,11 @@ Renaming exists for the narrow case it is needed for — two sources of the same
 an experiment rather than a setup. The ordinary multi-source case is a tracker and something
 else, an emote feed say, whose names do not collide in the first place.
 
-**A mapping names a channel, and may name a source.** The source half is optional and is the
-niche case; absent, the mapping takes the channel from whichever source supplies it.
+**A mapping names a channel per axis of its parameter, and may name a source.** The channels
+are per axis so that a two-dimensional parameter can be driven from two channels — eye
+direction from an x and a y — which is the case such a parameter exists for. The source half is
+one per mapping rather than per axis, is optional, and is the niche case; absent, the mapping
+takes each channel from whichever source supplies it.
 
 ### Normalisation is the recipient's, shaping is the rigger's **[proposed]**
 
@@ -345,14 +350,17 @@ a person's face at a person's desk. Storing it per puppet would make the recipie
 every puppet they own — the same cost this document cites against putting mappings in a scene.
 Calibrated once, it applies to everything they are ever handed.
 
-**A response curve is authored work and travels with the puppet.** A rigger deciding this eye
-shuts fully at seven tenths of the axis, or that this parameter should read dramatically rather
-than faithfully, is expressing intent about *this rig*, and it is exactly what a recipient
-should not have to recreate.
+**Response curves are authored work and travel with the puppet.** A mapping carries one per axis
+of its parameter. A rigger deciding this eye shuts fully at seven tenths of the axis, or that
+this parameter should read dramatically rather than faithfully, is expressing intent about
+*this rig*, and it is exactly what a recipient should not have to recreate.
 
-**The curve is defined over the normalised channel, never over raw values.** This is what makes
+**Each curve is defined over its normalised channel, never over raw values.** This is what makes
 it portable: its input is a calibrated axis rather than whatever the rigger's webcam happened
-to produce. Without the normalisation layer beneath it a stored curve would be as unportable as
+to produce. **Its stored points need not span that channel**: a curve may be stored over part
+of it and holds its first and last value outside what it stores, so *defined over the
+normalised channel* describes the domain the curve answers for and not the extent of what is
+written down ([evaluation.md](../evaluation.md)). Without the normalisation layer beneath it a stored curve would be as unportable as
 a stored raw range, and would be better not stored at all.
 
 **Calibration is offered, never required.** An uncalibrated source uses the channel's specified
@@ -368,6 +376,15 @@ does not say which is meant, Live reports it and the user resolves it by renamin
 channel or by qualifying the mapping. It is reported, never silently resolved by an ordering —
 a puppet that reacts to the wrong tracker is indistinguishable, on stream, from one that is
 broken.
+
+**`[open]`: whether a mapping carries damping**, so that a parameter settles into a new value
+rather than following its input instantly. A tracker that drops a frame, or recovers one, moves
+a channel abruptly, and smoothing that is the recipient's job by the same argument the rest of
+this section makes. It belongs to the mapping rather than to the parameter, because what needs
+smoothing is the *input*: a parameter is also driven by animation tracks and by physics, and
+neither wants a filter between it and its own evaluation. Nothing in the evaluation pass assumes
+either answer — damping here would shape the base driver at stage 1 and change no other stage —
+so this waits on Live's design rather than blocking it.
 
 ## A source can drive the puppet and nothing else **[decided]**
 

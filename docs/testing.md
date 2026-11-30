@@ -14,9 +14,9 @@ specific to this one:** the harness, the idioms, and what is deliberately not te
 | Integration | `cargo test`, workspace | `tests/` in each crate |
 | Acceptance | `cargo test`, workspace | `tests/acceptance/`, written from the requirements by `acceptance-planner` |
 | Structural UI | `egui_kittest`, headless | `tests/ui/` in `rigel-studio` and `rigel-live` |
-| Counters | The generated workloads against a committed baseline | `tests/counters/` in `rigel-runtime` |
-| Growth | The same counters on the stress workload, against the dimension that drives each | `tests/counters/`, beside the baseline gate |
-| Soak | Accelerated time, headless, synthetic input, over four hours of simulated stream | `tests/soak/` in `rigel-runtime`. **Ignored by default** — see below |
+| Counters | The generated workloads against a committed baseline | **Owed, to S6.** Intended for `tests/counters/` in `rigel-runtime`, which does not exist yet |
+| Growth | The same counters on the stress workload, against the dimension that drives each | **Owed, to S6**, beside the baseline gate |
+| Soak | Accelerated time, headless, synthetic input, over four hours of simulated stream | **Owed, to S6.** Intended for `tests/soak/` in `rigel-runtime`, and **ignored by default** — see below |
 
 **Trap: a bare nested test directory is silently skipped.** Cargo auto-discovers `tests/*.rs` and
 `tests/<dir>/main.rs` only, so `tests/acceptance/` or `tests/counters/` holding other files is not
