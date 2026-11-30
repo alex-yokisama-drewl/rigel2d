@@ -218,6 +218,15 @@ fn malformed(detail: impl Into<String>) -> Rejection {
     }
 }
 
+/// Deformers stacked past [`LimitKind::DeformerNestingDepth`].
+fn nested_too_deep(limit: u64) -> Rejection {
+    Rejection::LimitExceeded {
+        limit: LimitKind::DeformerNestingDepth,
+        declared: limit,
+        detail: format!("deformers nest more than {limit} deep over one node"),
+    }
+}
+
 impl Decoder {
     fn violate(&mut self, rule: Rule, offenders: Vec<Id>, field: Option<&str>, detail: String) {
         if self.violations.len() >= MAX_VIOLATIONS {
@@ -651,6 +660,19 @@ impl Decoder {
         let channel_mappings = self.channel_mappings(object)?;
         let textures = self.textures(object)?;
 
+        // **The last limit, because it is the only one computed from the rest.**
+        // Install work is a function of the tree and the parameters together, so
+        // it cannot be charged while either is still being read — and it must
+        // still be charged here, in the reader, because `install` cannot fail
+        // ([I4]) and so has no refusal path once it starts. Nothing is derived:
+        // the counts are read and the closed form is evaluated.
+        crate::install_work::refuse_overlong_install(
+            &nodes,
+            &self.preserved.opaque_nodes,
+            &parameters,
+            &bindings,
+        )?;
+
         Ok(Puppet {
             id,
             name,
@@ -1034,7 +1056,15 @@ impl Decoder {
         Ok(out)
     }
 
-    /// Refuses a tree nested past [`LimitKind::TreeDepth`].
+    /// Refuses a tree nested past [`LimitKind::TreeDepth`], and deformers
+    /// nested past [`LimitKind::DeformerNestingDepth`].
+    ///
+    /// **One walk, two limits**, because they are two readings of the same
+    /// ancestor chain and a second walk could disagree with this one about what
+    /// the tree is. The depth limit protects a recursive walk's stack; the
+    /// deformer limit bounds the multiplier in the install charge, and it fires
+    /// first on any file that is over both — deformers are a subset of entries,
+    /// so a deformer chain past its own cap is the smaller file.
     ///
     /// A chain that revisits a node is left alone rather than counted as
     /// infinitely deep: a cycle is [`Rule::TreeAcyclic`]'s to name, and
@@ -1049,6 +1079,7 @@ impl Decoder {
     /// exists to bound.
     fn refuse_deep_trees(&self, nodes: &[Node]) -> Result<(), Rejection> {
         let limit = crate::archive::required_limit(LimitKind::TreeDepth)?;
+        let nesting = crate::archive::required_limit(LimitKind::DeformerNestingDepth)?;
         let opaque = &self.preserved.opaque_nodes;
         let parent_of = |id: Id| {
             nodes
@@ -1062,6 +1093,14 @@ impl Decoder {
                         .map(|candidate| candidate.parent)
                 })
         };
+        // An entry of an unfamiliar kind is walked through and never counted as
+        // a deformer: this build derives nothing for a kind it cannot read.
+        let is_deformer = |id: Id| {
+            nodes
+                .iter()
+                .find(|candidate| candidate.id == id)
+                .is_some_and(crate::install_work::is_deformer)
+        };
 
         let entries = nodes
             .iter()
@@ -1070,7 +1109,11 @@ impl Decoder {
         for (id, parent) in entries {
             let mut seen = vec![id];
             let mut depth: u64 = 1;
+            let mut deformers: u64 = u64::from(is_deformer(id));
             let mut at = parent;
+            if deformers > nesting {
+                return Err(nested_too_deep(nesting));
+            }
             while at != Id::NONE {
                 if seen.contains(&at) {
                     break;
@@ -1080,6 +1123,12 @@ impl Decoder {
                 };
                 seen.push(at);
                 depth += 1;
+                if is_deformer(at) {
+                    deformers += 1;
+                    if deformers > nesting {
+                        return Err(nested_too_deep(nesting));
+                    }
+                }
                 if depth > limit {
                     return Err(Rejection::LimitExceeded {
                         limit: LimitKind::TreeDepth,
@@ -1912,5 +1961,93 @@ mod tests {
 
         decode(&alternating_chain(limit), later)
             .expect("and one at the limit is not — the fixture must sit just over");
+    }
+
+    /// A chain of `cages` nested cages with one leaf composite beneath.
+    fn nested_cages(cages: u64) -> Json {
+        let mut nodes = Vec::new();
+        for step in 0..cages {
+            let id = 2 + step;
+            let parent = if step == 0 { 0 } else { id - 1 };
+            nodes.push(format!(
+                r#"{{"id":{id},"parent":{parent},"name":"c{id}","kind":"cage",
+                     "rows":2,"columns":2,"extent":[8,8],
+                     "transform":{{"translation":[0,0],"rotation":0,"scale":[1,1]}}}}"#
+            ));
+        }
+        let text = format!(
+            r#"{{"id":1,"name":"nested","high_water_mark":100000,"root":2,"nodes":[{}]}}"#,
+            nodes.join(",")
+        );
+        crate::json::parse(text.as_bytes()).expect("the test document parses")
+    }
+
+    /// Deformers nested past their own cap are refused by **that** cap, well
+    /// before the tree depth limit the same walk enforces.
+    ///
+    /// The two limits read one ancestor chain and the deformer one is the
+    /// tighter, so a stack of cages one past it must name the deformer limit —
+    /// a refusal naming `TreeDepth` would mean the nesting cap never fires at
+    /// all, and `deformer-nesting-over-limit` would be a fixture for a rule
+    /// that is not there.
+    #[test]
+    fn deformers_nested_past_their_cap_are_refused_by_that_cap() {
+        let limit = crate::limits::declared_limit(LimitKind::DeformerNestingDepth).expect("figure");
+        let depth = crate::limits::declared_limit(LimitKind::TreeDepth).expect("a figure");
+        assert!(limit < depth, "or this test proves nothing");
+
+        let Err(refused) = decode(&nested_cages(limit + 1), FormatVersion::CURRENT) else {
+            panic!("deformers past the nesting cap are refused");
+        };
+        assert!(
+            matches!(
+                refused,
+                Rejection::LimitExceeded {
+                    limit: LimitKind::DeformerNestingDepth,
+                    ..
+                }
+            ),
+            "{refused:?}"
+        );
+
+        decode(&nested_cages(limit), FormatVersion::CURRENT)
+            .expect("and a stack at the cap is not — the fixture must sit just over");
+    }
+
+    /// An entry of an unfamiliar kind is **not** counted as a deformer, so a
+    /// tree alternating cages with unknown kinds is charged for the cages only.
+    ///
+    /// It may well be a deformer at the version that wrote it. This build
+    /// derives nothing for it, so counting it would refuse a file for work
+    /// nobody does — the mirror of the depth walk, which counts the entry
+    /// because the entry is there.
+    #[test]
+    fn an_unfamiliar_kind_does_not_count_against_the_deformer_cap() {
+        let later = FormatVersion {
+            major: FormatVersion::CURRENT.major,
+            minor: FormatVersion::CURRENT.minor + 1,
+        };
+        let limit = crate::limits::declared_limit(LimitKind::DeformerNestingDepth).expect("figure");
+
+        let mut nodes = Vec::new();
+        for step in 0..(limit * 2) {
+            let id = 2 + step;
+            let parent = if step == 0 { 0 } else { id - 1 };
+            let body = if step % 2 == 1 {
+                r#""kind":"warp_deformer""#.to_string()
+            } else {
+                r#""kind":"cage","rows":2,"columns":2,"extent":[8,8]"#.to_string()
+            };
+            nodes.push(format!(
+                r#"{{"id":{id},"parent":{parent},"name":"n{id}",{body},
+                     "transform":{{"translation":[0,0],"rotation":0,"scale":[1,1]}}}}"#
+            ));
+        }
+        let text = format!(
+            r#"{{"id":1,"name":"mixed","high_water_mark":100000,"root":2,"nodes":[{}]}}"#,
+            nodes.join(",")
+        );
+        let doc = crate::json::parse(text.as_bytes()).expect("the test document parses");
+        decode(&doc, later).expect("only the cages count, and there are exactly the cap of them");
     }
 }

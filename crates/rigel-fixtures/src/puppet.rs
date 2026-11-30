@@ -205,6 +205,76 @@ pub const PROVISIONAL_CAGE_COLUMNS: u64 = 256;
 /// this one.**
 pub const PROVISIONAL_CAGE_GRID_POINTS: u64 = 16_384;
 
+/// The limit on one chain deformer's `joints`.
+///
+/// No `stress` dimension counts a chain's joints, so this is a `Provisional`
+/// figure in `limits.rs`'s sense. **The figure in
+/// `crates/rigel-format/src/limits.rs` must match this one**, or
+/// `rigged:joints-over-limit` stops being just over anything.
+pub const PROVISIONAL_CHAIN_JOINTS: u64 = 256;
+
+/// The limit on how deep **deformers** may nest over one node, well below the
+/// tree-depth limit (`docs/format.md`, *Load limits*).
+///
+/// Provisional: `WORK-9` adds a nesting-depth row to the workload dimension
+/// table and `LIM-4` then fixes this at four times it. **The figure in
+/// `crates/rigel-format/src/limits.rs` must match this one**, or
+/// `deformer-nesting-over-limit` stops being just over anything.
+pub const PROVISIONAL_DEFORMER_NESTING: u64 = 16;
+
+/// The limit on **install work**, in operations — the one limit that is about
+/// how long a load takes rather than what it holds (`docs/format.md`, *Load
+/// limits*; `docs/evaluation.md`, *Install derivation*).
+///
+/// Exactly 256 cubed, which is what makes a just-over fixture expressible: the
+/// dominant term is cubic in a parameter grid's rows plus columns, so the charge
+/// moves in jumps and a figure between two cubes has no file sitting just over
+/// it. **The figure in `crates/rigel-format/src/limits.rs` must match this
+/// one**, or `install-work-worst-case:over` stops being just over anything.
+pub const INSTALL_WORK_LIMIT: u64 = 16_777_216;
+
+/// Keypoints on `install-work-worst-case`'s diagonal parameter.
+///
+/// The worst case `docs/concerns/performance.md` records: a **sparse
+/// two-dimensional parameter** whose keypoints lie on a diagonal, so every
+/// coordinate on both axes is distinct and the derived grid is maximally sparse.
+/// A diagonal of `n` keypoints has a grid span of `2n`, and the fill solve is
+/// cubic in it — so this count and the next one straddle [`INSTALL_WORK_LIMIT`]:
+/// `2 * 127` cubed is under it and `2 * 128` cubed is over, and the two fixtures
+/// differ by **one keypoint**.
+///
+/// A complete grid of the same keypoint count has a span of about `2 * sqrt(n)`
+/// and costs nothing, which is why no ordinary rig reaches this limit and why no
+/// fixture did before these two.
+pub const INSTALL_WORK_DIAGONAL_KEYPOINTS: u64 = 127;
+
+/// The install-work pair straddles the limit — **at compile time**, because
+/// neither half is visible in the files and both can be lost by an edit
+/// elsewhere.
+///
+/// The charge is dominated by a cubic term, so it moves in jumps: the pair can
+/// differ by one keypoint only while the limit sits between the right two cubes.
+/// And the nesting term — one two-by-two cage per level charged against the
+/// deformers above it, then one quad beneath all of them — is what makes the
+/// fixture *the worst case* rather than merely a large parameter, and it pushes
+/// the under-case up. Raising the nesting cap far enough carries that fixture
+/// over the limit, and it would then be a just-over fixture for the wrong side
+/// of its own pair.
+const _: () = {
+    let nesting = 2 * PROVISIONAL_DEFORMER_NESTING * (PROVISIONAL_DEFORMER_NESTING - 1)
+        + 4 * PROVISIONAL_DEFORMER_NESTING;
+    let under = 2 * INSTALL_WORK_DIAGONAL_KEYPOINTS;
+    assert!(
+        nesting + under * under * under <= INSTALL_WORK_LIMIT,
+        "install-work-worst-case must load"
+    );
+    let over = under + 2;
+    assert!(
+        nesting + over * over * over > INSTALL_WORK_LIMIT,
+        "install-work-worst-case:over must be refused"
+    );
+};
+
 /// The most keyframes one track may carry, from `docs/format.md` *Load limits*.
 ///
 /// `rigged:keyframes-over-aggregate` has to stay at or under it on every track,
@@ -1014,6 +1084,111 @@ pub fn chain_folded() -> Doc {
         ]),
     );
     root.insert("root".into(), json!(N_ROOT));
+    root.insert(
+        "textures".into(),
+        json!([{
+            "authored_size": [64, 64],
+            "crop": [16, 12, 24, 20],
+            "id": T_FACE,
+            "name": "face",
+        }]),
+    );
+    Doc::new(Value::Object(root))
+}
+
+/// The puppet the install-work limit is built against: deformers nested to a
+/// stated depth with art beneath all of them, and a **sparse two-dimensional
+/// parameter** whose keypoints lie on a diagonal.
+///
+/// The two terms of the install charge, one fixture:
+///
+/// - `levels` nested cages, each a two-by-two grid, with one part beneath all of
+///   them — *deformers nested to the declared cap with every vertex beneath all
+///   of them*, which is `docs/concerns/security.md`'s worst-case legal file;
+/// - `diagonal_keypoints` keypoints at `(i, i)`, which makes every coordinate on
+///   both axes distinct and the derived grid maximally sparse. The fill solve is
+///   cubic in rows plus columns, and this is where the charge actually lives: the
+///   nesting term is in the hundreds and this one in the millions.
+///
+/// **No binding reads the diagonal parameter**, so the fixture carries the
+/// factorisation term and not the per-binding one. A binding would have to carry
+/// one entry per keypoint, which is a second large collection in the file for no
+/// extra assertion.
+///
+/// Nothing here is a variant of [`rigged`]: the shape is a deep stack of
+/// deformers and a parameter with more keypoints than `rigged` has nodes, and
+/// imposing it on `rigged` would reshape the puppet every other fixture is a
+/// variant of.
+pub fn install_work_worst_case(levels: u64, diagonal_keypoints: u64) -> Doc {
+    assert!(levels >= 1, "the root is a cage, so there is always one");
+    // Numbered clear of `rigged`'s blocks, and clear of the textures in
+    // particular: a cage sharing a texture's identifier is a duplicate, and the
+    // fixture would be refused for that rather than for its install cost.
+    const FIRST: u64 = 100;
+    let mut nodes = Vec::new();
+    for level in 0..levels {
+        let id = FIRST + level;
+        let parent = if level == 0 { 0 } else { id - 1 };
+        nodes.push(cage_node(
+            id,
+            &format!("cage_{level}"),
+            parent,
+            2,
+            2,
+            CAGE_EXTENT,
+        ));
+    }
+    let mut part = node(
+        FIRST + levels,
+        "part",
+        "art",
+        FIRST + levels - 1,
+        identity(),
+    );
+    {
+        let object = part.as_object_mut().expect("a node is an object");
+        object.insert("texture".into(), json!(T_FACE));
+        object.insert("mesh".into(), quad(64.0, 64.0));
+    }
+    nodes.push(part);
+
+    let mut parameters = Vec::new();
+    if diagonal_keypoints > 0 {
+        let last = (diagonal_keypoints - 1) as f64;
+        let keypoints: Vec<Value> = (0..diagonal_keypoints)
+            .map(|step| {
+                let at = step as f64;
+                let mut keypoint = json!({"id": 1000 + step, "position": [at, at]});
+                if step == 0 {
+                    keypoint
+                        .as_object_mut()
+                        .expect("a keypoint is an object")
+                        .insert("neutral".into(), json!(true));
+                }
+                keypoint
+            })
+            .collect();
+        parameters.push(json!({
+            "axes": [
+                {"polarity": "unipolar", "range": [0.0, last]},
+                {"polarity": "unipolar", "range": [0.0, last]},
+            ],
+            "id": P_HEAD_TURN,
+            "keypoints": keypoints,
+            "name": "diagonal",
+        }));
+    }
+
+    let mut root = Map::new();
+    root.insert("composition_mode".into(), json!("sum"));
+    root.insert("high_water_mark".into(), json!(HIGH_WATER_MARK));
+    root.insert("id".into(), json!(5));
+    root.insert("name".into(), json!("install-work-worst-case"));
+    root.insert("nodes".into(), Value::Array(nodes));
+    if !parameters.is_empty() {
+        root.insert("parameters".into(), Value::Array(parameters));
+    }
+    root.insert("root".into(), json!(FIRST));
     root.insert(
         "textures".into(),
         json!([{

@@ -36,6 +36,7 @@
 mod archive;
 pub mod containment;
 mod decode;
+mod install_work;
 mod json;
 pub mod limits;
 pub mod load;

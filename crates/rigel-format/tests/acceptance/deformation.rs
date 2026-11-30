@@ -1402,10 +1402,6 @@ fn inf_1_a_deformers_stored_form_does_not_grow_with_what_is_beneath_it() {
 /// just-under fixture loads, so every other limit is cleared, and the just-over
 /// one is refused as a limit. The influence-derivation counter half is S4c's.
 #[test]
-#[ignore = "needs install-work-worst-case and install-work-worst-case:over — \
-            deformers nested to the declared cap with every vertex beneath all of \
-            them, inside every memory limit, and a variant one past the \
-            install-work limit. See WORK-1"]
 fn work_1_the_install_bound_is_checked_before_any_derivation_runs() {
     load(&fixture("install-work-worst-case"))
         .expect("inside the bound and inside every memory limit, it loads");
@@ -1433,9 +1429,6 @@ fn work_1_the_install_bound_is_checked_before_any_derivation_runs() {
 /// criteria name quantities rather than kinds, so there is nothing an
 /// implementation-blind test can name. Reported as a gap.
 #[test]
-#[ignore = "needs rigged:joints-over-limit — a chain one joint past \
-            ChainJointCount, clearing every neighbouring limit. See WORK-7, and \
-            the ChainJointCount row of limits_completeness.rs OWED"]
 fn work_7_joints_per_chain_has_a_fixture_just_over_its_limit() {
     let figure = declared_limit(LimitKind::ChainJointCount).expect("a declared figure");
     match load(&fixture("rigged:joints-over-limit")).expect_err("one joint over is refused") {

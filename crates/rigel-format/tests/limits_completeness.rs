@@ -61,6 +61,16 @@ const JUST_OVER: &[(LimitKind, &str)] = &[
     // sits inside both factor limits and over their product, so a build with
     // two independent checks and no product one accepts it.
     (LimitKind::CageGridPointCount, "rigged:cage-grid-over-limit"),
+    (LimitKind::ChainJointCount, "rigged:joints-over-limit"),
+    (
+        LimitKind::DeformerNestingDepth,
+        "deformer-nesting-over-limit",
+    ),
+    // The one limit that is about how long a load takes rather than what it
+    // holds. Its fixture is one keypoint past its sibling
+    // `install-work-worst-case`, which loads — so *refused by this limit and not
+    // a neighbour* is asserted differentially as well as by this walk.
+    (LimitKind::InstallWork, "install-work-worst-case:over"),
 ];
 
 /// A kind whose just-over fixture does not exist yet, and what stands between
@@ -122,11 +132,6 @@ const OWED: &[(LimitKind, &str)] = &[
     (
         LimitKind::ResponseCurvePoints,
         "buildable by hand and not built yet",
-    ),
-    (
-        LimitKind::ChainJointCount,
-        "buildable by hand and not built yet; `rigged:physics-chain` stops at \
-         twelve links",
     ),
     (
         LimitKind::StringBytes,

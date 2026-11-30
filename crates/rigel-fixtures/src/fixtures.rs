@@ -340,6 +340,7 @@ pub fn all() -> Vec<Fixture> {
     cages(&mut c);
     chains(&mut c);
     joint_bindings(&mut c);
+    install_work(&mut c);
     containers(&mut c);
     c.0
 }
@@ -616,7 +617,40 @@ fn chains(c: &mut Catalogue) {
             );
         },
     );
+
+    // **The just-over fixture `ChainJointCount` has owed since the kind
+    // landed.** `rigged`'s own chain, extended rather than replaced, so the two
+    // `joint` bindings on it keep resolving and the file carries one defect.
+    // Every added joint is a whole link clear of the one before it, so the link
+    // floor cannot fire first, and the joints are appended after the last, so
+    // the one a length binding drives is still not the chain's last (`JNT-9`).
+    c.variant(
+        "rigged:joints-over-limit",
+        Expect::Rejected,
+        "a chain one joint past the provisional chain-joint load limit",
+        |doc| {
+            let joints = doc
+                .node(N_CHAIN)
+                .get_mut("joints")
+                .and_then(Value::as_array_mut)
+                .expect("the chain's joints");
+            let mut y = 12.0;
+            let mut id = OVER_JOINTS_FIRST_ID;
+            while (joints.len() as u64) < PROVISIONAL_CHAIN_JOINTS + 1 {
+                y += 6.0;
+                joints.push(json!({"id": id, "position": [24.0, y]}));
+                id += 1;
+            }
+        },
+    );
 }
+
+/// Where `rigged:joints-over-limit`'s added joints start numbering.
+///
+/// Clear of every identifier `rigged` carries and of the `SPARE` block the
+/// variants allocate from, and far below the high-water mark — an identifier
+/// above that is a defect of its own and this fixture carries one already.
+const OVER_JOINTS_FIRST_ID: u64 = 2000;
 
 // ----------------------------------------------------------- the joint binding
 
@@ -796,6 +830,79 @@ fn joint_bindings(c: &mut Catalogue) {
 /// 128 by 129 is 16512 grid points against a limit of 16384, with each factor
 /// half of its own limit.
 const OVER_GRID_ROWS: u64 = 128;
+
+// ----------------------------------------------------------- install work
+
+/// The two limits that are about **how long a load takes** rather than what it
+/// holds: install work, and the deformer nesting depth limited alongside it.
+///
+/// `docs/format.md` *Load limits*: a file can be inside every memory figure and
+/// still take minutes to install, because deriving influence allocates almost
+/// nothing. Nothing above these can see such a file, and a load that never
+/// finishes is neither a load that failed nor one that succeeded — so
+/// [I4](../../../docs/invariants.md) does not bite either.
+///
+/// **The pair that makes the install-work limit testable differs by one
+/// keypoint.** The charge is dominated by a cubic term, so it moves in jumps;
+/// `INSTALL_WORK_LIMIT` is exactly 256 cubed so that a diagonal of 127 keypoints
+/// sits under it and one of 128 sits over.
+fn install_work(c: &mut Catalogue) {
+    let worst_case = puppet::install_work_worst_case(
+        PROVISIONAL_DEFORMER_NESTING,
+        INSTALL_WORK_DIAGONAL_KEYPOINTS,
+    );
+    c.push(
+        "install-work-worst-case",
+        Expect::Accepted,
+        "deformers nested to the declared cap with every vertex beneath all of them, \
+         and a sparse two-dimensional parameter one keypoint short of the install-work \
+         limit — inside every memory limit, and it loads",
+        archive_of(
+            &worst_case,
+            VERSION_MAJOR,
+            VERSION_MINOR,
+            &[puppet::texture_payloads()[0].clone()],
+        ),
+    );
+
+    // One keypoint more on the same diagonal. Every other count is unchanged,
+    // so the only limit this is over is the install-work one — which is what a
+    // just-over fixture has to be able to say.
+    let over = puppet::install_work_worst_case(
+        PROVISIONAL_DEFORMER_NESTING,
+        INSTALL_WORK_DIAGONAL_KEYPOINTS + 1,
+    );
+    c.push(
+        "install-work-worst-case:over",
+        Expect::Rejected,
+        "the same puppet with one more keypoint on the diagonal, which puts the fill \
+         solve one step past the install-work limit",
+        archive_of(
+            &over,
+            VERSION_MAJOR,
+            VERSION_MINOR,
+            &[puppet::texture_payloads()[0].clone()],
+        ),
+    );
+
+    // Deformers one past their own cap, with no parameter at all: the nesting
+    // limit fires in the reader's tree walk, before any install charge is
+    // computed, so this fixture cannot be refused by the install-work limit
+    // standing behind it.
+    let nested = puppet::install_work_worst_case(PROVISIONAL_DEFORMER_NESTING + 1, 0);
+    c.push(
+        "deformer-nesting-over-limit",
+        Expect::Rejected,
+        "one more nested cage than the deformer nesting cap admits, carrying no \
+         parameter, so nothing but that cap is exceeded",
+        archive_of(
+            &nested,
+            VERSION_MAJOR,
+            VERSION_MINOR,
+            &[puppet::texture_payloads()[0].clone()],
+        ),
+    );
+}
 
 // ------------------------------------------------------------------ the base
 
@@ -2855,6 +2962,61 @@ fn identifiers(c: &mut Catalogue) {
                 .as_object_mut()
                 .unwrap()
                 .insert("id".into(), json!(HIGH_WATER_MARK + 1));
+        },
+    );
+
+    // **The identity rules reach an entry of a kind this build cannot read.**
+    // `EXT-7` governs what the API *reports*, and an opaque entry is no reported
+    // entity; uniqueness and the high-water mark are **file-integrity** rules,
+    // which report nothing and read no field but `id`. Without these two the
+    // next identifier this build issues collides with an opaque one, and a
+    // future build that understands that kind sees two entities sharing it —
+    // written by us, out of a file we accepted.
+    //
+    // Both declare the later minor, which is what licenses an unfamiliar kind
+    // at all. One defect each, and two different rules.
+    c.variant_at(
+        "rigged:future-minor-kind-dup-id",
+        Expect::Rejected,
+        "a node of a kind this build does not know, sharing a texture's identifier, \
+         in a later-version file",
+        VERSION_MAJOR,
+        VERSION_MINOR + 1,
+        |doc| {
+            // Childless, so nothing beneath it is orphaned by the collision and
+            // the file carries exactly one defect.
+            doc.push_node(puppet::leaf_node(
+                T_FACE,
+                "warp_deformer",
+                "warp_field",
+                N_BODY,
+            ));
+        },
+    );
+
+    c.variant_at(
+        "rigged:future-minor-binding-kind-above-mark",
+        Expect::Rejected,
+        "a binding of a kind this build does not know, carrying an identifier above \
+         the high-water mark, in a later-version file",
+        VERSION_MAJOR,
+        VERSION_MINOR + 1,
+        |doc| {
+            let binding = json!({
+                "id": HIGH_WATER_MARK + 1,
+                "kind": "warp",
+                "parameter": P_BODY_LEAN,
+                "target": N_BODY,
+                "values": [
+                    {"swirl": -0.4}, {"swirl": -0.2}, {"swirl": 0.0},
+                    {"swirl": 0.1}, {"swirl": 0.4}, {"swirl": 0.6},
+                ],
+            });
+            doc.obj()
+                .get_mut("bindings")
+                .and_then(Value::as_array_mut)
+                .expect("rigged carries bindings")
+                .push(binding);
         },
     );
 

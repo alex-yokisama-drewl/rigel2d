@@ -703,15 +703,24 @@ impl<'a> Checks<'a> {
     /// Identifiers unique, none above the high-water mark, none the reserved
     /// zero (`ID-5`, `docs/format.md` — *Identifiers are integers, not UUIDs*).
     ///
-    /// Driven over [`Puppet::identifiers`], which enumerates every piece *What a
-    /// puppet is* lists, so a kind added to that list is covered here without an
-    /// edit.
+    /// Driven over [`Puppet::stored_identifiers`], which enumerates every piece
+    /// *What a puppet is* lists **and every entry this build could not read**,
+    /// so a kind added to that list is covered here without an edit and an
+    /// unfamiliar kind is covered without being reported.
+    ///
+    /// **Not [`Puppet::identifiers`]**, which is what the API *reports* and
+    /// which `EXT-7` requires an opaque entry to stay out of. Uniqueness and the
+    /// high-water mark are file-integrity rules: they report nothing, interpret
+    /// nothing and read no field but `id`, so an entry whose kind we cannot read
+    /// is as bound by them as one we can. Without this an identifier on an
+    /// opaque node or binding is checked by nothing, and the next identifier
+    /// this build issues silently collides with it.
     fn identifiers(&mut self) {
         let mut seen = BTreeSet::new();
         let mut repeated = BTreeSet::new();
         let mut zero = false;
         let mut above = BTreeSet::new();
-        for id in self.puppet.identifiers() {
+        for id in self.puppet.stored_identifiers() {
             if !seen.insert(id) {
                 repeated.insert(id);
             }
@@ -2181,8 +2190,8 @@ mod tests {
     use crate::puppet::{
         Animation, Axis, AxisPolarity, Binding, Cage, ChainDeformer, ChannelMapping,
         CompositionMode, Extensions, Joint, JointDrive, Keyframe, Keypoint, Mesh, Node,
-        OutputSource, Parameter, Part, PhysicsNode, Preserved, ResponseCurve, TextureFlip,
-        TextureRecord, Track,
+        OpaqueBinding, OutputSource, Parameter, Part, PhysicsNode, Preserved, ResponseCurve,
+        TextureFlip, TextureRecord, Track,
     };
 
     /// The cage every test subject here carries: a three-by-four grid, which
@@ -2915,6 +2924,46 @@ mod tests {
         let mut broken = subject();
         broken.high_water_mark = 30;
         assert_names(&broken, Rule::IdentifierWithinHighWaterMark);
+    }
+
+    /// An identifier carried by an entry of an **unfamiliar kind** is bound by
+    /// both identity rules, although the entry itself is reported nowhere.
+    ///
+    /// `EXT-7` governs what the API reports; these two are file-integrity rules
+    /// and report nothing. Without this, the next identifier the build issues
+    /// collides with an opaque one and a future build that understands that kind
+    /// sees two entities sharing it — written by us, from a file we accepted.
+    #[test]
+    fn an_opaque_entrys_identifier_is_bound_by_both_identity_rules() {
+        let opaque_node = |id: u64, parent: u64| OpaqueNode {
+            id: Id(id),
+            parent: Id(parent),
+            kind: String::from("warp_deformer"),
+            source: Vec::new(),
+        };
+
+        let mut clear = subject();
+        clear.preserved.opaque_nodes.push(opaque_node(90, 2));
+        assert_eq!(rules(&clear), Vec::new(), "90 is free and under the mark");
+
+        let mut collides = subject();
+        collides.preserved.opaque_nodes.push(opaque_node(3, 2));
+        assert_names(&collides, Rule::IdentifiersUnique);
+
+        let mut above = subject();
+        above
+            .preserved
+            .opaque_nodes
+            .push(opaque_node(above.high_water_mark + 1, 2));
+        assert_names(&above, Rule::IdentifierWithinHighWaterMark);
+
+        let mut binding = subject();
+        binding.preserved.opaque_bindings.push(OpaqueBinding {
+            id: Id(binding.high_water_mark + 1),
+            kind: String::from("warp"),
+            source: Vec::new(),
+        });
+        assert_names(&binding, Rule::IdentifierWithinHighWaterMark);
     }
 
     // ------------------------------------------------------------- tree

@@ -259,6 +259,42 @@ impl Puppet {
         out
     }
 
+    /// The identifier of every entity **stored in the file**, the opaque ones
+    /// included.
+    ///
+    /// [`Puppet::identifiers`]'s companion, and deliberately a second
+    /// enumeration rather than a widening of it. The two answer different
+    /// questions:
+    ///
+    /// - [`Puppet::identifiers`] is *what this build reports*. An entity of a
+    ///   kind this build cannot read is **no reported entity** (`EXT-7`), so it
+    ///   is not there, and removing it from a file changes nothing this function
+    ///   returns.
+    /// - this one is *what the file contains*. Uniqueness and the high-water
+    ///   mark are **file-integrity** rules (`ID-1`, `ID-5`): checking them
+    ///   reports nothing and interprets nothing, so they bind an opaque entry
+    ///   like any other.
+    ///
+    /// **The bite is a silent collision.** `docs/format.md` has a writer take
+    /// the high-water mark from the file it read, and never reuse an identifier.
+    /// An opaque identifier above an unchecked mark means the next identifier
+    /// this build issues collides with it — and a future build that understands
+    /// that kind then sees two entities sharing one, written by us, out of a
+    /// file we accepted.
+    ///
+    /// Order is unspecified; callers compare as sets.
+    pub fn stored_identifiers(&self) -> Vec<Id> {
+        let mut out = self.identifiers();
+        out.extend(self.preserved.opaque_nodes.iter().map(|node| node.id));
+        out.extend(
+            self.preserved
+                .opaque_bindings
+                .iter()
+                .map(|binding| binding.id),
+        );
+        out
+    }
+
     /// Issues an identifier that has never been issued for this puppet.
     ///
     /// Takes the next value from [`Puppet::high_water_mark`] and advances it, so
@@ -1191,6 +1227,47 @@ mod tests {
              joint, the texture, the parameter and its keypoint, the binding, \
              the animation and its track, and the channel mapping"
         );
+    }
+
+    /// An opaque entry is **no reported entity** and **is** a stored one.
+    ///
+    /// The whole of why there are two enumerations: `EXT-7` governs the first
+    /// and `ID-1`/`ID-5` the second, and a build that merged them would answer
+    /// one criterion by breaking the other.
+    #[test]
+    fn an_opaque_entry_is_stored_and_is_not_reported() {
+        let mut subject = one_of_everything();
+        subject.preserved.opaque_nodes.push(OpaqueNode {
+            id: Id(101),
+            parent: Id(2),
+            kind: "warp_deformer".to_owned(),
+            source: Vec::new(),
+        });
+        subject.preserved.opaque_bindings.push(OpaqueBinding {
+            id: Id(102),
+            kind: "warp".to_owned(),
+            source: Vec::new(),
+        });
+
+        let reported = subject.identifiers();
+        assert!(
+            !reported.contains(&Id(101)),
+            "an opaque node is not reported"
+        );
+        assert!(
+            !reported.contains(&Id(102)),
+            "and neither is an opaque binding"
+        );
+
+        let stored = subject.stored_identifiers();
+        assert!(
+            stored.contains(&Id(101)),
+            "the file contains it all the same"
+        );
+        assert!(stored.contains(&Id(102)));
+        for id in reported {
+            assert!(stored.contains(&id), "{id:?} is reported and not stored");
+        }
     }
 
     #[test]

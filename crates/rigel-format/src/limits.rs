@@ -13,9 +13,18 @@
 //! dimension**, and those dimensions are committed in
 //! `docs/requirements/platform.md`, *The reference puppet and the stress
 //! puppet*. The table is what these are derived from, so most of these figures
-//! are derived rather than chosen. [`Figure::basis`] says which of
-//! the three each one is and [`Figure::note`] says how it was reached, so that
+//! are derived rather than chosen. [`Figure::basis`] says which kind of figure
+//! each one is and [`Figure::note`] says how it was reached, so that
 //! nothing here is a number without a reason behind it.
+//!
+//! # What is not a multiple of the workload
+//!
+//! Two bases exist because two figures are about something else. A
+//! [`Basis::Memory`] figure stops a file exhausting memory; a [`Basis::Work`]
+//! figure stops one taking minutes to install. Each says so in its own doc
+//! comment, and each is deliberately not a multiple of a `stress` dimension —
+//! which is how the keyframe limits came to carry a figure a one-minute
+//! animation already exceeded.
 //!
 //! Two traps in that table, both stated in it:
 //!
@@ -161,6 +170,41 @@ pub enum LimitKind {
     /// bound nothing they did not already bound — the same test
     /// [`LimitKind::TotalKeyframeCount`] carries.
     CageGridPointCount,
+    /// **Deformers on the path from the root to any one node**, counted through
+    /// every entry of the stored tree and refused well below
+    /// [`LimitKind::TreeDepth`].
+    ///
+    /// Nesting is what multiplies install work: a point beneath *n* deformers
+    /// has its influence derived *n* times, so the depth is the multiplier in
+    /// [`LimitKind::InstallWork`]'s first term and bounding it bounds the
+    /// multiplier before the sum is taken (`docs/format.md`, *Load limits* —
+    /// *the deformer nesting depth is limited alongside it*).
+    ///
+    /// A node of a kind this build does not recognise is **not** counted as a
+    /// deformer. It may be one at the version that wrote it, but this build
+    /// derives nothing for it, so counting it would charge work nobody does.
+    /// Its children are walked through all the same — the entries are there and
+    /// so are the deformers above them (`UNK-5`).
+    DeformerNestingDepth,
+    /// **Operations the install derivation performs over a whole puppet**,
+    /// computed from stored counts before any derivation runs.
+    ///
+    /// The one limit that is not about memory. A file can be inside every
+    /// figure above and still take minutes to install, because deriving
+    /// influence allocates almost nothing: nesting multiplies the derivation
+    /// over points, and filling a **sparse two-dimensional parameter** solves a
+    /// system cubic in its grid's rows plus columns. A load that never finishes
+    /// is neither a load that failed nor one that succeeded, so
+    /// [`I4`](../../../docs/invariants.md) does not bite and nothing reports a
+    /// failure either (`docs/format.md`, *Load limits*;
+    /// `docs/evaluation.md`, *Install derivation*).
+    ///
+    /// **Checked at load and never at install**, because install cannot fail:
+    /// there is no refusal path once it has started.
+    ///
+    /// What the charge counts is in `crate::install_work`, which is the one
+    /// place the function lives.
+    InstallWork,
     /// Bytes in any stored string.
     StringBytes,
     /// Namespaces carried under **one object's** `x` marker — how many distinct
@@ -208,6 +252,8 @@ impl LimitKind {
         LimitKind::CageRowCount,
         LimitKind::CageColumnCount,
         LimitKind::CageGridPointCount,
+        LimitKind::DeformerNestingDepth,
+        LimitKind::InstallWork,
         LimitKind::StringBytes,
         LimitKind::ExtensionNamespaceCount,
         LimitKind::ExtensionDataBytes,
@@ -243,6 +289,8 @@ impl LimitKind {
             LimitKind::CageRowCount => "cage-row-count",
             LimitKind::CageColumnCount => "cage-column-count",
             LimitKind::CageGridPointCount => "cage-grid-point-count",
+            LimitKind::DeformerNestingDepth => "deformer-nesting-depth",
+            LimitKind::InstallWork => "install-work",
             LimitKind::StringBytes => "string-bytes",
             LimitKind::ExtensionNamespaceCount => "extension-namespace-count",
             LimitKind::ExtensionDataBytes => "extension-data-bytes",
@@ -278,6 +326,28 @@ pub enum Basis {
     /// quantity, and is how this kind came to carry a figure a one-minute
     /// animation already exceeded.
     Memory,
+    /// **Set from how long a load may take, not from what it may hold.**
+    ///
+    /// [`Basis::Memory`]'s sibling, for the second shape `docs/format.md`
+    /// *Load limits* names: a file inside every byte figure that still takes
+    /// minutes to install. The quantity is an **operation count** — what the
+    /// install derivation performs — and the figure is what a person waiting
+    /// on a stream will sit through, which is a human-factors argument rather
+    /// than a memory one. Raising it is that argument again.
+    ///
+    /// Not `Provisional`: nothing is missing and no measurement of a *workload*
+    /// would replace it, because the worst case is a shape no workload carries
+    /// — a sparse two-dimensional parameter whose keypoints lie on a diagonal.
+    /// Not `Stress`: install work is cubic in a figure **derived** from stored
+    /// keypoints, a grid's rows plus columns, and no `stress` dimension carries
+    /// that figure, so a multiple of the workload would be a multiple of the
+    /// wrong quantity.
+    ///
+    /// Charged units — stating this in bytes the way [`LimitKind::ParseTreeBytes`]
+    /// does — were considered and rejected: a byte figure standing for an
+    /// operation count is one the next reader has to decode before they can
+    /// judge it.
+    Work,
 }
 
 /// One kind's stated figure, or its absence.
@@ -541,6 +611,38 @@ pub const FIGURES: &[Figure] = &[
                over nothing",
     },
     Figure {
+        kind: LimitKind::DeformerNestingDepth,
+        limit: Some(16),
+        basis: Basis::Provisional,
+        note: "no dimension: the table counts tree entries and never how deep \
+               deformers nest. WORK-9 adds the row and LIM-4 then fixes this at \
+               four times it. A rig nests a cage over a region and a chain \
+               beneath it — two or three — so 16 is far past any authored rig \
+               and sixteen times below TreeDepth, which is what *well below* \
+               asks for. It must match PROVISIONAL_DEFORMER_NESTING in \
+               crates/rigel-fixtures, or deformer-nesting-over-limit is just \
+               over nothing",
+    },
+    Figure {
+        kind: LimitKind::InstallWork,
+        limit: Some(16_777_216),
+        basis: Basis::Work,
+        note: "set from how long an install may take and not from what it holds. \
+               2^24 operations, where an operation is one point's influence \
+               derived under one deformer or one step of a sparse parameter's \
+               fill solve — each tens of nanoseconds, so the figure is well \
+               under a second of work on the reference machine and far short of \
+               the minutes docs/concerns/performance.md records. The stress \
+               workload charges some four orders of magnitude less, so this is \
+               generous against it the way LIM-4 asks, without being a multiple \
+               of it. It is exactly 256 cubed, so a parameter whose grid is 256 \
+               rows plus columns sits exactly on it and one coordinate more is \
+               over — which is what makes a just-over fixture expressible at \
+               all for a cubic quantity. It must match INSTALL_WORK_LIMIT in \
+               crates/rigel-fixtures, or install-work-worst-case:over is just \
+               over nothing",
+    },
+    Figure {
         kind: LimitKind::StringBytes,
         limit: Some(4096),
         basis: Basis::Provisional,
@@ -662,7 +764,49 @@ mod tests {
                     figure.kind
                 );
             }
+            if figure.basis == Basis::Work {
+                assert!(
+                    figure.note.contains("operation"),
+                    "{:?} is set from bounded work and must say what one \
+                     operation is, or the figure is a number in units nobody \
+                     can re-derive",
+                    figure.kind
+                );
+            }
         }
+    }
+
+    /// `docs/format.md` *Load limits*: the deformer nesting depth is limited
+    /// **well below** `TreeDepth`.
+    ///
+    /// Not merely below. A nesting cap equal to the tree's depth bounds the
+    /// install multiplier at the same figure a stack walk is sized for, which
+    /// is two orders of magnitude more deformers than any rig has.
+    #[test]
+    fn deformer_nesting_is_limited_well_below_the_tree_depth() {
+        let nesting = declared_limit(LimitKind::DeformerNestingDepth).expect("a figure");
+        let tree = declared_limit(LimitKind::TreeDepth).expect("a figure");
+        assert!(
+            nesting * 8 <= tree,
+            "deformer nesting is capped at {nesting} against a tree depth of \
+             {tree}, which is not *well below* it"
+        );
+        assert!(nesting >= 2, "a deformer must be allowed to nest at all");
+    }
+
+    /// The install-work figure is a perfect cube, so that a just-over fixture
+    /// exists at all.
+    ///
+    /// The dominant term is cubic in a parameter grid's rows plus columns, and
+    /// that term moves in jumps. A figure between two cubes is one no fixture
+    /// can sit *just* over: the nearest file above it is the next cube, which
+    /// may be half as much again. `install-work-worst-case` and its `:over`
+    /// sibling differ by one keypoint only because this figure is 256 cubed.
+    #[test]
+    fn the_install_work_figure_is_a_cube() {
+        let figure = declared_limit(LimitKind::InstallWork).expect("a figure");
+        let root = (figure as f64).cbrt().round() as u64;
+        assert_eq!(root * root * root, figure, "{figure} is not a cube");
     }
 
     /// `LIM-4` fixes a derived limit at four times a `stress` dimension, and

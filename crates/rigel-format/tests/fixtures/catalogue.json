@@ -698,6 +698,18 @@
     },
     {
       "expect": "rejected",
+      "file": "rigged.future-minor-kind-dup-id.rigel2d",
+      "name": "rigged:future-minor-kind-dup-id",
+      "note": "a node of a kind this build does not know, sharing a texture's identifier, in a later-version file"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.future-minor-binding-kind-above-mark.rigel2d",
+      "name": "rigged:future-minor-binding-kind-above-mark",
+      "note": "a binding of a kind this build does not know, carrying an identifier above the high-water mark, in a later-version file"
+    },
+    {
+      "expect": "rejected",
       "file": "rigged.id-zero.rigel2d",
       "name": "rigged:id-zero",
       "note": "an entity carrying the reserved identifier zero"
@@ -884,6 +896,12 @@
     },
     {
       "expect": "rejected",
+      "file": "rigged.joints-over-limit.rigel2d",
+      "name": "rigged:joints-over-limit",
+      "note": "a chain one joint past the provisional chain-joint load limit"
+    },
+    {
+      "expect": "rejected",
       "file": "rigged.joint-length-nonfinite.rigel2d",
       "name": "rigged:joint-length-nonfinite",
       "note": "a joint binding whose length scale is not finite at one keypoint"
@@ -941,6 +959,24 @@
       "file": "rigged.joint-binding-on-a-node.rigel2d",
       "name": "rigged:joint-binding-on-a-node",
       "note": "a joint binding whose target is a node rather than a joint, which has no link to bend"
+    },
+    {
+      "expect": "accepted",
+      "file": "install-work-worst-case.rigel2d",
+      "name": "install-work-worst-case",
+      "note": "deformers nested to the declared cap with every vertex beneath all of them, and a sparse two-dimensional parameter one keypoint short of the install-work limit — inside every memory limit, and it loads"
+    },
+    {
+      "expect": "rejected",
+      "file": "install-work-worst-case.over.rigel2d",
+      "name": "install-work-worst-case:over",
+      "note": "the same puppet with one more keypoint on the diagonal, which puts the fill solve one step past the install-work limit"
+    },
+    {
+      "expect": "rejected",
+      "file": "deformer-nesting-over-limit.rigel2d",
+      "name": "deformer-nesting-over-limit",
+      "note": "one more nested cage than the deformer nesting cap admits, carrying no parameter, so nothing but that cap is exceeded"
     },
     {
       "expect": "rejected",

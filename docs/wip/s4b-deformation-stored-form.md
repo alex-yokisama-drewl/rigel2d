@@ -15,7 +15,7 @@ new limit has its own rejected fixture; `joints` survives a canonical save in au
 
 ## Status
 
-**Current task:** 5 — the install-work limit.
+**Current task:** 6 — regenerate the workloads and the corpus.
 **Blocked on:** nothing. **One answer is owed and does not block task 2:** the current version
 is **2.1**, and [format.md](../format.md) has been corrected to match. The minor is never zero:
 `VER-4` needs a fixture at an earlier version this build *upgrades*, a differing major is
@@ -29,8 +29,9 @@ and a part that owns its chain deformer. That gap is deliberate and this subsyst
 closes it. Task 2 closed the cage half and task 3 the chain's: **the stored form is now at major
 2 throughout** — a cage, a chain deformer node, and a part that is a leaf. Task 4 added the
 `joint` binding, which was the last of the 1.x shape: **nothing is left of it**, and the
-deformation model's stored form is complete. What tasks 5 and 6 add is the install-work limit
-and the generated workloads, neither of which changes the shape.
+deformation model's stored form is complete. Task 5 added the install-work limit and closed the
+opaque-identifier hole; **it changed no stored shape**, and what is left is task 6's generated
+workloads.
 
 ---
 
@@ -422,7 +423,7 @@ The outcomes, verbatim, for the fixtures this task owed and the one it added:
 | `rigged:future-minor-binding-kind` | accepted, warning naming `"warp"` and binding 950 |
 | `rigged:binding-kind-unfamiliar` | `enumerated-value-known`, at `[kind]` on 950 |
 
-### 5. The install-work limit, and opaque identifiers — `todo`
+### 5. The install-work limit, and opaque identifiers — `done`
 
 **Second item, from task 4b:** `Puppet::identifiers()` does not enumerate opaque material, so an
 identifier on a node or binding of an **unfamiliar kind** is checked for neither uniqueness nor
@@ -445,6 +446,28 @@ alongside it, well below `TreeDepth`.
 fixture is refused by this limit rather than a neighbouring one, and the **sparse two-dimensional
 parameter** case the S4 security sweep found is refused — a parameter whose keypoints lie on a
 diagonal, repeated, which makes install cubic in rows plus columns.
+
+**Done.** `work_1` and `work_7` are un-`#[ignore]`d and pass. **The workspace is green**, and the
+rows still ignored are the `DEG-5` one task 4 reported and `rigel-runtime`'s `grid_*`.
+
+The figures, and the verbatim outcomes:
+
+| Limit | Figure | Derived from |
+|---|---|---|
+| `InstallWork` | 16,777,216 operations, `Basis::Work` | how long a load may take, not what it holds: 256 cubed, under a second at the tens of nanoseconds an influence derivation or a solve step costs, against a stress charge four orders of magnitude below it. A cube so that a just-over fixture is expressible at all |
+| `DeformerNestingDepth` | 16, `Basis::Provisional` | no dimension — `WORK-9` adds one and `LIM-4` then fixes this at four times it. Sixteen times below `TreeDepth`, which is what *well below* asks for |
+
+| Fixture | Outcome |
+|---|---|
+| `install-work-worst-case` | accepted — charges 16,387,608 |
+| `install-work-worst-case:over` | `limit.install-work` — *install work: 16777760 exceeds 16777216* |
+| `deformer-nesting-over-limit` | `limit.deformer-nesting-depth` |
+| `rigged:joints-over-limit` | `limit.chain-joint-count` |
+| `rigged:future-minor-kind-dup-id` | `identifiers-unique`, at 20 |
+| `rigged:future-minor-binding-kind-above-mark` | `identifier-within-high-water-mark`, at 10001 |
+
+`ChainJointCount` moves out of the completeness walk's `OWED` table, which it has sat in since the
+kind landed; the two new kinds go straight into `JUST_OVER`, so `OWED` gained nothing.
 
 ### 6. Regenerate the workloads and the corpus — `todo`
 
@@ -648,6 +671,42 @@ than deleting it.
   the current version, refused; the pair is `EXT-8`'s differential assertion over the kind field,
   and `crates/rigel-fixtures`' own differential test now carries that row.
 
+*(task 5)*
+
+- **`LimitKind::InstallWork` on a new `Basis::Work`**, and `crates/rigel-format/src/install_work.rs`
+  — the closed-form charge it is checked against, in the one place the function lives. The charge
+  has three terms: **point-passes**, which is `evaluation.md`'s *sum over deformers of the points
+  beneath each* reindexed by point so one walk computes it; the **cubic fill factorisation** per
+  two-dimensional parameter, over its derived grid's rows plus columns; and one **quadratic
+  back-substitution per binding** reading such a parameter, because the factorisation is the
+  parameter's and every binding shares it.
+- **The charge is taken at the end of the decoder's `puppet`**, after the tree and the parameters
+  are both read and before anything is installed. **Nothing is derived** — the counts are read and
+  the closed form is evaluated. `install` cannot fail ([I4](../invariants.md)), so there is no
+  refusal path once it starts, which is why this is a load limit and not an install check.
+- **`LimitKind::DeformerNestingDepth`, enforced inside the existing tree-depth walk.** One walk,
+  two limits, because they are two readings of one ancestor chain and a second walk could disagree
+  with this one about what the tree is. An entry of an **unfamiliar kind** is walked *through* and
+  never counted as a deformer: this build derives nothing for a kind it cannot read, so counting
+  one would refuse a file for work nobody does — the mirror of the depth limit, which counts the
+  entry because the entry is there.
+- **`puppet::install_work_worst_case(levels, diagonal_keypoints)`**, and the three fixtures it
+  builds: `install-work-worst-case`, its `:over` sibling **one keypoint further along the
+  diagonal**, and `deformer-nesting-over-limit`. A compile-time `const` assertion in
+  `crates/rigel-fixtures/src/puppet.rs` holds the pair against the limit with the nesting term
+  counted, so an edit to either figure fails the build rather than the suite.
+- **`rigged:joints-over-limit`** — `rigged`'s own chain extended rather than replaced, so its two
+  `joint` bindings keep resolving and the file carries one defect. `ChainJointCount` leaves the
+  completeness walk's `OWED` table with it.
+- **`Puppet::stored_identifiers()`**, beside `Puppet::identifiers()` rather than widening it. The
+  two answer different questions — *what this build reports* against *what the file contains* — and
+  the validator's identity rules now read the second. `EXT-7`'s *no reported entity* is untouched:
+  an opaque node and an opaque binding are still absent from `identifiers()`, still round-trip
+  byte-identically, and removing one still changes no evaluated geometry and no draw order.
+- **`rigged:future-minor-kind-dup-id` and `rigged:future-minor-binding-kind-above-mark`** — one
+  subject each (a node, a binding) and one rule each, so the corpus carries the data the reopened
+  rules run on ([concerns/data.md](../concerns/data.md)).
+
 **Decisions made:**
 
 - **2.1 rather than 2.0**, above in *Decisions*. Touches `[proposed]` — flagged.
@@ -793,6 +852,39 @@ than deleting it.
   the kind, which means running a load and reading a report back; a script would have to re-parse
   the enums out of Rust source and shell out to the validator. `tests/limits_completeness.rs`
   made the same call for the same reason and its header says so.
+
+*(task 5)*
+
+- **The install-work figure is 16,777,216 operations**, where an operation is one point's influence
+  derived under one deformer or one step of a sparse parameter's fill solve. Both are tens of
+  nanoseconds, which is what makes one figure over the two meaningful, and the figure is therefore
+  **under a second** of install work — far short of the minutes
+  [concerns/performance.md](../concerns/performance.md) records and far above the stress workload's
+  charge, which is four orders of magnitude below it. Derived from how long a person waiting on a
+  stream will sit through, which is what `Basis::Work` means.
+- **It is exactly 256 cubed, and that is load-bearing rather than tidy.** The dominant term is
+  cubic, so the charge moves in jumps and a figure between two cubes has no file sitting *just*
+  over it — `LIM-1`'s just-over fixture would be unbuildable and the kind would sit in `OWED` with
+  no route out. A unit test holds the figure to a cube for that reason.
+- **The deformer nesting cap is 16, on `Basis::Provisional` rather than `Basis::Work`.** `WORK-5`
+  says the stress workload will declare its nesting depth and `WORK-9` adds the row, so this is a
+  figure a dimension is coming for — which is exactly what `Provisional` marks. Keeping it off
+  `Work` also keeps that basis meaning one thing: a figure stated in install operations.
+- **The fill factorisation is charged for every two-dimensional parameter, not only the sparse
+  ones**, although a complete grid skips the solve entirely. A bound has to hold for whatever the
+  install pass does, and which parameters that pass skips is S4c's business rather than the
+  reader's; charging them all costs an ordinary rig nothing, because an authored grid is small and
+  the term is cubic in a small number. Over-charging is safe; under-charging is the hole.
+- **The install charge is the last limit in the decoder**, because it is the only one computed
+  from the rest. Everything else is checked as its collection is read; this one needs the tree and
+  the parameters together.
+- **The nesting limit fires before the install charge on any file over both.** Deformers are a
+  subset of entries, so a deformer chain past its own cap is the smaller file and the more specific
+  rejection. `deformer-nesting-over-limit` carries no parameter at all, so the install limit cannot
+  stand behind it.
+- **`stored_identifiers()` is a second enumeration and not a flag on the first.** A predicate
+  parameter would make every caller decide which question it is asking, and the one place it is
+  easy to get wrong — the validator — is the one place a wrong answer is silent.
 
 **Contradicts docs:**
 
@@ -995,6 +1087,46 @@ than deleting it.
   not list the fixtures added since task 2**, now three more. Task 3 reported it; nothing checks
   it, because `catalogue.json` is generated from the builder and the suite reads that.
 
+*(task 5)*
+
+- **[format.md](../format.md), *Load limits*: "**The basis is `[open]`** — the existing bases are
+  workload multiples and memory, and this is neither."** It is settled: the build carries
+  `Basis::Work`, and the document still records the question and still says *nothing may assume
+  either*. That sentence and the two options it offers want replacing by the answer. **Not edited
+  here** — it is a `[proposed]` section and routing is not an implementer's.
+- **[evaluation.md](../evaluation.md), *Install derivation*, states only one of the two terms.**
+  *It is the sum over deformers of the points beneath each* is the whole of the function there,
+  and [concerns/performance.md](../concerns/performance.md)'s entry adds a second that dominates
+  it by four orders of magnitude — the sparse two-dimensional parameter's fill solve, cubic in rows
+  plus columns. A build written from *Install derivation* alone would declare a bound the worst
+  case walks straight past. The two passages want reconciling in the document that states the
+  function.
+- **[deformation-acceptance.md](../requirements/deformation-acceptance.md), `WORK-7`, names a
+  quantity nothing declares: "the puppet-wide aggregate of stored deformer binding values".** The
+  other five are now `LimitKind`s and this one is not. [format.md](../format.md) *Load limits* names
+  it too — *as is the puppet-wide total of stored deformer binding values, which is on a `Memory`
+  basis* — so both documents assert a limit the build does not have. **Deliberately out of scope
+  here**: it is a `Memory` figure about what a file holds, not a `Work` one about how long it takes,
+  and it wants the parse-tree arithmetic `TotalKeyframeCount` was set by. Reported under *Deferred*.
+- **[format.md](../format.md), *Load limits*, says install work is *computed as a closed-form
+  function of stored counts*, and the figure a cube is not a consequence of that.** Nothing in
+  either document observes that a cubic charge moves in jumps, so `LIM-1`'s *every declared limit
+  has a fixture just over it* is unsatisfiable for such a limit unless the figure is chosen to sit
+  between the right two cubes. The build does choose it that way and a unit test holds it; the
+  documents are silent on the constraint.
+- **[concerns/security.md](../concerns/security.md)'s *A product of two file-derived counts in a
+  sizing expression has its own limit check* does not reach this charge, and should not be read as
+  if it did.** The charge multiplies file-derived counts — points by enclosing deformers, a grid
+  span by itself twice — and **sizes no allocation**, so there is nothing for the gate to flag.
+  What it does read is `Cage::points()`, whose product is already checked by
+  `CageGridPointCount` in the decoder. The entry beneath it — *every module that sizes an
+  allocation from stored counts is inside the allocation gate's scope* — is still the live one, and
+  `install_work.rs` is outside the gate's declared scope by construction rather than by oversight:
+  it allocates nothing.
+- **[puppet-acceptance.md](../requirements/puppet-acceptance.md)'s fixture catalogue still does not
+  list the fixtures added since task 2**, now six more. Reported by tasks 3, 4 and 4b before this
+  one; nothing checks it.
+
 **Traps:**
 
 - **A fixture for a superseded shape derived from the current base fixture is a time bomb.** It
@@ -1105,6 +1237,26 @@ than deleting it.
   `crates/rigel-runtime/tests/acceptance/animation.rs`'s `moves_a_physics_anchor` sees exactly
   what task 4 left it. **It becomes correct in S4c** and must not be "fixed" before then.
 
+*(task 5)*
+
+- **A node identifier colliding with a texture's is invisible until the validator runs.** The first
+  `install-work-worst-case` numbered its cages from `N_ROOT`, and the sixteenth landed on `T_FACE`.
+  The fixture was refused by `identifiers-unique` and the install charge was never reached — a
+  just-over fixture testing nothing, which is exactly what `rigel-validate` is run by hand to
+  catch. A standalone fixture numbering nodes from a base must clear every other block `rigged`
+  uses, textures included.
+- **The physics-anchor predicate did not fire, and this time the reason is that nothing touches
+  `rigged`'s tree.** `rigged:joints-over-limit` adds joints, which are not nodes; the identifier
+  fixtures add an opaque node and an opaque binding, neither of which reaches
+  `Puppet::nodes` or `Puppet::bindings`. So
+  `crates/rigel-runtime/tests/acceptance/animation.rs`'s `moves_a_physics_anchor` sees exactly what
+  task 4b left it. **It becomes correct in S4c** and must not be "fixed" before then.
+- **The charge is in the hundreds for the nesting half and the millions for the parameter half**,
+  which is counter-intuitive and worth knowing before sizing a fixture. Nesting to the cap with a
+  quad beneath buys 544 operations; a diagonal of 128 keypoints buys 16,777,216. *Deformers nested
+  to the declared cap with every vertex beneath all of them* is the shape the criteria name, and it
+  is nowhere near the expensive case.
+
 **Assumptions:**
 
 - That section M's acceptance tests being implementer-written is acceptable for now, flagged
@@ -1144,6 +1296,19 @@ than deleting it.
   Nothing may read them, so unlike `chain_deformer` and `angle` this is not a format decision —
   but `tests/unfamiliar_inhabitants.rs` asserts the warning contains `warp`, so renaming them
   means renaming that needle.
+
+- *(task 5)* That an **operation** is a usable unit over both terms — one influence derivation and
+  one solve step costing about the same. Neither has been measured, because neither is written:
+  stage 6 is S4c's. If they diverge by an order of magnitude the figure moves, and moving it moves
+  `INSTALL_WORK_DIAGONAL_KEYPOINTS` with it — the `const` assertion in `rigel-fixtures` is what
+  makes that a build failure rather than a silent one.
+- *(task 5)* That charging the fill factorisation for **every** two-dimensional parameter is right,
+  per *Decisions*. Reversible in one `if` over whether the stored keypoints fill the derived grid,
+  and the only cost of the current reading is that a complete grid is charged for work it will not
+  do.
+- *(task 5)* That `install-work-worst-case` and its `:over` sibling being **implementer-written**
+  is acceptable, on the same terms as the assumptions above. `work_1` itself is design-blind and
+  names both fixtures; what an implementer chose is what they contain.
 
 **Deferred:**
 
@@ -1196,6 +1361,23 @@ than deleting it.
 - *(task 4b)* **A row for an unfamiliar composition mode** in the walk's covered table. It sits in
   `OWED` with its reason: the field's only reader is S4c's composition pass.
 
+- *(task 5)* **A limit on the puppet-wide total of stored deformer binding values.** `WORK-7` and
+  [format.md](../format.md) both name it and nothing declares it — reported above. It is a `Memory`
+  figure about what a file holds rather than a `Work` one about how long it takes, and setting it
+  means the parse-tree arithmetic `TotalKeyframeCount` was set by, which is a task rather than a
+  line.
+- *(task 5)* **Charging the per-component multiplier on the back-substitution term.** A binding's
+  component count is its kind's, and the kinds are not all evaluated yet; the term as charged is one
+  back-substitution per binding. It under-charges a deformation binding on a large cage by its
+  offset count, which is bounded by `CageGridPointCount` and `KeypointCount` either way. Worth
+  revisiting when stage 6 exists and the real shape of the solve is known.
+- *(task 5)* **Checking the install charge on the save path.** It is a reader-side limit, like
+  `NodeCount` and every other figure in `FIGURES`, so a puppet assembled in memory past the charge
+  saves and is refused on the way back in. Consistent with the rest rather than an oversight, and
+  noted so it is a choice.
+- *(task 5)* **A workload dimension for deformer nesting depth.** Task 6's, and `WORK-9`'s. Until it
+  lands, `DeformerNestingDepth` stays `Provisional` with that note.
+
 **Tried and rejected:**
 
 - *(task 2)* **`rigged`'s cage binding on `head_turn`, and then on `mouth_open`.** Both are in
@@ -1220,3 +1402,14 @@ than deleting it.
   `scripts/allocation-bounded.sh` refuses it — the sizing expression is file-derived and the
   bound is a function away. An iterator `chain` over the two slices allocates nothing and is
   what the gate is asking for.
+
+- *(task 5)* **An install charge of `deformer count x total points`**, which needs no tree walk and
+  is a closed form in the plainest sense. It is loose by the whole shape of the tree — a hundred
+  deformers over disjoint regions charge a hundred times what they cost — and a loose bound forces a
+  higher figure, which is a weaker limit. Point-passes is the same sum reindexed, costs one walk,
+  and is the quantity `evaluation.md` already names.
+- *(task 5)* **Bounding install work by a workload multiple, and by charged units.** Both are in
+  *Decisions* at the top of this file with their reasons; neither was reopened.
+- *(task 5)* **Widening `Puppet::identifiers()` to include opaque material.** It is the function
+  `EXT-7`'s *no reported entity* is about, and `ID-1` reads it too — one list cannot be both *what
+  the build reports* and *what the file contains* without one of the two criteria losing.
