@@ -294,13 +294,17 @@ each draws and what each may contain.
 **What a kind may contain is a property of the kind, declared in one table**, and the validator
 reads that table rather than carrying rules that name kinds.
 
-| Kind | Draws | May contain | Deforms what is beneath it |
-|---|---|---|---|
-| Part | A mesh with a texture | Nothing — a part is a leaf | No |
-| Cage | Nothing of its own | Any kind | With a grid of points |
-| Chain deformer | Nothing of its own | Any kind | Along a sequence of joints |
-| Composite | Its children, to an offscreen buffer | Any kind | No |
-| Physics | Nothing | Physics only | No |
+| Kind | Stored `kind` | Draws | May contain | Deforms what is beneath it |
+|---|---|---|---|---|
+| Part | `part` | A mesh with a texture | Nothing — a part is a leaf | No |
+| Cage | `cage` | Nothing of its own | Any kind | With a grid of points |
+| Chain deformer | `chain_deformer` | Nothing of its own | Any kind, but **never the root** | Along a sequence of joints |
+| Composite | `composite` | Its children, to an offscreen buffer | Any kind | No |
+| Physics | `physics` | Nothing | Physics only | No |
+
+**The stored token is part of the wire contract**, unlike a rejection's rule name, which is
+local output and never travels in a file. A third-party writer has to spell these exactly, so
+they are stated here rather than left to be read off this repository's fixtures.
 
 **The deformer kinds are two rows, not one row with a mode.** The tree a rigger reads shows two
 things, and a validator and a deletion cascade that reason over kind would otherwise need an
@@ -384,8 +388,14 @@ identifier, because that is what a binding names it by.
 **Nothing stores per-point influence**, for the reason a cage stores no mapping. A point's
 position along the chain in rest arc length is derived at install.
 
-A chain carries at least 2 joints, every `position` is finite, and no two adjacent joints are
-coincident — a zero-length link is a division by zero in the arc-length parameterisation.
+A chain carries at least 2 joints, every `position` is finite, and **every link is above the
+floor**: adjacent joints lie far enough apart that the link length is a *normal* positive
+number in the evaluation precision, which is what keeps its reciprocal finite — arc-length
+parameterisation divides by it. **Not an equality against zero**: a link of `1e-300` is
+finite, positive and not coincident, and its reciprocal overflows, so a rule written as
+coincidence is evadable in a different spelling by a stranger's writer. A link too short to
+have been *meant* is Studio's warning, not the validator's — the split this format already
+makes for the physics frontier.
 
 ## A physics node **[proposed]**
 
@@ -821,9 +831,10 @@ rules it cannot:
   cage's rows and columns or marked stale — see [a binding](#a-binding-proposed);
 - **a cage's `rows` and `columns` at least 2, and its `extent` finite and strictly positive on
   both axes.** Below either, the cell size the derivation divides by is zero;
-- **a chain deformer carrying at least 2 joints, every joint position finite, and no two
-  adjacent joints coincident.** A zero-length link divides by zero in the arc-length
-  parameterisation;
+- **a chain deformer carrying at least 2 joints, every joint position finite, and every link
+  above the floor** — a *normal* positive length in the evaluation precision, so that the
+  reciprocal the arc-length parameterisation takes stays finite. Stated as a floor rather
+  than as coincidence because `1e-300` is not coincident and still overflows;
 - **every `length` scale finite and strictly positive**, and every stored joint angle finite;
 - **no `joint` binding driving a length on a chain's last joint.** That joint has no link leaving
   it, so the value scales nothing; a third-party writer will produce one, and accepting it

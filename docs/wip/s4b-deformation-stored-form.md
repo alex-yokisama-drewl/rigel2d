@@ -373,6 +373,15 @@ the per-kind counter that shares no code with the generator agrees with the dime
 
 ### 7. Review, route the handoff, move the plan on — `todo`
 
+**Re-derive what is still implementer-written.** Tasks 1b and 2b already closed section M and
+`DEG-1`'s cage rows by blind re-derivation, and both held. **One case is still open:**
+`rigged:chain-link-below-floor`, the `1e-300` link. `deformation_degenerate.rs` was commissioned
+against `DEG-1`'s *coincident* wording, which the link floor replaced afterwards — so its row
+names the exact-coincidence fixture and **nothing design-blind names a sub-normal link**. That
+case is the one distinguishing the floor from an equality rule, and it is covered only by an
+implementer-written unit test and the corpus's expected-outcome check. The reviewer re-derives
+it from `DEG-1` as it now stands.
+
 `code-reviewer` on the diff against this assignment. `concern-analyst` in review mode for
 **security** at least — this subsystem is almost entirely validation and limits, on files traded
 between strangers. Then `doc-reviewer`, scoped to what this feature touched.
