@@ -354,9 +354,20 @@ pub const INSTALL_WORK_DIAGONAL_KEYPOINTS: u64 = 127;
 /// the under-case up. Raising the nesting cap far enough carries that fixture
 /// over the limit, and it would then be a just-over fixture for the wrong side
 /// of its own pair.
+///
+/// **Every node's own origin is one more point of the deformers above it**
+/// (`docs/requirements/deformation.md`, *A deformer moves points, not only
+/// vertices*), so the nesting term counts five points per entry and not four:
+/// the charge prices node-origin passes, and a term here that did not would
+/// under-state the under-case and stop proving it loads.
 const _: () = {
-    let nesting = 2 * PROVISIONAL_DEFORMER_NESTING * (PROVISIONAL_DEFORMER_NESTING - 1)
-        + 4 * PROVISIONAL_DEFORMER_NESTING;
+    let levels = PROVISIONAL_DEFORMER_NESTING;
+    // Each cage owns four grid points and carries its own origin, and the cage
+    // at level L is beneath L deformers.
+    let stack = (4 + 1) * (levels * (levels - 1) / 2);
+    // One quad beneath the whole stack: four vertices and its origin.
+    let art = (4 + 1) * levels;
+    let nesting = stack + art;
     let under = 2 * INSTALL_WORK_DIAGONAL_KEYPOINTS;
     assert!(
         nesting + under * under * under <= INSTALL_WORK_LIMIT,

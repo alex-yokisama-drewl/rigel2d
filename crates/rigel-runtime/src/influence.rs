@@ -273,13 +273,16 @@ pub(crate) struct Derivation {
     /// are not point-passes and are counted apart from them.
     ///
     /// Two different things are being asserted and one number cannot carry
-    /// both. [`Self::derivations`] is the quantity
-    /// `rigel_format::install_work` prices an install by, and a test comparing
-    /// the counter to that charge needs it to mean exactly what the charge
-    /// means. **The charge does not price a node-origin pass at all** — it
-    /// walks only the nodes that own points — so folding origins into that
-    /// number would put the counter above a bound that is still correct about
-    /// the work it priced.
+    /// both: [`Self::derivations`] grows with the art beneath a deformer and
+    /// this one with the **tree** beneath it, and a single number would hide
+    /// which of them moved.
+    ///
+    /// `rigel_format::install_work` prices both, charging a node's origin as
+    /// one more of its points — so neither counter is that charge, which also
+    /// multiplies a pass under a chain by the chain's joints. It did not price
+    /// an origin when this counter was split out, and *the charge walks only
+    /// the nodes that own points* was the reason given; that under-charge is
+    /// closed and the split stands on the reason above.
     ///
     /// What both counters share is the assertion that matters in a frame:
     /// each is fixed at install and **zero across a frame** (`NEST-4`).

@@ -57,12 +57,17 @@ pub struct Counters {
     /// over a different set of points, and it carries the same assertion:
     /// **zero across a frame** (`NEST-4`).
     ///
-    /// Apart from [`Self::influence_derivations`] because that number is the
-    /// quantity `rigel_format`'s install-work charge prices an install by, and
-    /// **the charge walks only the nodes that own points** — it does not price
-    /// a node-origin pass at all. Folding the two together would put the
-    /// counter above a bound that is still correct about the work it priced,
-    /// and would hide which of the two grew.
+    /// Apart from [`Self::influence_derivations`] because the two grow with
+    /// different things — one with the art beneath a deformer, the other with
+    /// the **tree** beneath it — and a single number would hide which of them
+    /// moved. `rigel_format`'s install-work charge prices both (it charges a
+    /// node's origin as one more of its points), so neither counter is the
+    /// charge: that figure multiplies a pass under a chain by the chain's
+    /// joints, and these count passes.
+    ///
+    /// It was separate before the charge priced an origin at all, for a reason
+    /// that no longer holds — *the charge walks only the nodes that own
+    /// points*. That under-charge was task 5b's subject and is closed.
     pub origin_derivations: u64,
     /// How many points beneath a cage sit **outside its extent**, and so take
     /// bilinear coordinates outside the unit range.

@@ -16,8 +16,8 @@ rest coordinates, outermost-last; and nothing degenerate or non-finite reaches g
 
 ## Status
 
-**Current task:** 5b, then 10
-(tasks 2b, 4b, 5, 6, 7, 8, 8b and 9 are done; the workspace carries no ignored test)
+**Current task:** 10
+(every other task is done; the workspace carries no ignored test)
 **Blocked on:** nothing
 
 ---
@@ -320,6 +320,12 @@ From [deformation-acceptance.md](../requirements/deformation-acceptance.md): sec
   in this crate and must not. So the figure is stated where the limit is reasoned about, and
   `influence::charged_bytes` fails there if an entry outgrows it — the same shape as *the figure
   in `limits.rs` must match `crates/rigel-fixtures`*, which the corpus constants already use.
+- **A node-origin pass is charged as one more of the node's points, not as a fourth term.** The
+  derivation locates an origin with the same code at the same cost — a chain's polyline search
+  included — so `(points_owned + 1) × cost_above(parent)` is the charge and a separate term would
+  be the same arithmetic written twice. It is **not** charged in the memory limit the same way
+  for the same reason in reverse: there the two differ, because a node-pass keeps bookkeeping a
+  point-pass does not.
 - **`derived-influence-over-limit` is a real just-over fixture rather than an `OWED` row.** It is
   **1,018 bytes** and straddles the figure by **one leaf cage**, asserted at compile time in
   `crates/rigel-fixtures`. The file size is the finding as much as the fixture is: a hand-built
@@ -451,7 +457,7 @@ counter, and an order fixture whose **stored** layout is neither the tree's preo
 reverse — the existing `NEST-3` fixture stores its nodes in tree order, so a build summing in
 reversed stored order passes it.
 
-### 5b. `install_work` prices no node-origin pass — `todo`
+### 5b. `install_work` prices no node-origin pass — `done`
 
 Task 4b made every node's origin take influence under each enclosing deformer.
 `rigel_format::install_work` still charges only nodes with `points_owned(node) > 0`, so a
@@ -473,6 +479,18 @@ limit's figure mid-task.
 writing with this figure and `evaluation.md`'s rule amended to permit it. Changing the charge
 moves the figure every existing just-over fixture is measured against, so it is a limits
 conversation: take it with task 2b, which is the other half.
+
+**The charge prices them**, as `(points_owned(node) + 1) × cost_above(parent)` — an origin is one
+more of the node's points rather than a term of its own, because the derivation locates it with
+the same code at the same cost, under a chain's polyline search included. The walk no longer
+skips a node owning nothing.
+
+**What it moved:** `install-work-worst-case`'s nesting term goes from 544 to 680 against a figure
+of 16,777,216, so both halves of that pair still mean what their names say — and the compile-time
+straddle in `crates/rigel-fixtures` now counts five points per cage rather than four, or it would
+have stopped proving the under-case loads. `derived-influence-over-limit` gains 225 operations
+against the same figure. Nothing else in the corpus moved and every fixture still reproduces byte
+for byte, because what changed is the charge and not any file.
 
 ### 6. Degenerate and non-finite: the fallback table — `done`
 `evaluation.md`'s *Nothing non-finite reaches geometry*, and the composed-scale clamp decided
@@ -699,10 +717,68 @@ branch or blocks every merge. It belongs in task 10 or its own branch once S4c i
   it, and an unrecognised binding kind leaves every vertex bit-identical at the neutral keypoint
   and away from it. Three of the four `UNK-1` tests fail against the previous reading.
 
+- **A load limit on what the install derivation keeps** (task 2b):
+  `LimitKind::DerivedInfluenceBytes`, `Basis::Memory`, **64 MiB**, charged in
+  `crates/rigel-format/src/derived_influence.rs` as a closed form over stored counts at load and
+  never at install ([I4](../invariants.md)). Point-passes at one entry each and node-passes at an
+  entry plus their bookkeeping; a pass under a chain is **one** entry whatever the chain's joints,
+  which is where this charge parts company with the work one. `install_work::Tree` now answers
+  both *what does a point cost above here* and *how many deformers are above here*, and the two
+  charges share the walk and nothing else.
+- **The per-entry byte figures**, `DERIVED_INFLUENCE_ENTRY_BYTES` and
+  `DERIVED_INFLUENCE_NODE_PASS_BYTES` in `limits.rs`, with
+  `influence::charged_bytes` in `rigel-runtime` failing if the store they describe outgrows them
+  — the cross-crate half of the limit, since `rigel-format` cannot see what it is pricing.
+- **`derived-influence-over-limit`**, a **1,018-byte** fixture whose derived influence is one leaf
+  cage past the figure, refused by this limit and not a neighbour. Its straddle and its three
+  neighbouring limits are asserted at compile time in `crates/rigel-fixtures/src/puppet.rs`.
+  `LimitKind::DerivedInfluenceBytes` is in the completeness walk's `JUST_OVER` table, not `OWED`.
+- **`install_work` prices node-origin passes** (task 5b): the charge is
+  `(points_owned(node) + 1) × cost_above(parent)` and the walk no longer skips a node owning
+  nothing, so a composite, a physics node and a chain deformer beneath a deformer are charged what
+  their origins cost. The compile-time straddle behind `install-work-worst-case` counts five
+  points per cage rather than four, or it would still assert something true while no longer
+  proving the under-case loads.
+
 **Decisions made:** in *Decisions* above.
 
 **Contradicts docs:**
 
+- **`docs/evaluation.md`, *Install derivation*, and `docs/format.md`, *Load limits*, now both
+  describe a limit set that has one more member and a charge with one more thing in it.** Neither
+  names `derived-influence-bytes`, and `format.md` is the narrative home of every load limit, so
+  a third-party implementer reading it builds a loader this one refuses files past. The claims in
+  those sections that need the edit are false now rather than merely incomplete:
+  `evaluation.md`'s *whether that ceiling is the right one is a figure nobody has chosen* (it is
+  chosen, 64 MiB, `Basis::Memory`); its first bound term, **point-passes**, which now counts a
+  node's own origin as one more of its points; and `format.md`'s *the solve is what it catches
+  while allocating almost nothing*, which is the same *allocates almost nothing* the branch has
+  already corrected twice elsewhere. `limits.rs`'s own doc comment was corrected in place.
+- **`docs/requirements/deformation-acceptance.md`'s fixture catalogue table has no row for
+  `derived-influence-over-limit`**, so `docs-check.sh` now lists 87 unlisted fixtures where it
+  listed 86. The check reports rather than fails, so this is a debt and not a break, but it is a
+  debt this work added.
+- **`WORK-7`'s owed list is unchanged by this and should say so.** It is table-driven over six
+  quantities, of which *the puppet-wide aggregate of stored deformer binding values* still has no
+  `LimitKind` — `derived-influence-bytes` is a different quantity (what install derives, not what
+  the file stores) and does not discharge it.
+- **Nothing bounds a cage's grid points in aggregate, and the new limit does not reach them.**
+  `rigel_runtime::resolve::rest_vertices` materialises every cage's grid points — `rows × columns`
+  of them, derived rather than stored — into the rest buffer, and the pose keeps a second copy. A
+  **composite** may be root and may contain cages, so a puppet of a composite root with
+  `NodeCount − 1` flat cages at `CageGridPointCount` each is some **35 million points**, around
+  **566 MB** across the two buffers, from a file of a few kilobytes. It charges **zero**
+  install work and **zero** derived influence, because nothing is beneath a deformer: both
+  charges are over passes, and a flat tree has none. `docs/format.md` *Load limits* already
+  records the shape — *per-item limits multiply* — for the deformer-binding aggregate it says is
+  owed; this is the same shape over a second product and is not in that sentence. Out of scope
+  here and reported rather than fixed: it is a third limit, not a figure in either of these two.
+- **`docs/wip/s4c-deformer-evaluation.md`'s own task 2b said a cage's entry is 16 bytes and the
+  ceiling about 268 MB.** The struct is 16 bytes; the entry the store holds is
+  `Option<CageInfluence>`, which has no niche to put its `None` in and is **20**. The ceiling is
+  **335 MB**, and up to twice that while the store's vectors hold more than their length. Both
+  figures are corrected in the task above. `evaluation.md`'s looser *a few hundred megabytes*
+  survives the correction.
 - **`docs/requirements/deformation-acceptance.md`'s `DEG-5` says *a `joint` binding is not in
   scope here*, and section H's own acceptance module carries a `DEG-5` row for one.** The
   criterion was amended on 2026-11-30 — *its count is against its parameter's keypoints, which
@@ -881,6 +957,24 @@ branch or blocks every merge. It belongs in task 10 or its own branch once S4c i
 
 **Traps:**
 
+- **A byte figure taken off the struct rather than off the stored element under-charges by a
+  quarter.** `CageInfluence` is 16 bytes and the store holds `Option<CageInfluence>`, which has
+  no niche to put its `None` in and is 20. The task's own arithmetic, and the paragraph in
+  `evaluation.md` behind it, both took the struct. `size_of` the thing the `Vec` is **of**.
+- **A `Vec` grown by pushing can hold twice its length**, so a store charged at its length can be
+  twice that resident. The influence store is built by `push` throughout. The figure was chosen
+  with that doubling in it rather than the charge being inflated, because a charge that is not
+  the bytes it says it is would be the fiction `Basis::Work`'s own note warns about.
+- **A leaf hanging off a stack of deformers is one level deeper than the stack.** A fixture built
+  to stress a limit *below* the nesting cap has to put its stack at `cap − 1`, or the leaves put
+  a path at `cap + 1` and the nesting limit refuses it first — a just-over fixture for somebody
+  else's limit, which is the failure the completeness walk exists to catch.
+- **Changing an install charge leaves the compile-time straddle in `crates/rigel-fixtures` true
+  and no longer meaningful.** The assertion is `charge <= limit`, so raising the real charge
+  without raising the term in the assertion keeps it green while it stops proving the under-case
+  loads. Nothing fails; the fixture simply stops being guarded. The acceptance test is what
+  actually caught it, which is one `load` of one fixture and would not have caught a smaller
+  margin.
 - **An anchor that is wrong by a deformer's map does not look wrong.** Every anchor error this
   task touched moves a pendulum by the same displacement the art around it took, so the hair
   still hangs near the hair — a single physics node under a bent cage sits still while its
@@ -976,8 +1070,17 @@ branch or blocks every merge. It belongs in task 10 or its own branch once S4c i
   implementer's own check and deliberately not in `tests/acceptance/` — the position
   `separable_extension.rs` already holds, and for the same reason. The acceptance suite is
   still owed the rows.
-- **Charging a node-origin pass in `rigel_format::install_work`** — see *Contradicts docs*. It
-  moves a load limit's figure, which is a conversation rather than a task.
+- ~~**Charging a node-origin pass in `rigel_format::install_work`**~~ — **done**, task 5b.
+- **An aggregate limit over a puppet's cage grid points** — see *Contradicts docs*. A flat tree
+  of cages charges nothing in either install limit and still materialises hundreds of megabytes
+  of rest and posed geometry, because both charges are over **passes** and a flat tree has none.
+  It is a third limit rather than a figure in either of these two, and it belongs with the
+  deformer-binding aggregate `docs/format.md` already records as owed, since the two are the same
+  shape over two products. `WORK-7` is where the row would go.
+- **A just-under sibling for `derived-influence-over-limit`.** `install-work-worst-case` has one
+  because `WORK-1` asks for it by name; no criterion asks here, and the straddle is asserted at
+  compile time instead, so the loading half would be a second artifact proving what the
+  assertion already does.
 - **`WORK-2`'s separate counters** for a deformer's own control points and the points beneath
   it. `joint_walks` and `joint_contributions` are the two the chain criteria name; the full
   per-term set belongs with the counter baseline, which `docs/runtime.md` puts in S6.
