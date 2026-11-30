@@ -987,10 +987,18 @@ displayed, and nothing reports a failure either.
 So **install work is itself a declared limit**, computed as a closed-form function of stored
 counts before any derivation runs, and a file over it is refused as a clean load rejection.
 [Install derivation](evaluation.md#install-derivation-proposed) states the function; the deformer nesting
-depth is limited alongside it, well below `TreeDepth`. **The basis is `[open]`** — the existing
-bases are workload multiples and memory, and this is neither. What would settle it is choosing
-whether to add a basis for bounded work or to state the figure in charged units the way the
-parse tree is; nothing may assume either.
+depth is limited alongside it, well below `TreeDepth`. **The basis is `Work`** — settled
+2026-11-30 by adding one, rather than by stating the figure in charged units the way the parse
+tree is. A byte figure standing for an operation count is a fiction the next reader has to
+decode, and a workload multiple would be the wrong quantity outright: the dominant term is cubic
+in a **derived** figure, a sparse grid's rows plus columns, which no `stress` dimension carries.
+`Memory` exists for the same kind of reason and `Work` mirrors it — nothing is missing and no
+measurement would replace it.
+
+**The figure is a cube, and that is load-bearing rather than tidy.** A cubic charge moves in
+jumps, so a limit set between two cubes has no file sitting *just* over it, and the just-over
+fixture every limit owes becomes unbuildable. The figure answers *how long a load may take*
+rather than *what it holds*, which is what separates it from every `Memory` row beside it.
 
 **Whether a puppet may exceed a deformation *budget*, as against this *limit*, is `[open]`** and
 belongs to [platform.md](requirements/platform.md)'s question about behaviour over budget. The
