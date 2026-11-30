@@ -274,9 +274,9 @@ fn id_4_a_deleted_identifier_is_never_reissued() {
 
         // Create a part and a parameter, and assert nothing retired came back.
         let texture = subject.textures.first().expect("a texture").id;
-        let fresh_node = subject.issue_identifier();
-        let fresh_parameter = subject.issue_identifier();
-        let fresh_keypoint = subject.issue_identifier();
+        let fresh_node = subject.issue_identifier().expect("the mark has room");
+        let fresh_parameter = subject.issue_identifier().expect("the mark has room");
+        let fresh_keypoint = subject.issue_identifier().expect("the mark has room");
         for issued in [fresh_node, fresh_parameter, fresh_keypoint] {
             assert!(
                 !retired.contains(&issued),
@@ -356,7 +356,7 @@ fn id_6_the_puppets_own_identifier_survives_being_edited() {
     let mut subject = puppet("rigged");
     let before = subject.id;
 
-    let fresh = subject.issue_identifier();
+    let fresh = subject.issue_identifier().expect("the mark has room");
     let template = subject
         .nodes
         .iter()

@@ -935,6 +935,17 @@ impl<'a> Checks<'a> {
         }
     }
 
+    /// Whether this identifier names a stored entry whose `kind` this build has
+    /// never heard of.
+    ///
+    /// The one question the rules ask about an opaque entry beyond *is it
+    /// there*: what is bound to it is inert rather than wrong (`UNK-1`).
+    fn targets_an_unfamiliar_kind(&self, target: Id) -> bool {
+        self.tree
+            .get(&target)
+            .is_some_and(|placed| placed.kind == StoredKind::Unfamiliar)
+    }
+
     // ---------------------------------------------------- references
 
     /// Every stored reference resolves, or is the reserved zero (`VAL-3`).
@@ -967,7 +978,13 @@ impl<'a> Checks<'a> {
                             format!("names texture {names}, which the puppet does not carry"),
                         );
                     }
-                    if part.mask != Id::NONE && !self.nodes.contains_key(&part.mask) {
+                    // Against the whole stored tree, for the reason the parent
+                    // above it is: a mask naming a node of a kind this build
+                    // has never heard of names something the puppet carries
+                    // and round-trips (`UNK-1`), and refusing it would make
+                    // the file unopenable over material the format says to
+                    // preserve.
+                    if part.mask != Id::NONE && !self.tree.contains_key(&part.mask) {
                         let names = part.mask.0;
                         self.violate(
                             Rule::ReferenceResolves,
@@ -1011,7 +1028,15 @@ impl<'a> Checks<'a> {
             // node; whether the kind and the entity agree is
             // [`Rule::BindingTargetKindAdmits`]'s, and splitting them is what
             // lets one fixture carry one defect.
-            if !self.nodes.contains_key(&binding.target)
+            //
+            // **The nodes are the whole stored tree**, opaque entries
+            // included. A later version adding a node kind writes ordinary
+            // bindings against it, and `UNK-1` says such a file opens with the
+            // unrecognised subtree inert — not that the whole puppet is
+            // unopenable. The reference resolves to something the file
+            // carries, which is what [I3](../../../docs/invariants.md) is
+            // about; it merely resolves to nothing this build reports.
+            if !self.tree.contains_key(&binding.target)
                 && !self.joints.contains_key(&binding.target)
             {
                 let names = binding.target.0;
@@ -1139,7 +1164,10 @@ impl<'a> Checks<'a> {
             let node = self.nodes.get(&binding.target).copied();
             if node.is_none() && !self.joints.contains_key(&binding.target) {
                 // Likewise: a target naming nothing has no count to be wrong
-                // against.
+                // against — and neither has one of a kind this build cannot
+                // read, whose points, grid and drivable members are all
+                // unknown. See [`Checks::binding_targets`] for why that is
+                // inertness rather than leniency.
                 continue;
             }
 
@@ -1242,8 +1270,21 @@ impl<'a> Checks<'a> {
     ///
     /// **A target naming nothing is skipped**, because that is
     /// [`Rule::ReferenceResolves`]'s and a rejection names one rule per defect.
+    ///
+    /// **A target of an unfamiliar kind is skipped too, and the binding is
+    /// inert** (`UNK-1`). This build has no code for that kind, so it does not
+    /// know what the kind drives, whether it owns points, or how many: every
+    /// answer here would be a guess about a kind a later version defined, and
+    /// the one thing the format does say is that unrecognised material is
+    /// preserved rather than a reason to stop. The binding therefore
+    /// contributes nothing and is checked for nothing beyond its own identity
+    /// and finiteness — which is exactly what an unfamiliar *binding* kind
+    /// already gets, so the two halves of section L stay one mechanism.
     fn binding_targets(&mut self) {
         for binding in &self.puppet.bindings {
+            if self.targets_an_unfamiliar_kind(binding.target) {
+                continue;
+            }
             let node = self.nodes.get(&binding.target).copied();
             let joint = self.joints.get(&binding.target).copied();
             let (admits, wanted) = match binding.kind {
@@ -1301,18 +1342,29 @@ impl<'a> Checks<'a> {
                     continue;
                 };
                 drives_a_length = true;
-                if length.is_finite() && length <= 0.0 {
-                    self.violate(
-                        Rule::JointLengthPositive,
-                        vec![binding.id, binding.target],
-                        Some("length"),
-                        format!(
-                            "a length scale of {length}; a scale on a rest length is \
-                             strictly positive, because a negative one reverses the \
-                             link and a zero one collapses it"
-                        ),
-                    );
+                // A non-finite scale is the finiteness walk's, so it is not
+                // refused twice — [`finite`] and not `f64::is_finite`, so one
+                // that overflows `f32` falls to that walk alone.
+                if !finite(length) {
+                    continue;
                 }
+                let scaled = length as f32;
+                if scaled.is_normal() && scaled > 0.0 {
+                    continue;
+                }
+                self.violate(
+                    Rule::JointLengthPositive,
+                    vec![binding.id, binding.target],
+                    Some("length"),
+                    format!(
+                        "a length scale of {length:e}, which is {scaled:e} at the \
+                         precision evaluation uses; a scale on a rest length is a \
+                         normal positive number there, because a negative one \
+                         reverses the link and anything at or below {:e} collapses \
+                         it to a length the arc-length parameterisation divides by",
+                        f32::MIN_POSITIVE
+                    ),
+                );
             }
             if let Some(site) = site
                 && site.last
@@ -1713,10 +1765,26 @@ impl<'a> Checks<'a> {
     /// which is why these are refused at load rather than guarded at install:
     /// install cannot fail ([I4](../../../docs/invariants.md)).
     ///
+    /// **The floor is on the cell size, not on the extent alone**, and it is
+    /// measured at the precision evaluation uses. `extent / (rows − 1)` is the
+    /// quantity install divides by — the runtime derives a cage's rest grid by
+    /// interpolating across the extent and narrowing each coordinate — so an
+    /// extent of `1e-300` is a perfectly positive double whose whole grid
+    /// collapses onto one `f32` point. Checking the stored number's sign and
+    /// not the quantity derived from it is the same hole the link floor had,
+    /// and `DEG-1` names it: *a rule written as equality is evadable by a
+    /// stranger's writer in a different spelling*.
+    ///
     /// **Finiteness is not here.** A non-finite extent is
     /// [`Rule::NumbersFinite`]'s, reached by the finiteness walk over every
     /// stored number, and keeping the two apart is what lets one fixture carry
-    /// one defect and name one rule.
+    /// one defect and name one rule. The guard below is [`finite`] rather than
+    /// `f64::is_finite`, so an extent that overflows `f32` falls to that walk
+    /// alone rather than to both.
+    ///
+    /// **A resolution below two is skipped**, because `rows - 1` is the cell
+    /// count and a cage of one row has none: that is
+    /// [`Rule::CageResolutionAtLeastTwo`]'s defect, already named above.
     fn cages(&mut self) {
         for node in &self.puppet.nodes {
             let Some(cage) = cage_of(node) else {
@@ -1732,21 +1800,39 @@ impl<'a> Checks<'a> {
                     );
                 }
             }
+            // Axis zero is spanned by the columns and axis one by the rows,
+            // which is the row-major grid `docs/format.md` derives.
+            let resolution = [cage.columns, cage.rows];
             for (axis, found) in cage.extent.iter().enumerate() {
                 // A non-finite extent is the finiteness walk's, so it is not
-                // refused twice. `NaN <= 0.0` is false, which is what keeps
-                // this check silent on one.
-                if found.is_finite() && *found <= 0.0 {
-                    self.violate(
-                        Rule::CageExtentPositive,
-                        vec![node.id],
-                        Some("extent"),
-                        format!(
-                            "{found} on axis {axis}, and a cage's extent is strictly \
-                             positive on both axes"
-                        ),
-                    );
+                // refused twice.
+                if !finite(*found) {
+                    continue;
                 }
+                let cells = resolution[axis];
+                if cells < 2 {
+                    // No cell on this axis at all, which the resolution rule
+                    // above has already named.
+                    continue;
+                }
+                let cell = *found as f32 / (cells - 1) as f32;
+                if cell.is_normal() && cell > 0.0 {
+                    continue;
+                }
+                self.violate(
+                    Rule::CageExtentPositive,
+                    vec![node.id],
+                    Some("extent"),
+                    format!(
+                        "{found:e} across {cells} points on axis {axis}, which is a \
+                         cell of {cell:e} at the precision evaluation uses; a cage's \
+                         extent is strictly positive and its cells are normal \
+                         positive numbers there — at or below {:e} a cell's \
+                         reciprocal overflows and the install derivation divides by \
+                         it",
+                        f32::MIN_POSITIVE
+                    ),
+                );
             }
         }
     }
@@ -2115,9 +2201,20 @@ fn points_of(node: &Node) -> Option<usize> {
 /// the file was parsed: a link a double calls `1e-300` is zero to the thing
 /// that takes its reciprocal, and two tools reading one file must not disagree
 /// about whether it is valid.
+///
+/// **Each coordinate is narrowed first and subtracted afterwards**, which is
+/// the order evaluation computes in: `rigel-runtime`'s `rest_vertices` narrows
+/// a stored number at the boundary, once, and a chain is then posed from `f32`
+/// positions. Subtracting at `f64` and narrowing the difference measures a
+/// quantity nothing evaluates, and the two readings disagree wherever the
+/// joints sit far from the origin — two positions a double tells apart are one
+/// `f32` point once their gap falls below an ulp at that exponent, so the link
+/// evaluation would divide by is exactly zero while the `f64` difference is a
+/// perfectly normal number. That is `DEG-1`'s *evadable in a different
+/// spelling*, moved from the value to the origin.
 fn link_length(from: [f64; 2], to: [f64; 2]) -> f32 {
-    let dx = (to[0] - from[0]) as f32;
-    let dy = (to[1] - from[1]) as f32;
+    let dx = to[0] as f32 - from[0] as f32;
+    let dy = to[1] as f32 - from[1] as f32;
     dx.hypot(dy)
 }
 
@@ -2476,6 +2573,46 @@ mod tests {
         }
     }
 
+    /// **The floor is on the cell size and is measured where install measures
+    /// it.** An extent of `1e-300` is a positive double, so a rule reading only
+    /// the sign lets it through — and the whole derived grid is one `f32`
+    /// point, so the cell the install derivation divides by is exactly zero.
+    /// This is `DEG-1`'s *evadable in a different spelling* on the cage's side.
+    #[test]
+    fn a_cage_whose_cells_collapse_in_the_evaluation_precision_is_refused() {
+        for extent in [[1e-300, 96.0], [128.0, 1e-300], [1e-40, 1e-40]] {
+            assert!(
+                extent.iter().all(|found| *found > 0.0),
+                "the premise: a rule reading only the sign accepts these"
+            );
+            let mut puppet = with_a_cage();
+            let NodeBody::Cage(held) = &mut puppet.nodes[1].body else {
+                panic!("node 3 is a cage")
+            };
+            held.extent = extent;
+            assert_names(&puppet, Rule::CageExtentPositive);
+        }
+    }
+
+    /// And a cage whose cells sit **at** the floor is accepted, which is what
+    /// keeps the rule from drifting into a rig-sanity threshold — that is
+    /// Studio's warning rather than the validator's, the split the link floor
+    /// already makes.
+    #[test]
+    fn a_cage_whose_cells_sit_at_the_floor_is_accepted() {
+        let mut puppet = with_a_cage();
+        let NodeBody::Cage(held) = &mut puppet.nodes[1].body else {
+            panic!("node 3 is a cage")
+        };
+        // A cell of exactly `f32::MIN_POSITIVE` on each axis: the extent is
+        // that times the cells the resolution has.
+        held.extent = [
+            f64::from(f32::MIN_POSITIVE) * (held.columns - 1) as f64,
+            f64::from(f32::MIN_POSITIVE) * (held.rows - 1) as f64,
+        ];
+        assert_eq!(rules(&puppet), Vec::new());
+    }
+
     #[test]
     fn a_non_finite_extent_is_the_finiteness_rule_and_not_the_sign_one() {
         let mut puppet = with_a_cage();
@@ -2596,6 +2733,42 @@ mod tests {
                 panic!("node 3 is a chain deformer")
             };
             held.joints[1].position = position;
+            assert_names(&puppet, Rule::ChainLinkAboveFloor);
+        }
+    }
+
+    /// **The floor is measured where evaluation measures it, not where the
+    /// file was parsed.** Two joints a thousand units out, `1e-5` apart as
+    /// doubles, are **one point** in `f32`: the gap is far below an ulp at that
+    /// exponent, so the link the arc-length parameterisation divides by is
+    /// exactly zero while the `f64` difference is an ordinary normal number.
+    ///
+    /// A build that subtracts at `f64` and narrows the **difference** accepts
+    /// every row here. That is the same hole `1e-300` is, reached by choosing
+    /// an origin rather than a value — which is why every case above, sitting
+    /// at or beside zero, cannot tell the two readings apart.
+    #[test]
+    fn a_link_below_the_floor_away_from_the_origin_is_refused() {
+        let cases: [([f64; 2], [f64; 2]); 3] = [
+            ([1000.0, 0.0], [1000.00001, 0.0]),
+            ([0.0, 1000.0], [0.0, 1000.00001]),
+            ([-65_536.0, 0.0], [-65_536.001, 0.0]),
+        ];
+        for (from, to) in cases {
+            assert_ne!(
+                from, to,
+                "the premise: a double tells these two positions apart"
+            );
+            assert!(
+                (to[0] - from[0]).hypot(to[1] - from[1]) as f32 > f32::MIN_POSITIVE,
+                "the premise: narrowing the difference calls this link normal"
+            );
+            let mut puppet = with_a_chain();
+            let NodeBody::ChainDeformer(held) = &mut puppet.nodes[1].body else {
+                panic!("node 3 is a chain deformer")
+            };
+            held.joints[0].position = from;
+            held.joints[1].position = to;
             assert_names(&puppet, Rule::ChainLinkAboveFloor);
         }
     }
@@ -2774,6 +2947,36 @@ mod tests {
         }
     }
 
+    /// **A scale positive to a double and zero to the thing that multiplies
+    /// by it.** The scale multiplies a rest length the arc-length
+    /// parameterisation then divides by, so a scale that narrows to zero
+    /// collapses the link exactly as a coincident pair of joints does — the
+    /// same hole as the cage's extent, in the other degenerate quantity
+    /// `DEG-1` lists.
+    #[test]
+    fn a_length_scale_below_the_floor_is_refused() {
+        for scale in [1e-300, 1e-45, -1e-300] {
+            let mut puppet = with_a_joint_binding();
+            let BindingValues::Joint(values) = &mut puppet.bindings[0].values else {
+                panic!("the binding drives a joint")
+            };
+            values[1].length = Some(scale);
+            assert_names(&puppet, Rule::JointLengthPositive);
+        }
+    }
+
+    /// And a scale **at** the floor is accepted, for the reason a link at the
+    /// floor is: this is a divisor rule, not a plausibility one.
+    #[test]
+    fn a_length_scale_at_the_floor_is_accepted() {
+        let mut puppet = with_a_joint_binding();
+        let BindingValues::Joint(values) = &mut puppet.bindings[0].values else {
+            panic!("the binding drives a joint")
+        };
+        values[1].length = Some(f64::from(f32::MIN_POSITIVE));
+        assert_eq!(rules(&puppet), Vec::new());
+    }
+
     #[test]
     fn a_non_finite_length_scale_is_the_finiteness_rule_and_not_the_sign_one() {
         for scale in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
@@ -2939,6 +3142,7 @@ mod tests {
             id: Id(id),
             parent: Id(parent),
             kind: String::from("warp_deformer"),
+            typed_siblings_before: 0,
             source: Vec::new(),
         };
 
@@ -3043,6 +3247,7 @@ mod tests {
             id: Id(id),
             parent: Id(parent),
             kind: String::from("warp_deformer"),
+            typed_siblings_before: 0,
             source: format!(r#"{{"id":{id},"kind":"warp_deformer","parent":{parent}}}"#)
                 .into_bytes(),
         };
@@ -3079,6 +3284,65 @@ mod tests {
     }
 
     // ------------------------------------------------------ references
+
+    /// **A reference to an entry of an unfamiliar kind resolves, and what
+    /// points at it is inert.**
+    ///
+    /// The puppet *carries* the entry — it is in `preserved.opaque_nodes`, it
+    /// is bound by the identity rules and it round-trips — so a binding or a
+    /// mask naming it names something the file contains. Refusing it makes the
+    /// whole file unopenable over the most ordinary thing a later version
+    /// writes for a node kind it added, which contradicts `UNK-1`, the
+    /// later-declared-version rule and *unrecognised data is preserved, not a
+    /// reason to stop*.
+    ///
+    /// Inert, not admitted-as-a-node: no kind rule fires either way, because
+    /// this build does not know what that kind drives or whether it owns
+    /// points.
+    #[test]
+    fn a_reference_to_an_entry_of_an_unfamiliar_kind_resolves_and_is_inert() {
+        let opaque = OpaqueNode {
+            id: Id(9),
+            parent: Id(2),
+            kind: String::from("warp_deformer"),
+            source: br#"{"id":9,"kind":"warp_deformer","parent":2}"#.to_vec(),
+            typed_siblings_before: 0,
+        };
+
+        // A `transform` binding is the ordinary case; a `deformation` binding
+        // is the one a kind rule would have an opinion about, since nothing
+        // here knows whether the unfamiliar kind owns points.
+        for kind in [BindingKind::Transform, BindingKind::Deformation] {
+            let mut held = subject();
+            held.preserved.opaque_nodes = vec![opaque.clone()];
+            held.bindings[0].kind = kind;
+            held.bindings[0].target = Id(9);
+            if kind == BindingKind::Deformation {
+                held.bindings[0].values = BindingValues::Deformation(vec![vec![[0.0, 0.0]; 7]; 3]);
+            }
+            assert_eq!(
+                rules(&held),
+                Vec::new(),
+                "a {kind:?} binding on a node of a kind this build cannot read"
+            );
+        }
+
+        // The same for a mask, which is the other reference resolved against
+        // the nodes rather than the tree.
+        let mut masked = subject();
+        masked.preserved.opaque_nodes = vec![opaque.clone()];
+        let NodeBody::Part(held) = &mut masked.nodes[1].body else {
+            panic!("node 3 is a part")
+        };
+        held.mask = Id(9);
+        assert_eq!(rules(&masked), Vec::new());
+
+        // And the converse still holds: a target naming nothing at all is
+        // still a dangling reference.
+        let mut dangling = subject();
+        dangling.bindings[0].target = Id(9);
+        assert_names(&dangling, Rule::ReferenceResolves);
+    }
 
     #[test]
     fn every_kind_of_dangling_reference_is_rejected() {

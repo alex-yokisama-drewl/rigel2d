@@ -191,8 +191,8 @@ pub struct PreservedMembers {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OpaqueNode {
     /// The identifier the entry carries. Read **only** to place the entry back
-    /// in the canonical order, never to resolve anything: nothing in the puppet
-    /// may reference a node this build cannot interpret.
+    /// in the canonical order, and to resolve a reference *to* the entry as
+    /// far as *the puppet carries this* — never to interpret it.
     pub id: Id,
     /// The parent the entry names, read for the same reason and no other.
     pub parent: Id,
@@ -204,6 +204,23 @@ pub struct OpaqueNode {
     /// which part of the rig is inert. Nothing branches on it, which is what
     /// keeps *no default and no guess* true.
     pub kind: String,
+    /// How many of this entry's **typed** siblings the file stored before it.
+    ///
+    /// Sibling order is draw order — *the one thing order is allowed to
+    /// decide* (`docs/format.md`, *Canonical serialisation*) — and `EXT-7`
+    /// requires unrecognised material to change none of it. A load splits the
+    /// stored `nodes` array into two collections, the entries this build reads
+    /// and the ones it cannot, and nothing but this number records how they
+    /// were interleaved. Without it every opaque entry comes back **after**
+    /// every typed sibling, so a file that stored one before a sibling is
+    /// written back with the two swapped: different bytes here, and a
+    /// different draw order in the build that understands the kind.
+    ///
+    /// Counted against the typed siblings alone, so that the writer places
+    /// each opaque entry by walking its parent's typed children once. Derived
+    /// from the stored position at load and **never written to a file** — the
+    /// position *is* the stored form.
+    pub typed_siblings_before: usize,
     /// The whole entry, as canonical JSON text.
     pub source: Vec<u8>,
 }
@@ -295,7 +312,8 @@ impl Puppet {
         out
     }
 
-    /// Issues an identifier that has never been issued for this puppet.
+    /// Issues an identifier that has never been issued for this puppet, or
+    /// `None` when the mark leaves none to issue.
     ///
     /// Takes the next value from [`Puppet::high_water_mark`] and advances it, so
     /// that no identifier is reused after a deletion, within one run and across a
@@ -307,12 +325,19 @@ impl Puppet {
     /// the file it read rather than from what it found. [`Id::NONE`] is
     /// therefore never issued, because the first identifier a puppet issues is
     /// one.
-    pub fn issue_identifier(&mut self) -> Id {
-        self.high_water_mark = self
-            .high_water_mark
-            .checked_add(1)
-            .expect("a puppet has not issued 2^64 identifiers");
-        Id(self.high_water_mark)
+    ///
+    /// **Fallible, because the mark is file-derived.** It used to assert that
+    /// no puppet has issued 2^64 identifiers, which is true of what this build
+    /// issued and irrelevant to what a stranger's file declares: `format.md`
+    /// requires the mark to be taken from the file as it stands, so a file
+    /// declaring it at the maximum is a puppet that can issue nothing — and a
+    /// crash on the first identifier issued is a panic reached from file
+    /// content. Refusing is what every other file-derived impossibility does
+    /// here. The mark is left where it was, so nothing is half-advanced.
+    pub fn issue_identifier(&mut self) -> Option<Id> {
+        let next = self.high_water_mark.checked_add(1)?;
+        self.high_water_mark = next;
+        Some(Id(next))
     }
 }
 
@@ -1241,6 +1266,7 @@ mod tests {
             id: Id(101),
             parent: Id(2),
             kind: "warp_deformer".to_owned(),
+            typed_siblings_before: 0,
             source: Vec::new(),
         });
         subject.preserved.opaque_bindings.push(OpaqueBinding {
@@ -1281,8 +1307,8 @@ mod tests {
     fn issuing_never_repeats_and_never_goes_back() {
         let mut subject = one_of_everything();
         let before = subject.identifiers();
-        let first = subject.issue_identifier();
-        let second = subject.issue_identifier();
+        let first = subject.issue_identifier().expect("the mark has room");
+        let second = subject.issue_identifier().expect("the mark has room");
 
         assert_ne!(first, second);
         assert!(first < second, "the mark only ever advances");
@@ -1306,7 +1332,7 @@ mod tests {
         subject.textures.clear();
 
         for _ in 0..8 {
-            let issued = subject.issue_identifier();
+            let issued = subject.issue_identifier().expect("the mark has room");
             assert!(!retired.contains(&issued), "{issued:?} came back");
         }
     }
@@ -1317,7 +1343,32 @@ mod tests {
     fn the_reserved_zero_is_never_issued() {
         let mut fresh = one_of_everything();
         fresh.high_water_mark = 0;
-        assert_ne!(fresh.issue_identifier(), Id::NONE);
+        assert_ne!(
+            fresh.issue_identifier().expect("the mark has room"),
+            Id::NONE
+        );
+    }
+
+    /// **A mark with nothing left to issue is refused, not a panic.** The mark
+    /// comes from the file and `docs/format.md` requires a writer to take it
+    /// as it stands, so a stranger declaring it at the maximum used to crash
+    /// this build on the first identifier it issued. The mark stays where it
+    /// was, so a refusal leaves nothing half-advanced.
+    #[test]
+    fn a_mark_with_nothing_left_to_issue_refuses() {
+        let mut exhausted = one_of_everything();
+        exhausted.high_water_mark = u64::MAX;
+        assert_eq!(exhausted.issue_identifier(), None);
+        assert_eq!(exhausted.high_water_mark, u64::MAX);
+
+        let mut last = one_of_everything();
+        last.high_water_mark = u64::MAX - 1;
+        assert_eq!(
+            last.issue_identifier(),
+            Some(Id(u64::MAX)),
+            "the last identifier is still issued"
+        );
+        assert_eq!(last.issue_identifier(), None);
     }
 
     #[test]

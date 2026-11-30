@@ -642,11 +642,17 @@ pub const FIGURES: &[Figure] = &[
         basis: Basis::Work,
         note: "set from how long an install may take and not from what it holds. \
                2^24 operations, where an operation is one point's influence \
-               derived under one deformer or one step of a sparse parameter's \
-               fill solve — each tens of nanoseconds, so the figure is well \
+               derived under one deformer, one link projection of a chain's \
+               per-point arc search, or one step of a sparse parameter's fill \
+               solve — each tens of nanoseconds, so the figure is well \
                under a second of work on the reference machine and far short of \
-               the minutes docs/concerns/performance.md records. The stress \
-               workload charges some three orders of magnitude less — measured \
+               the minutes docs/concerns/performance.md records. **An operation \
+               is a unit of work and not a unit of file content**, which is why \
+               a pass under a chain is charged by that chain's joints and a \
+               back-substitution by the components it solves for: charging \
+               either per entity would make one charged operation buy hundreds, \
+               and the figure's wall clock would be a fiction. The stress \
+               workload charges two orders of magnitude less — measured \
                by generating that declaration and summing the same terms over \
                the file — so this is generous against it the way LIM-4 asks, \
                without being a multiple of it. It is exactly 256 cubed, so a parameter whose grid is 256 \

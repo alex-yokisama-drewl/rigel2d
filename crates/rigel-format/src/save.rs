@@ -66,6 +66,14 @@ pub enum SaveError {
     /// The write failed. The previous file is intact
     /// ([I7](../../../docs/invariants.md)).
     Io(String),
+    /// The puppet's high-water mark leaves no identifier to issue, so the
+    /// fresh one [`save_as`] needs cannot be had (`ID-4`).
+    ///
+    /// Reachable from a **file**: `docs/format.md` requires a writer to take
+    /// the mark from the file it read, so a stranger declaring it at the
+    /// maximum hands this build a puppet that can issue nothing. Nothing is
+    /// written and the previous file is untouched.
+    IdentifiersExhausted,
 }
 
 impl std::fmt::Display for SaveError {
@@ -79,6 +87,11 @@ impl std::fmt::Display for SaveError {
                 Ok(())
             }
             SaveError::Io(detail) => write!(f, "refused: {detail}"),
+            SaveError::IdentifiersExhausted => write!(
+                f,
+                "refused: the puppet's high-water mark is at its maximum, so no \
+                 identifier is left to issue"
+            ),
         }
     }
 }
@@ -153,7 +166,14 @@ pub fn save(puppet: &Puppet, path: &Path) -> Result<SaveOutcome, SaveError> {
 /// identifier identifies the puppet rather than the file: copying a file is not
 /// a new puppet, and deliberately making a different one is (`ID-9`).
 pub fn save_as(puppet: &mut Puppet, path: &Path) -> Result<SaveOutcome, SaveError> {
-    puppet.id = puppet.issue_identifier();
+    // Refused rather than asserted: the mark is file-derived, so a puppet with
+    // none left to issue is a file a stranger wrote and not a bug here.
+    // Nothing has been written at this point, so the previous file is intact
+    // either way ([I7](../../../docs/invariants.md)).
+    let fresh = puppet
+        .issue_identifier()
+        .ok_or(SaveError::IdentifiersExhausted)?;
+    puppet.id = fresh;
     write_file(puppet, path, None)
 }
 
@@ -538,9 +558,17 @@ enum Slot {
 ///
 /// Opaque entries sit in it too — the writer has to put a node of a kind it
 /// cannot read back in the tree, which is why [`crate::OpaqueNode`] carries the
-/// `id` and `parent` it declares and nothing else. A parent's typed children
-/// come before its opaque ones, because the two arrive in separate collections
-/// and their interleaving is not recorded.
+/// `id` and `parent` it declares.
+///
+/// **An opaque entry goes back where it was among its siblings.** Order among
+/// siblings is draw order — the one thing order is allowed to decide — and
+/// `EXT-7` asks that unrecognised material change none of it, so an entry
+/// stored *before* a typed sibling must come back before it. The two
+/// collections arrive separately, and
+/// [`crate::OpaqueNode::typed_siblings_before`] is what records the
+/// interleaving: an entry is spliced in after that many of its parent's typed
+/// children. Appending the opaque ones afterwards instead is correct only for
+/// the arrangement where every one of them was already last.
 ///
 /// Tolerant of a tree that is not one: this runs **before** the validator, so a
 /// cycle or a second root must come out as some order rather than as a hang.
@@ -554,10 +582,19 @@ fn node_order(puppet: &Puppet) -> Vec<Slot> {
             .push(Slot::Typed(at));
     }
     for (at, node) in opaque.iter().enumerate() {
-        children
-            .entry(node.parent)
-            .or_default()
-            .push(Slot::Opaque(at));
+        let siblings = children.entry(node.parent).or_default();
+        // Just before the typed sibling that followed it, which is the one
+        // that many typed siblings along. Opaque entries already spliced in
+        // sit *after* this position when they had the same count, so the two
+        // of them keep their stored order.
+        let at_slot = siblings
+            .iter()
+            .enumerate()
+            .filter(|(_, slot)| matches!(slot, Slot::Typed(_)))
+            .nth(node.typed_siblings_before)
+            .map(|(position, _)| position)
+            .unwrap_or(siblings.len());
+        siblings.insert(at_slot, Slot::Opaque(at));
     }
 
     let mut seen_typed = vec![false; puppet.nodes.len()];
@@ -1551,6 +1588,7 @@ mod tests {
     use super::*;
     use crate::puppet::{
         Axis, AxisPolarity, BindingKind, Cage, ChainDeformer, Joint, Keypoint, OpaqueBinding,
+        OpaqueNode,
     };
 
     fn transform() -> Transform {
@@ -1598,6 +1636,51 @@ mod tests {
 
     fn ids(puppet: &Puppet) -> Vec<u64> {
         puppet.nodes.iter().map(|node| node.id.0).collect()
+    }
+
+    /// A node of a kind this build cannot read is written back **where it
+    /// was** among its siblings.
+    ///
+    /// Sibling order is draw order, and `EXT-7` asks that unrecognised
+    /// material change none of it. A writer that emitted a parent's typed
+    /// children and then appended its opaque ones is right only where every
+    /// opaque entry was already last — which is the arrangement every fixture
+    /// happened to carry, so nothing stood guard over the others. Here the
+    /// unfamiliar entries sit first, between and last under one parent, and a
+    /// second unfamiliar pair sits adjacent so their own relative order is
+    /// pinned too.
+    #[test]
+    fn an_unreadable_node_is_written_back_between_the_siblings_it_arrived_between() {
+        let mut subject = subject();
+        // 10 is the root; 11 and 13 are its typed children, 12 is 11's.
+        let opaque = |id: u64, parent: u64, before: usize| OpaqueNode {
+            id: Id(id),
+            parent: Id(parent),
+            kind: String::from("warp_deformer"),
+            typed_siblings_before: before,
+            source: format!(r#"{{"id":{id},"kind":"warp_deformer","parent":{parent}}}"#)
+                .into_bytes(),
+        };
+        subject.preserved.opaque_nodes = vec![
+            opaque(20, 10, 0), // before 11
+            opaque(21, 10, 1), // between 11 and 13
+            opaque(22, 10, 1), // and immediately after 21, not before it
+            opaque(23, 10, 2), // after 13
+        ];
+
+        let written = canonicalise(&subject);
+        let text = String::from_utf8(Writer { puppet: &written }.document().to_canonical_bytes())
+            .expect("UTF-8");
+        let at = |id: u64| {
+            text.find(&format!(r#""id":{id},"#))
+                .unwrap_or_else(|| panic!("node {id} is not written: {text}"))
+        };
+        // 12 hangs beneath 11, so preorder puts it between 11 and the rest.
+        let places: Vec<usize> = [20, 11, 12, 21, 22, 13, 23].into_iter().map(at).collect();
+        assert!(
+            places.windows(2).all(|pair| pair[0] < pair[1]),
+            "the written tree is not in the stored order: {places:?}"
+        );
     }
 
     /// A binding of a kind this build cannot read is written back **among** the

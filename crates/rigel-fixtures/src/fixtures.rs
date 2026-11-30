@@ -152,10 +152,31 @@ const N_WARP_ART: u64 = SPARE + 1;
 const N_WARP_GROUP: u64 = SPARE + 2;
 const N_WARP_SWAY: u64 = SPARE + 3;
 
+/// A **recognised** sibling stored *after* the unrecognised kind, under the same
+/// parent.
+///
+/// `EXT-7` says unrecognised material changes no draw order, and *order among
+/// siblings is draw order* is the one thing order decides
+/// (`docs/format.md`, *Canonical serialisation*). The two collections a load
+/// splits the `nodes` array into — the entries this build reads and the ones it
+/// cannot — have to be merged back into the order the file stored them in, and
+/// a fixture whose opaque entry sits **last** among its parent's children is
+/// the one arrangement that round-trips whether or not anything records the
+/// interleaving. This node is what makes that arrangement not the only one.
+const N_WARP_AFTER: u64 = SPARE + 4;
+
 /// The unrecognised binding kind. Clear of `rigged`'s binding identifiers and
 /// above them, so the stored collection stays in ascending identifier order
 /// with it appended — which is what the canonical order for `bindings` is.
 const B_WARP: u64 = SPARE + 50;
+
+/// A binding of a kind this build **does** know, on the node of a kind it does
+/// not.
+///
+/// The most ordinary thing a later version writes for a node kind it added, and
+/// the one pairing no fixture carried: the unfamiliar *binding* kind reads a
+/// recognised node, and the unfamiliar *node* kind was read by nothing.
+const B_WARP_TARGET: u64 = SPARE + 51;
 
 /// An unknown **deformer node kind** inside the recognised cage, carrying a
 /// part, a composite and a physics node of its own.
@@ -165,6 +186,11 @@ const B_WARP: u64 = SPARE + 50;
 /// this build cannot read must not take the subtree out of the deformer above
 /// it. It carries a member of its own — the kind is unknown, so what it stores
 /// is unknown too — which is the material `UNK-3` requires back byte for byte.
+///
+/// It also carries the two things a build can get wrong about an entry it
+/// cannot read while still preserving the entry itself: a **recognised sibling
+/// stored after it** ([`N_WARP_AFTER`]), and a **recognised binding pointed at
+/// it** ([`B_WARP_TARGET`]).
 fn unknown_deformer_kind(doc: &mut Doc) {
     let mut warp = puppet::leaf_node(N_WARP, "warp_deformer", "warp_field", N_BODY);
     warp.as_object_mut()
@@ -184,6 +210,38 @@ fn unknown_deformer_kind(doc: &mut Doc) {
         "warp_sway",
         N_WARP,
     ));
+    // A sibling of the unrecognised kind, stored after it and under the same
+    // cage — so the stored draw order is *warp field, then this*, and a writer
+    // that emits its typed children before its opaque ones hands back a file
+    // in which they have swapped.
+    doc.push_node(puppet::leaf_node(
+        N_WARP_AFTER,
+        "composite",
+        "warp_sibling",
+        N_BODY,
+    ));
+    // An ordinary `transform` binding on the node of the unrecognised kind,
+    // reading `body_lean` as the bindings on this same cage already do. A build
+    // resolving a binding's target against the nodes it can read refuses the
+    // **whole file** for naming an identifier the puppet does carry.
+    doc.obj()
+        .get_mut("bindings")
+        .and_then(Value::as_array_mut)
+        .expect("rigged carries bindings")
+        .push(json!({
+            "id": B_WARP_TARGET,
+            "kind": "transform",
+            "parameter": P_BODY_LEAN,
+            "target": N_WARP,
+            "values": [
+                puppet::delta(-3.0, 0.0, -0.05),
+                puppet::delta(-3.0, -1.0, -0.05),
+                puppet::delta(0.0, 0.0, 0.0),
+                puppet::delta(0.0, -1.0, 0.0),
+                puppet::delta(3.0, 0.0, 0.05),
+                puppet::delta(3.0, -1.0, 0.05),
+            ],
+        }));
 }
 
 /// An unknown **binding kind** on a recognised deformer.
@@ -408,6 +466,35 @@ fn cages(c: &mut Catalogue) {
         "a cage whose extent is zero on one axis, so the cell size is zero",
         degenerate_cage(CAGE_ROWS, CAGE_COLUMNS, [CAGE_EXTENT[0], 0.0]),
     );
+    // **The same defect in the spelling a sign check misses.** `1e-300` is a
+    // strictly positive double and the whole derived grid is one `f32` point,
+    // so the cell the install derivation divides by is zero. The floor is on
+    // the **cell size**, which is what install divides by, and it is measured
+    // at the precision that divides.
+    c.variant(
+        "rigged:cage-extent-below-floor",
+        Expect::Rejected,
+        "a cage whose extent is 1e-300 on one axis — strictly positive, and a grid \
+         that collapses to a single point at the precision evaluation uses",
+        degenerate_cage(CAGE_ROWS, CAGE_COLUMNS, [1e-300, CAGE_EXTENT[1]]),
+    );
+    // The converse, and what keeps the rule from drifting into the rig-sanity
+    // threshold that is Studio's: a cage whose cells sit **at** the floor is
+    // accepted, because the reciprocal is still finite there.
+    c.variant(
+        "rigged:cage-extent-at-the-floor",
+        Expect::Accepted,
+        "a cage whose cells are exactly the smallest normal number of the evaluation \
+         precision across, which is the last resolution that still divides",
+        degenerate_cage(
+            CAGE_ROWS,
+            CAGE_COLUMNS,
+            [
+                f32::MIN_POSITIVE as f64 * (CAGE_COLUMNS - 1) as f64,
+                f32::MIN_POSITIVE as f64 * (CAGE_ROWS - 1) as f64,
+            ],
+        ),
+    );
 
     // The three just-over fixtures. Each clears every neighbouring limit, or
     // it would be refused by whichever fired first and would assert nothing
@@ -554,6 +641,25 @@ fn chains(c: &mut Catalogue) {
             (SPARE + 1, [0.0, 0.0]),
             (SPARE + 2, [1e-300, 0.0]),
             (SPARE + 3, [0.0, 24.0]),
+        ]),
+    );
+    // **The fixture the floor's own arithmetic exists for.** Every other check
+    // of this rule — the `1e-300` fixture above, the unit tests, the
+    // design-blind row — sits at or beside the origin, where narrowing the
+    // difference and differencing the narrowed coordinates agree. They cannot
+    // disagree there, so none of them can tell the two readings apart. These
+    // two joints are a double's `1e-5` apart and are **one point** in the
+    // precision that divides by the link: a stranger's writer reaches the same
+    // zero divisor by choosing an origin rather than by choosing a value.
+    c.variant(
+        "rigged:chain-link-below-floor-off-origin",
+        Expect::Rejected,
+        "a chain rigged a thousand units out, whose first link is 1e-5 long to \
+         a double and nothing at all at the precision evaluation uses",
+        degenerate_chain(&[
+            (SPARE + 1, [1000.0, 0.0]),
+            (SPARE + 2, [1000.00001, 0.0]),
+            (SPARE + 3, [1000.0, 24.0]),
         ]),
     );
     // Non-finite is the finiteness walk's, as a cage's extent already is: the
@@ -727,6 +833,23 @@ fn joint_bindings(c: &mut Catalogue) {
     // is the one its `DEG-1` sibling names — that is what `JNT-4` asserts —
     // and each file is distinct, carrying its defect at the other end of the
     // binding's values.
+    // **The same defect in the spelling a sign check misses**, as the cage's
+    // extent above: a scale a double calls positive, and zero to the thing
+    // that multiplies the rest length by it.
+    c.variant(
+        "rigged:joint-length-below-floor",
+        Expect::Rejected,
+        "a joint binding whose length scale is 1e-300 at one keypoint — strictly \
+         positive, and a collapsed link at the precision evaluation uses",
+        length_at(Where::First, json!(1e-300)),
+    );
+    c.variant(
+        "rigged:joint-length-at-the-floor",
+        Expect::Accepted,
+        "a joint binding whose length scale is exactly the smallest normal number of \
+         the evaluation precision, which is the last scale that still divides",
+        length_at(Where::First, json!(f32::MIN_POSITIVE as f64)),
+    );
     c.variant(
         "rigged:joint-length-zero",
         Expect::Rejected,

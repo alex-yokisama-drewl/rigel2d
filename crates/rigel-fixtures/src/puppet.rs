@@ -774,7 +774,9 @@ fn parameters() -> Vec<Value> {
     ]
 }
 
-fn delta(tx: f64, ty: f64, rotation: f64) -> Value {
+/// One keypoint's worth of a transform binding: a translation and a rotation,
+/// at unit scale.
+pub fn delta(tx: f64, ty: f64, rotation: f64) -> Value {
     transform(tx, ty, rotation, 1.0, 1.0)
 }
 

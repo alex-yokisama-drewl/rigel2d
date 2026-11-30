@@ -29,6 +29,8 @@
 //! the whole list and used something else (`docs/format.md` — *An unfamiliar
 //! value in a field this build knows*, `EXT-8`).
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use crate::json::Json;
 use crate::limits::LimitKind;
 use crate::load::{ExtensionNotice, Rejection};
@@ -703,6 +705,12 @@ impl Decoder {
         crate::archive::within(LimitKind::NodeCount, items.len() as u64, "nodes")?;
 
         let mut nodes = Vec::with_capacity(items.len());
+        // How many **typed** children of each parent have been read so far, so
+        // that an opaque entry records where it sat among them. The stored
+        // array is the only record of sibling order, which is draw order
+        // (`EXT-7`, `docs/format.md` — *Canonical serialisation*), and the two
+        // collections a load splits it into otherwise lose the interleaving.
+        let mut typed_siblings: BTreeMap<Id, usize> = BTreeMap::new();
         for item in items {
             let fields = self.object(item, "a node")?;
             let id = self.identifier(self.required(fields, "id", "a node")?, "a node's id")?;
@@ -726,12 +734,15 @@ impl Decoder {
                     id,
                     parent,
                     kind,
+                    typed_siblings_before: typed_siblings.get(&parent).copied().unwrap_or(0),
                     source: item.to_canonical_bytes(),
                 });
                 continue;
             }
 
-            nodes.push(self.node(id, &kind, fields)?);
+            let node = self.node(id, &kind, fields)?;
+            *typed_siblings.entry(node.parent).or_default() += 1;
+            nodes.push(node);
         }
         self.refuse_deep_trees(&nodes)?;
         Ok(nodes)
@@ -1081,35 +1092,41 @@ impl Decoder {
         let limit = crate::archive::required_limit(LimitKind::TreeDepth)?;
         let nesting = crate::archive::required_limit(LimitKind::DeformerNestingDepth)?;
         let opaque = &self.preserved.opaque_nodes;
-        let parent_of = |id: Id| {
-            nodes
-                .iter()
-                .find(|candidate| candidate.id == id)
-                .map(|candidate| candidate.parent)
-                .or_else(|| {
-                    opaque
-                        .iter()
-                        .find(|candidate| candidate.id == id)
-                        .map(|candidate| candidate.parent)
-                })
-        };
-        // An entry of an unfamiliar kind is walked through and never counted as
-        // a deformer: this build derives nothing for a kind it cannot read.
-        let is_deformer = |id: Id| {
-            nodes
-                .iter()
-                .find(|candidate| candidate.id == id)
-                .is_some_and(crate::install_work::is_deformer)
-        };
+        // **Indexed once, not scanned per step.** The walk runs from every
+        // entry and climbs as far as the tree is deep, so resolving a parent
+        // by scanning the stored array makes this cubic in the entry count —
+        // and the **stored order is the lever**, since a spine stored after
+        // the leaves hanging from it makes every scan run to the end. A 15 KB
+        // file inside every declared limit took over a second that way, in the
+        // module whose whole purpose is to stop a small file costing a long
+        // time. `crate::validate::Checks::acyclic` already builds a map for
+        // the same reason.
+        //
+        // An entry of an unfamiliar kind is walked through and never counted
+        // as a deformer: this build derives nothing for a kind it cannot read.
+        let mut placed: BTreeMap<Id, (Id, bool)> = BTreeMap::new();
+        for node in nodes {
+            placed.insert(
+                node.id,
+                (node.parent, crate::install_work::is_deformer(node)),
+            );
+        }
+        for node in opaque {
+            placed.entry(node.id).or_insert((node.parent, false));
+        }
 
         let entries = nodes
             .iter()
             .map(|node| (node.id, node.parent))
             .chain(opaque.iter().map(|node| (node.id, node.parent)));
         for (id, parent) in entries {
-            let mut seen = vec![id];
+            // A set rather than a list: the walk is as long as the tree is
+            // deep and a linear membership test inside it is quadratic in the
+            // depth, which the same hostile file pays again.
+            let mut seen: BTreeSet<Id> = BTreeSet::new();
+            seen.insert(id);
             let mut depth: u64 = 1;
-            let mut deformers: u64 = u64::from(is_deformer(id));
+            let mut deformers: u64 = u64::from(placed.get(&id).is_some_and(|(_, is)| *is));
             let mut at = parent;
             if deformers > nesting {
                 return Err(nested_too_deep(nesting));
@@ -1118,12 +1135,12 @@ impl Decoder {
                 if seen.contains(&at) {
                     break;
                 }
-                let Some(above) = parent_of(at) else {
+                let Some((above, is_deformer)) = placed.get(&at).copied() else {
                     break;
                 };
-                seen.push(at);
+                seen.insert(at);
                 depth += 1;
-                if is_deformer(at) {
+                if is_deformer {
                     deformers += 1;
                     if deformers > nesting {
                         return Err(nested_too_deep(nesting));
@@ -1928,6 +1945,72 @@ mod tests {
             nodes.join(",")
         );
         crate::json::parse(text.as_bytes()).expect("the test document parses")
+    }
+
+    /// A puppet at the declared entry and depth limits, arranged so that every
+    /// ancestor walk is as long as the tree allows and every parent lookup is
+    /// as far from where the walk started as the stored order allows.
+    ///
+    /// The spine is stored **after** the leaves hanging from its foot, which is
+    /// what a scan-per-step pays for: each of the leaves climbs the whole spine
+    /// and each step runs to the end of the array.
+    fn hostile_tree(entries: u64, depth: u64) -> Json {
+        let transform = r#""transform":{"translation":[0,0],"rotation":0,"scale":[1,1]}"#;
+        let spine_at = |step: u64| 500_000 + step;
+        // The root and one leaf are two of the depth; the spine is the rest,
+        // so the deepest entry sits exactly **at** the limit.
+        let spine = depth - 2;
+        let mut nodes = Vec::new();
+        for leaf in 0..entries.saturating_sub(spine + 1) {
+            let id = 1000 + leaf;
+            let parent = spine_at(spine - 1);
+            nodes.push(format!(
+                r#"{{"id":{id},"parent":{parent},"name":"l","kind":"composite",{transform}}}"#
+            ));
+        }
+        for step in 0..spine {
+            let id = spine_at(step);
+            let parent = if step == 0 { 1 } else { spine_at(step - 1) };
+            nodes.push(format!(
+                r#"{{"id":{id},"parent":{parent},"name":"s","kind":"composite",{transform}}}"#
+            ));
+        }
+        nodes.push(format!(
+            r#"{{"id":1,"parent":0,"name":"root","kind":"composite",{transform}}}"#
+        ));
+        let text = format!(
+            r#"{{"id":2,"name":"hostile","high_water_mark":1000000,"root":1,"nodes":[{}]}}"#,
+            nodes.join(",")
+        );
+        crate::json::parse(text.as_bytes()).expect("the test document parses")
+    }
+
+    /// **A small file inside every declared limit is refused or accepted
+    /// quickly.** This module's whole purpose is to stop a small file costing a
+    /// long time, so a walk whose cost grows with the product of the entry
+    /// count and the tree's depth *and* the entry count again is a hole in the
+    /// thing itself — and the **stored array's order is the lever**, which is
+    /// free for a stranger's writer to choose.
+    ///
+    /// Timed, because the quantity is wall clock and no structural assertion
+    /// expresses it. The bound is several times what the indexed walk costs on
+    /// an unoptimised build and is comfortably **under** what the
+    /// scan-per-step walk it replaced cost on the very same build and file, so
+    /// a regression to that shape fails here rather than slipping under it.
+    #[test]
+    fn a_file_inside_every_limit_is_decided_quickly() {
+        let entries = crate::limits::declared_limit(LimitKind::NodeCount).expect("a figure");
+        let depth = crate::limits::declared_limit(LimitKind::TreeDepth).expect("a figure");
+        let document = hostile_tree(entries, depth);
+
+        let started = std::time::Instant::now();
+        decode(&document, FormatVersion::CURRENT).expect("the file is inside every limit");
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed < std::time::Duration::from_secs(3),
+            "a {entries}-entry tree {depth} deep took {elapsed:?} to decode, which is \
+             a small file costing a long time"
+        );
     }
 
     /// The depth limit is walked over the **whole stored tree**, the entries of

@@ -15,7 +15,8 @@ new limit has its own rejected fixture; `joints` survives a canonical save in au
 
 ## Status
 
-**Current task:** 7a — fix the review's findings. Then land.
+**Current task:** 7 — review, route the handoff, land. Task 7a is **done**: every one of the
+review's code findings is fixed, none declined.
 **Blocked on:** nothing. **One answer is owed and does not block task 2:** the current version
 is **2.1**, and [format.md](../format.md) has been corrected to match. The minor is never zero:
 `VER-4` needs a fixture at an earlier version this build *upgrades*, a differing major is
@@ -516,7 +517,7 @@ carries is **25,615 operations against `InstallWork`'s 16,777,216**, and the ref
 is 8,462. `limits.rs` said *four orders of magnitude* and now says three — see *Contradicts
 docs*.
 
-### 7a. Fix the review's findings — `todo`
+### 7a. Fix the review's findings — `done`
 
 Three reviews ran. The documentation findings are fixed and committed; the security sweep's new
 checklist entries are in. **These are the code findings.**
@@ -556,6 +557,30 @@ file-derived high-water mark at its maximum.
 **Done when:** both blocking findings are fixed with fixtures that would have caught them —
 **away from the origin** for the first — the divisor floors are consistent, and anything left is
 declined in the handoff with a reason.
+
+**Done. Every finding is fixed; none is declined.** The workspace is green, `fixtures-check.sh`,
+`workloads-check.sh`, `docs-check.sh` and `allocation-bounded.sh` are clean, and `cargo clippy
+--workspace --all-targets` is silent.
+
+| Finding | What it is now | What catches it |
+|---|---|---|
+| 1. The link floor | `link_length` narrows each coordinate and subtracts in `f32`, which is the order `rigel-runtime`'s `rest_vertices` computes in | `rigged:chain-link-below-floor-off-origin`, a chain rigged a thousand units out whose first link is `1e-5` to a double and nothing at all in `f32`; and `validate.rs`'s `a_link_below_the_floor_away_from_the_origin_is_refused`, which carries the same spelling at three magnitudes and two axes |
+| 2. A binding on an unfamiliar kind | A binding's `target` and a part's `mask` resolve against `Checks::tree`, and a binding whose target is of an unfamiliar kind is **inert**: no kind rule, no count rule, no grid rule | `rigged:future-minor-deformer-kind` now carries an ordinary `transform` binding on its `warp_deformer`; `validate.rs`'s `a_reference_to_an_entry_of_an_unfamiliar_kind_resolves_and_is_inert` |
+| 3. The divisor floors | `cage-extent-positive` measures the **cell size**, `extent / (points − 1)`, narrowed first; `joint-length-positive` requires a scale normal and positive in `f32`. Both guard on [`finite`] so a value overflowing `f32` stays `numbers-finite`'s alone | `rigged:cage-extent-below-floor` and `rigged:joint-length-below-floor`, each with an accepted `…-at-the-floor` sibling; four unit tests |
+| 4. The install charge | A point-pass under a **chain** is charged by that chain's joints, bounding the arc-length search; the back-substitution is charged per stored **component**, not per binding. Made sound rather than recorded as a constraint — both figures are closed forms over counts already read | `install_work.rs`'s `a_pass_under_a_chain_is_charged_by_its_joints` and `the_back_substitution_is_charged_per_component` |
+| 5. Quadratic parent resolution | `refuse_deep_trees` and the install charge each index the stored tree once, by identifier; the depth walk's visited set is a `BTreeSet` | `decode.rs`'s `a_file_inside_every_limit_is_decided_quickly`, which decodes a puppet at the entry and depth limits with the spine stored after the leaves hanging from it |
+| 6. Opaque sibling order | `OpaqueNode` carries `typed_siblings_before`, derived from the stored position at load, and `node_order` splices each entry back in at it | `rigged:future-minor-deformer-kind` now stores a typed sibling **after** the unrecognised kind, which `unk_5` catches; `save.rs`'s `an_unreadable_node_is_written_back_between_the_siblings_it_arrived_between` pins first, between, after and adjacent |
+| 7. `issue_identifier` | Returns `Option<Id>`; `save_as` refuses with the new `SaveError::IdentifiersExhausted` and the mark is left where it was | `puppet.rs`'s `a_mark_with_nothing_left_to_issue_refuses` |
+
+Measured, before and after, release build, `rigel-validate` on a 13.7 KB hand-built file inside
+every declared limit — the entry limit in composites, the depth limit in a spine, every leaf
+hanging from the spine's foot, the spine stored after the leaves: **1.67 s before, 0.14 s
+after.**
+
+The install charges the generated workloads carry, against `InstallWork`'s 16,777,216, with the
+charge as it now stands: `probe` 3,726, `long-animation` 3,726, `reference` 50,991, `stress`
+140,045. The stress figure was 25,615 under the old charge, so `limits.rs`'s note moves from
+*three orders of magnitude less* to *two* — the charge rose, the file did not.
 
 ### 7. Review, route the handoff, move the plan on — `todo`
 
@@ -823,6 +848,47 @@ than deleting it.
 - **`digests.txt` regenerated**; `scripts/workloads-check.sh` and `scripts/fixtures-check.sh` are
   both clean.
 
+*(task 7a)*
+
+- **`link_length` measures what evaluation measures.** Each coordinate is narrowed to `f32` and
+  the difference taken there, which is the order `rigel-runtime`'s `rest_vertices` computes in:
+  *a stored number becomes an evaluated one at the boundary, once*. The function's doc comment
+  already claimed this.
+- **`rigged:chain-link-below-floor-off-origin`** — the first fixture for this rule **away from
+  the origin**, where the two readings can disagree at all. Two joints `1e-5` apart a thousand
+  units out, which is one `f32` point.
+- **A binding's `target` and a part's `mask` resolve against the whole stored tree**, as the
+  parent reference and containment already did, and a binding whose target is of an unfamiliar
+  kind is **inert** — `Checks::targets_an_unfamiliar_kind`, read by `binding_targets` and by the
+  count and grid rules. The runtime already resolved such a target to nothing and attached it to
+  no node, so inertness holds on both sides without an edit there.
+- **`rigged:future-minor-deformer-kind` carries the two things a build can get wrong about an
+  entry it preserves**: an ordinary `transform` binding pointed at the `warp_deformer`, and a
+  recognised composite stored **after** it under the same cage.
+- **The divisor floors are one rule each, measured where the division happens.**
+  `cage-extent-positive` now measures `extent / (points − 1)` narrowed first — the cell size,
+  which is what install divides by — and `joint-length-positive` requires a scale that is normal
+  and positive in `f32`. Four fixtures: `rigged:cage-extent-below-floor` and
+  `rigged:joint-length-below-floor`, each with an accepted `…-at-the-floor` sibling that keeps
+  the rule from drifting into the rig-sanity threshold that is Studio's.
+- **The install charge is sound where the unit of work is not constant.** A point-pass under a
+  chain is charged by that chain's joints, which bounds the per-point search along the rest
+  polyline; the back-substitution is charged per stored **component**, which is what
+  `evaluation.md` fits. `install_work.rs` gained `per_point_cost`, `components_of` and a `Tree`
+  index.
+- **The two ancestor walks index the stored tree once.** `decode.rs`'s `refuse_deep_trees` builds
+  a `BTreeMap<Id, (Id, bool)>` and its visited set is a `BTreeSet`; `install_work.rs`'s
+  `point_passes` builds its `Tree` once rather than per node. Both are bounded by
+  `LimitKind::NodeCount`, checked before either runs.
+- **`OpaqueNode::typed_siblings_before`**, derived from the stored position at load and never
+  written to a file: how many of that entry's typed siblings the file stored before it. The
+  writer splices each opaque entry back in at it, so sibling order — which is draw order —
+  survives a load and save whatever the arrangement.
+- **`Puppet::issue_identifier` returns `Option<Id>`** and leaves the mark where it was on
+  refusal; `save_as` refuses with the new `SaveError::IdentifiersExhausted`.
+- **`crates/rigel-format/schema/README.md`'s boundary table** moves `cage-extent-positive` and
+  `joint-length-positive` from *yes* to *partly*, with what the schema cannot say.
+
 **Decisions made:**
 
 - **2.1 rather than 2.0**, above in *Decisions*. Touches `[proposed]` — flagged.
@@ -1035,6 +1101,39 @@ than deleting it.
   (`LIM-4`), and moving `ChainJointCount`, `CageRowCount`, `CageColumnCount` or
   `DeformerNestingDepth` would move a just-over fixture and a `PROVISIONAL_*` constant with it.
   What changed is the notes, which had become false — see *Contradicts docs*.
+
+*(task 7a)*
+
+- **The install charge was made sound rather than recorded as a constraint on S4c.** Both terms
+  are closed forms over counts the reader already has — a chain's `joints` and a binding's stored
+  components — so neither needs the install algorithm that does not exist yet. Recording the
+  constraint instead would have left a figure justified in wall clock resting on a promise about
+  code nobody has written, which is the weaker of the two.
+- **A chain's per-point pass is charged by its joint count and not by `log2` of it.** The
+  logarithm is the figure a build that binary-searches the arc table would pay, and nothing says
+  S4c must. Over-charging is safe and under-charging is the hole, so the bound is the linear
+  search; a build that does better is simply under its charge. The cost is nothing an authored
+  rig notices — `stress` charges 140,045 against 16,777,216.
+- **A binding whose target is of an unfamiliar kind is checked for nothing beyond its own
+  identity and finiteness.** Not *admitted as if it named a node*: this build does not know
+  whether that kind owns points, what it drives or how many values a binding on it carries, so
+  every count, grid and kind rule here would be a guess about a kind a later version defined.
+  Inertness is also exactly what an unfamiliar **binding** kind already gets, which keeps the two
+  halves of section L one mechanism.
+- **The cell-size floor stays `cage-extent-positive` rather than becoming a rule of its own**, and
+  the scale floor stays `joint-length-positive`. A rule token is a rejection a rigger reads, and
+  *this cage's cells are too small to divide by* is the same complaint as *this cage has no
+  extent* told at a different magnitude — the link floor already folds exact coincidence and a
+  sub-normal link into one rule for the same reason. The detail line carries both figures.
+- **`typed_siblings_before` counts typed siblings only.** Counting *all* stored siblings would
+  make each opaque entry's position depend on where the other opaque entries landed, which is a
+  constraint system rather than a splice; counting typed ones lets the writer walk a parent's
+  typed children once and insert.
+- **`issue_identifier` became fallible rather than the high-water mark becoming a load rule.**
+  Refusing a file whose declared mark leaves nothing to issue would be a new validation rule, a
+  new token, a boundary-table row, a `format.md` edit and a fixture — for a file no tool could
+  edit anyway. The fallible issue is where the impossibility actually bites and is one call site
+  in production code.
 
 **Contradicts docs:**
 
@@ -1317,6 +1416,45 @@ than deleting it.
   not this task's to edit and the routing is the main session's. It is one word, to `cages`, and
   nothing reads the file mechanically. The paraphrase written into `platform.md` says *cages*.
 
+*(task 7a)*
+
+- **[format.md](../format.md), *Validation*, on the cage extent and the joint length scale.** Both
+  are stated as *strictly positive*, and strict positivity is not the property either quantity
+  needs: what install divides by is the **cell size** and what the arc-length parameterisation
+  divides by is the **scaled link**, and a value positive as a double can be zero in both. The
+  code now reads the way `DEG-1`'s link-floor clause does — *a normal positive number in the
+  evaluation precision* — and `format.md`'s two sentences are behind it. Same shape as the floor
+  that replaced *coincident*, in the two places that replacement did not reach.
+- **[format.md](../format.md), *Canonical serialisation*: *order among siblings is draw order*,
+  against what the writer could do.** The document states the rule and nothing recorded the one
+  piece of information needed to keep it across a load — where an entry of an unfamiliar kind sat
+  among its siblings. `EXT-7` asks the same thing from the other end. Fixed here; the documents
+  were right and the code was not.
+- **[format.md](../format.md) on the high-water mark**: *a tool writing a puppet takes it from the
+  file it read*. Taken literally and correctly, that makes the mark file-derived, which is exactly
+  what made `issue_identifier`'s assertion — *a puppet has not issued 2^64 identifiers* — a claim
+  about this build rather than about the file. Nothing in `format.md` is wrong; what is missing is
+  any statement of what a tool does when the mark leaves nothing to issue. This build refuses the
+  save.
+- **[puppet-acceptance.md](../requirements/puppet-acceptance.md)'s fixture catalogue is short of
+  five more fixtures**, each added here:
+  `rigged:chain-link-below-floor-off-origin`, `rigged:cage-extent-below-floor`,
+  `rigged:cage-extent-at-the-floor`, `rigged:joint-length-below-floor` and
+  `rigged:joint-length-at-the-floor`. `docs-check.sh` reports them rather than failing, as it does
+  for the rest of the declared debt. Routing is the main session's.
+- **`crates/rigel-format/schema/README.md` claimed the schema carried `cage-extent-positive` and
+  `joint-length-positive` in full.** It did, for the rule as it then was. A schema has no bound
+  that says *normal in another precision* and none that relates an extent to a resolution, so both
+  rows are now *partly* and say what is missing. Fixed in place — that file is in `crates/`.
+- **[evaluation.md](../evaluation.md), *Install derivation*, states the three terms and not what a
+  term's unit costs.** Its first term is *the sum over deformers of the points beneath each*,
+  which reads as an operation count; its own earlier section says a point beneath a chain is
+  found by *its position along the rest polyline in arc length*, which is a search. Nothing
+  contradicts, but the bound a reader builds from the three-term list alone under-charges a chain
+  by its joint count — the second time that document's *a build written from that alone declares
+  a bound the worst case walks straight past* has been true of it. Worth a sentence there saying
+  the terms are work and not content.
+
 **Traps:**
 
 - **A fixture for a superseded shape derived from the current base fixture is a time bomb.** It
@@ -1474,6 +1612,33 @@ than deleting it.
   column arithmetic went through several shapes and left both behind; `cargo clippy --workspace
   --all-targets` is what named them, not the compiler.
 
+*(task 7a)*
+
+- **Every existing check of the link floor sat at or beside the origin, where the two readings
+  agree.** The `1e-300` fixture, both implementer-written unit tests and the design-blind row all
+  did, so three independent checks tested one spelling and the spelling none of them tested is the
+  one a stranger's writer produces by rigging away from zero. A fixture that passes before the fix
+  tests nothing; the useful question about any precision rule is *where would the two readings
+  have to disagree*, and then whether anything is there.
+- **The stored array's order is a lever an attacker chooses for free.** The depth walk's cost was
+  entries × depth × entries only because a parent was found by scanning, and a spine stored
+  **after** the leaves hanging from it makes every scan run to the end: 0.27 s one way and 1.67 s
+  the other, same file. Any walk that resolves by scanning has this shape, and the file that shows
+  it is small enough to be unremarkable.
+- **A timing assertion needs the unfixed figure measured on the same build**, or the bound is a
+  guess. The indexed walk decodes the worst-case tree in about 0.7 s on an unoptimised build and
+  the scan-per-step took about 6.7 s on the same one; the test's three-second bound sits between
+  them with room on both sides. Measuring only the fixed side would have produced a bound either
+  too tight to be stable or too loose to catch anything.
+- **An `#[test]` attribute written *above* a doc comment compiles and runs, and warns.** `cargo
+  build` says `duplicate_macro_attributes` and nothing fails; the test still runs. Worth reading
+  the warning rather than the error.
+- **`(x as f32)` of a value that overflows single precision is infinite, and `is_normal()` is
+  false for it** — so a floor written as *normal* fires on an overflowing value too, and names the
+  defect twice alongside `numbers-finite`. The guard is the module's `finite`, which is already
+  *finite in both precisions*, and not `f64::is_finite`. The existing sign checks did not have
+  this problem because `1e300 <= 0.0` is false.
+
 **Assumptions:**
 
 - That section M's acceptance tests being implementer-written is acceptable for now, flagged
@@ -1541,6 +1706,21 @@ than deleting it.
 - *(task 6)* That **a chain deformer with no binding on any of its joints** is what a workload
   should carry for now. The workloads' bindings are still `deformation` on parts and `transform`
   on nodes; nothing reads a joint. See *Deferred*.
+
+*(task 7a)*
+
+- That the four lines changed in `crates/rigel-format/tests/acceptance/identity.rs` are an
+  acceptable touch of a design-blind file. `issue_identifier` returning `Option<Id>` makes them
+  not compile; each gained `.expect("the mark has room")` and **no assertion changed** — the
+  surrounding `assert_ne!(issued, Id::NONE)` and the retired-identifier check are untouched. If
+  that is not acceptable, the alternative is refusing the exhausted mark at load as a new
+  validation rule, which is a `format.md` edit and a fixture.
+- That `components_of` reading a binding's **stored** values, rather than resolving its target, is
+  the right side to take the component count from. A stale or empty binding charges less than a
+  full one; it also fills less. Resolving the target would mean deciding what a node of a kind
+  this build cannot read owns, which is the thing finding 2 exists to stop.
+- That a three-second wall-clock bound is a stable gate on a build machine slower than this one.
+  It is roughly four times what the fixed walk costs here unoptimised.
 
 **Deferred:**
 
@@ -1626,6 +1806,27 @@ than deleting it.
 - *(task 6)* **Raising or lowering any load limit.** The deformer limits stay where tasks 2, 3
   and 5 put them, for the reason in *Decisions*.
 
+*(task 7a)*
+
+- **A floor on the *composed* link length — a stored scale times a stored rest length.** Each is
+  now non-degenerate on its own, and their product can still underflow: a scale of `1e-30` on a
+  link of `1e-20` is two legal values whose product is zero in `f32`. Bounding it in the validator
+  is not possible in closed form, because scales compose multiplicatively across every binding
+  driving that joint and are interpolated between keypoints — the combination is a function of the
+  pose, not of the file. That is what `DEG-3`'s *each stated fallback fires, and each is finite by
+  construction* is for, and it is **S4c's**. `DEG-1` asks only that each stored value be
+  non-degenerate, which is what is built.
+- **Catalogue rows for the five fixtures added here.** `docs/` outside this file is the main
+  session's to route; the names are under *Contradicts docs*.
+- **A cycle that runs through an unrecognised node** (the review's finding 7) and **`WORK-7`'s
+  sixth quantity being invisible to the completeness walk** (its finding 6). Both are tagged `nit`
+  there, neither is in this task's brief, and neither lets a value past a limit. Recorded so they
+  are not lost.
+- **Distinguishing a chain's arc search by what S4c actually does.** The charge bounds the linear
+  search. If S4c builds a prefix table and binary-searches it, the charge is loose by
+  `joints / log2(joints)` and could be tightened then — with a measurement behind it rather than a
+  guess.
+
 **Tried and rejected:**
 
 - *(task 2)* **`rigged`'s cage binding on `head_turn`, and then on `mouth_open`.** Both are in
@@ -1676,3 +1877,23 @@ than deleting it.
   the composite count or the deformer count would silently move it. See *Traps*.
 - *(task 6)* **Declaring a cage's extent and the joint spacing as dimensions.** Neither is a
   quantity of work and neither has a row to satisfy — see *Decisions*.
+
+*(task 7a)*
+
+- **Recording the chain's per-point cost as a constraint on `LimitKind::InstallWork` for S4c to
+  inherit.** The brief offers it as the alternative to making the charge sound; it is not needed,
+  because the joint count is a stored number the reader already has. A constraint written into a
+  limit's note is a promise about code nobody has written, and the first build that breaks it
+  breaks a figure justified in wall clock, silently.
+- **Charging the fill's back-substitution per binding and raising `InstallWork` to compensate.**
+  A higher figure is a weaker limit everywhere, to fix an under-charge in one term.
+- **Resolving a binding's target to decide how many components it fills.** It would make the
+  charge depend on a reference the validator has not checked yet, and would need an answer for a
+  target of a kind this build cannot read — which is finding 2's whole subject.
+- **A new rule token for the cell-size floor, and another for the length-scale floor.** Two more
+  rejections for a rigger to tell apart from the two they already have, where the difference is a
+  magnitude rather than a kind of mistake.
+- **Asserting the depth walk's cost structurally instead of timing it.** Nothing in the puppet
+  expresses *parent lookups performed*; a counter would be test scaffolding in production code,
+  and the quantity the limit protects is wall clock.
+

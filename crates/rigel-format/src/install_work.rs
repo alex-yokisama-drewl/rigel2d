@@ -35,6 +35,18 @@
 //! computable in one walk, and *point-passes* is the quantity
 //! `docs/evaluation.md` *What it costs per frame* already names.
 //!
+//! **A pass under a chain is charged by that chain's joints**, not as one
+//! operation. `docs/evaluation.md`'s *Install derivation* gives a point beneath
+//! a chain *its position along the rest polyline in arc length*, which is a
+//! search over the chain's links — so one charged pass under a 256-joint chain
+//! buys up to 256 link projections, and a file charging the whole figure under
+//! chains would be minutes of install against a limit justified as *under a
+//! second*. A pass under a cage stays one operation: the cell is found in
+//! constant time from a regular grid. Charging a chain's passes by its joint
+//! count bounds the linear search, which over-charges a build that finds the
+//! arc position in fewer steps and never under-charges one that walks the
+//! links — and over-charging is safe.
+//!
 //! **The fill factorisation**, cubic per two-dimensional parameter. An unstored
 //! grid position takes the least-squares fit of `a(u) + b(v)` over the stored
 //! ones (`docs/evaluation.md`, *3. Binding evaluation*), whose unknowns are one
@@ -44,9 +56,14 @@
 //! coordinate on both axes distinct and the grid maximally sparse, which is the
 //! worst case `docs/concerns/performance.md` records.
 //!
-//! **One back-substitution per binding**, quadratic in the same figure, because
-//! the factorisation is the parameter's and every binding reading it is solved
-//! against the same one.
+//! **One back-substitution per stored component**, quadratic in the same
+//! figure, because the factorisation is the parameter's and every binding
+//! reading it is solved against that one. *Per binding* was the first reading
+//! and under-charges: `docs/evaluation.md` fits `a(u) + b(v)` **per
+//! component**, and one deformation binding on a full cage carries two
+//! components per grid point. A transform binding carries five — a
+//! translation, an angle and a scale — and a joint binding two, an angle and a
+//! length.
 //!
 //! # Where it over-charges, deliberately
 //!
@@ -62,7 +79,7 @@
 
 use crate::limits::LimitKind;
 use crate::load::Rejection;
-use crate::puppet::{Binding, Id, Node, NodeBody, OpaqueNode, Parameter};
+use crate::puppet::{Binding, BindingValues, Id, Node, NodeBody, OpaqueNode, Parameter};
 
 /// Refuses a puppet whose install would cost more than the declared figure.
 pub(crate) fn refuse_overlong_install(
@@ -100,10 +117,14 @@ fn points_owned(node: &Node) -> u64 {
     }
 }
 
-/// The sum over points of the deformers enclosing each.
+/// The sum over points of what deriving each point's influence under every
+/// deformer enclosing it costs.
 ///
 /// *Enclosing* is strict: a cage's own grid points are not beneath itself, and
 /// the influence derived for them is the enclosing deformers' alone.
+///
+/// A pass under a cage is one operation and a pass under a chain is one per
+/// joint — see the module header.
 ///
 /// The walk goes through **every** entry of the stored tree, a node of an
 /// unfamiliar kind included, because a part beneath one is still beneath
@@ -115,48 +136,84 @@ fn points_owned(node: &Node) -> u64 {
 /// cycle is the validator's to name ([`crate::validate::Rule::TreeAcyclic`]),
 /// and the reader runs first.
 fn point_passes(nodes: &[Node], opaque: &[OpaqueNode]) -> u64 {
+    let tree = Tree::of(nodes, opaque);
     let mut total: u64 = 0;
     for node in nodes {
         let points = points_owned(node);
         if points == 0 {
             continue;
         }
-        total = total.saturating_add(points.saturating_mul(enclosing_deformers(
-            node.parent,
-            nodes,
-            opaque,
-        )));
+        total = total.saturating_add(points.saturating_mul(tree.cost_above(node.parent)));
     }
     total
 }
 
-/// Deformers on the path from `from` up to the root, `from` included.
+/// What one deformer charges per point beneath it.
 ///
-/// Bounded by the entry count, which is what makes it terminate on a cycle: the
-/// walk cannot visit more entries than the tree has without having revisited
-/// one.
-fn enclosing_deformers(from: Id, nodes: &[Node], opaque: &[OpaqueNode]) -> u64 {
-    let budget = nodes.len().saturating_add(opaque.len());
-    let mut found: u64 = 0;
-    let mut at = from;
-    for _ in 0..budget {
-        if at == Id::NONE {
-            break;
-        }
-        if let Some(node) = nodes.iter().find(|candidate| candidate.id == at) {
-            if is_deformer(node) {
-                found += 1;
-            }
-            at = node.parent;
-        } else if let Some(entry) = opaque.iter().find(|candidate| candidate.id == at) {
-            // Walked through and not counted — see the note above.
-            at = entry.parent;
-        } else {
-            // A parent naming nothing is `Rule::ReferenceResolves`'s, not this.
-            break;
-        }
+/// A cage: one, the cell found in constant time from a regular grid. A chain:
+/// one per joint, bounding the search along the rest polyline. Anything else
+/// bends nothing and charges nothing.
+fn per_point_cost(node: &Node) -> u64 {
+    match &node.body {
+        NodeBody::Cage(_) => 1,
+        NodeBody::ChainDeformer(chain) => chain.joints.len().max(1) as u64,
+        NodeBody::Part(_) | NodeBody::Composite | NodeBody::Physics(_) => 0,
     }
-    found
+}
+
+/// The stored tree, indexed by identifier, for the ancestor walks.
+///
+/// Built once per charge. The walks are per node and as long as the tree is
+/// deep, so resolving a parent by scanning the array makes the whole charge
+/// grow with the **cube** of the entry count — and with the stored array's
+/// order as the lever, since a spine stored after its leaves makes every scan
+/// run to the end. `crate::validate::Checks::acyclic` already builds a map for
+/// the same reason.
+struct Tree {
+    /// Parent, and what one point costs under this entry: zero for anything
+    /// that bends nothing, an opaque entry included.
+    placed: std::collections::BTreeMap<Id, (Id, u64)>,
+}
+
+impl Tree {
+    fn of(nodes: &[Node], opaque: &[OpaqueNode]) -> Self {
+        let mut placed = std::collections::BTreeMap::new();
+        for node in nodes {
+            placed.insert(node.id, (node.parent, per_point_cost(node)));
+        }
+        for entry in opaque {
+            // Walked through and never counted: this build derives nothing for
+            // a kind it cannot read, so charging for one would charge work
+            // nobody does. `or_insert`, because a typed entry sharing the
+            // identifier is `Rule::IdentifiersUnique`'s to name.
+            placed.entry(entry.id).or_insert((entry.parent, 0));
+        }
+        Tree { placed }
+    }
+
+    /// What one point costs under the deformers on the path from `from` up to
+    /// the root, `from` included.
+    ///
+    /// Bounded by the entry count, which is what makes it terminate on a
+    /// cycle: the walk cannot visit more entries than the tree has without
+    /// having revisited one. A cycle is the validator's to name
+    /// ([`crate::validate::Rule::TreeAcyclic`]), and the reader runs first.
+    fn cost_above(&self, from: Id) -> u64 {
+        let mut found: u64 = 0;
+        let mut at = from;
+        for _ in 0..self.placed.len() {
+            if at == Id::NONE {
+                break;
+            }
+            // A parent naming nothing is `Rule::ReferenceResolves`'s, not this.
+            let Some((parent, cost)) = self.placed.get(&at).copied() else {
+                break;
+            };
+            found = found.saturating_add(cost);
+            at = parent;
+        }
+        found
+    }
 }
 
 /// Whether this node bends what is beneath it.
@@ -171,7 +228,8 @@ pub(crate) fn is_deformer(node: &Node) -> bool {
 }
 
 /// The fill terms: one cubic factorisation per two-dimensional parameter, and
-/// one quadratic back-substitution per binding that reads one.
+/// one quadratic back-substitution per stored **component** of every binding
+/// that reads one.
 ///
 /// **A one-dimensional parameter cannot be sparse** — its grid is its keypoints
 /// — so nothing here applies to one
@@ -186,13 +244,44 @@ fn fill_solves(parameters: &[Parameter], bindings: &[Binding]) -> u64 {
         let square = span.saturating_mul(span);
         total = total.saturating_add(square.saturating_mul(span));
 
-        let readers = bindings
+        let components = bindings
             .iter()
             .filter(|binding| binding.parameter == parameter.id)
-            .count() as u64;
-        total = total.saturating_add(square.saturating_mul(readers));
+            .fold(0u64, |carried, binding| {
+                carried.saturating_add(components_of(binding))
+            });
+        total = total.saturating_add(square.saturating_mul(components));
     }
     total
+}
+
+/// How many separately fitted numbers one binding stores per keypoint.
+///
+/// `docs/evaluation.md`'s *3. Binding evaluation* fits `a(u) + b(v)` **per
+/// component**, so this is what the quadratic back-substitution is paid for —
+/// *per binding* under-charges a deformation binding by two per point of its
+/// target, and under-charging is the hole the limit exists to close.
+///
+/// Read off the stored values rather than off the target, so that nothing here
+/// has to resolve a reference or decide what a node of a kind this build
+/// cannot read owns. A binding's values are already bounded by
+/// [`LimitKind::VertexCount`] and [`LimitKind::CageGridPointCount`], checked as
+/// the collection was read.
+fn components_of(binding: &Binding) -> u64 {
+    match &binding.values {
+        // A translation on each axis, an angle, and a scale on each axis.
+        BindingValues::Transform(_) => 5,
+        // Two per point of whatever it drives, and the widest keypoint is the
+        // one a bound has to hold for.
+        BindingValues::Deformation(values) => values
+            .iter()
+            .map(|offsets| offsets.len() as u64)
+            .max()
+            .unwrap_or(0)
+            .saturating_mul(2),
+        // An angle, and a length scale where one is driven.
+        BindingValues::Joint(_) => 2,
+    }
 }
 
 /// Rows plus columns of a two-dimensional parameter's **derived** grid: the
@@ -337,6 +426,7 @@ mod tests {
             id: Id(2),
             parent: Id(1),
             kind: String::from("warp_deformer"),
+            typed_siblings_before: 0,
             source: Vec::new(),
         }];
         let nodes = vec![node(1, 0, cage(2, 2)), node(3, 2, part(10))];
@@ -359,6 +449,74 @@ mod tests {
         ];
         let charged = point_passes(&nodes, &[]);
         assert!(charged > 0 && charged < 1_000);
+    }
+
+    /// **A point beneath a chain is charged by that chain's joints.** Its arc
+    /// position is found by searching the rest polyline, so one pass buys up
+    /// to one projection per link — and a figure justified in wall clock has
+    /// to charge what the pass costs rather than how many passes there are.
+    /// A cage's cell is constant-time and stays one.
+    #[test]
+    fn a_pass_under_a_chain_is_charged_by_its_joints() {
+        let joints = |count: usize| {
+            NodeBody::ChainDeformer(crate::puppet::ChainDeformer {
+                joints: (0..count)
+                    .map(|at| crate::puppet::Joint {
+                        id: Id(500 + at as u64),
+                        position: [0.0, 24.0 * at as f64],
+                    })
+                    .collect(),
+            })
+        };
+        let under_a_cage = vec![node(1, 0, cage(2, 2)), node(2, 1, part(10))];
+        let under_a_chain = vec![node(1, 0, joints(8)), node(2, 1, part(10))];
+        assert_eq!(point_passes(&under_a_cage, &[]), 10);
+        assert_eq!(
+            point_passes(&under_a_chain, &[]),
+            80,
+            "ten points, each searching an eight-joint polyline"
+        );
+    }
+
+    /// **The back-substitution is per stored component, not per binding.**
+    /// `docs/evaluation.md` fits `a(u) + b(v)` per component, and one
+    /// deformation binding on a cage carries two per grid point — so a charge
+    /// counting bindings under-charges that file by a factor of its target's
+    /// point count, and under-charging is the whole hole.
+    #[test]
+    fn the_back_substitution_is_charged_per_component() {
+        let diagonal = parameter(1, 2, &[&[0.0, 0.0], &[1.0, 1.0], &[2.0, 2.0]]);
+        let span = grid_span(&diagonal);
+        let factorisation = span * span * span;
+
+        let binding = |values: BindingValues| Binding {
+            id: Id(60),
+            kind: crate::puppet::BindingKind::Transform,
+            parameter: Id(1),
+            target: Id(2),
+            values,
+            stale: false,
+            grid: None,
+        };
+        let transforms = binding(BindingValues::Transform(vec![
+            Transform {
+                translation: [0.0, 0.0],
+                rotation: 0.0,
+                scale: [1.0, 1.0],
+            };
+            3
+        ]));
+        let offsets = binding(BindingValues::Deformation(vec![vec![[0.0, 0.0]; 64]; 3]));
+
+        assert_eq!(
+            fill_solves(std::slice::from_ref(&diagonal), &[transforms]),
+            factorisation + span * span * 5
+        );
+        assert_eq!(
+            fill_solves(std::slice::from_ref(&diagonal), &[offsets]),
+            factorisation + span * span * 128,
+            "two components per grid point of the cage it drives"
+        );
     }
 
     /// A one-dimensional parameter has no fill solve, however many keypoints it
