@@ -1112,3 +1112,21 @@ weighing against the player's memory budget; recomputing is four multiplies and 
 cage needs it not at all.
 
 **Tried and rejected:**
+
+- **Deriving the memory charge from the work charge.** They look like the same walk in different
+  units and they are not: a pass under a chain costs that chain's joints in work and one entry in
+  memory. Reusing `cost_above` would over-charge a chain by up to 256× on a figure justified in
+  bytes, which is not safe over-charging but a different limit with a misleading name.
+- **Charging the memory limit in entries rather than bytes.** It would spare `rigel-format` the
+  two byte constants and the cross-crate assertion behind them. It also makes the figure one the
+  next reader has to decode against a budget stated in megabytes, which is the fiction
+  `Basis::Work`'s own note rejects for the opposite case.
+- **Putting `DerivedInfluenceBytes` in the completeness walk's `OWED` table.** Every honest reason
+  a row could give there is false: the fixture is a few dozen cage nodes and 1,018 bytes, and the
+  reason it is that small is the same amplification that makes the limit necessary.
+- **Charging a node-origin pass as a fourth term of the install-work bound.** It is the same
+  arithmetic as the point term over the same walk at the same per-deformer cost, so a term of its
+  own would be one expression written twice and two places to forget a chain's joint count.
+- **Rounding `DERIVED_INFLUENCE_ENTRY_BYTES` up to 32 for headroom.** A figure that is not the
+  bytes it claims is the thing this limit is supposed to answer; the headroom belongs in the
+  limit, where it is argued against the budget, rather than hidden in the unit.
