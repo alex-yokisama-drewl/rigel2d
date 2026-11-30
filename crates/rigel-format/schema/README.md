@@ -10,7 +10,7 @@ so that a third party who runs the schema knows exactly what they have and have 
 | `rigel2d.schema.json` | the `rigel2d.json` archive entry |
 | `puppet.schema.json` | the `puppet.json` archive entry |
 
-Both are JSON Schema draft 2020-12, and both describe **format version 1.1**. Neither describes
+Both are JSON Schema draft 2020-12, and both describe **format version 2.1**. Neither describes
 the archive around them — entry names, compression, ordering and the load limits are the
 container's rules and are in `docs/format.md`.
 
@@ -87,7 +87,7 @@ in `docs/wip/s2-format.md`.
   reading and which no fixture exercises.
 - **An `x` entry requires `data`.** `EXT-3` names `version` and `name`; the document names no
   third required member, and the reader requires `data` as well.
-- **A node's `kind` is one of four.** That is the rule at version 1.1. A file declaring a later
+- **A node's `kind` is one of the kinds the table in `docs/format.md` declares.** That is the rule at version 2.1. A file declaring a later
   minor may carry a kind this build has never heard of, which loads and is preserved opaquely —
   so running this schema over such a file reports material the format expects it to carry.
 

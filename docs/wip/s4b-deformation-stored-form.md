@@ -15,7 +15,7 @@ new limit has its own rejected fixture; `joints` survives a canonical save in au
 
 ## Status
 
-**Current task:** 5 — the install-work limit.
+**Current task:** 4b — section L, an unfamiliar kind.
 **Blocked on:** nothing. **One answer is owed and does not block task 2:** the current version
 is **2.1**, and [format.md](../format.md) has been corrected to match. The minor is never zero:
 `VER-4` needs a fixture at an earlier version this build *upgrades*, a differing major is
@@ -378,6 +378,31 @@ joint binding does **not** go stale and that every stored reference resolves; a 
 naming nothing is refused by `reference-resolves`, which is indeed the rule that already exists
 rather than a new one. **No new rule was written for it and no fixture carries it.** Reversing
 this is one `if` in `Checks::references`.
+
+### 4b. Section L: an unfamiliar kind — `todo`
+
+**Section L is in this assignment's acceptance criteria and had no task** — the third gap in my
+original decomposition, after `DEG-1` and the `DEG-5` row. Task 4 found it: `unk_1`–`unk_5` are
+`#[ignore]`d waiting on `rigged:future-minor-deformer-kind` and `…-binding-kind`, which nothing
+owned.
+
+**It is not an open question.** Section L is `[decided]` and answers it: an unrecognised node
+kind's subtree **draws at rest rather than being dropped**, an unrecognised **binding kind
+contributes nothing with no default and no guess**, both **round-trip untouched**, and an
+unrecognised node kind **may contain any kind** — declared in the containment table rather than
+left to a default.
+
+**So the reader is wrong, not the criteria.** It refuses an unfamiliar binding kind at *every*
+declared version, which contradicts `UNK-4` and the minor rule — a higher minor opens, warns and
+stays editable — and `decisions.md`'s *unrecognised data is preserved, not a reason to stop*.
+
+**Scope is the stored and reader half only.** `UNK-1`'s and `UNK-4`'s *evaluated geometry*
+clauses need the deformer evaluation pass and are **S4c's**; what is here is: validates, loads,
+round-trips byte-identically, the containment declaration, the warning naming the kind and what
+sits beneath it, and `UNK-6`'s enumeration.
+
+**Done when:** `unk_1`–`unk_3`, `unk_5` and `unk_6`'s stored halves pass, the two fixtures exist,
+and an unfamiliar binding kind at an opening minor is inert and preserved rather than refused.
 
 ### 5. The install-work limit — `todo`
 

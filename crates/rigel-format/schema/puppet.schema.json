@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "rigel2d-puppet 1.1 \u2014 puppet.json",
-  "description": "The structure entry of a .rigel2d archive, at format version 1.1. This schema is half of what docs/format.md's Validation section asks for: the rules a schema can express. The other half \u2014 the relations between values \u2014 is in README.md beside this file, and in crates/rigel-format/src/validate.rs. A file this schema accepts is not yet a valid puppet.",
+  "title": "rigel2d-puppet 2.1 \u2014 puppet.json",
+  "description": "The structure entry of a .rigel2d archive, at format version 2.1. This schema is half of what docs/format.md's Validation section asks for: the rules a schema can express. The other half \u2014 the relations between values \u2014 is in README.md beside this file, and in crates/rigel-format/src/validate.rs. A file this schema accepts is not yet a valid puppet.",
   "$ref": "#/$defs/puppet",
   "$defs": {
     "finite": {

@@ -127,8 +127,8 @@ version**, never on recognisability. What differs is only that the core format n
 When a build opens a file declaring a lower minor and saves it, it writes the file at the current
 version and preserves the bytes it read as a sibling file in the same directory, named by
 appending `.bak-<major>.<minor>` to the original file name. The suffix is the version the backup
-*holds*, not the version written: `hero.rigel2d` upgraded from 1.0 becomes `hero.rigel2d` at 1.1
-beside `hero.rigel2d.bak-1.0`.
+*holds*, not the version written: `hero.rigel2d` upgraded from 2.0 becomes `hero.rigel2d` at 2.1
+beside `hero.rigel2d.bak-2.0`.
 
 **Because** an upgrade is the one save that cannot be undone by saving again — the previous build
 can no longer open what replaced it — and [I7](invariants.md) makes losing the puppet worse than
@@ -712,7 +712,7 @@ holds:
 |---|---|---|
 | `transform` | A node | A translation, a rotation and a scale |
 | `deformation` | A node that owns points — a part, or a cage | One offset per point the target owns |
-| `joint` | A **joint** of a chain deformer | An angle, and a `length` scale when the author drives one |
+| `joint` | A **joint** of a chain deformer | `angle`, always written; and `length`, a scale on the link, written **only when the author drives one** — its absence *is* the stored form of *not driven*, and there is no flag beside it |
 
 **A `joint` binding names one joint, not a chain.** A binding over a whole chain would carry a
 value per joint per keypoint and could match them to joints only by position in a list, which is
@@ -858,7 +858,7 @@ rules it cannot:
   — see [an unfamiliar value in a field this build knows](#an-unfamiliar-value-in-a-field-this-build-knows-proposed).
 
 **Nothing has shipped, so a change to what a track means needs no migration.** The format is at
-1.1 and no file exists outside this repository's own fixtures, which are regenerated. That is
+2.1 and no file exists outside this repository's own fixtures, which are regenerated. That is
 the reason this round could change how tracks compose at all, and it expires at the first
 release.
 
