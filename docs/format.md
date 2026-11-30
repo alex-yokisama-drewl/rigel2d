@@ -108,6 +108,8 @@ field with a timeline:
 |---|---|
 | Interpolation mode | The **track** contributes nothing — not the segment alone. A track that contributes across part of its timeline and vanishes across the rest pops at the boundary, which looks like a bug rather than a missing feature |
 | End behaviour | The animation **never starts**. Treating it as loop, hold or release is the guess the rule forbids |
+| A node's `kind` | The node and its subtree are **kept and drawn at rest**, not dropped — on a stream, hair that is stiff beats hair that is missing, and the requirement makes that trade explicitly. The node deforms nothing, a recognised deformer enclosing it still acts on it, and **it may contain any kind** while never being the root. The whole entry round-trips untouched |
+| A binding's `kind` | The binding **contributes nothing, with no default and no guess** — the kind selects the shape of `values`, so there is no typed binding to build and the entry is carried whole. Substituting the nearest known kind would move geometry by a rule the file never asked for |
 
 A trigger's event is not in this table because it is not an enumerated field: it names a scene
 event outward, the set of names is open at every version, and a name nothing raises is a normal
@@ -301,6 +303,12 @@ reads that table rather than carrying rules that name kinds.
 | Chain deformer | `chain_deformer` | Nothing of its own | Any kind, but **never the root** | Along a sequence of joints |
 | Composite | `composite` | Its children, to an offscreen buffer | Any kind | No |
 | Physics | `physics` | Nothing | Physics only | No |
+| *Unfamiliar* | anything else | Nothing of its own | Any kind, but **never the root** | No — it is inert |
+
+**The unfamiliar inhabitant is a declared row, not a default.** `UNK-5` requires the answer to
+be stated: a build that leaves it to a fallback passes by accident and the next reader cannot
+tell which it did. It may contain any kind so that its subtree stays loadable, and it may not be
+the root because a file whose whole tree this build cannot interpret has nothing to draw.
 
 **The stored token is part of the wire contract**, unlike a rejection's rule name, which is
 local output and never travels in a file. A third-party writer has to spell these exactly, so

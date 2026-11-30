@@ -422,7 +422,20 @@ The outcomes, verbatim, for the fixtures this task owed and the one it added:
 | `rigged:future-minor-binding-kind` | accepted, warning naming `"warp"` and binding 950 |
 | `rigged:binding-kind-unfamiliar` | `enumerated-value-known`, at `[kind]` on 950 |
 
-### 5. The install-work limit — `todo`
+### 5. The install-work limit, and opaque identifiers — `todo`
+
+**Second item, from task 4b:** `Puppet::identifiers()` does not enumerate opaque material, so an
+identifier on a node or binding of an **unfamiliar kind** is checked for neither uniqueness nor
+the high-water mark (`ID-1`, `ID-5`). Task 4b declined to fix it, reading `EXT-7`'s *no reported
+entity* as forbidding it. **That reading is wrong and the decision is reversed:** `EXT-7` governs
+what the API *reports*, and uniqueness and the high-water mark are **file-integrity** rules —
+checking them reports nothing.
+
+**The bite is a silent collision.** `format.md` says a tool writing a puppet takes the high-water
+mark from the file it read, and that an identifier is never reused. An opaque identifier above an
+unchecked mark means the next issued identifier collides with it, and a future build that
+understands that kind sees two entities sharing one — written by us, invisibly, from a file we
+accepted. Pre-existing for nodes; task 4b gave it a second subject.
 
 `Basis::Work`, the closed-form function from [evaluation.md](../evaluation.md)'s *Install
 derivation*, computed from stored counts and checked **at load**. Deformer nesting depth limited
