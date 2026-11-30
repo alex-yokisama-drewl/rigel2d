@@ -85,3 +85,16 @@ The figures this crate still spells out for itself are the `PROVISIONAL_*` const
   `rigged:near-limit` is nowhere near the node limit and no longer tests what its name says.
   Regenerating it means two thousand nodes in the committed corpus, which is a decision rather
   than an edit. Reported in `docs/wip/s2b-animation-shape.md`'s handoff.
+
+## Why the current minor is never zero
+
+`src/puppet.rs` names `VERSION_MINOR` as 1 and points here for the reason. It is `VER-4`:
+`rigged:old-version` has to declare "an earlier version this build upgrades", and an earlier
+*minor* exists only if the current one is not the first of its major. At format 1 the current
+version was therefore 1.1; the deformation model took the major to 2 and the same constraint
+makes the current version 2.1.
+
+**A major bump does not relax this.** Setting the minor to zero does not fail a test — it fails
+to compile, because the builder writes `rigged:old-version` at `VERSION_MINOR - 1`. That is
+deliberate: the alternative is a corpus that builds with `rigged:old-version` declaring the
+current version, where `VER-4` would pass while asserting nothing.

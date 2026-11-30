@@ -13,7 +13,11 @@ use crate::mesh;
 use crate::rng::Rng;
 
 /// The format version this generator writes.
-const VERSION_MAJOR: u64 = 1;
+///
+/// It must be the current one: a workload declaring anything else would be
+/// opened under the rules for another version, and the budgets would be stated
+/// against a file no build writes.
+const VERSION_MAJOR: u64 = 2;
 const VERSION_MINOR: u64 = 1;
 
 /// The scene event the first animation waits for. One of the two

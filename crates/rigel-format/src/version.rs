@@ -32,5 +32,27 @@ impl FormatVersion {
     /// acceptance suite asserts the two agree, because a corpus authored against
     /// one version and a build writing another would make every version criterion
     /// silently vacuous.
-    pub const CURRENT: FormatVersion = FormatVersion { major: 1, minor: 1 };
+    ///
+    /// **The major is 2** for the deformation model, which reshaped the node
+    /// tree. A file at major 1 is refused by
+    /// [`crate::Rejection::IncompatibleVersion`] and never migrated — there is
+    /// no code path from 1.x to 2.x anywhere in this crate, and there must not
+    /// be one (`BRK-2`).
+    ///
+    /// **The minor is 1 rather than 0** for the reason it was 1 at the previous
+    /// major: `VER-4` needs a fixture declaring "an earlier version this build
+    /// upgrades", and an earlier *minor* only exists if the current one is not
+    /// the first. `crates/rigel-fixtures/src/puppet.rs` carries the same note
+    /// beside the figure the corpus is built from.
+    pub const CURRENT: FormatVersion = FormatVersion { major: 2, minor: 1 };
+
+    /// The major this build refuses by name: the one the deformation model
+    /// superseded.
+    ///
+    /// Nothing in the loader branches on this value — a major that differs is
+    /// refused, and `1` is not special among the majors that differ. It exists
+    /// so that a test asserting the superseded shape is refused names the
+    /// version rather than a literal, and so that the next major bump cannot
+    /// leave that test asserting about the wrong number.
+    pub const SUPERSEDED_MAJOR: u32 = 1;
 }

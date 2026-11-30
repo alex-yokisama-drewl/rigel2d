@@ -1761,9 +1761,18 @@ mod tests {
     /// must interpret.
     #[test]
     fn the_manifest_carries_the_name_and_the_version() {
+        // The *shape* is the literal and the numbers are derived. Spelling the
+        // numbers out too made this the one unit test a version bump breaks,
+        // which teaches whoever bumps it that the assertion is about the
+        // version rather than about the encoding — it is not.
         assert_eq!(
             manifest(FormatVersion::CURRENT),
-            br#"{"format":"rigel2d-puppet","version":{"major":1,"minor":1}}"#
+            format!(
+                r#"{{"format":"rigel2d-puppet","version":{{"major":{},"minor":{}}}}}"#,
+                FormatVersion::CURRENT.major,
+                FormatVersion::CURRENT.minor
+            )
+            .into_bytes()
         );
     }
 

@@ -481,6 +481,22 @@ fn versions(c: &mut Catalogue) {
         0,
         |_| {},
     );
+
+    // The break the other way: a file at the major this model superseded,
+    // carrying the stored shape that major admitted. Refused on the version
+    // alone, before `puppet.json` is read — which is the whole of `BRK-1`, and
+    // why `BRK-2` has no migration to forbid in any particular place.
+    c.push(
+        "superseded-part-deformer",
+        Expect::Rejected,
+        "the superseded major, carrying a part that owns its chain deformer",
+        archive_of(
+            &puppet::superseded_part_deformer(),
+            SUPERSEDED_MAJOR,
+            SUPERSEDED_MINOR,
+            &[puppet::texture_payloads()[0].clone()],
+        ),
+    );
 }
 
 // ------------------------------------------------------------ extension data

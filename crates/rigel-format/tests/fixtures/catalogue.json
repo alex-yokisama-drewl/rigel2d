@@ -86,6 +86,12 @@
     },
     {
       "expect": "rejected",
+      "file": "superseded-part-deformer.rigel2d",
+      "name": "superseded-part-deformer",
+      "note": "the superseded major, carrying a part that owns its chain deformer"
+    },
+    {
+      "expect": "rejected",
       "file": "rigged.ext-unmarked.rigel2d",
       "name": "rigged:ext-unmarked",
       "note": "the same extension values with the marker removed, at the current version"
@@ -794,7 +800,7 @@
     }
   ],
   "version": {
-    "major": 1,
+    "major": 2,
     "minor": 1
   }
 }

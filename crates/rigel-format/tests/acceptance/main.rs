@@ -43,6 +43,7 @@ static ALLOCATOR: counting::Counting = counting::Counting;
 
 mod animation_shape;
 mod canonical;
+mod deformation;
 mod execution;
 mod extensions;
 mod identity;

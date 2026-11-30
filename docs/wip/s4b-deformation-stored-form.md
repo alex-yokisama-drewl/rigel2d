@@ -15,8 +15,10 @@ new limit has its own rejected fixture; `joints` survives a canonical save in au
 
 ## Status
 
-**Current task:** 1 — the version break and the refusal.
-**Blocked on:** nothing.
+**Current task:** 2 — a cage replaces the mesh group.
+**Blocked on:** nothing. **One answer is owed and does not block task 2:** the current version
+is **2.1**, not the 2.0 [format.md](../format.md) names — see *Contradicts docs*. Reverting to
+2.0 is a constant and a regeneration, but it cannot be done without retiring `VER-4`.
 
 **Starting state:** master at `e290d0f`, 486 tests passing, `docs-check` clean. S4 merged as
 PR #17. The documents describe format 2.0 and **the code still carries the 1.x shape** —
@@ -142,9 +144,20 @@ there immediately.
   ([I4](../invariants.md)), so there is no refusal path once it starts. The S4 security sweep
   found this and it is why section G's criterion is a load rejection.
 
+- **The current version is 2.1, not 2.0.** `VER-4` needs `rigged:old-version` to declare an
+  earlier *minor* at the current major, so the first usable minor of any major is 1 — the rule
+  that made format 1 current at 1.1, recorded in `crates/rigel-fixtures/src/puppet.rs` with its
+  reason. The major bump did not retire `VER-4`, so the rule applies again.
+  **[format.md](../format.md) says 2.0 and is wrong**, which is a `[proposed]` section and the
+  owner's to confirm; the alternative is retiring `VER-4` and `VER-5`, which is a criteria change
+  and not an implementer's. Taken as the only option leaving every existing criterion
+  satisfiable. The major — which is what the break is about — is 2 either way.
+
 ## Tried and rejected
 
-- *(none yet)*
+- **Format version 2.0 exactly.** The fixture builder does not compile: `rigged:old-version` is
+  written at `VERSION_MINOR - 1`, which underflows at zero. Not a defect in the builder — it is
+  `VER-4` refusing to be satisfied at the first minor of a major, as above.
 
 ## Caught at gate
 
@@ -156,7 +169,7 @@ there immediately.
 
 One commit each. Status: `todo` / `awaiting approval` / `done`.
 
-### 1. The version break and the refusal — `todo`
+### 1. The version break and the refusal — `done`
 
 Format goes to **2.0**. A file at the superseded major is refused by name, saying which version
 wrote it and which this build understands; nothing opens partially. No migration path exists.
@@ -168,6 +181,16 @@ task's tail.
 **Done when:** `BRK-1` and `BRK-3` pass, `BRK-2` holds by inspection, the corpus regenerates and
 `scripts/fixtures-check.sh` is clean. No user gate — a refusal with a named version is asserted,
 not looked at.
+
+**Done.** The refusal, verbatim, for the committed fixture:
+
+```
+rejected: version.major-differs — the file declares version 1.1, and this build implements 2.1
+```
+
+The stored shape is unchanged, as this task intended: a 2.1 file is a 1.x file that declares
+2.1. `NodeKind::MeshGroup` and the part-owned chain deformer are still there for task 2 and
+task 3.
 
 ### 2. A cage replaces the mesh group — `todo`
 
@@ -231,14 +254,91 @@ carries what S4c and S5 inherit, and this file is deleted in the same commit.
 Filled as work proceeds; routed to the project documentation at finish. Leave a slot empty rather
 than deleting it.
 
-**Built:**
+**Built:** *(task 1)*
+
+- The format version moved to **2.1**, in the three places that hold it independently:
+  `FormatVersion::CURRENT`, `rigel-fixtures`' `VERSION_MAJOR`/`VERSION_MINOR` and
+  `rigel-workload`'s. The three are separate on purpose — the corpus and the generator are
+  written against `docs/format.md` rather than against `rigel-format` — and the acceptance suite
+  asserts they agree.
+- `FormatVersion::SUPERSEDED_MAJOR`, which **nothing in the library references**. It exists so a
+  test can name the number, and a reference to it from `src/` is asserted not to exist.
+- The `superseded-part-deformer` fixture: a `mesh_group` holding a part that owns a
+  `chain_deformer`, declaring 1.1. Built by `puppet::superseded_part_deformer()`, **frozen and
+  never derived from `rigged()`** — see *Traps*.
+- `crates/rigel-format/tests/acceptance/deformation.rs`, section M only. The refusal names both
+  versions; nothing inside the file is read, asserted by replacing the fixture's `puppet.json`
+  with bytes that are not JSON and requiring the refusal to be unchanged; a puppet already held
+  is unchanged across the refused load ([I4](../invariants.md)); every fixture not named for
+  another version declares the new major; the superseded major is refused rather than read under
+  *the reader accepts more than the writer emits*.
+- The corpus and the workload digests regenerate and match.
 
 **Decisions made:**
 
+- **2.1 rather than 2.0**, above in *Decisions*. Touches `[proposed]` — flagged.
+- **`superseded-part-deformer` is built explicitly, not as a `rigged` variant.** Every other
+  non-`rigged` fixture is small and hand-built; this one has to be, because `rigged` is the
+  puppet at the *current* version and tasks 2 to 4 reshape it. A variant would silently become a
+  second copy of the current shape and `BRK-1` would stop testing anything.
+- **The superseded fixture is a small puppet, not a full one.** The loader refuses on the
+  manifest and never reads the structure, so carrying every entity would assert nothing extra
+  and would have to be maintained against a shape no build writes.
+- **`BRK-2` gets a mechanical check beside its `judgment` tag** — the no-reference assertion on
+  `SUPERSEDED_MAJOR`. A migration has to begin with library code naming that major;
+  `.claude/rules/testing.md` prefers an assertion to attention wherever one is available. It
+  does not replace the review reading.
+- **The one unit test carrying the version as a literal now derives the numbers** —
+  `save::tests::the_manifest_carries_the_name_and_the_version`. The *shape* of the manifest is
+  still a literal, which is what that test is about; the numbers made it the one test a version
+  bump breaks for no reason.
+
 **Contradicts docs:**
+
+- **[format.md](../format.md), *The version is readable on its own*: "The current format version
+  is **2.0**".** It cannot be. `VER-4` in
+  [puppet-acceptance.md](../requirements/puppet-acceptance.md) needs a fixture at an earlier
+  *minor* of the current major, and the first minor of a major has none. The build is at 2.1 and
+  that line wants changing, or `VER-4` and `VER-5` want retiring. The prose immediately below it
+  — "A file written at 1.x carries shapes no rule at 2.0 admits" — carries the same number twice
+  more. **The major is 2 either way**, so nothing about the break itself is in question.
+- **`crates/rigel-fixtures/src/puppet.rs` said "README.md carries the note"** about why the minor
+  is 1. It did not. Written now, in that README's *Why the current minor is never zero*.
+- **[deformation-acceptance.md](../requirements/deformation-acceptance.md) has no test suite.**
+  `docs/testing.md` puts `tests/acceptance/` in `acceptance-planner`'s hands, written without
+  sight of an implementation; section M's tests were written by the implementer because task 1
+  is *done when `BRK-1` and `BRK-3` pass*. The module header says so. The rest of that document's
+  criteria still want commissioning properly, and tasks 2 to 5 will hit this again immediately.
+- **[concerns/ops.md](../concerns/ops.md)'s entry — *each superseded stored shape has a committed
+  fixture, and the loader's refusal of it is asserted by name* — is satisfied** and can move from
+  seeded to covered. The refusal does **not** distinguish a superseded major from a future one;
+  both render as `version.major-differs` naming the two versions. Nothing asks it to, and the
+  rendered line tells a person their file is older, but it is the one thing a rigger reading it
+  might want and does not get.
 
 **Traps:**
 
+- **A fixture for a superseded shape derived from the current base fixture is a time bomb.** It
+  passes on the day it is written and asserts nothing from the day the base is reshaped, with
+  nothing failing in between. `puppet::superseded_part_deformer()` carries a comment saying
+  never to rebuild it from `rigged`; tasks 2 and 3 are exactly when someone would.
+- **The version lives in three crates that must not share it.** `rigel-fixtures` and
+  `rigel-workload` are written against `docs/format.md` and depend on no project crate, which is
+  the whole reason the corpus means anything. Bumping one and not the others fails loudly —
+  `the_corpus_and_the_build_agree_on_the_current_version`, and the workload digests — but the
+  failure does not say *version*, so it is worth knowing in advance.
+- **Regenerating the corpus rewrites every committed fixture**, because every one declares the
+  version. A version bump is therefore a large diff with one meaningful byte per file, and the
+  only thing standing between that and a fixture changing shape unnoticed is
+  `scripts/fixtures-check.sh` rebuilding from the builder.
+
 **Assumptions:**
 
+- That section M's acceptance tests being implementer-written is acceptable for now, flagged
+  rather than blocking. If it is not, they are four tests to re-derive and the fixture stands.
+
 **Deferred:**
+
+- **Distinguishing *older* from *newer* in the version refusal.** No criterion asks for it. Noted
+  above under *Contradicts docs* so it is a choice rather than an omission.
+- Everything the assignment's *Out of scope* lists, unchanged.

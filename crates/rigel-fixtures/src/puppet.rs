@@ -14,9 +14,20 @@ use crate::json::Doc;
 ///
 /// The minor is 1 rather than 0 because `rigged:old-version` has to declare "an
 /// earlier version this build upgrades" (VER-4), and an earlier *minor* only
-/// exists if the current one is not the first. README.md carries the note.
-pub const VERSION_MAJOR: u64 = 1;
+/// exists if the current one is not the first. README.md carries the note. That
+/// held at 1.1 and it holds again at 2.1: the major bump for the deformation
+/// model does not retire VER-4, so the first *usable* minor of a major is 1.
+pub const VERSION_MAJOR: u64 = 2;
 pub const VERSION_MINOR: u64 = 1;
+
+/// The superseded major: the one the deformation model broke away from, and the
+/// one `superseded-part-deformer` declares.
+///
+/// Stated here rather than written as `VERSION_MAJOR - 1` so that the next major
+/// bump does not silently move it — the fixture is for *that* stored shape, not
+/// for whatever the previous number happens to be.
+pub const SUPERSEDED_MAJOR: u64 = 1;
+pub const SUPERSEDED_MINOR: u64 = 1;
 
 pub const PUPPET: u64 = 1;
 
@@ -703,6 +714,89 @@ pub fn one_part() -> Doc {
     root.insert(
         "nodes".into(),
         json!([node(N_ROOT, "composite", "root", 0, identity()), part]),
+    );
+    root.insert("root".into(), json!(N_ROOT));
+    root.insert(
+        "textures".into(),
+        json!([{
+            "authored_size": [64, 64],
+            "crop": [16, 12, 24, 20],
+            "id": T_FACE,
+            "name": "face",
+        }]),
+    );
+    Doc::new(Value::Object(root))
+}
+
+/// `superseded-part-deformer`: the stored shape format 2 replaced, declaring the
+/// version that wrote it.
+///
+/// A part carrying a `chain_deformer` of its own, beneath a `mesh_group` — the
+/// two shapes `docs/format.md` lists as what the major bump was for. A 2.x build
+/// refuses it on the major alone, before `puppet.json` is read at all, so what is
+/// inside it is never parsed by our loader; it is written faithfully anyway so
+/// that the file a person opens in a text editor is the shape its name claims
+/// (`BRK-1`, and `docs/concerns/ops.md`'s *each superseded stored shape has a
+/// committed fixture*).
+///
+/// **Frozen. Never rebuild this from [`rigged`].** `rigged` is the puppet at the
+/// *current* version and tasks 2 to 4 of the deformation subsystem reshape it
+/// into the cage, the chain-deformer node kind and the `joint` binding. A
+/// fixture for the superseded shape derived from `rigged` would quietly become a
+/// second copy of the current shape on the day the rename lands, and `BRK-1`
+/// would stop testing anything — the same failure mode the catalogue's
+/// *declaring a later version would make the criterion vacuous* note describes.
+pub fn superseded_part_deformer() -> Doc {
+    let mut body = node(N_BODY, "mesh_group", "body", N_ROOT, identity());
+    body.as_object_mut().unwrap().insert(
+        "mesh".into(),
+        json!({
+            "triangles": [[0, 1, 2], [0, 2, 3]],
+            "uvs": [[0.0, 0.0], [128.0, 0.0], [128.0, 128.0], [0.0, 128.0]],
+            "vertices": [[-64.0, -64.0], [64.0, -64.0], [64.0, 64.0], [-64.0, 64.0]],
+        }),
+    );
+
+    let mut hair = node(
+        N_HAIR,
+        "part",
+        "hair",
+        N_BODY,
+        transform(0.0, -40.0, 0.0, 1.0, 1.0),
+    );
+    {
+        let object = hair.as_object_mut().unwrap();
+        object.insert("texture".into(), json!(T_FACE));
+        object.insert("mesh".into(), quad(48.0, 16.0));
+        // The field 2.0 removed: a part owning its deformer.
+        object.insert(
+            "chain_deformer".into(),
+            json!({
+                "id": CHAIN,
+                "joints": [
+                    {"id": 81, "position": [24.0, 0.0]},
+                    {"id": 82, "position": [24.0, 6.0]},
+                    {"id": CHAIN_JOINT_TIP, "position": [24.0, 12.0]},
+                ],
+            }),
+        );
+        object.insert(
+            "provenance".into(),
+            provenance(
+                "layer-hair",
+                "2b4d6f8a0c2e4b6d8f1f0a3c5d7e9b1d3f5a7c9e0b2d4f6a8c0e1b3d5f7a9c0e",
+            ),
+        );
+    }
+
+    let mut root = Map::new();
+    root.insert("composition_mode".into(), json!("sum"));
+    root.insert("high_water_mark".into(), json!(HIGH_WATER_MARK));
+    root.insert("id".into(), json!(3));
+    root.insert("name".into(), json!("superseded-part-deformer"));
+    root.insert(
+        "nodes".into(),
+        json!([node(N_ROOT, "composite", "root", 0, identity()), body, hair]),
     );
     root.insert("root".into(), json!(N_ROOT));
     root.insert(

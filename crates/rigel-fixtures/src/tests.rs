@@ -42,6 +42,7 @@ fn declares_another_version(name: &str) -> bool {
     name.contains("future-minor")
         || name.contains("old-version")
         || name.contains("breaking-version")
+        || name.contains("superseded")
 }
 
 /// The corpus, built once for the whole test binary. Building it is not cheap —
