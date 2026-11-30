@@ -18,8 +18,8 @@ that is a finding about the build and is reported, not fixed here.
 
 ## Status
 
-**Current task:** 4 — the documents catch up. Tasks 1 to 3 are done and every row of
-section S runs; `grid.rs` carries no `#[ignore]`.
+**Current task:** all tasks done — ready to finish. Every row of section S runs and `grid.rs`
+carries no `#[ignore]`.
 **Blocked on:** nothing
 
 ---
@@ -135,7 +135,7 @@ which asserts the two give a **bit-identical** accumulated transform.
 
 **Done when:** `GRID-6` runs un-`#[ignore]`d and the suite is green. No user gate.
 
-### 4. The documents catch up — `todo`
+### 4. The documents catch up — `done`
 
 The catalogue rows in *The fixtures* lose **Not yet built**; section S's *Not every row can run
 yet* paragraph goes; [plan.md](plan.md)'s fixture-debt row is retired.

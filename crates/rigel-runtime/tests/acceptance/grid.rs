@@ -14,13 +14,15 @@
 //! extension, the identity rule and drop-and-renormalise all coincide. A test
 //! sampling only there passes for every build and asserts nothing.
 //!
-//! **What this module cannot assert yet.** `GRID-3` … `GRID-7` need fixtures
-//! the corpus does not carry, each named in the test's own `#[ignore]` reason
-//! and specified in `docs/requirements/puppet-acceptance.md` section S. With
+//! **Why `rigged:sparse-grid` is not the fixture for most of these.** With
 //! three stored positions on a two-by-two grid the least-squares fit is
-//! **exact**, so `rigged:sparse-grid` cannot tell *the stored values are used
-//! as stored* from *everything is the fit*, and its declared range is its
-//! stored span, so it cannot reach outside its own stored coordinates either.
+//! **exact**, so it cannot tell *the stored values are used as stored* from
+//! *everything is the fit*; and its declared range is its stored span, so it
+//! cannot reach outside its own stored coordinates either. `GRID-3` to
+//! `GRID-7` therefore read the fixtures built for them —
+//! `rigged:sparse-grid-nonseparable`, `…-diagonal` and the `…-transform`
+//! pair — each specified in `docs/requirements/puppet-acceptance.md`
+//! section S and hand-derived from `docs/evaluation.md` section 3.
 
 use rigel_format::{Id, Puppet};
 
