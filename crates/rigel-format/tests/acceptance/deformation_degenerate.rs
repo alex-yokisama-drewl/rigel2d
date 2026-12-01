@@ -29,10 +29,9 @@
 //! this module.
 //!
 //! **What is not here.** `DEG-5`'s *a stale binding is skipped before any
-//! index is taken* needs deformer evaluation and is S4c's. `DEG-1`'s
-//! *`chain-folded` … loads and evaluates* holds its loading half here; the
-//! evaluating half is S4c's too. The chain and joint rows are `#[ignore]`d
-//! against fixtures the corpus does not carry, each named in its own reason.
+//! index is taken* needs deformer evaluation and is asserted in
+//! `rigel-runtime`. `DEG-1`'s *`chain-folded` … loads and evaluates* holds its
+//! loading half here; the evaluating half is `rigel-runtime`'s too.
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -424,7 +423,7 @@ fn deg_1_two_adjacent_coincident_joints_are_refused() {
 /// and no link has zero length.
 ///
 /// The loading half only. *And evaluates* needs the evaluation pass and is
-/// S4c's.
+/// asserted in `rigel-runtime`.
 #[test]
 fn deg_1_a_folded_chain_is_valid() {
     let path = fixture("chain-folded");

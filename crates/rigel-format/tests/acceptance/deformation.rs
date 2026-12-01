@@ -24,17 +24,18 @@
 //!
 //! # What is not here
 //!
-//! `DEF-2`, `DEF-5`, `DEF-6`, `DEF-7` and sections **F**, **H** and **I** need
-//! deformer *evaluation*, which this subsystem deliberately does not build.
-//! Sections **J**, **K** and **N** are Studio's. `DEF-1`, `CAGE-5`, `INF-6`,
+//! `DEF-2`, `DEF-5`, `DEF-6`, `DEF-7` and sections **F**, **H** and **I** read
+//! deformer *evaluation*, which lives in `rigel-runtime` and is asserted there,
+//! not in this crate. Sections **J**, **K** and **N** are Studio's. `DEF-1`, `CAGE-5`, `INF-6`,
 //! `JNT-8`, `WORK-6` and `BRK-2` are tagged `judgment` — read at review, and a
 //! mechanical stand-in for one is a different claim wearing its identifier.
 //!
 //! # Ignored tests
 //!
-//! A test naming a fixture the corpus does not carry is `#[ignore]`d with that
-//! fixture named in its reason. An ignored test asserts nothing: these rows are
-//! what we want to be true and are not yet a check.
+//! The convention, which **nothing currently uses**: a test naming a fixture
+//! the corpus does not carry is `#[ignore]`d with that fixture named in its
+//! reason, because an ignored test asserts nothing and such a row is what we
+//! want to be true rather than a check. The workspace carries no ignored test.
 
 use std::collections::BTreeSet;
 
@@ -605,7 +606,7 @@ fn def_4_a_chain_deformer_may_not_be_the_root() {
 ///
 /// An undeformed cage is the plain container art sits in under a shared
 /// transform, which is the job the kind it replaced was doing as the root
-/// already. *Evaluates* is S4c's.
+/// already. *Evaluates* is asserted in `rigel-runtime`.
 #[test]
 fn def_4_a_cage_may_be_the_root() {
     let path = fixture("one-cage-root");
@@ -1400,7 +1401,8 @@ fn inf_1_a_deformers_stored_form_does_not_grow_with_what_is_beneath_it() {
 ///
 /// *Refused by this limit and not a neighbour* is asserted differentially: the
 /// just-under fixture loads, so every other limit is cleared, and the just-over
-/// one is refused as a limit. The influence-derivation counter half is S4c's.
+/// one is refused as a limit. The influence-derivation counter half is
+/// `rigel-runtime`'s.
 #[test]
 fn work_1_the_install_bound_is_checked_before_any_derivation_runs() {
     load(&fixture("install-work-worst-case"))
@@ -1427,8 +1429,7 @@ fn work_1_the_install_bound_is_checked_before_any_derivation_runs() {
 /// `LimitKind`**: the puppet-wide aggregate of **stored** deformer binding
 /// values. A cage's rows, its columns, their product, the puppet-wide total of
 /// that product and deformer nesting depth all carry figures now, each with its
-/// own just-over fixture. This comment named five of them as missing, which was
-/// true when it was written and has not been since S4b.
+/// own just-over fixture.
 ///
 /// The criteria name quantities rather than kinds, so for the one that remains
 /// there is still nothing an implementation-blind test can name. Reported as a
@@ -1459,7 +1460,8 @@ fn work_7_joints_per_chain_has_a_fixture_just_over_its_limit() {
 /// UNK-1, the stored half — a puppet carrying an unrecognised **deformer node
 /// kind** loads, with the subtree beneath it present.
 ///
-/// *Its subtree draws at rest, undeformed* is S4c's. What the file owns is that
+/// *Its subtree draws at rest, undeformed* is asserted in `rigel-runtime`
+/// (`tests/unfamiliar_kinds.rs`). What the file owns is that
 /// nothing is dropped: on a stream, hair that is present but stiff beats hair
 /// that is missing.
 #[test]
@@ -1582,7 +1584,8 @@ fn unk_3_unrecognised_deformer_data_round_trips_byte_identically() {
 /// UNK-4, the stored half — an unrecognised **binding kind** round-trips, and
 /// nothing is substituted for it.
 ///
-/// *Contributes nothing, with no default and no guess* is S4c's. What the file
+/// *Contributes nothing, with no default and no guess* is asserted in
+/// `rigel-runtime` (`tests/unfamiliar_kinds.rs`). What the file
 /// owns is that the binding is still there, unchanged, and that no known kind
 /// has been written in its place.
 #[test]

@@ -2,11 +2,14 @@
 //! running away.
 //!
 //! `docs/evaluation.md`, *Physics reads backwards, once*: a physics node reads
-//! the previous frame's **accumulated** transform of its own node, which is
-//! what makes hair follow a head turn. That read is backward in *time* rather
-//! than within the pass, it is a frame old deliberately, and it is why the
-//! pass never iterates. A physics node reads no node but its own, so physics
-//! adds no reference kind and a deletion has nothing to dangle (`PHYS-1`).
+//! the previous frame's **anchor** — its ancestors' accumulated transform as
+//! stage 5 produced it, composed with its own composed transform including a
+//! deformer's displacement of its origin and excluding its own simulation —
+//! which is what makes hair follow a head turn. That read is backward in
+//! *time* rather than within the pass, it is a frame old deliberately, and it
+//! is why the pass never iterates. A physics node reads no node by reference,
+//! so physics adds no reference kind and a deletion has nothing to dangle
+//! (`PHYS-1`).
 //!
 //! # Where the three pieces of a frame go
 //!
@@ -38,9 +41,10 @@
 //!
 //! # What the anchor is, and why it is not simply the accumulated transform
 //!
-//! `docs/vocabulary.md`: an **anchor** is *that node's own origin, after its
-//! ancestors' transforms have been applied* — **its ancestors'**, not its own
-//! simulation's. The accumulated transform stage 5 produces for a physics node
+//! `docs/vocabulary.md` names the **anchor** — *that node's own origin, after
+//! its ancestors' transforms have been applied* — and `docs/evaluation.md`,
+//! *Physics reads backwards, once*, owns the full rule. The ancestors'
+//! transforms, not the node's own simulation's. The accumulated transform stage 5 produces for a physics node
 //! already carries that node's own displacement, so reading the anchor
 //! straight out of it is self-referential, and the self-reference is a
 //! runaway the clamps do not catch: the node sinks by the stretch, next frame
@@ -73,11 +77,6 @@
 //! passed through one deformer twice. It is also what an install already
 //! does: [`Simulation::at_rest`] seeds the anchor from the installed
 //! accumulated transform, stage 6 included and nothing cascaded.
-//!
-//! `docs/evaluation.md` says a physics node reads *the previous frame's
-//! accumulated transform of its own node*, which is the loose statement of
-//! this; the vocabulary entry is the precise one. Recorded as a mismatch in
-//! `docs/wip/s4-evaluation-pass.md`.
 //!
 //! # The bob is simulated in puppet space
 //!

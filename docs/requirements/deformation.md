@@ -277,11 +277,12 @@ deformer remains the only bone-like primitive.
 
 ## Work is bounded before any of it runs **[proposed]**
 
-Install-time derivation is the model's new cost and it **allocates almost nothing**, so no
-memory limit sees it. A file inside every existing limit can nest deformers to the tree-depth cap
-with every vertex beneath all of them, and the projection work is the sum over deformers of the
-points beneath each. A load that never finishes is neither a load that failed nor one that
-succeeded, so [I4](../invariants.md) does not bite either.
+Install-time derivation is the model's new cost, and its **time** is something no memory limit
+sees: deriving once means keeping the result, so what it holds is bounded by a limit of its own,
+but no byte figure bounds how long it takes to produce. A file inside every other limit can nest
+deformers to the tree-depth cap with every vertex beneath all of them, and the projection work is
+the sum over deformers of the points beneath each. A load that never finishes is neither a load
+that failed nor one that succeeded, so [I4](../invariants.md) does not bite either.
 
 - **The install cost is a closed-form function of stored counts**, computed from those counts
   with no projection run, and a file exceeding the declared bound is refused as a clean load
@@ -297,18 +298,22 @@ succeeded, so [I4](../invariants.md) does not bite either.
   ([I3](../invariants.md)).
 
 **Load limits.** A cage's rows, its columns, and their **product** are each declared limits, the
-product with its own check because two checked factors do not bound a multiplication. So are
-joints per chain, deformer nesting depth, and an aggregate over the puppet of stored deformer
-binding values — the last on a memory basis rather than as a multiple of a workload, because
-per-item limits multiply. **The workload dimension table gains rows** for deformer count, nesting
-depth, cage resolution and joints per chain; a budget measured against a workload with no
-deformers is the failure that table has already recorded once.
+product with its own check because two checked factors do not bound a multiplication. So are the
+puppet-wide total of cage grid points, joints per chain, deformer nesting depth, the install work
+and the bytes the derivation keeps. An aggregate over the puppet of stored deformer binding
+values is owed, on a memory basis rather than as a multiple of a workload, because per-item
+limits multiply; no `LimitKind` carries it yet. Each limit's quantity, basis and reason are in
+[format.md](../format.md#load-limits-proposed) and its figure is in `limits.rs`. **The workload
+dimension table gains rows** for deformer count, nesting depth, cage resolution and joints per
+chain; a budget measured against a workload with no deformers is the failure that table has
+already recorded once.
 
 **Whether a puppet may exceed a deformation-work budget, and whether exceeding it degrades,
 warns or refuses, is `[open]`** — it is the same question
 [platform.md](platform.md) already carries about behaviour over budget, sharpened by the fact
-that a downloaded puppet can be slow without being large. The deformer limits are not written
-until it is answered.
+that a downloaded puppet can be slow without being large. The limits above are declared and
+refuse hostile files whatever the answer; what the answer decides is what a puppet that is merely
+heavy does.
 
 ## Nothing degenerate and nothing non-finite reaches geometry **[proposed]**
 
@@ -323,19 +328,18 @@ A cage or chain node whose transform is not invertible is **inert**: it contribu
 than producing an undefined map. A singular linear part projects every displacement onto a line,
 and a map that collapses a plane to a line is not a deformation.
 
-**The reason given here used to be that influence is derived in node space from rest geometry**,
-which presupposes inverting the deformer's transform to reach node space. The build does not:
-a point is located by composing **down** from the deformer, so a singular deformer reaches no
-divisor at install and the derivation needs this rule not at all. The rule holds for the reason
-above instead. **Inertness is measured on the *accumulated* map**, at evaluation precision, so an
-authored singular scale, a scale driven to zero, and a singular **ancestor** all count — the last
-being a reading this requirement does not otherwise address.
+**The rule does not hold because derivation needs it.** A point is located by composing **down**
+from the deformer, so a singular deformer reaches no divisor at install; the rule holds because
+a map that collapses a plane to a line is not a deformation. **Inertness is measured on the
+*accumulated* map**, at evaluation precision, so an authored singular scale, a scale driven to
+zero, and a singular **ancestor** all count.
 
-[evaluation.md](../evaluation.md)'s rules on what may reach geometry gain rows for
+[evaluation.md](../evaluation.md)'s rules on what may reach geometry carry rows for
 this stage: a deformer whose composed output is non-finite contributes the identity and its
 content draws undeformed; a point whose deformed position overflows falls back as a vertex
-already does; a descendant origin passed through an overflowing deformer rests at its authored
-origin. [I2](../invariants.md) is the cliff and each fallback is finite by construction.
+already does; a descendant origin passed through an overflowing deformer loses that deformer's
+contribution and keeps the pose as the pass has it. [I2](../invariants.md) is the cliff and each
+fallback is finite by construction.
 
 ## Deleting, dissolving, and what a deformer takes with it **[decided]**
 
@@ -361,9 +365,14 @@ every other child's deformation.
 ## A deformer kind this build does not recognise **[decided]**
 
 A puppet declaring a later version may carry a deformer kind this build has never heard of. **Its
-subtree draws at rest, undeformed**, the warning on open names the kind and what sits beneath it,
-and the unrecognised data round-trips untouched. On a stream, hair that is present but stiff
-beats hair that is missing.
+subtree draws at rest, undeformed by that kind**, the warning on open names the kind and what
+sits beneath it, and the unrecognised data round-trips untouched. On a stream, hair that is
+present but stiff beats hair that is missing.
+
+**The entry is transparent to parentage**: a recognised deformer above it still acts on the
+subtree beneath it, and an unreadable kind must not take art out of the deformer enclosing it.
+[evaluation.md](../evaluation.md#56-tree-transform-and-deformer-evaluation-proposed) states the
+rule and `UNK-1` asserts it.
 
 The same shape applies to a binding kind: an unrecognised one **contributes nothing**, with no
 default and no guess. **An unrecognised node kind may contain any kind** — the stated answer
@@ -478,7 +487,7 @@ exemption. Brush controls are chrome and are not covered by it.
 
 | Question | Why it is open |
 |---|---|
-| Whether a puppet may exceed a deformation-work budget, and what happens if it does | The same question [platform.md](platform.md) carries about behaviour over budget. The deformer limits wait on it |
+| Whether a puppet may exceed a deformation-work budget, and what happens if it does | The same question [platform.md](platform.md) carries about behaviour over budget. Nothing waits on it: the deformer limits are declared |
 | A cage's default resolution | Wants a real rig to choose against |
 | The set of falloff curves offered | Wants evidence from use; one box and one smooth is the floor |
 | Whether a stored per-vertex influence override is added | Additive if it arrives |

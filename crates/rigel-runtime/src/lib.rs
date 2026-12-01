@@ -42,8 +42,11 @@
 //! `docs/evaluation.md` fixes the stages and their order. One pass per frame,
 //! each stage reading only what the stages above it produced, and the one
 //! backward read is backward in *time*: a physics node reads its own
-//! **anchor** — its origin after its ancestors' transforms, with its own
-//! displacement left out — as the previous frame left it.
+//! **anchor** — as the previous frame left it. `docs/evaluation.md`, *Physics
+//! reads backwards, once*, owns what the anchor is: the ancestors' accumulated
+//! transform as stage 5 produced it, composed with the node's own composed
+//! transform including a deformer's displacement of its origin, and excluding
+//! its own simulation's.
 //!
 //! | | Stage | Produces |
 //! |---|---|---|
@@ -60,8 +63,8 @@
 //! Physics sits either side of that list rather than in it: it reads its own
 //! anchor as the previous frame left it, before stage 1, because a physics
 //! output is a **base driver**; its displacement joins the sum at the end of
-//! stage 4; and the anchor the next frame reads is written at the end of
-//! stage 5. See [`crate::physics`].
+//! stage 4; and the anchor the next frame reads is written in two pieces, one
+//! either side of stage 6. See [`crate::physics`].
 //!
 //! # The precision the pass evaluates in
 //!

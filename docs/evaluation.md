@@ -211,15 +211,15 @@ the curve a function of time.
 ### Physics reads backwards, once **[proposed]**
 
 Physics reads the previous frame's **anchor** — its ancestors' accumulated transform **as stage 5
-produced it**, composed with the node's own *undisplaced* composed transform, as
-[vocabulary.md](vocabulary.md) defines it — which is what makes hair follow a head turn. That is the one backward read, it is a frame
+produced it**, composed with the node's own *undisplaced* composed transform — which is what
+makes hair follow a head turn. That is the one backward read, it is a frame
 old deliberately, and it is why the pass never iterates. **The anchor is not the node's own
 accumulated transform**: that carries the node's own displacement, so reading it would be
 self-referential and the simulation would feed on its output and run away.
+[vocabulary.md](vocabulary.md) names the anchor; this section owns the full rule.
 
-**`Undisplaced` means undisplaced by that node's own simulation, and nothing else.** The word was
-doing two jobs until stage 6 existed, and only one of them is justified by the reason just given.
-A **deformer's** displacement of the node's own origin is not the node's output, so reading it
+**`Undisplaced` means undisplaced by that node's own simulation, and nothing else.** Only the
+self-reference just described justifies excluding anything. A **deformer's** displacement of the node's own origin is not the node's output, so reading it
 cannot run away — and it **belongs in the anchor**: a physics node directly beneath a bent cage
 whose anchor excluded it would hang straight off the bend while the art around it moved, which is
 [`DEF-7`](requirements/deformation-acceptance.md)'s own wrong build one level down. The anchor is
@@ -331,8 +331,7 @@ fixture that existed before `GRID-4` and wrong on a rig. **It is derived at inst
 the frame loop**, like the grid itself.
 
 **Because the alternative is visibly wrong on the case two-dimensional parameters exist for.** An
-unstored corner contributing the identity — which is what this section said between 2026-11-29
-and the same day's correction — gives `offsetX = u(1 − v)` on a `pupil_position` grid with the
+unstored corner contributing the identity gives `offsetX = u(1 − v)` on a `pupil_position` grid with the
 corner unauthored, so the further the eye looks up the less it can look sideways and **the pupil
 returns to dead centre at full diagonal**. An unauthored corner means *these two axes do not
 interact*, which is both what a rigger means by not authoring it and what the arithmetic should
@@ -500,10 +499,8 @@ and come back absent, because passing those through would be a guess about what 
 *for*. *Where is this in the tree* is answered by the identifier the entry carries; *what does
 this kind do* has no answer at all, and `UNK-1` and `UNK-4` are where that is accepted.
 
-**This was stated only as an assertion in `UNK-1` until a build read it the other way.** An
-implementer working from this document alone arrives at *an unfamiliar parent means no parent*,
-which detaches the subtree — and a detached subtree looks like a stiff one, so `UNK-1`'s first
-clause passes either way.
+**The trap is reading *an unfamiliar parent* as *no parent*,** which detaches the subtree — and a
+detached subtree looks like a stiff one, so `UNK-1`'s first clause passes either way.
 
 ### A deformer contributes a displacement taken from rest coordinates **[proposed]**
 
@@ -541,10 +538,6 @@ takes it at the origin's, and the two agree only where the map is constant betwe
 consumer placing geometry reads the vertex output; the accumulated transform is what a physics
 anchor and a nested rotation's pivot need.
 
-**This section said none of that until a build had to evaluate one**, and the silence is why the
-gap survived several passes: every implementer reads this document as the specification, and it
-was complete-looking and wrong by omission. The claim lived only in the requirement.
-
 **What it costs:** an outer deformer does not follow art an inner one has moved far across it.
 Where the outer deformation varies little over the distance the inner one moves things, the two
 readings agree, and that is the case the model is for.
@@ -569,13 +562,13 @@ joint's composed angle and length scale. **An angle is a bend relative to the pr
 not an absolute direction, so a straight chain is all zeros whichever way it points. **The first
 joint has no previous link, and its angle bends the whole chain about it** — the cumulative sum
 starts there. That is the only reading under which a straight chain is all zeros *and* a
-first-joint angle does something, and it was unstated until a build had to walk one. **That walk happens once per chain per frame, never per
+first-joint angle does something. **That walk happens once per chain per frame, never per
 point** — recomputing the prefix for each point is the obvious implementation and makes the cost
 the product of joints and points.
 
-**A point's arc-length position is the nearest point on the rest polyline**, which this document
-did not state until something had to derive one — a point beneath a chain is somewhere in the
-plane, not on the polyline, and without a projection rule there is nothing to bracket. Nearest is
+**A point's arc-length position is the nearest point on the rest polyline** — a point beneath a
+chain is somewhere in the plane, not on the polyline, and without a projection rule there is
+nothing to bracket. Nearest is
 the only reading that satisfies
 [`CHN-6`](requirements/deformation-acceptance.md#c-a-chain-deformer-is-parameterised-by-arc-length-proposed):
 vertices sharing an arc-length position must take the same blend whatever their perpendicular
@@ -617,14 +610,16 @@ resolution changing, a joint's rest position moving, or a part being reparented 
 deformer. Posing, scrubbing a parameter and editing deformation offsets change nothing it depends
 on, and a single rest-vertex drag re-derives that point rather than its subtree.
 
-**The work is bounded before any of it runs**, and the bound has **three** terms, not one. For
-most of this document's life it named only the first, and a build written from that alone
-declares a bound the worst case walks straight past:
+**The work is bounded before any of it runs**, and the bound has the terms below. A build
+written from the first alone declares a bound the worst case walks straight past:
 
 - **Point-passes** — the sum over deformers of the points beneath each, so nesting multiplies it.
   This is the term influence derivation pays. **A node's own origin counts as one of its
   points**, so a node owning none — a composite, a physics node, a chain deformer — is charged
-  for its origin rather than nothing.
+  for its origin rather than nothing. **Two entries are exempt**: an entry of an unfamiliar kind
+  is not counted as a deformer for nesting depth, and an opaque entry is charged no origin, since
+  nothing in it may be interpreted ([I1](invariants.md)). A node beneath one is charged as
+  though the entry were absent.
 - **The fill factorisation**, per two-dimensional parameter, **cubic in its derived grid's rows
   plus columns**. This is the term that dominates: *deformers nested to the cap with every
   vertex beneath all of them* — the shape the criteria name — costs hundreds of operations,
@@ -646,8 +641,7 @@ safe and under-charging is the hole the limit exists to close.
 **A work limit bounds what installing a file *costs*; a `Memory` basis bounds what it *holds*.**
 Install time needs the first, which is why `install-work` exists at all.
 
-**It does not follow that the derivation allocates nothing, and this document used to say it
-did.** Deriving once means keeping the result, so the store is one entry per point-pass. A cage's
+**The derivation is not free of allocation, and a work limit does not see it.** Deriving once means keeping the result, so the store is one entry per point-pass. A cage's
 entry is a cell and a pair of bilinear coordinates; at the `install-work` figure alone a puppet
 wholly beneath cages would reach a few hundred megabytes of derived influence, against a player
 budget of 700 MB for everything ([platform.md](requirements/platform.md)). A work limit bounds
@@ -677,9 +671,8 @@ puppet into a running scene is additive ([I4](invariants.md)), and a hostile one
 to stall the render loop while it is refused.
 
 **A transform's own components apply scale, then rotation, then translation**, and a deformation
-offset applies in its node's **own space**, so the node's scale and rotation reach it. Neither was
-stated until something had to evaluate one, and both change the result rather than merely the
-wording: offsets applied after the transform would ignore it, and a different component order
+offset applies in its node's **own space**, so the node's scale and rotation reach it. Both change
+the result rather than merely the wording: offsets applied after the transform would ignore it, and a different component order
 places a rotated, scaled node somewhere else.
 
 **The accumulated form must hold a matrix product, and a translation-rotation-scale triple does
@@ -691,7 +684,7 @@ diverge otherwise — so a posed form carrying a triple silently approximates ex
 
 ## Nothing non-finite reaches geometry **[proposed]**
 
-[I2](invariants.md) is a cliff, and stages 3 to 6 had no rule until something evaluated them. The
+[I2](invariants.md) is a cliff, and stages 3 to 6 each need a rule. The
 clamp at [stage 2](#2-driving-one-base-driver-tracks-added-one-clamp-proposed) guards a
 *parameter*; it does not guard what bindings, composition and the tree do afterwards, and a
 binding may store values that overflow on their own.
@@ -703,20 +696,13 @@ over one that cannot be drawn:
 |---|---|---|
 | 5 | A node's composed transform is non-finite | That node rests at its authored transform |
 | 5 | Composing down the tree overflows anyway | That node collapses onto its parent |
-| 5 | A vertex overflows | It falls back to the node's origin **as the pass has it** — possibly already displaced by an inner deformer, rather than stage 5's. Both are finite; which one was unstated until stage 6 gave a node two |
+| 5 | A vertex overflows | It falls back to the node's origin **as the pass has it** — possibly already displaced by an inner deformer, rather than stage 5's. Both are finite, and a node has two once stage 6 has run |
 | 5 | A deformation offset is non-finite | It contributes nothing |
 | 6 | A deformer's own accumulated linear part is **not invertible** | That deformer is **inert**: exactly zero to every point and every origin beneath it, while every other deformer enclosing them still acts. Measured on the accumulated map and at evaluation precision, so a scale driven to zero and a singular *ancestor* both count |
 | 6 | A deformer's composed output is non-finite | It contributes the identity. For a chain this covers **both** quantities the walk carries: a joint whose cumulative angle leaves `f32` bends nothing, and a running displacement that leaves `f32` rests the **whole chain** — every joint, not the ones after it, because a chain placed from a joint onward as though every link before it were at rest is a tear at an arbitrary joint rather than a pose |
 | 6 | A deformed position overflows | That point falls back to the node's origin, as an overflowing vertex does |
 | 6 | A descendant origin passes through an overflowing deformer | **That deformer's contribution is dropped** and the origin keeps the pose as the pass has it, including whatever a deformer *inside* this one already moved it by. The same reading the overflowing-vertex row takes, and for the reason every *contributes nothing* row carries: one deformer's overflow does not take another's finite contribution with it |
-| 4 | A joint's **composed length scale** leaves its bounds, or is `NaN` | Clamped to the bounds; `NaN` becomes `1`. Scales multiply, so many bindings on one joint reach zero or overflow, and stage 2's clamp guards a *parameter* rather than this. The **angle is deliberately not clamped** — a bend of any finite magnitude is a pose, not a degeneracy |
-
-**Rows 5 and below were missing while this section's opening claimed to cover stages 3 to 6.**
-Every row it carried was stage 5's, each already built and tested; the rules stage 6 actually
-needs lived only in [deformation.md](requirements/deformation.md) and in `DEG-3`, and the inert
-deformer and the length-scale clamp were in neither. The gap is the same shape as the one over
-node origins, and for the same reason: this document is what an implementer reads as the
-specification, so an omission here reads as "nothing to do".
+| 4 | A joint's **composed length scale** leaves its bounds, or is `NaN` | Clamped to the bounds, which are **`[open]`** — the figure in the build is a provisional guard against collapse and not an answer, and [deformation.md](requirements/deformation.md#a-parameter-drives-one-joints-angle-and-optionally-its-length-decided) carries the question; `NaN` becomes `1`. Scales multiply, so many bindings on one joint reach zero or overflow, and stage 2's clamp guards a *parameter* rather than this. The **angle is deliberately not clamped** — a bend of any finite magnitude is a pose, not a degeneracy |
 
 **Resting rather than refusing**, because a load that has already succeeded cannot be undone
 mid-frame, and [I4](invariants.md) binds the load rather than the pose.

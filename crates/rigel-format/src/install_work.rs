@@ -3,8 +3,10 @@
 //!
 //! `docs/format.md` *Load limits* names a shape no byte figure can see: a file
 //! inside every memory limit that still takes **minutes** to install. Deriving
-//! influence allocates almost nothing, so nothing above it bites; and a load
-//! that never finishes is neither a load that failed nor one that succeeded, so
+//! influence keeps what it derives, which is a limit of its own
+//! ([`LimitKind::DerivedInfluenceBytes`]), but no byte figure sees how long
+//! producing it takes; and a load that never finishes is neither a load that
+//! failed nor one that succeeded, so
 //! [I4](../../../docs/invariants.md) does not bite either — nothing replaces
 //! what is displayed and nothing reports a failure.
 //!
