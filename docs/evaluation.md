@@ -622,7 +622,9 @@ most of this document's life it named only the first, and a build written from t
 declares a bound the worst case walks straight past:
 
 - **Point-passes** — the sum over deformers of the points beneath each, so nesting multiplies it.
-  This is the term influence derivation pays.
+  This is the term influence derivation pays. **A node's own origin counts as one of its
+  points**, so a node owning none — a composite, a physics node, a chain deformer — is charged
+  for its origin rather than nothing.
 - **The fill factorisation**, per two-dimensional parameter, **cubic in its derived grid's rows
   plus columns**. This is the term that dominates: *deformers nested to the cap with every
   vertex beneath all of them* — the shape the criteria name — costs hundreds of operations,
@@ -641,17 +643,24 @@ Charging a point-pass as one operation under-charges such a file by up to that f
 term's unit is not constant, the charge multiplies by what makes it vary — over-charging is
 safe and under-charging is the hole the limit exists to close.
 
-**No memory limit sees a file that takes minutes to install**, which is the whole reason the work
-needs a limit of its own: a `Memory` basis bounds what a file *holds*, and this is a bound on
-what installing it *costs*.
+**A work limit bounds what installing a file *costs*; a `Memory` basis bounds what it *holds*.**
+Install time needs the first, which is why `install-work` exists at all.
 
 **It does not follow that the derivation allocates nothing, and this document used to say it
 did.** Deriving once means keeping the result, so the store is one entry per point-pass. A cage's
-entry is a cell and a pair of bilinear coordinates; at the `install-work` figure a puppet wholly
-beneath cages reaches a few hundred megabytes of derived influence, against a player budget of
-700 MB for everything ([platform.md](requirements/platform.md)). The work limit therefore bounds
-the store **transitively and generously** rather than deliberately, and whether that ceiling is
-the right one is a figure nobody has chosen. The bound is a closed-form function
+entry is a cell and a pair of bilinear coordinates; at the `install-work` figure alone a puppet
+wholly beneath cages would reach a few hundred megabytes of derived influence, against a player
+budget of 700 MB for everything ([platform.md](requirements/platform.md)). A work limit bounds
+that only transitively and generously, so **the store has a `Memory` limit of its own**:
+`derived-influence-bytes`.
+
+**Two quantities this stage materialises are therefore bounded on a `Memory` basis, and neither
+is the work charge in other units.** A pass under a chain costs that chain's joint count in
+*work* — the polyline search — and exactly **one entry** in memory, whatever the chain's length.
+The second is `total-cage-grid-point-count`: a cage's grid points are derived from `rows ×
+columns` rather than stored, so a flat tree of maximal cages is a few kilobytes of file and
+hundreds of megabytes resident while charging **zero** work, nothing in a flat tree being beneath
+a deformer. [format.md](format.md#load-limits-proposed) carries both figures. The bound is a closed-form function
 of stored counts, computed from those counts with no projection performed, and a file exceeding
 it is refused as a clean load rejection, **at load rather than at install**: install cannot fail
 ([I4](invariants.md)), so it has no refusal path once it starts.

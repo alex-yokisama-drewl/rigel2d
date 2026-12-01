@@ -1423,11 +1423,16 @@ fn work_1_the_install_bound_is_checked_before_any_derivation_runs() {
 /// WORK-7, the one quantity already declared — **joints per chain** has a fixture
 /// just over its limit, refused by that limit and not by a neighbour.
 ///
-/// The remaining five quantities `WORK-7` is table-driven over — a cage's rows,
-/// its columns, **their product**, deformer nesting depth and the puppet-wide
-/// aggregate of stored deformer binding values — have no `LimitKind` yet, and the
-/// criteria name quantities rather than kinds, so there is nothing an
-/// implementation-blind test can name. Reported as a gap.
+/// **Only one of the quantities `WORK-7` is table-driven over still has no
+/// `LimitKind`**: the puppet-wide aggregate of **stored** deformer binding
+/// values. A cage's rows, its columns, their product, the puppet-wide total of
+/// that product and deformer nesting depth all carry figures now, each with its
+/// own just-over fixture. This comment named five of them as missing, which was
+/// true when it was written and has not been since S4b.
+///
+/// The criteria name quantities rather than kinds, so for the one that remains
+/// there is still nothing an implementation-blind test can name. Reported as a
+/// gap.
 #[test]
 fn work_7_joints_per_chain_has_a_fixture_just_over_its_limit() {
     let figure = declared_limit(LimitKind::ChainJointCount).expect("a declared figure");
