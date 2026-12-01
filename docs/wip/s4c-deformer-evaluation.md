@@ -17,7 +17,7 @@ rest coordinates, outermost-last; and nothing degenerate or non-finite reaches g
 ## Status
 
 **Current task:** 10
-(every other task is done, review fallout `R1`–`R4` included; the workspace carries no ignored
+(every other task is done, review fallout `R1`–`R5` included; the workspace carries no ignored
 test)
 **Blocked on:** nothing
 
@@ -769,6 +769,15 @@ gave `cos` a zero, which is not the identity it is used as.
 `a_chains_displacement_leaving_f32_rests_the_whole_chain` fails against the reset — it produced
 `[0, 0]` for a vertex at `[5, 0]`, the `NaN` blend's fallback onto the part's origin.
 
+### R5. The allocation gate's scope note claimed what is no longer true — `done`
+`scripts/allocation-bounded.sh` scoped itself to `decode.rs` and `archive.rs` as *the two modules
+that build collections out of a file before anything downstream has bounded it*. S4c put two
+file-amplified allocations outside that scope — the derived influence store and a cage's
+materialised grid points — and both were found by hand. The header now names them, says plainly
+that a pass here covers nothing outside those two files, and says why choosing a new scope is a
+piece of work of its own. **The scope is unchanged**: `docs/concerns/README.md` holds that a
+check reading as covering more than it does is worse than no check.
+
 ---
 
 ## Carried in
@@ -907,11 +916,12 @@ branch or blocks every merge. It belongs in task 10 or its own branch once S4c i
   wherever per-item limits multiply*.
 - **`docs/format.md` *Load limits* names every limit the loader enforces again**: the cage-grid
   aggregate, and `derived-influence-bytes`, which the previous task landed without it.
-- **The review fallout**, `R1`–`R4` above: a cage's bilinear coordinate guarded at the precision
+- **The review fallout**, `R1`–`R5` above: a cage's bilinear coordinate guarded at the precision
   it is stored in, `points_outside_a_cage` counting art alone, the overflowing-origin row
-  settled and said in both tables, and a chain whose walk overflows resting all of it.
+  settled and said in both tables, a chain whose walk overflows resting all of it, and the
+  allocation gate's scope note no longer claiming a scope it lost.
 
-**Decisions made:** in *Decisions* above, and in `R1`–`R4` for the review fallout.
+**Decisions made:** in *Decisions* above, and in `R1`–`R5` for the review fallout.
 
 **Contradicts docs:**
 

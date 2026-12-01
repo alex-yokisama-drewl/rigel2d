@@ -39,13 +39,38 @@
 # empty string for a reservation rustfmt had wrapped and dropping the site in
 # silence, which made one more level of indentation enough to stop checking it.
 #
-# SCOPE. decode.rs and archive.rs: the two modules that build collections out of
-# a file before anything downstream has bounded it. Not json.rs, whose parse
-# tree is bounded by the charge-based `ParseTreeBytes` budget rather than by a
-# per-collection check, and not load.rs, validate.rs or save.rs, which work over
-# a puppet decode has already bounded. A scanned file that has gone missing
-# fails the gate rather than passing it, and a site it cannot read fails it too,
-# so this cannot pass by having stopped looking.
+# SCOPE. decode.rs and archive.rs. Not json.rs, whose parse tree is bounded by
+# the charge-based `ParseTreeBytes` budget rather than by a per-collection
+# check, and not load.rs, validate.rs or save.rs, which work over a puppet
+# decode has already bounded. A scanned file that has gone missing fails the
+# gate rather than passing it, and a site it cannot read fails it too, so this
+# cannot pass by having stopped looking.
+#
+# THE ARGUMENT FOR THAT SCOPE NO LONGER HOLDS, and the gate has not been
+# widened to match. It used to read "the two modules that build collections out
+# of a file before anything downstream has bounded it". S4c put two allocations
+# outside it that are amplified by a file and bounded by nothing downstream,
+# both in rigel-runtime and both found by hand:
+#
+#   - the derived influence store, built in `Resolved::of` from the tree's
+#     nesting and charged at load by LimitKind::DerivedInfluenceBytes;
+#   - a cage's grid points, materialised per point into
+#     `resolve::rest_vertices` and the pose's two buffers out of the cage's
+#     stored `rows` and `columns`, charged by
+#     LimitKind::TotalCageGridPointCount.
+#
+# Both are this gate's own shape — a length out of a file sizing an allocation
+# — and neither is in a file it reads, because the install derivation allocates
+# in a different crate from the decoder. The limits that close them were
+# reasoned out by hand; nothing mechanical would have noticed either one.
+#
+# So: A PASS HERE SAYS NOTHING ABOUT ANY ALLOCATION OUTSIDE decode.rs AND
+# archive.rs, and in particular nothing about rigel-runtime's install. Choosing
+# a new scope is a piece of work of its own, not something to improvise in a
+# patch to this header: the runtime allocates from counts the loader has
+# already refused, so most of what a widened gate found there would be noise
+# needing an ALLOWED entry apiece, and a check that reads as covering more than
+# it does is worse than no check at all (docs/concerns/README.md).
 #
 #   usage: scripts/allocation-bounded.sh [--self-test]
 set -uo pipefail
