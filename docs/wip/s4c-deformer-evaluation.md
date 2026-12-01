@@ -17,7 +17,8 @@ rest coordinates, outermost-last; and nothing degenerate or non-finite reaches g
 ## Status
 
 **Current task:** 10
-(every other task is done; the workspace carries no ignored test)
+(every other task is done, review fallout `R1`–`R2` included; the workspace carries no ignored
+test)
 **Blocked on:** nothing
 
 ---
@@ -695,6 +696,37 @@ defect** (below) and anything the handoff turns up.
 **Done when:** `scripts/docs-check.sh` is clean, `doc-reviewer` has run over this feature's blast
 radius, and `plan.md` records S4c done with what S5 inherits.
 
+### R1. An undeformed cage could move its art — `done`
+`influence::CageRest::at` took its finiteness guard on the bilinear coordinate in `f64` and then
+narrowed it with `as f32`, **which saturates**. A cage with `extent: [1e-30, 1e-30]` over a
+vertex at `[1e10, 0]` — a file nothing is wrong with, `1e-30` being an ordinary `f32` and
+`cage-extent-positive` wanting only finite and positive — gives `1e40`, finite as a double and
+`+inf` once narrowed. The infinite coordinate makes infinite bilinear weights, `∞ × 0` is `NaN`,
+and `fallback` drops the vertex onto the node's origin: **a cage with no deformation binding at
+all moving what is beneath it**, which `DEF-6` says is exactly zero.
+
+**Fixed by guarding the narrowed value**, which is the row *a rest point that is not finite takes
+nothing, and its neighbours are unaffected* already states — it had simply never been applied at
+the precision the coordinate is stored in. Two tests written first and failing first:
+`influence::tests::a_coordinate_that_saturates_when_narrowed_takes_nothing` (the influence is
+`None`, and the neighbouring point is not) and
+`deforming::tests::a_coordinate_that_saturates_when_narrowed_leaves_the_art_where_it_was` (the
+art is bit-identical to its rest position). Before the fix the second returned `[0, 0]` for a
+vertex at `[1e10, 0]`.
+
+**`DEG-4`'s sweep is left where it is.** It asserts *finite*, and the fallback this defect
+produced **is** finite — the whole mesh at the node's origin — so no range of extents would have
+reddened it and none would now. What catches this shape is `DEF-6`'s *exactly zero*, which is
+where the regression test went. Widening the sweep would add a path and assert nothing new about
+it.
+
+### R2. `points_outside_a_cage` counted node origins — `done`
+`INF-7` is about **art** that overhangs a cage. Both the origin pass and the point pass ran
+through `influence::locate`, which incremented the counter, so a number meant to grow with the
+overhang grew with the tree as well. `locate` now takes a `Pass`, and only `Pass::Art` counts —
+the split `deforming::chain_origins` already makes for `joint_contributions`, for the same
+reason and now with the same words.
+
 ---
 
 ## Carried in
@@ -833,8 +865,10 @@ branch or blocks every merge. It belongs in task 10 or its own branch once S4c i
   wherever per-item limits multiply*.
 - **`docs/format.md` *Load limits* names every limit the loader enforces again**: the cage-grid
   aggregate, and `derived-influence-bytes`, which the previous task landed without it.
+- **The review fallout**, `R1`–`R2` above: a cage's bilinear coordinate guarded at the precision
+  it is stored in, and `points_outside_a_cage` counting art alone.
 
-**Decisions made:** in *Decisions* above.
+**Decisions made:** in *Decisions* above, and in `R1`–`R2` for the review fallout.
 
 **Contradicts docs:**
 
@@ -1080,6 +1114,20 @@ branch or blocks every merge. It belongs in task 10 or its own branch once S4c i
 
 **Traps:**
 
+- **A guard taken in one precision and a value stored in another is not a guard**, and this
+  codebase has produced it twice now — S4b's review found the shape, and `R1` found it again in
+  `CageRest::at`. The tell is a `is_finite` or `is_normal` whose argument is not the expression
+  the `as f32` is applied to. The two places that get it right say so and why
+  (`ChainRest::of` narrows a joint position before measuring the link; `CageRest::of` tests the
+  cell at `f32` although it keeps it at `f64`), so a new one is readable against them. Checked
+  across both modules while fixing it: nothing else in `influence.rs` or `deforming.rs` guards
+  before it narrows.
+- **A degenerate-geometry defect can live entirely inside the *finite* guarantee**, where every
+  test asserting finiteness passes. `R1`'s cage produced `NaN`, the fallback caught it, every
+  coordinate stayed finite, `DEG-4` was green, and the bug was an **undeformed** cage moving
+  art. A property sweep asserting *finite* can never find it however wide its range; what finds
+  it is `DEF-6`'s *exactly zero*. Worth knowing before widening a sweep in response to a
+  finding.
 - **Counting the buffers a point is held in is something to do by reading the fields, not by
   trusting a sentence.** Two documents and the task's own statement said two; the third buffer
   is two struct fields apart from the others and in a different module. A per-point byte figure
@@ -1256,6 +1304,10 @@ cage needs it not at all.
 
 **Tried and rejected:**
 
+- **Widening `DEG-4`'s swept extent range in response to `R1`.** It is the obvious reading of
+  *the sweep did not reach this*, and it is the wrong lever: the sweep asserts *finite*, the
+  defect's output was finite, and no range reddens a test that cannot express the claim. The
+  range stays where it is and the regression test is `DEF-6`-shaped.
 - **Stating the cage-grid aggregate in bytes rather than in points.** It would carry its own
   justification and need no second constant. It also prices a quantity `rigel-format` cannot
   see — the buffers are the runtime's — in a unit the file never speaks, where

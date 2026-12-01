@@ -69,13 +69,18 @@ pub struct Counters {
     /// that no longer holds — *the charge walks only the nodes that own
     /// points*. That under-charge was task 5b's subject and is closed.
     pub origin_derivations: u64,
-    /// How many points beneath a cage sit **outside its extent**, and so take
-    /// bilinear coordinates outside the unit range.
+    /// How many points of **art** beneath a cage sit **outside its extent**,
+    /// and so take bilinear coordinates outside the unit range.
     ///
     /// Extrapolating there is the specified behaviour rather than a defect
     /// (`docs/evaluation.md`, *A cage*) and the model deliberately flags it to
     /// nobody, so a counter is the only route by which a bug report could
     /// show it happened (`INF-7`).
+    ///
+    /// **A node's own origin does not move it.** `INF-7` is about art that
+    /// overhangs a cage; a node whose origin sits outside one is an ordinary
+    /// arrangement of the tree, and a number counting both would grow with
+    /// the tree rather than with the overhang.
     pub points_outside_a_cage: u64,
     /// How many times a chain deformer's joints have been walked: its posed
     /// frames found by applying each joint's composed angle and length

@@ -48,7 +48,12 @@
 //! | A chain with fewer than two joints, or none of whose links is a normal positive length | The same: there is no polyline to measure a position along |
 //! | One link of a chain below that floor, a joint position that is not finite among them | That link is left out of the search, and the links either side of it are not |
 //! | A relative rest transform that overflows | The points of that node take nothing from that deformer, nor from any deformer further out |
-//! | A rest point that is not finite | That point takes nothing, and its neighbours are unaffected |
+//! | A rest point that is not finite — including one whose bilinear coordinate in a cage is finite in `f64` and saturates once narrowed to `f32` | That point takes nothing, and its neighbours are unaffected |
+//!
+//! Every guard here is taken **at the precision the influence is stored and
+//! evaluated in**, which for a coordinate means after the narrowing and not
+//! before it ([`CageRest::at`]): a value guarded wide and stored narrow is
+//! a guard that passes on a number the frame loop never sees.
 //!
 //! # What reads it
 //!
@@ -287,12 +292,17 @@ pub(crate) struct Derivation {
     /// What both counters share is the assertion that matters in a frame:
     /// each is fixed at install and **zero across a frame** (`NEST-4`).
     pub(crate) origin_derivations: u64,
-    /// Points whose bilinear coordinates fell outside the unit range, which
-    /// is a point outside its cage's extent.
+    /// Points of **art** whose bilinear coordinates fell outside the unit
+    /// range, which is a point outside its cage's extent.
     ///
     /// The model deliberately flags this to nobody — extrapolation is the
     /// specified behaviour, not a defect — so a counter is the only route by
     /// which a bug report could show it happened (`INF-7`).
+    ///
+    /// **Node origins are not in it** ([`Pass`]): the criterion is about art
+    /// that overhangs a cage, and a node whose *origin* sits outside one is
+    /// an ordinary arrangement of the tree that says nothing about the
+    /// drawing.
     pub(crate) outside: u64,
 }
 
@@ -441,7 +451,7 @@ fn take(
         rest: origin.unwrap_or([0.0, 0.0]),
     });
     derived.origin_derivations += 1;
-    locate(derived, found, rest, origin);
+    locate(derived, found, rest, origin, Pass::Origin);
     let deformer = &mut derived.deformers[found];
     // A node owning no points is in the origin list and not in this one:
     // absence is what *contributes nothing* means to the stage that walks it,
@@ -457,8 +467,26 @@ fn take(
     });
     for point in points {
         derived.derivations += 1;
-        locate(derived, found, rest, place(relative, *point));
+        locate(derived, found, rest, place(relative, *point), Pass::Art);
     }
+}
+
+/// Which of the two passes a located point belongs to — the art a node owns,
+/// or that node's **own origin**.
+///
+/// The arithmetic is the same for both, which is why one function does it.
+/// What differs is `points_outside_a_cage`: `INF-7` is about **art** that
+/// overhangs a cage and extrapolates, and a number that also counted node
+/// origins would grow with the tree rather than with the overhang, so a
+/// reader could not tell the one from the other. `joint_contributions` is
+/// kept off node origins for the same reason
+/// ([`crate::deforming::chain_origins`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pass {
+    /// A point of a node's own rest mesh, or a cage's own grid point.
+    Art,
+    /// A node's own origin.
+    Origin,
 }
 
 /// How many influences one deformer has derived so far, which is where the
@@ -477,12 +505,19 @@ fn length(influences: &Influences) -> usize {
 /// grid point and a node's origin all take the same arithmetic and the same
 /// degenerate table — which is the whole of what *everything beneath a
 /// deformer passes through its map* means.
-fn locate(derived: &mut Derivation, found: usize, rest: &Rest, placed: Option<[f32; 2]>) {
+fn locate(
+    derived: &mut Derivation,
+    found: usize,
+    rest: &Rest,
+    placed: Option<[f32; 2]>,
+    pass: Pass,
+) {
     let deformer = &mut derived.deformers[found];
     match (rest, &mut deformer.influences) {
         (Rest::Cage(rest), Influences::Cage { points, .. }) => {
             let influence = placed.and_then(|placed| rest.at(placed));
             if let Some(influence) = influence
+                && pass == Pass::Art
                 && outside(&influence)
             {
                 derived.outside += 1;
@@ -615,7 +650,20 @@ impl CageRest {
             // and install may not panic on one that claims to be: the point
             // takes nothing rather than a truncated cell.
             cell[axis] = u32::try_from(index).ok()?;
-            coordinates[axis] = (found - index as f64) as f32;
+            // **Guarded after the narrowing, not before it.** `found` is
+            // finite in `f64` and still saturates to an infinity in `f32`,
+            // which is what a tiny cell and a distant point produce from a
+            // file nothing is wrong with: `1e10 / 1e-30` is `1e40`. An
+            // infinite coordinate makes infinite bilinear weights, and a
+            // weight of infinity against an **undeformed** cage's zero offset
+            // is a `NaN` — so a cage nobody deformed would drop the point
+            // onto its node's origin, which is the one thing `DEF-6` says a
+            // plain container never does.
+            let within = (found - index as f64) as f32;
+            if !within.is_finite() {
+                return None;
+            }
+            coordinates[axis] = within;
         }
         Some(CageInfluence { cell, coordinates })
     }
@@ -1058,6 +1106,38 @@ mod tests {
         assert!(influence.coordinates[0] > 999_000.0);
     }
 
+    /// Far enough outside, the coordinate leaves `f32` — and a coordinate
+    /// that saturated to infinity is not a coordinate.
+    ///
+    /// The division is in `f64` and `1e10 / 1e-30` is finite there, so the
+    /// guard before the narrowing passes and the one after it is what
+    /// refuses: the row is *a rest point that is not finite takes nothing,
+    /// and its neighbours are unaffected*, and infinite bilinear coordinates
+    /// make infinite weights whose product with a zero grid offset is a
+    /// `NaN` — an **undeformed** cage dropping its art onto the node's
+    /// origin.
+    ///
+    /// Nothing here is degenerate by any rule: `cage-extent-positive` wants
+    /// a finite positive extent and `1e-30` is an ordinary `f32`, so this is
+    /// a file a load accepts.
+    #[test]
+    fn a_coordinate_that_saturates_when_narrowed_takes_nothing() {
+        let subject = puppet(vec![
+            cage(1, 0, 2, 2, [1.0e-30, 1.0e-30]),
+            part(2, 1, vec![[1.0e10, 0.0], [0.0, 0.0]]),
+        ]);
+        let found = derivation(&subject);
+        let influences = beneath(&found, 1, 2, 2);
+        assert_eq!(
+            influences[0], None,
+            "a bilinear coordinate that is not finite once narrowed was kept"
+        );
+        assert!(
+            influences[1].is_some(),
+            "the neighbouring point took nothing, so the fallback is not per point"
+        );
+    }
+
     /// A point outside the extent is counted, and one inside is not — the
     /// only route by which a bug report could show the extrapolation happened
     /// (`INF-7`).
@@ -1068,6 +1148,24 @@ mod tests {
         assert_eq!(
             derivation(&unit_cage(vec![[0.5, 9.0], [-9.0, 0.0], [0.0, 0.0]])).outside,
             2
+        );
+    }
+
+    /// The counter is about **art** that overhangs a cage, so a node whose
+    /// own origin sits outside one does not move it (`INF-7`).
+    ///
+    /// The part sits well outside the grid and carries one vertex that lands
+    /// back at the grid's centre, so the two passes disagree and a build
+    /// counting either one alone is distinguishable from a build counting
+    /// both.
+    #[test]
+    fn a_node_origin_outside_the_extent_is_not_a_point_outside_it() {
+        let mut subject = unit_cage(vec![[-9.0, 0.0]]);
+        subject.nodes[1].transform.translation = [9.0, 0.0];
+        assert_eq!(
+            derivation(&subject).outside,
+            0,
+            "the node's own origin was counted as a point of the art outside the extent"
         );
     }
 
