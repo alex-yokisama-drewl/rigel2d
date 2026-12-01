@@ -23,15 +23,39 @@ permissions:
   contents: read
 
 concurrency:
-  # Keyed so a branch push and that branch's pull_request land in the same group: otherwise
-  # every PR branch runs the whole workflow twice, concurrently, on metered runners.
-  group: push-gates-${{ github.event.pull_request.number || github.ref }}
+  # Keyed by branch, so a new push supersedes the run still going for the same branch.
+  #
+  # This key used to read `github.event.pull_request.number || github.ref`, which gives a push
+  # run `refs/heads/<branch>` and a pull_request run the PR number -- *different* groups, so the
+  # whole workflow ran twice, concurrently, which is what the key was written to prevent. That
+  # cost more than runner minutes: both runs attach check runs under the same required context
+  # names to the same commit, so a macOS job the runner queue times out at 15 minutes leaves a
+  # `cancelled` check that blocks the merge even though its twin is green. `enforce_admins` is
+  # on, so nobody can override it.
+  #
+  # Putting both events in one group would not have fixed it either: `cancel-in-progress` would
+  # then reliably leave a *cancelled* check under a required name, which is the same block. The
+  # fix is below -- do not double-trigger in the first place.
+  group: push-gates-${{ github.event.pull_request.head.ref || github.ref_name }}
   cancel-in-progress: true
+
+# One run per commit, and one check per required name.
+#
+# `push` covers every branch in this repository, so a same-repo pull request's checks are
+# already on its head commit before the pull request exists. A fork cannot trigger `push` here,
+# so `pull_request` covers that case and only that case: the guard below skips every job when
+# the pull request comes from this repository. A skipped job reports as successful to branch
+# protection, so the required contexts stay satisfied by the push run.
+#
+# The guard is repeated on each job rather than hoisted, because a workflow-level `if` does not
+# exist: the alternative is a gate job every other job needs, which is a job and a wait for a
+# condition two lines express.
 
 jobs:
   gates:
     name: gates 1, 2, 4, 5
     runs-on: ubuntu-latest
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
     steps:
       - name: Check out
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -105,6 +129,7 @@ jobs:
   builds:
     name: builds only — ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
     strategy:
       fail-fast: false
       matrix:
