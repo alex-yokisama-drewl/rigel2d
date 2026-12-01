@@ -1084,6 +1084,10 @@ branch or blocks every merge. It belongs in task 10 or its own branch once S4c i
   trusting a sentence.** Two documents and the task's own statement said two; the third buffer
   is two struct fields apart from the others and in a different module. A per-point byte figure
   is one `grep` from being wrong by a third, and wrong the way that admits the file.
+- **`scripts/allocation-bounded.sh` reads `decode.rs`'s test module too**, and a `vec![x; n]`
+  whose `n` came from the **limit table** reads to it exactly like one whose `n` came from the
+  file. It is a source-text lint and that is the bargain; the fix is to push in a loop rather
+  than to widen the gate, which `docs/concerns/README.md` calls worse than no entry.
 - **A just-over fixture for an aggregate wants the limit to be a whole number of maximal
   items.** The fixture lands exactly on the figure with full cages and goes over with a minimal
   one — four points, which is as *just* as a product of two counts bounded below by two can be.

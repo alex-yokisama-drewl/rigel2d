@@ -2142,12 +2142,22 @@ mod tests {
 
     /// A **composite root** with a flat fan of cages beneath it: the shape no
     /// charge over *passes* can see, because nothing is beneath a deformer.
-    fn flat_cages(grids: &[(u64, u64)]) -> Json {
+    ///
+    /// `square` cages at `side` by `side`, then one cage per entry of `extra`.
+    /// Built by pushing rather than from a repeated `vec!`, because
+    /// `scripts/allocation-bounded.sh` reads this file and cannot tell a length
+    /// taken from the limit table from one taken from a file.
+    fn flat_cages(square: u64, side: u64, extra: &[(u64, u64)]) -> Json {
         let mut nodes = vec![
             r#"{"id":2,"parent":0,"name":"root","kind":"composite",
                  "transform":{"translation":[0,0],"rotation":0,"scale":[1,1]}}"#
                 .to_string(),
         ];
+        let mut grids: Vec<(u64, u64)> = Vec::new();
+        for _ in 0..square {
+            grids.push((side, side));
+        }
+        grids.extend_from_slice(extra);
         for (step, (rows, columns)) in grids.iter().enumerate() {
             let id = 3 + step as u64;
             nodes.push(format!(
@@ -2190,16 +2200,15 @@ mod tests {
              land exactly on it"
         );
 
-        let full = (aggregate / per_cage) as usize;
-        let at_the_figure = vec![(side, side); full];
-        decode(&flat_cages(&at_the_figure), FormatVersion::CURRENT)
+        let full = aggregate / per_cage;
+        decode(&flat_cages(full, side, &[]), FormatVersion::CURRENT)
             .expect("a fan summing to exactly the figure loads");
 
-        // The smallest cage the format admits — `cage-resolution-at-least-two`
-        // — so the fixture is as *just* over as a product of two counts can be.
-        let mut over = at_the_figure;
-        over.push((2, 2));
-        let Err(refused) = decode(&flat_cages(&over), FormatVersion::CURRENT) else {
+        // One 2×2 cage more: the smallest the format admits
+        // (`cage-resolution-at-least-two`), so this is as *just* over as a
+        // limit on a product of two stored counts can be made.
+        let Err(refused) = decode(&flat_cages(full, side, &[(2, 2)]), FormatVersion::CURRENT)
+        else {
             panic!("four points more than the aggregate is refused");
         };
         assert!(
@@ -2225,7 +2234,10 @@ mod tests {
         let per_cage =
             crate::limits::declared_limit(LimitKind::CageGridPointCount).expect("figure");
         let side = per_cage.isqrt();
-        let Err(refused) = decode(&flat_cages(&[(side + 1, side)]), FormatVersion::CURRENT) else {
+        let Err(refused) = decode(
+            &flat_cages(0, side, &[(side + 1, side)]),
+            FormatVersion::CURRENT,
+        ) else {
             panic!("a cage past its own product is refused");
         };
         assert!(
@@ -2252,7 +2264,7 @@ mod tests {
         let per_cage =
             crate::limits::declared_limit(LimitKind::CageGridPointCount).expect("figure");
         let side = per_cage.isqrt();
-        let decoded = decode(&flat_cages(&[(side, side); 8]), FormatVersion::CURRENT)
+        let decoded = decode(&flat_cages(8, side, &[]), FormatVersion::CURRENT)
             .expect("eight maximal cages are well inside the aggregate");
         let nodes = &decoded.puppet.nodes;
         assert_eq!(
