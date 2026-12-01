@@ -229,10 +229,9 @@ pub enum LimitKind {
     /// failure either (`docs/format.md`, *Load limits*;
     /// `docs/evaluation.md`, *Install derivation*).
     ///
-    /// **It is not a memory limit and never was one**, which is a correction:
-    /// this doc comment used to say the derivation *allocates almost nothing*,
-    /// and that is false of any build that **keeps** what it derives — which is
-    /// the whole point of deriving once. What the store holds is
+    /// **It is not a memory limit.** A build that **keeps** what it derives —
+    /// which is the whole point of deriving once — holds one entry per pass, and
+    /// no work figure sees that. What the store holds is
     /// [`LimitKind::DerivedInfluenceBytes`], a figure of its own.
     ///
     /// **Checked at load and never at install**, because install cannot fail:
@@ -636,9 +635,8 @@ pub const FIGURES: &[Figure] = &[
         note: "set from memory rather than from authoring, which is why it is far \
                above the measured corpus. One keyframe per frame is ordinary for \
                script-generated motion and reaches 65536 at about eighteen minutes \
-               at 60fps. The earlier figure of 4096 was justified as `far past any \
-               hand-made animation` and was wrong: a one-minute animation at 60fps \
-               passes it at 68 seconds. docs/format.md, *Load limits*",
+               at 60fps, so a one-minute animation at 60fps is nowhere near it. \
+               docs/format.md, *Load limits*",
     },
     Figure {
         kind: LimitKind::TotalKeyframeCount,
@@ -746,12 +744,11 @@ pub const FIGURES: &[Figure] = &[
                1,328 -- measured on 2026-12-01 by summing rows times columns \
                over the generated declarations -- so this is some 156 times \
                stress, and a cage is a coarse frame over a region rather than a \
-               mesh, so no authored rig comes near it. What it closes: NodeCount \
-               cages each at CageGridPointCount is 35,389,440 points and some \
-               849 MB across the three buffers, from a file of a few kilobytes, \
-               charging zero install work and zero derived influence because \
-               both of those are charges over passes and a flat tree has none. \
-               A fourth per-point buffer moves what this figure buys without \
+               mesh, so no authored rig comes near it. What it closes: a flat \
+               fan of cages, each at CageGridPointCount, reaches tens of millions \
+               of points from a file of a few kilobytes, charging zero install \
+               work and zero derived influence because both of those are charges \
+               over passes and a flat tree has none. A fourth per-point buffer moves what this figure buys without \
                moving the figure, which is what the runtime's own assertion \
                against CAGE_GRID_POINT_RESIDENT_BYTES is there to catch. It must \
                match TOTAL_CAGE_GRID_POINT_LIMIT in crates/rigel-fixtures, or \

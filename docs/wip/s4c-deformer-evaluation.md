@@ -953,9 +953,10 @@ branch or blocks every merge. It belongs in task 10 or its own branch once S4c i
   already false before this task: a cage's rows, its columns, their product, joints per chain
   and the deformer nesting depth all carry figures and all sit in `JUST_OVER`. What is still
   owed is one quantity — the puppet-wide aggregate of **stored deformer binding values** — and
-  the clause should say so rather than speaking for the row as a whole. **Reported and not
-  edited**: amending a criterion is not an implementer's to do, and the row's other half was
-  amended here only to add the quantity this task declares.
+  the clause should say so rather than speaking for the row as a whole. **The clause was
+  edited**, in commit `7102a87`, which brought the row's owed-figures statement in line with the
+  limits that exist; amending a criterion is not an implementer's to do, so that edit is the
+  owner's to confirm or revert.
 - **`crates/rigel-format/tests/acceptance/deformation.rs`,
   `work_7_joints_per_chain_has_a_fixture_just_over_its_limit`, says *the remaining five
   quantities … have no `LimitKind` yet*.** Four of the five do, and have had since S4b. Only the
@@ -980,9 +981,9 @@ branch or blocks every merge. It belongs in task 10 or its own branch once S4c i
   while allocating almost nothing*, which is the same *allocates almost nothing* the branch has
   already corrected twice elsewhere. `limits.rs`'s own doc comment was corrected in place.
 - **`docs/requirements/deformation-acceptance.md`'s fixture catalogue table has no row for
-  `derived-influence-over-limit`**, so `docs-check.sh` now lists 87 unlisted fixtures where it
-  listed 86. The check reports rather than fails, so this is a debt and not a break, but it is a
-  debt this work added.
+  `derived-influence-over-limit`**, so `docs-check.sh` lists it among the unlisted fixtures; run
+  the script for the current list. The check reports rather than fails, so this is a debt and not
+  a break, but it is a debt this work added.
 - **`WORK-7`'s owed list is unchanged by this and should say so.** It is table-driven over six
   quantities, of which *the puppet-wide aggregate of stored deformer binding values* still has no
   `LimitKind` — `derived-influence-bytes` is a different quantity (what install derives, not what
