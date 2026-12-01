@@ -182,6 +182,30 @@ In order, each blocking a merge. They run as GitHub Actions, in
 `.github/workflows/push-gates.yml`: one ordered job for the Linux gates, and a separate matrix job
 for the Windows and macOS builds.
 
+**One run per commit carries the gates.** `push` covers every branch here, so a same-repo pull
+request's checks are already on its head commit before the pull request exists; `pull_request` is
+there for **forks**, which cannot trigger `push` in this repository, and every job is skipped
+when the pull request comes from this repository.
+
+**A same-repo pull request therefore still shows a second, skipped check** beside the real one.
+That is harmless and deliberate: branch protection counts a skipped job as successful, so the
+required contexts are satisfied by the push run and the skipped twin can never block a merge —
+which was the whole defect. The skipped matrix job reports under the literal name
+`builds only — ${{ matrix.os }}`, unexpanded, because a job skipped before matrix expansion has
+no matrix value to interpolate. It is not a required context and not a broken job.
+
+**A skipped run must never be able to cancel a real one**, so the concurrency group is keyed by
+event as well as branch. The first attempt at this change keyed both events together and was
+caught by its own pull request: the skipped `pull_request` run cancelled the `push` run carrying
+every gate, leaving three `cancelled` checks under required names.
+
+**Because running both produced a merge block, not just wasted minutes.** Both runs attach check
+runs under the same required context names to the same commit, so a macOS job the runner queue
+times out at fifteen minutes leaves a `cancelled` check that blocks the merge although its twin
+is green — and `enforce_admins` is on, so nobody can override it. Keying both events into one
+concurrency group does not fix that either: `cancel-in-progress` then reliably leaves a cancelled
+check under a required name.
+
 | | Gate |
 |---|---|
 | 1 | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings` |
