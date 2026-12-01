@@ -108,9 +108,10 @@
 //! | A deformer's own transform is not invertible | That deformer is **inert**: exactly zero to every point and every origin beneath it (`DEG-2`) | [`deforming`], on [`AccumulatedTransform::invertible`] |
 //! | A composed length scale reaches zero or overflows | Clamped into `[1/64, 64]` after composition | Stage 4, [`crate::composing`] |
 //! | A composed angle leaves `f32` | That joint bends nothing: the identity | [`walk`] |
+//! | A chain's running displacement leaves `f32` | The **whole chain** poses at rest and contributes exactly zero — the same row, taken on the quantity the walk accumulates rather than on one joint's drive | [`walk`] |
 //! | A cage's grid offset is not finite | It contributes nothing, and does not take the rest of its cell with it | [`reconstruct`] |
 //! | A point's deformed position overflows | It falls back to the node's **origin**, as a vertex already does | [`fallback`] |
-//! | A descendant origin's displacement overflows | That node rests at the origin stage 5 gave it | [`Pose::displace_origin`] |
+//! | A descendant origin's displacement overflows | **That deformer's contribution is dropped** and the origin keeps what the deformers inside it already moved it by — the pose *as the pass has it*, the same reading the vertex row takes | [`Pose::displace_origin`] |
 //!
 //! The first four rows of the document's own table are stage 5's and are in
 //! [`crate::tree`]: a node's composed transform, its composition with its
@@ -150,7 +151,7 @@ use crate::tree::finite_offset;
 /// because what the blend needs is `rotation - identity`, and `cos - 1` is
 /// exactly zero at zero while a matrix minus the identity is a subtraction
 /// at every point.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct JointFrame {
     /// How far this joint has moved from its rest position, in the chain's
     /// own node space.
@@ -169,6 +170,26 @@ pub(crate) struct JointFrame {
     /// Copied out of the composed drive by the walk so that the per-point
     /// blend reads one buffer instead of two.
     stretch: f32,
+}
+
+/// A joint that moves nothing: no displacement, no bend, no stretch.
+///
+/// **Not the derived default**, which would give `cos` a zero and so a
+/// quarter turn's worth of `cos - 1` at every point. It is what a buffer is
+/// seeded with and what [`walk`] leaves a whole chain at when its own
+/// arithmetic leaves `f32`, and in both readings the contribution it makes
+/// is exactly zero.
+const IDENTITY: JointFrame = JointFrame {
+    displacement: [0.0, 0.0],
+    sin: 0.0,
+    cos: 1.0,
+    stretch: 0.0,
+};
+
+impl Default for JointFrame {
+    fn default() -> JointFrame {
+        IDENTITY
+    }
 }
 
 /// Stage 6: every chain posed once, then every deformer applied to what is
@@ -240,6 +261,20 @@ pub(crate) fn deforming(
 /// a chain hangs from where it was authored — and each link leaves its joint
 /// in the rest direction turned by the bends so far and stretched by the
 /// scale on that link.
+///
+/// # When the running displacement leaves `f32`
+///
+/// **The whole chain poses at rest**, which is the stated row *a deformer
+/// whose composed output is non-finite contributes the identity and its
+/// content draws undeformed* applied to the quantity this loop accumulates.
+/// The alternative the first build took — resetting the running displacement
+/// to zero and carrying on — leaves every joint past the overflow placed as
+/// though every link before it were at rest, which is a pose no row states
+/// and nobody would choose: the art before the overflow has already been
+/// flung some `1e36` away, because that is what it takes to overflow a sum of
+/// at most a few hundred terms, so what it preserves is unreadable and what
+/// it adds is a tear at an arbitrary joint. Resting the chain is finite, is
+/// exactly zero rather than nearly it, and is a pose a rigger recognises.
 fn walk(chain: &ResolvedChain, pose: &Pose, frames: &mut [JointFrame]) {
     let mut angle = 0.0f32;
     let mut displacement = [0.0f32, 0.0];
@@ -290,7 +325,23 @@ fn walk(chain: &ResolvedChain, pose: &Pose, frames: &mut [JointFrame]) {
             displacement[1] + (turned[1] - span[1]),
         ];
         if !displacement[0].is_finite() || !displacement[1].is_finite() {
-            displacement = [0.0, 0.0];
+            rest_chain(chain, frames);
+            return;
+        }
+    }
+}
+
+/// Every joint of one chain back at [`IDENTITY`], so the chain contributes
+/// exactly zero to everything beneath it.
+///
+/// A second pass over the chain's own joints and nothing else, taken only on
+/// the overflow path — the frame loop's ordinary cost is the one walk
+/// `Counters::joint_walks` counts, which this does not move: it is the same
+/// walk, abandoned.
+fn rest_chain(chain: &ResolvedChain, frames: &mut [JointFrame]) {
+    for at in 0..chain.rests.len() {
+        if let Some(frame) = frames.get_mut(chain.at + at) {
+            *frame = IDENTITY;
         }
     }
 }
@@ -879,6 +930,45 @@ mod tests {
             assert_eq!(
                 geometry(&resolved, &pose, PART),
                 rest,
+                "an undeformed cage moved what is beneath it at {held}"
+            );
+        }
+    }
+
+    /// **`DEF-6` at the far end of what a file may store.** A tiny cell and
+    /// a distant vertex put the bilinear coordinate past `f32`'s range, and
+    /// a coordinate that saturated to infinity is not a coordinate: the
+    /// weights it makes are infinite, `∞ × 0` is `NaN`, and the vertex falls
+    /// onto the node's origin — **an undeformed cage moving its art**, which
+    /// `DEF-6` says is exactly zero.
+    ///
+    /// Nothing here is degenerate by any rule. `cage-extent-positive` wants
+    /// a finite positive extent and `1e-30` is an ordinary `f32`, so the
+    /// file validates and the coordinate `1e10 / 1e-30` is finite in the
+    /// `f64` the division happens in. The row that catches it is *a rest
+    /// point that is not finite takes nothing, and its neighbours are
+    /// unaffected*, applied to the **narrowed** coordinate rather than to
+    /// the wide one.
+    #[test]
+    fn a_coordinate_that_saturates_when_narrowed_leaves_the_art_where_it_was() {
+        const FAR: f64 = 1.0e10;
+        let subject = puppet(
+            vec![
+                cage(CAGE, 0, 2, 2, [1.0e-30, 1.0e-30]),
+                part(PART, CAGE, vec![[FAR, 0.0], [0.0, 0.0]]),
+            ],
+            Vec::new(),
+        );
+        assert!(
+            rigel_format::validate(&subject).is_ok(),
+            "the fixture is not a file a load would accept, so it provokes this \
+             from somewhere a file cannot reach"
+        );
+        for held in [0.0, 1.0] {
+            let (resolved, pose, _) = evaluate(&subject, held);
+            assert_eq!(
+                geometry(&resolved, &pose, PART),
+                vec![[FAR as f32, 0.0], [0.0, 0.0]],
                 "an undeformed cage moved what is beneath it at {held}"
             );
         }
@@ -2531,6 +2621,109 @@ mod tests {
                 ),
             }
         }
+    }
+
+    /// **Which origin an overflowing deformer leaves a node at**, where the
+    /// readings part.
+    ///
+    /// The row's three wordings agree under one deformer, which is all
+    /// [`fallback_table`] carries, and part under two where only the outer
+    /// overflows: the node keeps what the **inner** deformer moved its
+    /// origin by, rather than rewinding to the origin stage 5 left. One
+    /// deformer's overflow does not take another's finite contribution with
+    /// it — the rule every other row of the table takes — and it is the
+    /// reading the overflowing-vertex row was settled against.
+    ///
+    /// The inner cage moves every one of its corners by the same offset, so
+    /// its reconstruction is that offset exactly whatever the coordinates,
+    /// and the expectation is arithmetic rather than an approximation.
+    #[test]
+    fn an_overflowing_deformer_leaves_an_origin_where_the_inner_one_put_it() {
+        const OUTER: u64 = 11;
+        const INNER: u64 = 12;
+        const MIDDLE: u64 = 13;
+        const AT: [f64; 2] = [3.0, 3.0];
+        const BY: [f64; 2] = [3.0, 0.0];
+
+        let subject = puppet(
+            vec![
+                cage(OUTER, 0, 2, 2, [2.0, 2.0]),
+                cage(INNER, OUTER, 2, 2, [8.0, 8.0]),
+                composite(MIDDLE, INNER, AT),
+                part(PART, MIDDLE, vec![[0.0, 0.0]]),
+            ],
+            vec![
+                // Far outside the outer cage, so the extrapolated weight on
+                // the moved corner is what overflows.
+                deformation(
+                    300,
+                    OUTER,
+                    [2, 2],
+                    vec![[0.0, 0.0], [0.0, 0.0], [0.0, 0.0], [HALF_PAST, 0.0]],
+                ),
+                deformation(301, INNER, [2, 2], vec![BY, BY, BY, BY]),
+            ],
+        );
+        assert!(
+            rigel_format::validate(&subject).is_ok(),
+            "the fixture is not a file a load would accept"
+        );
+
+        let (resolved, pose, _) = evaluate(&subject, 1.0);
+        everything_finite(&resolved, &pose, "an overflowing outer deformer");
+        assert_eq!(
+            pose.transform(handle(&resolved, MIDDLE)).translation,
+            [AT[0] as f32 + BY[0] as f32, AT[1] as f32 + BY[1] as f32],
+            "the overflowing outer cage took the inner cage's contribution with it"
+        );
+    }
+
+    /// **A chain whose running displacement leaves `f32` poses at rest, all
+    /// of it.**
+    ///
+    /// Every stored value is a number a load accepts — joints `1e37` apart
+    /// are finite in both precisions and the link is far above
+    /// `chain-link-above-floor` — and what leaves `f32` is the **product** of
+    /// a link's rest span with the composed length scale the clamp holds at
+    /// `64`.
+    ///
+    /// The contribution is then exactly zero, so the art is bit-identical to
+    /// its rest position. The build this fails is the one that resets the
+    /// running displacement and carries on: it keeps each joint's stretch, so
+    /// the vertex moves — and because the within-link parameter out here
+    /// underflows to zero while the far joint's offset overflows, what it
+    /// actually produces is a `NaN` blend and the vertex on the part's
+    /// origin.
+    #[test]
+    fn a_chains_displacement_leaving_f32_rests_the_whole_chain() {
+        const SPAN: f64 = 1.0e37;
+        const AT: f64 = 5.0;
+
+        let subject = puppet(
+            vec![
+                composite(ROOT, 0, [0.0, 0.0]),
+                chain_node(CHAIN, ROOT, &[[0.0, 0.0], [SPAN, 0.0], [2.0 * SPAN, 0.0]]),
+                part(PART, CHAIN, vec![[AT, 0.0]]),
+            ],
+            // Three of them, so the **product** is what the clamp holds at
+            // the ceiling: one stored scale of 64 would be a different test.
+            (0..3)
+                .map(|at| joint_binding(300 + at, FIRST_JOINT, 0.0, Some(8.0)))
+                .collect(),
+        );
+        assert!(
+            rigel_format::validate(&subject).is_ok(),
+            "the fixture is not a file a load would accept, so it provokes this \
+             from somewhere a file cannot reach"
+        );
+
+        let (resolved, pose, _) = evaluate(&subject, 1.0);
+        everything_finite(&resolved, &pose, "a chain whose displacement overflows");
+        assert_eq!(
+            geometry(&resolved, &pose, PART),
+            vec![[AT as f32, 0.0]],
+            "a chain whose own walk overflowed did not contribute the identity"
+        );
     }
 
     /// The bounds stage 4 clamps a joint's **composed** length scale into.

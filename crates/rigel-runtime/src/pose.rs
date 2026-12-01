@@ -507,6 +507,19 @@ impl Pose {
     /// geometry it parallels drops one: a non-finite origin is a node whose
     /// whole subtree would reach the render surface as `NaN`
     /// ([I2](../../../docs/invariants.md)).
+    ///
+    /// **That deformer's contribution alone is dropped**, and the origin
+    /// keeps the pose as the pass has it — including whatever a deformer
+    /// *inside* this one already moved it by. The three readings this row
+    /// could take agree under one deformer and part under two, so the one
+    /// taken is said here and in `docs/evaluation.md` rather than inferred:
+    /// rewinding to the origin stage 5 left would discard an inner
+    /// deformer's finite, correct contribution because an outer one
+    /// overflowed, which is the opposite of the rule every other row takes —
+    /// *it contributes nothing, and does not take its neighbours with it* —
+    /// and it is the reading the overflowing-vertex row was settled against
+    /// for the same reason. It would also cost a subtraction to recover,
+    /// since nothing keeps the undisplaced translation.
     pub(crate) fn displace_origin(&mut self, node: NodeHandle, by: [f32; 2]) {
         let at = &mut self.accumulated[node.0];
         let placed = [at.translation[0] + by[0], at.translation[1] + by[1]];

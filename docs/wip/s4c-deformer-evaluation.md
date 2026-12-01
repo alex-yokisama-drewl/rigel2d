@@ -17,7 +17,7 @@ rest coordinates, outermost-last; and nothing degenerate or non-finite reaches g
 ## Status
 
 **Current task:** 10
-(every other task is done, review fallout `R1`–`R2` included; the workspace carries no ignored
+(every other task is done, review fallout `R1`–`R4` included; the workspace carries no ignored
 test)
 **Blocked on:** nothing
 
@@ -727,6 +727,48 @@ overhang grew with the tree as well. `locate` now takes a `Pass`, and only `Pass
 the split `deforming::chain_origins` already makes for `joint_contributions`, for the same
 reason and now with the same words.
 
+### R3. The overflowing-origin row had three answers — `done`
+`evaluation.md` said the node *rests at its authored origin*, `deforming.rs`'s own table said
+*the origin stage 5 gave it*, and `Pose::displace_origin` implements a third: it drops the
+overflowing contribution and keeps what is already there, **including an inner deformer's
+displacement**. They agree under one deformer and part under two.
+
+**The code's behaviour is right and both tables now say so.** Not because it is what exists:
+
+- a rewind would discard an inner deformer's finite, correct contribution because an **outer**
+  one overflowed, which is the opposite of what every other row of the table does — *it
+  contributes nothing, and does not take the rest of its cell with it*, *its neighbours are
+  unaffected*;
+- the **vertex** row was settled the same way on this branch, and a node origin is one more
+  point of the deformer's influences by this branch's own decision. Two readings of one table
+  for the same quantity is the ambiguity, not the fix;
+- `Pose::origin_displacement` records *what was applied, not what was offered*, because a
+  physics anchor needs it; a rewind would have to rewind that too, and nothing keeps the
+  undisplaced translation, so recovering it is a subtraction and a rounding — which the anchor
+  decision above already refused.
+
+`an_overflowing_deformer_leaves_an_origin_where_the_inner_one_put_it` is the case the readings
+part on: two nested cages, only the outer overflowing, the inner's offset exact in binary at the
+coordinates involved so the expectation is arithmetic.
+
+### R4. A chain's overflow behaviour was in neither table — `done`
+`walk` reset the running displacement to `[0, 0]` and carried on, so every joint past the
+overflow posed as though every link before it were at rest. Finite on every path, so `I2` held —
+but it is a partial reset of a quantity no row names.
+
+**The behaviour changed to match a row that exists** rather than the row being added. *A deformer
+whose composed output is non-finite contributes the identity and its content draws undeformed* is
+what `DEG-3` asks of a chain, and the whole chain now poses at rest when its own walk leaves
+`f32`. The reason is not economy of rows: reaching the overflow at all takes a sum of at most a
+few hundred terms passing `3.4e38`, so **every joint before it is already displaced by some
+`1e36`** — art that is unreadable or has already fallen back to its node's origin. Preserving it
+buys nothing and the reset adds a tear at an arbitrary joint. Both tables say it, under the row
+it belongs to rather than as a row of its own. `JointFrame`'s derived `Default` went with it: it
+gave `cos` a zero, which is not the identity it is used as.
+
+`a_chains_displacement_leaving_f32_rests_the_whole_chain` fails against the reset — it produced
+`[0, 0]` for a vertex at `[5, 0]`, the `NaN` blend's fallback onto the part's origin.
+
 ---
 
 ## Carried in
@@ -865,13 +907,29 @@ branch or blocks every merge. It belongs in task 10 or its own branch once S4c i
   wherever per-item limits multiply*.
 - **`docs/format.md` *Load limits* names every limit the loader enforces again**: the cage-grid
   aggregate, and `derived-influence-bytes`, which the previous task landed without it.
-- **The review fallout**, `R1`–`R2` above: a cage's bilinear coordinate guarded at the precision
-  it is stored in, and `points_outside_a_cage` counting art alone.
+- **The review fallout**, `R1`–`R4` above: a cage's bilinear coordinate guarded at the precision
+  it is stored in, `points_outside_a_cage` counting art alone, the overflowing-origin row
+  settled and said in both tables, and a chain whose walk overflows resting all of it.
 
-**Decisions made:** in *Decisions* above, and in `R1`–`R2` for the review fallout.
+**Decisions made:** in *Decisions* above, and in `R1`–`R4` for the review fallout.
 
 **Contradicts docs:**
 
+- **`docs/requirements/deformation-acceptance.md`, `DEG-3`: *a descendant origin passed through
+  an overflowing deformer rests at its authored origin*.** Settled the other way by `R3`, and
+  the wording is wrong twice over. *Authored* is not what any build does or could do — the
+  origin a node falls back to is its **accumulated** one, carrying its ancestors' transforms and
+  whatever its own bindings drove, which is not what a file authored. And it picks the reading
+  that discards an inner deformer's finite contribution, which is what the row now refuses. The
+  criterion's own fixture cannot tell the difference, carrying one deformer. **Reported and not
+  edited**: amending a criterion is not an implementer's to do. The nearby *falls back as a
+  vertex already does* is neutral and stays true.
+- **`docs/evaluation.md`'s fallback table had no row for a chain's walk overflowing**, and
+  `deforming.rs`'s had none either, while the code did something neither described. `R4` closed
+  it by moving the behaviour under the row that already existed rather than by writing a
+  seventh. Worth noting for the sweep this leaves: a table of fallbacks is checked against the
+  code by `DEG-3`, which only asserts the rows that are *in* it — a behaviour in neither table
+  is invisible to the one test whose job is coverage of the set.
 - **Task 5c's own statement of the defect, and the *Contradicts docs* entry it came from, say
   the pose keeps a **second** copy of a cage's grid points. There is a third.** The buffers
   sized one entry per point are `Resolved::rest_vertices`, `Pose::deformation` and
@@ -1308,6 +1366,16 @@ cage needs it not at all.
   *the sweep did not reach this*, and it is the wrong lever: the sweep asserts *finite*, the
   defect's output was finite, and no range reddens a test that cannot express the claim. The
   range stays where it is and the regression test is `DEF-6`-shaped.
+- **Adding a seventh fallback row for a chain's walk overflowing** (`R4`). The behaviour was
+  statable — *every joint past the overflow poses as though every link before it were at rest*
+  — but nobody would choose it, the pose it preserves is already unreadable, and it is a
+  partial reset of an intermediate quantity rather than an answer. The row that exists is the
+  better one and the behaviour moved to it.
+- **Rewinding an overflowing origin to the one stage 5 left** (`R3`). It is what
+  `evaluation.md` and `deforming.rs` both said and it is implementable —
+  `Pose::origin_displacement` keeps the quantity to subtract. It discards an inner deformer's
+  finite contribution, costs a rounding to recover, and splits the table's reading of a vertex
+  from its reading of an origin, which are the same point by this branch's own decision.
 - **Stating the cage-grid aggregate in bytes rather than in points.** It would carry its own
   justification and need no second constant. It also prices a quantity `rigel-format` cannot
   see — the buffers are the runtime's — in a unit the file never speaks, where
