@@ -49,12 +49,22 @@ use rigel_format::{
 };
 
 use crate::handle::{AnimationHandle, ChannelHandle, NodeHandle, ParameterHandle};
+use crate::influence::{self, Derivation};
 use crate::pose::{AccumulatedTransform, PosedTransform};
 
 /// One node, with every identifier it carries already resolved.
 pub(crate) struct ResolvedNode {
     pub(crate) id: Id,
     /// The containing node, or `None` for a root.
+    ///
+    /// **Resolved through an entry of an unfamiliar kind**, which is
+    /// transparent here rather than opaque: a part beneath a kind this build
+    /// cannot read is still beneath whatever deformers stand above that entry
+    /// (`UNK-1`, `UNK-5`). The entry itself contributes nothing — no
+    /// transform, no displacement, no containment of its own — because
+    /// nothing in it may be interpreted ([I1](../../../docs/invariants.md)),
+    /// so it is exactly an identity link in the chain.
+    /// `rigel_format::install_work` already prices such a file this way.
     pub(crate) parent: Option<NodeHandle>,
     /// How many points this node **owns** — a part's mesh vertices, or a
     /// cage's grid points. Zero for a kind that owns none, which is what makes
@@ -232,6 +242,11 @@ pub(crate) struct Fill {
 }
 
 impl Fill {
+    /// Where a **joint** binding's two components live in a block: the bend
+    /// at the joint, and the scale on the length of the link leaving it.
+    const ANGLE: usize = 0;
+    const LENGTH: usize = 1;
+
     /// Where a transform binding's five components live in a block.
     const TRANSLATION_X: usize = 0;
     const TRANSLATION_Y: usize = 1;
@@ -251,6 +266,18 @@ impl Fill {
             self.at(position, Self::ROTATION)?,
             self.at(position, Self::SCALE_X)?,
             self.at(position, Self::SCALE_Y)?,
+        ])
+    }
+
+    /// A joint binding's extended angle and length scale at an unstored grid
+    /// position.
+    ///
+    /// `None` where this fill does not reach that position, which nothing in
+    /// the pass asks for.
+    pub(crate) fn joint(&self, position: (usize, usize)) -> Option<[f64; 2]> {
+        Some([
+            self.at(position, Self::ANGLE)?,
+            self.at(position, Self::LENGTH)?,
         ])
     }
 
@@ -287,6 +314,15 @@ pub(crate) struct ResolvedBinding {
     pub(crate) parameter: Option<ParameterHandle>,
     /// The node this binding drives.
     pub(crate) target: Option<NodeHandle>,
+    /// The **joint** this binding drives, as a position in the flat
+    /// per-joint buffers [`Resolved::chains`] lays out.
+    ///
+    /// A `joint` binding names one joint by identifier and a joint is not a
+    /// node, so its target never resolves to a [`NodeHandle`] and no node's
+    /// binding list carries it — [`Resolved::joint_bindings`] is where stage
+    /// 4 finds it instead. `None` for every other kind, and for a joint
+    /// binding naming a joint no chain carries.
+    pub(crate) joint: Option<usize>,
     /// Skipped at stage 3, contributing nothing, while remaining in the file
     /// and in the interface (`docs/evaluation.md`, *What a stale binding
     /// does*).
@@ -303,6 +339,34 @@ pub(crate) struct ResolvedBinding {
     /// interpolated. A corner with neither a stored value nor a fill is where
     /// the identity survives.
     pub(crate) fill: Option<Fill>,
+}
+
+/// One chain deformer's rest polyline, narrowed once at install.
+///
+/// **Not influence** — this is the chain's own geometry, read the way a
+/// cage's grid is ([`rest_vertices`]). What a point *beneath* it takes from
+/// it is [`crate::influence`]'s.
+pub(crate) struct ResolvedChain {
+    /// The chain deformer node, whose accumulated transform carries a
+    /// displacement in this chain's own space out into the frame.
+    pub(crate) node: NodeHandle,
+    /// Where this chain's joints start in the flat per-joint buffers: the
+    /// composed drives [`crate::Pose`] holds and the posed frames the walk
+    /// writes. A run is as long as [`Self::rests`].
+    pub(crate) at: usize,
+    /// Each joint's rest position in the chain's own node space, in the
+    /// **stored** order — which is the polyline and is never sorted
+    /// (`docs/format.md`, *A chain deformer*; `CHN-1`).
+    pub(crate) rests: Vec<[f32; 2]>,
+    /// Each link's rest direction, as a unit vector, indexed by **the joint
+    /// the link leaves** — so there is one fewer of these than of joints,
+    /// the last joint leaving none.
+    ///
+    /// The one division a chain's rest geometry needs, taken here and never
+    /// in the frame loop. `[0, 0]` for a link whose length is not a normal
+    /// positive number, which is `chain-link-above-floor`'s case and makes
+    /// a driven length on it scale nothing rather than divide by it.
+    pub(crate) directions: Vec<[f32; 2]>,
 }
 
 /// A track's blend duration, sanitised once at install.
@@ -488,6 +552,31 @@ pub(crate) struct Resolved {
     /// by it, so there is one definition of the layout rather than three that
     /// must agree.
     pub(crate) node_spans: Vec<usize>,
+    /// What each point beneath a deformer takes from it, **derived here from
+    /// rest geometry and never stored** (`docs/vocabulary.md`, *Influence*;
+    /// `INF-1`).
+    ///
+    /// Derived at install for the reason the keypoint grid above it is: it is
+    /// a fixed property of the rest pose, and re-deriving it from an already
+    /// deformed position would put a division — and for a chain a search — in
+    /// the frame loop (`docs/evaluation.md`, *Install derivation*).
+    pub(crate) influence: Derivation,
+    /// Every chain deformer, in the tree's **stored** order, with its rest
+    /// polyline narrowed and its joints laid out in the flat per-joint
+    /// buffers. The walk stage 6 runs once per chain per frame reads this.
+    pub(crate) chains: Vec<ResolvedChain>,
+    /// How many joints every chain has between them: what the per-joint
+    /// buffers are sized by, at install and never in a frame.
+    pub(crate) joints: usize,
+    /// Every `joint` binding, as positions in [`Resolved::bindings`] and so
+    /// **in ascending binding identifier** — the order stage 4 sums them in,
+    /// which for the bindings on one joint is the order
+    /// `docs/evaluation.md` section 4 fixes.
+    ///
+    /// A separate list because a joint is not a node: these bindings are on
+    /// no node's list, and walking every binding to find them would be a
+    /// scan per frame.
+    pub(crate) joint_bindings: Vec<usize>,
     nodes_by_id: Vec<(Id, usize)>,
     parameters_by_id: Vec<(Id, usize)>,
     animations_by_id: Vec<(Id, usize)>,
@@ -504,12 +593,43 @@ impl Resolved {
     /// puppet carries that anything resolves are its channel mappings'.
     pub(crate) fn of(puppet: &Puppet) -> (Resolved, u64) {
         let nodes_by_id = index_by_id(puppet.nodes.iter().map(|node| node.id));
+        // Every joint of every chain, by identifier, so a `joint` binding
+        // reaches the joint it names without a scan. A joint is not a node
+        // and never appears in the tree as an entry of its own
+        // (`docs/vocabulary.md`), so this is its own index.
+        let (chains, joints) = chains(puppet);
+        let joints_by_id = index_by_id(joint_ids(puppet));
         let parameters_by_id = index_by_id(puppet.parameters.iter().map(|p| p.id));
         let animations_by_id = index_by_id(puppet.animations.iter().map(|a| a.id));
         let textures_by_id = index_by_id(puppet.textures.iter().map(|t| t.id));
 
         let node_of = |id: Id| find(&nodes_by_id, id).map(NodeHandle);
         let parameter_of = |id: Id| find(&parameters_by_id, id).map(ParameterHandle);
+
+        // Entries of a kind this build cannot read, by identifier, so a node
+        // naming one as its parent reaches the entry's own parent without a
+        // scan. See [`parent_of`] below for why it is walked through rather
+        // than treated as a parent that resolves to nothing.
+        let opaque = &puppet.preserved.opaque_nodes;
+        let opaque_by_id = index_by_id(opaque.iter().map(|entry| entry.id));
+        let parent_of = |named: Id| -> Option<NodeHandle> {
+            let mut at = named;
+            // Bounded by the opaque entries, which is what makes it terminate
+            // on a cycle among them: the walk cannot pass through more of
+            // them than there are without having revisited one. A cycle is
+            // the validator's to name, and the reader runs first — the same
+            // bound [`preorder`] and the influence derivation take.
+            for _ in 0..=opaque.len() {
+                // A typed entry wins where both carry an identifier, because
+                // two entities sharing one is `IdentifiersUnique`'s defect
+                // and not this walk's to arbitrate.
+                if let Some(found) = node_of(at) {
+                    return Some(found);
+                }
+                at = opaque[find(&opaque_by_id, at)?].parent;
+            }
+            None
+        };
 
         // Bindings, in ascending binding identifier. The stored collection is
         // already in it for a canonical file; sorting is what makes the order
@@ -525,6 +645,7 @@ impl Resolved {
                     kind: binding.kind,
                     parameter: parameter_of(binding.parameter),
                     target: node_of(binding.target),
+                    joint: find(&joints_by_id, binding.target),
                     stale: binding.stale,
                     stored: *at,
                     fill: None,
@@ -551,7 +672,7 @@ impl Resolved {
                 };
                 ResolvedNode {
                     id: node.id,
-                    parent: node_of(node.parent),
+                    parent: parent_of(node.parent),
                     vertices,
                     mask,
                     texture,
@@ -565,6 +686,13 @@ impl Resolved {
                 nodes[target.0].bindings.push(at);
             }
         }
+        // Already in ascending binding identifier, because `bindings` is.
+        let joint_bindings: Vec<usize> = bindings
+            .iter()
+            .enumerate()
+            .filter(|(_, binding)| binding.joint.is_some())
+            .map(|(at, _)| at)
+            .collect();
 
         let mut parameters: Vec<ResolvedParameter> = puppet
             .parameters
@@ -639,12 +767,7 @@ impl Resolved {
             let values = match &puppet.bindings[binding.stored].values {
                 BindingValues::Transform(values) => Values::Transform(values),
                 BindingValues::Deformation(values) => Values::Deformation(values),
-                // **A `joint` binding gets no fill, because nothing poses a
-                // chain yet.** The separable extension is derived for the
-                // values a stage reads, and stage 3 skips a joint binding
-                // entirely until S4c gives it something to drive. A plan built
-                // here would be a derivation nothing consults.
-                BindingValues::Joint(_) => continue,
+                BindingValues::Joint(values) => Values::Joint(values),
             };
             binding.fill = plan.apply(values);
         }
@@ -699,8 +822,29 @@ impl Resolved {
             .map(AccumulatedTransform::of)
             .collect();
 
+        let rest_vertices = rest_vertices(puppet);
+        let node_spans = spans(nodes.iter().map(|node| node.vertices));
+        let preorder = preorder(&nodes);
+        // Influence, last of the derivations and the one that reads the
+        // others: a point is located in a deformer's own node space, so the
+        // narrowed rest geometry and the nodes' own rest matrices have to
+        // exist before it can be.
+        let mut chain_of: Vec<Option<usize>> = vec![None; nodes.len()];
+        for (which, chain) in chains.iter().enumerate() {
+            chain_of[chain.node.0] = Some(which);
+        }
+        let influence = influence::derive(
+            puppet,
+            &nodes,
+            &chain_of,
+            &preorder,
+            &rest_vertices,
+            &node_spans,
+            &rest_accumulated,
+        );
+
         let resolved = Resolved {
-            preorder: preorder(&nodes),
+            preorder,
             mapping_targets: mapping_targets(puppet),
             rest_parameters: rest_parameters(puppet),
             parameter_spans: spans(parameters.iter().map(|parameter| parameter.axes)),
@@ -708,8 +852,12 @@ impl Resolved {
             parameter_track_spans,
             rest_transforms,
             rest_accumulated,
-            rest_vertices: rest_vertices(puppet),
-            node_spans: spans(nodes.iter().map(|node| node.vertices)),
+            rest_vertices,
+            node_spans,
+            influence,
+            chains,
+            joints,
+            joint_bindings,
             physics: physics_nodes,
             gravity: puppet.gravity as f32,
             nodes,
@@ -916,6 +1064,70 @@ fn rest_vertices(puppet: &Puppet) -> Vec<[f32; 2]> {
     rest
 }
 
+/// Every chain deformer's rest polyline, and how many joints they carry
+/// between them.
+///
+/// Walked in the puppet's **stored** node order, which is what
+/// [`crate::influence`]'s own scan takes, so the two lists agree position for
+/// position.
+///
+/// Tolerant throughout, because install cannot fail
+/// ([I4](../../../docs/invariants.md)): a chain below the two-joint floor,
+/// which `chain-at-least-two-joints` refuses, carries its joints here and
+/// leaves the walk nothing to do.
+fn chains(puppet: &Puppet) -> (Vec<ResolvedChain>, usize) {
+    let mut chains = Vec::new();
+    let mut joints = 0;
+    for (at, node) in puppet.nodes.iter().enumerate() {
+        let NodeBody::ChainDeformer(chain) = &node.body else {
+            continue;
+        };
+        let rests: Vec<[f32; 2]> = chain
+            .joints
+            .iter()
+            .map(|joint| [joint.position[0] as f32, joint.position[1] as f32])
+            .collect();
+        let directions = rests
+            .windows(2)
+            .map(|pair| {
+                let span = [pair[1][0] - pair[0][0], pair[1][1] - pair[0][1]];
+                let length = span[0].hypot(span[1]);
+                // The test `rigel_format`'s validator applies under
+                // `chain-link-above-floor`, and for the same reason: below a
+                // normal positive number the reciprocal overflows. A rule
+                // written as an equality against zero would let a link of
+                // `1e-300` through in a different spelling.
+                if length.is_normal() {
+                    [span[0] / length, span[1] / length]
+                } else {
+                    [0.0, 0.0]
+                }
+            })
+            .collect();
+        joints += rests.len();
+        chains.push(ResolvedChain {
+            node: NodeHandle(at),
+            at: joints - rests.len(),
+            rests,
+            directions,
+        });
+    }
+    (chains, joints)
+}
+
+/// Every joint's identifier, in the order [`chains`] lays the joints out —
+/// so a position in this index is a position in the flat per-joint buffers.
+fn joint_ids(puppet: &Puppet) -> impl Iterator<Item = Id> {
+    puppet
+        .nodes
+        .iter()
+        .filter_map(|node| match &node.body {
+            NodeBody::ChainDeformer(chain) => Some(chain.joints.iter().map(|joint| joint.id)),
+            _ => None,
+        })
+        .flatten()
+}
+
 /// A cage's rest grid, row-major, centred on the node's origin.
 ///
 /// Tolerant, because install cannot fail ([I4](../../../docs/invariants.md)):
@@ -1055,6 +1267,7 @@ struct FillPlan {
 enum Values<'a> {
     Transform(&'a [rigel_format::Transform]),
     Deformation(&'a [Vec<[f64; 2]>]),
+    Joint(&'a [rigel_format::JointDrive]),
 }
 
 impl Values<'_> {
@@ -1069,6 +1282,7 @@ impl Values<'_> {
         match self {
             Values::Transform(_) => 5,
             Values::Deformation(values) => 2 * values.iter().map(Vec::len).min().unwrap_or(0),
+            Values::Joint(_) => 2,
         }
     }
 
@@ -1076,6 +1290,7 @@ impl Values<'_> {
         match self {
             Values::Transform(values) => values.len(),
             Values::Deformation(values) => values.len(),
+            Values::Joint(values) => values.len(),
         }
     }
 
@@ -1092,6 +1307,15 @@ impl Values<'_> {
                 }
             }
             Values::Deformation(values) => values[keypoint][component / 2][component % 2],
+            // **A length that is not driven is `1`**, the contribution that
+            // changes nothing for a quantity that composes by multiplication
+            // (`docs/requirements/deformation.md`). The fit sees the value
+            // the pass would have used, so an unstored grid position extends
+            // from the same numbers the stored ones contribute.
+            Values::Joint(values) => match component {
+                Fill::ANGLE => values[keypoint].angle,
+                _ => values[keypoint].length.unwrap_or(1.0),
+            },
         }
     }
 }
@@ -1738,6 +1962,87 @@ mod tests {
         puppet.nodes[1].parent = Id(13);
         let resolved = Resolved::of(&puppet).0;
         assert_eq!(resolved.preorder.len(), resolved.nodes.len());
+    }
+
+    /// One entry of a kind this build cannot read, hanging from `parent`.
+    ///
+    /// `source` and `typed_siblings_before` are the writer's and nothing here
+    /// reads either, which is the point: the only members that reach the
+    /// runtime are the identifier and the parent.
+    fn opaque(id: u64, parent: u64) -> rigel_format::OpaqueNode {
+        rigel_format::OpaqueNode {
+            id: Id(id),
+            parent: Id(parent),
+            kind: format!("kind-{id}"),
+            typed_siblings_before: 0,
+            source: Vec::new(),
+        }
+    }
+
+    /// `UNK-1` — an entry of an unfamiliar kind is an **identity link**, not a
+    /// wall: the node beneath it resolves to whatever the entry hangs from.
+    ///
+    /// A build resolving the parent against the nodes it can read makes the
+    /// subtree a second root, so every deformer above the entry stops acting
+    /// on it — *the recognised cage enclosing it still acts on it* is the
+    /// clause that fails.
+    #[test]
+    fn a_parent_of_an_unfamiliar_kind_resolves_to_what_that_entry_hangs_from() {
+        let mut puppet = subject();
+        puppet.preserved.opaque_nodes.push(opaque(90, 10));
+        puppet.nodes[0].parent = Id(90);
+        let resolved = Resolved::of(&puppet).0;
+        assert_eq!(
+            resolved.nodes[at(&resolved, 11).0].parent,
+            Some(at(&resolved, 10)),
+            "the entry took the subtree out of the tree rather than passing it \
+             through"
+        );
+    }
+
+    /// The same through **several** unfamiliar entries, which a later version
+    /// nesting two of its own kinds produces.
+    #[test]
+    fn a_chain_of_unfamiliar_entries_resolves_through_all_of_them() {
+        let mut puppet = subject();
+        puppet.preserved.opaque_nodes.push(opaque(91, 90));
+        puppet.preserved.opaque_nodes.push(opaque(90, 10));
+        puppet.nodes[0].parent = Id(91);
+        let resolved = Resolved::of(&puppet).0;
+        assert_eq!(
+            resolved.nodes[at(&resolved, 11).0].parent,
+            Some(at(&resolved, 10))
+        );
+    }
+
+    /// A cycle among unfamiliar entries terminates rather than hanging. The
+    /// validator names it; the reader runs first, so install meets it.
+    #[test]
+    fn a_cycle_among_unfamiliar_entries_resolves_to_no_parent() {
+        let mut puppet = subject();
+        puppet.preserved.opaque_nodes.push(opaque(90, 91));
+        puppet.preserved.opaque_nodes.push(opaque(91, 90));
+        puppet.nodes[0].parent = Id(90);
+        let resolved = Resolved::of(&puppet).0;
+        assert_eq!(resolved.nodes[at(&resolved, 11).0].parent, None);
+    }
+
+    /// An entry of an unfamiliar kind is a parent and never a **target**: a
+    /// binding naming one drives nothing, and a mask naming one masks with
+    /// nothing. Passing those through would be a guess about what the kind is
+    /// for, which is what `UNK-4` refuses.
+    #[test]
+    fn an_unfamiliar_entry_is_walked_through_as_a_parent_and_never_as_a_target() {
+        let mut puppet = subject();
+        puppet.preserved.opaque_nodes.push(opaque(90, 10));
+        puppet.bindings[1].target = Id(90);
+        let resolved = Resolved::of(&puppet).0;
+        let binding = resolved
+            .bindings
+            .iter()
+            .find(|binding| binding.id == Id(50))
+            .expect("the binding is there");
+        assert_eq!(binding.target, None, "a binding resolved onto the entry");
     }
 
     #[test]

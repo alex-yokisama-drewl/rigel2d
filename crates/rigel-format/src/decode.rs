@@ -77,6 +77,7 @@ pub(crate) fn decode(
         licensed,
         violations: Vec::new(),
         keyframes_seen: 0,
+        cage_points_seen: 0,
         preserved: Preserved::default(),
         stale_bindings: Vec::new(),
         notices: Vec::new(),
@@ -117,6 +118,15 @@ struct Decoder {
     /// *before allocating* means the count has to run across the decode path:
     /// a check over a finished collection has already paid for it.
     keyframes_seen: u64,
+    /// Grid points met so far, across every cage in the puppet.
+    ///
+    /// [`LimitKind::TotalCageGridPointCount`] bounds the **whole puppet**, and
+    /// it is a running total for the same reason [`Self::keyframes_seen`] is:
+    /// a check over a finished collection has already been paid for. It bounds
+    /// a quantity nothing in the file states — a cage's grid points are derived
+    /// from its `rows` and `columns`, so the cheapest file that reaches the
+    /// figure is a few kilobytes.
+    cage_points_seen: u64,
     preserved: Preserved,
     stale_bindings: Vec<Id>,
     notices: Vec<ExtensionNotice>,
@@ -675,6 +685,17 @@ impl Decoder {
             &bindings,
         )?;
 
+        // And what that install would **keep**, which is a different quantity
+        // and a different limit: the work figure bounds how long deriving
+        // takes, this one bounds the store it leaves behind. Charged after it,
+        // so that a file over both is refused for the cost of installing it
+        // before the cost of holding it — the order in which a person would
+        // meet the two.
+        crate::derived_influence::refuse_overlarge_influence_store(
+            &nodes,
+            &self.preserved.opaque_nodes,
+        )?;
+
         Ok(Puppet {
             id,
             name,
@@ -794,6 +815,18 @@ impl Decoder {
     /// The factors are checked **first**, so the multiplication below cannot
     /// overflow and so a cage over one axis alone is refused by that axis's
     /// limit rather than by the product's.
+    ///
+    /// # And why the puppet-wide total is charged as well
+    ///
+    /// The per-cage product bounds one cage; nothing bounded the puppet. A
+    /// composite may be the root and may contain cages, so a flat fan of them
+    /// reaches `NodeCount` times this product — tens of millions of points the
+    /// runtime materialises into its rest buffer and its pose — while charging
+    /// **zero** install work and zero derived influence, both of those being
+    /// charges over *passes* that a flat tree has none of. The file is a few
+    /// kilobytes, because a cage's grid points are derived from these two
+    /// numbers rather than stored, so no payload or parse-tree figure sees it
+    /// either (`docs/format.md`, *Load limits*).
     fn cage(&mut self, fields: &[(String, Json)]) -> Result<Cage, Rejection> {
         let rows = self.count(self.required(fields, "rows", "a cage")?, "a cage's rows")?;
         crate::archive::within(LimitKind::CageRowCount, rows, "a cage's rows")?;
@@ -802,10 +835,20 @@ impl Decoder {
             "a cage's columns",
         )?;
         crate::archive::within(LimitKind::CageColumnCount, columns, "a cage's columns")?;
+        let points = rows.saturating_mul(columns);
         crate::archive::within(
             LimitKind::CageGridPointCount,
-            rows.saturating_mul(columns),
+            points,
             "a cage's grid points",
+        )?;
+        // The aggregate, over the whole puppet rather than over this cage, and
+        // after it: a single cage past the per-cage figure is refused by that
+        // one rather than by this.
+        self.cage_points_seen = self.cage_points_seen.saturating_add(points);
+        crate::archive::within(
+            LimitKind::TotalCageGridPointCount,
+            self.cage_points_seen,
+            "cage grid points over the whole puppet",
         )?;
         let extent = self.pair(
             self.required(fields, "extent", "a cage")?,
@@ -2095,6 +2138,141 @@ mod tests {
 
         decode(&nested_cages(limit), FormatVersion::CURRENT)
             .expect("and a stack at the cap is not — the fixture must sit just over");
+    }
+
+    /// A **composite root** with a flat fan of cages beneath it: the shape no
+    /// charge over *passes* can see, because nothing is beneath a deformer.
+    ///
+    /// `square` cages at `side` by `side`, then one cage per entry of `extra`.
+    /// Built by pushing rather than from a repeated `vec!`, because
+    /// `scripts/allocation-bounded.sh` reads this file and cannot tell a length
+    /// taken from the limit table from one taken from a file.
+    fn flat_cages(square: u64, side: u64, extra: &[(u64, u64)]) -> Json {
+        let mut nodes = vec![
+            r#"{"id":2,"parent":0,"name":"root","kind":"composite",
+                 "transform":{"translation":[0,0],"rotation":0,"scale":[1,1]}}"#
+                .to_string(),
+        ];
+        let mut grids: Vec<(u64, u64)> = Vec::new();
+        for _ in 0..square {
+            grids.push((side, side));
+        }
+        grids.extend_from_slice(extra);
+        for (step, (rows, columns)) in grids.iter().enumerate() {
+            let id = 3 + step as u64;
+            nodes.push(format!(
+                r#"{{"id":{id},"parent":2,"name":"c{id}","kind":"cage",
+                     "rows":{rows},"columns":{columns},"extent":[8,8],
+                     "transform":{{"translation":[0,0],"rotation":0,"scale":[1,1]}}}}"#
+            ));
+        }
+        let text = format!(
+            r#"{{"id":1,"name":"flat","high_water_mark":100000,"root":2,"nodes":[{}]}}"#,
+            nodes.join(",")
+        );
+        crate::json::parse(text.as_bytes()).expect("the test document parses")
+    }
+
+    /// The per-cage figures and the puppet-wide one, over the same fan: every
+    /// cage clears its own product limit and the puppet does not clear the
+    /// aggregate.
+    ///
+    /// The fan is deliberately **flat**. A nested one would be charged install
+    /// work and derived influence as well, and a refusal could then be either
+    /// of those — which is the just-over fixture testing somebody else's rule.
+    #[test]
+    fn a_flat_fan_of_cages_is_refused_by_the_puppet_wide_aggregate() {
+        let per_cage =
+            crate::limits::declared_limit(LimitKind::CageGridPointCount).expect("figure");
+        let aggregate =
+            crate::limits::declared_limit(LimitKind::TotalCageGridPointCount).expect("figure");
+        let side = per_cage.isqrt();
+        assert_eq!(
+            side * side,
+            per_cage,
+            "the per-cage figure is a square, or this fan cannot be built out of \
+             cages that each sit exactly on it"
+        );
+        assert_eq!(
+            aggregate % per_cage,
+            0,
+            "the aggregate is a whole number of maximal cages, or the fan cannot \
+             land exactly on it"
+        );
+
+        let full = aggregate / per_cage;
+        decode(&flat_cages(full, side, &[]), FormatVersion::CURRENT)
+            .expect("a fan summing to exactly the figure loads");
+
+        // One 2×2 cage more: the smallest the format admits
+        // (`cage-resolution-at-least-two`), so this is as *just* over as a
+        // limit on a product of two stored counts can be made.
+        let Err(refused) = decode(&flat_cages(full, side, &[(2, 2)]), FormatVersion::CURRENT)
+        else {
+            panic!("four points more than the aggregate is refused");
+        };
+        assert!(
+            matches!(
+                refused,
+                Rejection::LimitExceeded {
+                    limit: LimitKind::TotalCageGridPointCount,
+                    ..
+                }
+            ),
+            "{refused:?}"
+        );
+    }
+
+    /// One cage past the **per-cage** product is refused by that figure and not
+    /// by the aggregate standing behind it.
+    ///
+    /// The two read the same two numbers and the per-cage one is the tighter,
+    /// so a file over both must name it — otherwise `rigged:cage-grid-over-limit`
+    /// stops testing the product check it exists for.
+    #[test]
+    fn one_oversized_cage_is_refused_by_the_per_cage_product_not_the_aggregate() {
+        let per_cage =
+            crate::limits::declared_limit(LimitKind::CageGridPointCount).expect("figure");
+        let side = per_cage.isqrt();
+        let Err(refused) = decode(
+            &flat_cages(0, side, &[(side + 1, side)]),
+            FormatVersion::CURRENT,
+        ) else {
+            panic!("a cage past its own product is refused");
+        };
+        assert!(
+            matches!(
+                refused,
+                Rejection::LimitExceeded {
+                    limit: LimitKind::CageGridPointCount,
+                    ..
+                }
+            ),
+            "{refused:?}"
+        );
+    }
+
+    /// A flat fan charges **zero** install work and zero derived influence,
+    /// which is why neither of those limits could ever have caught it.
+    ///
+    /// Both are charges over *passes* — a point beneath a deformer — and a
+    /// composite root has no deformer above anything. The assertion is what
+    /// makes `cage-grid-points-over-aggregate`'s *refused by its own limit*
+    /// a statement about the shape rather than about one file's size.
+    #[test]
+    fn a_flat_fan_charges_nothing_under_either_pass_based_limit() {
+        let per_cage =
+            crate::limits::declared_limit(LimitKind::CageGridPointCount).expect("figure");
+        let side = per_cage.isqrt();
+        let decoded = decode(&flat_cages(8, side, &[]), FormatVersion::CURRENT)
+            .expect("eight maximal cages are well inside the aggregate");
+        let nodes = &decoded.puppet.nodes;
+        assert_eq!(
+            crate::install_work::charge(nodes, &[], &[], &[]),
+            0,
+            "nothing is beneath a deformer, so no pass is charged"
+        );
+        assert_eq!(crate::derived_influence::charge(nodes, &[]), 0);
     }
 
     /// An entry of an unfamiliar kind is **not** counted as a deformer, so a

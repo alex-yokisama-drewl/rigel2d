@@ -2,11 +2,14 @@
 //! running away.
 //!
 //! `docs/evaluation.md`, *Physics reads backwards, once*: a physics node reads
-//! the previous frame's **accumulated** transform of its own node, which is
-//! what makes hair follow a head turn. That read is backward in *time* rather
-//! than within the pass, it is a frame old deliberately, and it is why the
-//! pass never iterates. A physics node reads no node but its own, so physics
-//! adds no reference kind and a deletion has nothing to dangle (`PHYS-1`).
+//! the previous frame's **anchor** — its ancestors' accumulated transform as
+//! stage 5 produced it, composed with its own composed transform including a
+//! deformer's displacement of its origin and excluding its own simulation —
+//! which is what makes hair follow a head turn. That read is backward in
+//! *time* rather than within the pass, it is a frame old deliberately, and it
+//! is why the pass never iterates. A physics node reads no node by reference,
+//! so physics adds no reference kind and a deletion has nothing to dangle
+//! (`PHYS-1`).
 //!
 //! # Where the three pieces of a frame go
 //!
@@ -16,6 +19,13 @@
 //! | [`drive`] | that output | stage 1's base-driver slot, clamped to the parameter's range |
 //! | [`displace`] | that displacement | each node's own composed transform, **after** the bindings |
 //! | [`anchors`] | this frame's stage-5 transforms | the anchor the **next** frame reads |
+//! | [`anchor_origins`] | stage 6's displacement of that node's own origin | the same anchor, finished |
+//!
+//! The anchor is written in two pieces because it is built out of two
+//! stages' output: [`anchors`] runs between stage 5 and stage 6, where the
+//! ancestors' accumulated transforms are the ones stage 5 produced, and
+//! [`anchor_origins`] runs after stage 6, which is the stage that knows what
+//! a deformer did to this node's own origin.
 //!
 //! The displacement joins the componentwise sum at stage 4 after every
 //! binding, because it is the one contribution that is computed rather than
@@ -31,9 +41,10 @@
 //!
 //! # What the anchor is, and why it is not simply the accumulated transform
 //!
-//! `docs/vocabulary.md`: an **anchor** is *that node's own origin, after its
-//! ancestors' transforms have been applied* — **its ancestors'**, not its own
-//! simulation's. The accumulated transform stage 5 produces for a physics node
+//! `docs/vocabulary.md` names the **anchor** — *that node's own origin, after
+//! its ancestors' transforms have been applied* — and `docs/evaluation.md`,
+//! *Physics reads backwards, once*, owns the full rule. The ancestors'
+//! transforms, not the node's own simulation's. The accumulated transform stage 5 produces for a physics node
 //! already carries that node's own displacement, so reading the anchor
 //! straight out of it is self-referential, and the self-reference is a
 //! runaway the clamps do not catch: the node sinks by the stretch, next frame
@@ -42,14 +53,30 @@
 //! So what a frame leaves behind for the next one is the **anchor**, one per
 //! physics node — this frame's parent accumulated transform composed with this
 //! node's own composed transform *as the bindings left it*, before [`displace`]
-//! touched it. [`anchors`] writes it after stage 5 and [`simulate`] reads it
-//! at the start of the next frame, so the read is a frame old without anything
-//! being swapped or copied.
+//! touched it, **plus whatever a deformer above it did to its own origin**.
+//! [`anchors`] writes the first part after stage 5, [`anchor_origins`] adds
+//! the second after stage 6, and [`simulate`] reads the result at the start of
+//! the next frame — so the read is a frame old without anything being swapped
+//! or copied.
 //!
-//! `docs/evaluation.md` says a physics node reads *the previous frame's
-//! accumulated transform of its own node*, which is the loose statement of
-//! this; the vocabulary entry is the precise one. Recorded as a mismatch in
-//! `docs/wip/s4-evaluation-pass.md`.
+//! **`Undisplaced` means undisplaced by that node's own simulation, and
+//! nothing else** (`docs/evaluation.md`, *Physics reads backwards, once*). The
+//! word was doing two jobs until stage 6 existed, and only the self-reference
+//! justifies either: a **deformer's** displacement of this node's origin is
+//! not this node's output, so reading it cannot run away, and a node whose
+//! anchor excluded it would hang straight off a bent cage while the art
+//! around it moved.
+//!
+//! **And it does not cascade**, which is the rule stage 6 already takes for
+//! an origin (`docs/evaluation.md`, *A deformer contributes a displacement
+//! taken from rest coordinates*). Each origin takes one contribution per
+//! enclosing deformer **at its own rest position**, so the ancestors' part of
+//! an anchor is the accumulated transform **stage 5** produced — the one a
+//! child's own matrix was composed from. Taking stage 6's instead would carry
+//! the parent's own origin displacement down as well, which is one point
+//! passed through one deformer twice. It is also what an install already
+//! does: [`Simulation::at_rest`] seeds the anchor from the installed
+//! accumulated transform, stage 6 included and nothing cascaded.
 //!
 //! # The bob is simulated in puppet space
 //!
@@ -419,13 +446,19 @@ pub(crate) fn displace(resolved: &Resolved, simulation: &mut Simulation, pose: &
     }
 }
 
-/// The tail of stage 5: the anchor each physics node will read **next**
-/// frame.
+/// The tail of stage 5: the ancestors' half of the anchor each physics node
+/// will read **next** frame.
 ///
 /// Its ancestors' accumulated transform, as this frame's stage 5 produced it,
 /// composed with its own composed transform *before* its displacement went on.
-/// That is the whole of the backward read: it is written here, at the end of a
-/// frame, and read at the start of the next one.
+/// [`anchor_origins`] then adds the half stage 6 owns.
+///
+/// **Between stage 5 and stage 6, and the position is the point.** The
+/// ancestors' transform this composes with has to be the one stage 5 built a
+/// child's own matrix from: stage 6 displaces each node's origin at **its
+/// own** rest position and does not cascade, so composing with a parent
+/// whose origin stage 6 had already moved would carry that move down a second
+/// time.
 ///
 /// **A chain lags by one frame however long it is**, because stage 5 has
 /// already carried every ancestor's displacement down to this node by the time
@@ -446,6 +479,47 @@ pub(crate) fn anchors(resolved: &Resolved, pose: &Pose, simulation: &mut Simulat
             _ => own,
         };
         simulation.anchor[at] = anchor;
+    }
+}
+
+/// The tail of stage 6: a deformer's displacement of a physics node's **own
+/// origin** joins that node's anchor.
+///
+/// `docs/evaluation.md`, *Physics reads backwards, once*: the anchor is the
+/// ancestors' accumulated transform composed with the node's own composed
+/// transform **including any deformer displacement of its origin and
+/// excluding its own physics displacement**. [`anchors`] built everything but
+/// the first of those, because stage 6 had not run yet; this is the rest of
+/// it.
+///
+/// **No self-reference, so no runaway.** What is added is a *deformer's*
+/// output and not this node's, so the loop the module documentation describes
+/// — the node sinks by its own stretch, measures the arm from the sunken
+/// origin, and sinks again — cannot close through it.
+///
+/// The displacement is taken from [`Pose::origin_displacement`] rather than
+/// from the accumulated translation it was added to, because that column also
+/// carries this node's own simulated displacement, which is the one thing an
+/// anchor must leave out.
+///
+/// A sum that overflows contributes nothing, which is the fallback
+/// [`Pose::displace_origin`] already takes for the geometry this parallels: a
+/// non-finite anchor rests the node for the whole of the next frame.
+pub(crate) fn anchor_origins(resolved: &Resolved, pose: &Pose, simulation: &mut Simulation) {
+    for (at, physics) in resolved.physics.iter().enumerate() {
+        let by = pose.origin_displacement(physics.node);
+        // **A deformer nobody deformed contributes exactly zero** (`DEF-6`),
+        // and so does a node no deformer encloses — this skip is what keeps
+        // that exactly true of an anchor as well, rather than true up to the
+        // sign of a zero.
+        if by == [0.0, 0.0] {
+            continue;
+        }
+        let anchor = &mut simulation.anchor[at];
+        let placed = [anchor.translation[0] + by[0], anchor.translation[1] + by[1]];
+        if placed[0].is_finite() && placed[1].is_finite() {
+            anchor.translation = placed;
+        }
     }
 }
 
@@ -647,12 +721,15 @@ fn unit(value: [f32; 2]) -> Option<[f32; 2]> {
 #[cfg(test)]
 mod tests {
     use rigel_format::{
-        Axis, AxisPolarity, CompositionMode, Extensions, Id, Keypoint, Node, NodeBody,
-        OutputSource, Parameter, PhysicsNode, Preserved, Puppet, Transform,
+        Axis, AxisPolarity, Binding, BindingKind, BindingValues, Cage, CompositionMode, Extensions,
+        Id, Keypoint, Node, NodeBody, OutputSource, Parameter, PhysicsNode, Preserved, Puppet,
+        Transform,
     };
 
     use super::*;
-    use crate::{Runtime, Timestep};
+    use crate::counters::Counters;
+    use crate::deforming::{self, JointFrame};
+    use crate::{Runtime, Timestep, composing};
 
     const ROOT: Id = Id(10);
     const BOB: Id = Id(11);
@@ -1030,5 +1107,247 @@ mod tests {
             runtime.advance(frame());
         }
         assert_eq!(runtime.pose().composed_transform(node), authored);
+    }
+
+    // ------------------------------------------- a deformer above a physics node
+
+    /// The cage the anchor tests below hang a pendulum inside.
+    const CAGE: Id = Id(12);
+
+    /// The parameter that bends it.
+    const BEND: Id = Id(30);
+
+    /// How far the cage's `deformation` binding moves every point beneath it
+    /// at its far keypoint.
+    const BENT_BY: [f64; 2] = [10.0, 0.0];
+
+    /// A root, a cage beneath it, and one pendulum hanging **directly from
+    /// the cage**.
+    ///
+    /// `rigged` does not isolate this shape: its two physics nodes sit one
+    /// under the other, so the node whose parent *is* the cage is never the
+    /// only one a test over that puppet reads, and the one below it moves for
+    /// a reason of its own.
+    ///
+    /// The cage is one cell across a hundred units and its `deformation`
+    /// binding moves **all four** grid points by the same offset at the far
+    /// keypoint. Bilinear weights sum to one at every coordinate, so the map
+    /// beneath it is a pure translation of exactly that offset — inside the
+    /// cell and outside it — and what a point beneath takes is a figure
+    /// rather than a reconstruction.
+    fn cage_over_a_pendulum() -> Puppet {
+        let mut puppet = pendulum(1.4, 0.5, 100.0, 1.0);
+        puppet.nodes.insert(
+            1,
+            Node {
+                id: CAGE,
+                parent: ROOT,
+                name: String::from("cage"),
+                transform: transform(0.0),
+                body: NodeBody::Cage(Cage {
+                    rows: 2,
+                    columns: 2,
+                    extent: [100.0, 100.0],
+                }),
+                extensions: Extensions::default(),
+            },
+        );
+        // The pendulum hangs from the cage rather than from the root, which
+        // is the whole of the shape: its parent **is** a deformer, and its
+        // own origin is the cage's centre.
+        puppet.nodes[2].parent = CAGE;
+        puppet.parameters = vec![Parameter {
+            id: BEND,
+            name: String::from("bend"),
+            axes: vec![Axis {
+                range: [0.0, 1.0],
+                polarity: AxisPolarity::Unipolar,
+            }],
+            keypoints: vec![
+                Keypoint {
+                    id: Id(31),
+                    position: vec![0.0],
+                    neutral: true,
+                },
+                Keypoint {
+                    id: Id(32),
+                    position: vec![1.0],
+                    neutral: false,
+                },
+            ],
+            order: None,
+            mappable: true,
+        }];
+        puppet.bindings = vec![Binding {
+            id: Id(40),
+            kind: BindingKind::Deformation,
+            parameter: BEND,
+            target: CAGE,
+            values: BindingValues::Deformation(vec![vec![[0.0, 0.0]; 4], vec![BENT_BY; 4]]),
+            stale: false,
+            grid: Some([2, 2]),
+        }];
+        puppet
+    }
+
+    /// **A physics node whose parent *is* a deformer takes that deformer's
+    /// displacement of its own origin into its anchor.**
+    ///
+    /// `docs/evaluation.md`, *Physics reads backwards, once*: `undisplaced`
+    /// means undisplaced by **that node's own simulation**, and nothing else.
+    /// A deformer's displacement of the node's own origin is not that node's
+    /// output, so reading it cannot run away — and a node whose anchor
+    /// excluded it hangs straight off the bend while the art around it moves,
+    /// which is `DEF-7`'s own wrong build one level down.
+    ///
+    /// Read off the node's **own** composed transform, which is where its
+    /// simulated displacement lands: a bend that reached the anchor changes
+    /// what the arm is measured from, and one that did not leaves the
+    /// simulation bit-identical.
+    #[test]
+    fn a_deformer_above_a_physics_node_moves_its_anchor() {
+        let simulated = |held: f64| -> [u32; 3] {
+            let mut runtime = Runtime::install(cage_over_a_pendulum());
+            let parameter = runtime.parameter(BEND).expect("the parameter resolves");
+            runtime
+                .drive_parameter(parameter, &[held])
+                .expect("nothing else drives it");
+            // Enough frames for the moved anchor to be read — the backward
+            // read is one frame old — and few enough that the bob has not
+            // swung back onto its arm.
+            for _ in 0..4 {
+                runtime.advance(frame());
+            }
+            let node = runtime.node(BOB).expect("the node");
+            let placed = runtime.pose().composed_transform(node);
+            [
+                placed.rotation.to_bits(),
+                placed.translation[0].to_bits(),
+                placed.translation[1].to_bits(),
+            ]
+        };
+
+        assert_ne!(
+            simulated(1.0),
+            simulated(0.0),
+            "bending the cage left the simulation of the node hanging straight \
+             from it bit-identical: its own origin displacement never reached \
+             its anchor"
+        );
+    }
+
+    /// A second pendulum hanging from the first, which is `rigged`'s own
+    /// shape: two physics nodes one under the other, both beneath the cage.
+    const TIP: Id = Id(13);
+
+    /// The same, with a second pendulum hanging from the first.
+    ///
+    /// Both nodes are beneath the cage, so each takes the map at **its own**
+    /// rest origin and neither takes the other's.
+    fn cage_over_a_pendulum_chain() -> Puppet {
+        let mut puppet = cage_over_a_pendulum();
+        let mut tip = puppet.nodes[2].clone();
+        tip.id = TIP;
+        tip.parent = BOB;
+        tip.name = String::from("tip");
+        tip.transform.translation = [0.0, 20.0];
+        puppet.nodes.push(tip);
+        puppet
+    }
+
+    /// One pass over a puppet with the parameter held at a stated value, in
+    /// the frame loop's own order and with [`simulate`] left out.
+    ///
+    /// Every displacement therefore stays at rest, which is what makes the
+    /// anchor and the node's posed origin comparable: the one quantity an
+    /// anchor leaves out is exactly zero.
+    fn evaluate(puppet: &Puppet, held: f32) -> (Resolved, Pose, Simulation) {
+        let resolved = Resolved::of(puppet).0;
+        let mut pose = Pose::at_rest(&resolved);
+        let mut simulation = Simulation::at_rest(&resolved, pose.accumulated());
+        let parameter = resolved.parameter(BEND).expect("the parameter resolves");
+        pose.parameter_mut(parameter)[0] = held;
+        composing::composing(puppet, &resolved, &mut pose);
+        displace(&resolved, &mut simulation, &mut pose);
+        tree::tree_transform(&resolved, &mut pose);
+        anchors(&resolved, &pose, &mut simulation);
+        tree::geometry(&resolved, &mut pose);
+        let mut frames = vec![JointFrame::default(); resolved.joints];
+        deforming::deforming(&resolved, &mut pose, &mut frames, &mut Counters::default());
+        anchor_origins(&resolved, &pose, &mut simulation);
+        (resolved, pose, simulation)
+    }
+
+    /// One node's anchor and its posed origin, which an undisplaced physics
+    /// node's are the same point.
+    fn anchor_and_origin(
+        resolved: &Resolved,
+        pose: &Pose,
+        simulation: &Simulation,
+        id: Id,
+    ) -> ([f32; 2], [f32; 2]) {
+        let node = resolved.node(id).expect("the node resolves");
+        let at = resolved
+            .physics
+            .iter()
+            .position(|physics| physics.node == node)
+            .expect("the node is a physics node");
+        (
+            simulation.anchor[at].translation,
+            pose.transform(node).translation,
+        )
+    }
+
+    /// With nothing simulated, a physics node's anchor is **exactly** the
+    /// origin stage 6 placed it at.
+    ///
+    /// The two differ only by the node's own simulated displacement, so at
+    /// rest they are one point and the equality is bit-exact rather than
+    /// near. The figure is pinned as well, because *equal to the posed
+    /// origin* is also true of a build in which neither moved.
+    #[test]
+    fn an_undisplaced_anchor_is_exactly_the_origin_stage_six_placed() {
+        let puppet = cage_over_a_pendulum();
+        let (resolved, pose, simulation) = evaluate(&puppet, 1.0);
+        let bent = [BENT_BY[0] as f32, BENT_BY[1] as f32];
+
+        let (anchor, origin) = anchor_and_origin(&resolved, &pose, &simulation, BOB);
+        assert_eq!(
+            (anchor, origin),
+            (bent, bent),
+            "a physics node hanging from a bent cage did not hang from where \
+             the cage put it"
+        );
+
+        // And a cage nobody deformed moves neither: `DEF-6` asks for exactly
+        // zero, which is what makes the anchor at rest the one an install
+        // seeded.
+        let (resolved, pose, simulation) = evaluate(&puppet, 0.0);
+        let (anchor, origin) = anchor_and_origin(&resolved, &pose, &simulation, BOB);
+        assert_eq!((anchor, origin), ([0.0, 0.0], [0.0, 0.0]));
+    }
+
+    /// **An origin displacement does not cascade into a descendant's
+    /// anchor.**
+    ///
+    /// Stage 6 gives every node one contribution per enclosing deformer, at
+    /// **its own** rest position (`docs/evaluation.md`, *A deformer
+    /// contributes a displacement taken from rest coordinates*). A physics
+    /// node beneath another therefore takes the cage's map once, and an
+    /// anchor composed from a parent whose origin stage 6 had already moved
+    /// would take it twice — which is invisible on a chain whose links sit
+    /// close together, the map varying little between them.
+    #[test]
+    fn an_origin_displacement_does_not_cascade_into_a_descendants_anchor() {
+        let (resolved, pose, simulation) = evaluate(&cage_over_a_pendulum_chain(), 1.0);
+        let bent = [BENT_BY[0] as f32, BENT_BY[1] as f32];
+
+        let (anchor, origin) = anchor_and_origin(&resolved, &pose, &simulation, TIP);
+        assert_eq!(
+            (anchor, origin),
+            ([bent[0], bent[1] + 20.0], [bent[0], bent[1] + 20.0]),
+            "the node below took its parent's origin displacement as well as \
+             its own"
+        );
     }
 }

@@ -3,8 +3,10 @@
 //!
 //! `docs/format.md` *Load limits* names a shape no byte figure can see: a file
 //! inside every memory limit that still takes **minutes** to install. Deriving
-//! influence allocates almost nothing, so nothing above it bites; and a load
-//! that never finishes is neither a load that failed nor one that succeeded, so
+//! influence keeps what it derives, which is a limit of its own
+//! ([`LimitKind::DerivedInfluenceBytes`]), but no byte figure sees how long
+//! producing it takes; and a load that never finishes is neither a load that
+//! failed nor one that succeeded, so
 //! [I4](../../../docs/invariants.md) does not bite either — nothing replaces
 //! what is displayed and nothing reports a failure.
 //!
@@ -34,6 +36,18 @@
 //! charged once per deformer enclosing that node. Reindexing is what makes it
 //! computable in one walk, and *point-passes* is the quantity
 //! `docs/evaluation.md` *What it costs per frame* already names.
+//!
+//! **A node's own origin is one more of its points**, and is charged with them
+//! rather than as a term of its own: *everything beneath a deformer passes
+//! through its map: mesh vertices, and each descendant node's own origin*
+//! (`docs/requirements/deformation.md`), and the derivation locates an origin
+//! with the same code at the same cost. So a composite, a physics node and a
+//! chain deformer are charged although they own no points at all. The quantity
+//! this adds is **node-passes** — nodes times enclosing deformers — bounded by
+//! `NodeCount` times `DeformerNestingDepth` and far smaller than point-passes
+//! on any file near the figure; charging nothing for it was an under-charge all
+//! the same, and *over-charging is safe and under-charging is the hole the
+//! limit exists to close*.
 //!
 //! **A pass under a chain is charged by that chain's joints**, not as one
 //! operation. `docs/evaluation.md`'s *Install derivation* gives a point beneath
@@ -109,7 +123,7 @@ pub(crate) fn charge(
 ///
 /// A chain deformer owns none — its joints are not points and nothing is
 /// derived for them — and neither does a composite or a physics node.
-fn points_owned(node: &Node) -> u64 {
+pub(crate) fn points_owned(node: &Node) -> u64 {
     match &node.body {
         NodeBody::Part(part) => part.mesh.vertices.len() as u64,
         NodeBody::Cage(cage) => cage.points(),
@@ -118,7 +132,8 @@ fn points_owned(node: &Node) -> u64 {
 }
 
 /// The sum over points of what deriving each point's influence under every
-/// deformer enclosing it costs.
+/// deformer enclosing it costs — **a node's own origin counted as one more of
+/// its points**.
 ///
 /// *Enclosing* is strict: a cage's own grid points are not beneath itself, and
 /// the influence derived for them is the enclosing deformers' alone.
@@ -126,11 +141,21 @@ fn points_owned(node: &Node) -> u64 {
 /// A pass under a cage is one operation and a pass under a chain is one per
 /// joint — see the module header.
 ///
-/// The walk goes through **every** entry of the stored tree, a node of an
-/// unfamiliar kind included, because a part beneath one is still beneath
-/// whatever deformers stand above it (`UNK-5`). What an opaque entry does not do
-/// is count as a deformer itself: this build derives nothing for a kind it
-/// cannot read, so charging for one would charge work nobody does.
+/// **An origin is located by the same code at the same cost**, which is why it
+/// is charged here rather than as a term of its own: *everything beneath a
+/// deformer passes through its map: mesh vertices, and each descendant node's
+/// own origin* (`docs/requirements/deformation.md`, *A deformer moves points,
+/// not only vertices*). So a composite, a physics node and a chain deformer
+/// are charged although they own no points at all, and a node that owns points
+/// is charged for them **and** for its origin. Charging only the nodes with
+/// points owned was the under-charge *Install derivation* names as the hole a
+/// work limit exists to close — small, since node-passes are bounded by the
+/// node count times the nesting cap, and still the wrong direction.
+///
+/// An **opaque** entry is not charged an origin, for the same reason it is not
+/// charged as a deformer: this build derives nothing for a kind it cannot read.
+/// It is still walked *through* — a part beneath one is beneath whatever
+/// deformers stand above it (`UNK-5`).
 ///
 /// A parent chain that revisits a node is cut short rather than followed: a
 /// cycle is the validator's to name ([`crate::validate::Rule::TreeAcyclic`]),
@@ -139,10 +164,7 @@ fn point_passes(nodes: &[Node], opaque: &[OpaqueNode]) -> u64 {
     let tree = Tree::of(nodes, opaque);
     let mut total: u64 = 0;
     for node in nodes {
-        let points = points_owned(node);
-        if points == 0 {
-            continue;
-        }
+        let points = points_owned(node).saturating_add(1);
         total = total.saturating_add(points.saturating_mul(tree.cost_above(node.parent)));
     }
     total
@@ -169,24 +191,37 @@ fn per_point_cost(node: &Node) -> u64 {
 /// order as the lever, since a spine stored after its leaves makes every scan
 /// run to the end. `crate::validate::Checks::acyclic` already builds a map for
 /// the same reason.
-struct Tree {
-    /// Parent, and what one point costs under this entry: zero for anything
-    /// that bends nothing, an opaque entry included.
-    placed: std::collections::BTreeMap<Id, (Id, u64)>,
+///
+/// Shared with [`crate::derived_influence`], which walks the same tree for a
+/// different quantity: the two charges differ only in what one entry costs the
+/// point passing under it, so the walk is one walk and the cost is the
+/// parameter.
+pub(crate) struct Tree {
+    /// Parent, what one point costs under this entry, and whether this entry is
+    /// a deformer at all: zero and `false` for anything that bends nothing, an
+    /// opaque entry included.
+    placed: std::collections::BTreeMap<Id, (Id, u64, u64)>,
 }
 
 impl Tree {
-    fn of(nodes: &[Node], opaque: &[OpaqueNode]) -> Self {
+    pub(crate) fn of(nodes: &[Node], opaque: &[OpaqueNode]) -> Self {
         let mut placed = std::collections::BTreeMap::new();
         for node in nodes {
-            placed.insert(node.id, (node.parent, per_point_cost(node)));
+            placed.insert(
+                node.id,
+                (
+                    node.parent,
+                    per_point_cost(node),
+                    u64::from(is_deformer(node)),
+                ),
+            );
         }
         for entry in opaque {
             // Walked through and never counted: this build derives nothing for
             // a kind it cannot read, so charging for one would charge work
             // nobody does. `or_insert`, because a typed entry sharing the
             // identifier is `Rule::IdentifiersUnique`'s to name.
-            placed.entry(entry.id).or_insert((entry.parent, 0));
+            placed.entry(entry.id).or_insert((entry.parent, 0, 0));
         }
         Tree { placed }
     }
@@ -199,6 +234,23 @@ impl Tree {
     /// having revisited one. A cycle is the validator's to name
     /// ([`crate::validate::Rule::TreeAcyclic`]), and the reader runs first.
     fn cost_above(&self, from: Id) -> u64 {
+        self.above(from, |cost, _| cost)
+    }
+
+    /// **How many deformers** stand on that path, which is a different
+    /// quantity from [`Self::cost_above`] and not a reading of it.
+    ///
+    /// A pass under a chain costs that chain's joints in *work*, because the
+    /// arc position is found by searching the polyline — and costs **one
+    /// entry** in memory, because what the search produces is one link and one
+    /// fraction of it whatever the chain's length. Deriving the memory charge
+    /// from the work one would over-charge a chain by its joint count, which is
+    /// a factor of up to 256 on a figure justified against a byte budget.
+    pub(crate) fn deformers_above(&self, from: Id) -> u64 {
+        self.above(from, |_, deformer| deformer)
+    }
+
+    fn above(&self, from: Id, each: impl Fn(u64, u64) -> u64) -> u64 {
         let mut found: u64 = 0;
         let mut at = from;
         for _ in 0..self.placed.len() {
@@ -206,10 +258,10 @@ impl Tree {
                 break;
             }
             // A parent naming nothing is `Rule::ReferenceResolves`'s, not this.
-            let Some((parent, cost)) = self.placed.get(&at).copied() else {
+            let Some((parent, cost, deformer)) = self.placed.get(&at).copied() else {
                 break;
             };
-            found = found.saturating_add(cost);
+            found = found.saturating_add(each(cost, deformer));
             at = parent;
         }
         found
@@ -398,10 +450,43 @@ mod tests {
             node(3, 2, cage(2, 2)),
             node(4, 3, part(10)),
         ];
-        // The outer cage charges nothing — its four points have no deformer
-        // above them. The inner cage: four points under one. The part: ten
-        // points under two.
-        assert_eq!(point_passes(&nodes, &[]), 4 + 20);
+        // The composite and the outer cage charge nothing — nothing of theirs
+        // has a deformer above it. The inner cage: four grid points and its own
+        // origin under one. The part: ten vertices and its origin under two.
+        assert_eq!(point_passes(&nodes, &[]), 5 + 22);
+    }
+
+    /// **A node that owns no points is still charged**, because its own origin
+    /// takes influence under every deformer above it.
+    ///
+    /// The named wrong build is this module's own previous one: it walked only
+    /// the nodes with `points_owned(node) > 0`, so a composite, a physics node
+    /// and a chain deformer beneath a deformer each cost an install something
+    /// and were charged nothing.
+    #[test]
+    fn a_node_owning_no_points_is_charged_for_its_origin() {
+        let bare = vec![node(1, 0, cage(2, 2))];
+        for empty in [
+            NodeBody::Composite,
+            NodeBody::ChainDeformer(crate::puppet::ChainDeformer { joints: Vec::new() }),
+        ] {
+            let mut nodes = bare.clone();
+            nodes.push(node(2, 1, empty));
+            assert_eq!(
+                point_passes(&nodes, &[]),
+                1,
+                "the node owns no points and its origin is still derived under \
+                 the cage above it"
+            );
+        }
+    }
+
+    /// A node that owns points is charged for them **and** for its origin, not
+    /// for its points alone.
+    #[test]
+    fn a_nodes_origin_is_charged_beside_its_points() {
+        let nodes = vec![node(1, 0, cage(2, 2)), node(2, 1, part(10))];
+        assert_eq!(point_passes(&nodes, &[]), 11);
     }
 
     /// Nesting multiplies, which is the whole reason the limit exists.
@@ -414,8 +499,8 @@ mod tests {
             node(3, 2, cage(2, 2)),
             node(4, 3, part(100)),
         ];
-        assert_eq!(point_passes(&shallow, &[]), 100);
-        assert_eq!(point_passes(&deep, &[]), 4 + 8 + 300);
+        assert_eq!(point_passes(&shallow, &[]), 101);
+        assert_eq!(point_passes(&deep, &[]), 5 + 10 + 303);
     }
 
     /// A node of an unfamiliar kind is walked **through** and never counted:
@@ -432,9 +517,11 @@ mod tests {
         let nodes = vec![node(1, 0, cage(2, 2)), node(3, 2, part(10))];
         assert_eq!(
             point_passes(&nodes, &opaque),
-            10,
-            "the cage above the opaque entry still encloses the part, and the \
-             opaque entry itself charges nothing"
+            11,
+            "the cage above the opaque entry still encloses the part and its \
+             origin, and the opaque entry itself charges nothing — it has no \
+             origin either, because this build derives nothing for a kind it \
+             cannot read"
         );
     }
 
@@ -470,11 +557,12 @@ mod tests {
         };
         let under_a_cage = vec![node(1, 0, cage(2, 2)), node(2, 1, part(10))];
         let under_a_chain = vec![node(1, 0, joints(8)), node(2, 1, part(10))];
-        assert_eq!(point_passes(&under_a_cage, &[]), 10);
+        assert_eq!(point_passes(&under_a_cage, &[]), 11);
         assert_eq!(
             point_passes(&under_a_chain, &[]),
-            80,
-            "ten points, each searching an eight-joint polyline"
+            88,
+            "ten points and the part's own origin, each searching an \
+             eight-joint polyline"
         );
     }
 

@@ -36,6 +36,7 @@
 mod archive;
 pub mod containment;
 mod decode;
+mod derived_influence;
 mod install_work;
 mod json;
 pub mod limits;
@@ -48,7 +49,10 @@ pub mod version;
 pub use containment::{
     NodeKind, StoredKind, may_be_root, may_be_root_stored, may_contain, may_contain_stored,
 };
-pub use limits::{Basis, Figure, LimitKind, declared_limit};
+pub use limits::{
+    Basis, CAGE_GRID_POINT_RESIDENT_BYTES, DERIVED_INFLUENCE_ENTRY_BYTES,
+    DERIVED_INFLUENCE_NODE_PASS_BYTES, Figure, LimitKind, declared_limit,
+};
 pub use load::{
     ArchiveFault, ExtensionNotice, LoadReport, Loaded, Rejection, VersionGap, load, read_version,
 };

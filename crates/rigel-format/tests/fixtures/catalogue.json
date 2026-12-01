@@ -1015,6 +1015,18 @@
       "note": "a joint binding whose target is a node rather than a joint, which has no link to bend"
     },
     {
+      "expect": "rejected",
+      "file": "rigged.joint-binding-count-surplus.rigel2d",
+      "name": "rigged:joint-binding-count-surplus",
+      "note": "a joint binding carrying one entry more than its parameter has keypoints"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.joint-binding-count-deficit.rigel2d",
+      "name": "rigged:joint-binding-count-deficit",
+      "note": "a joint binding carrying one entry fewer than its parameter has keypoints"
+    },
+    {
       "expect": "accepted",
       "file": "install-work-worst-case.rigel2d",
       "name": "install-work-worst-case",
@@ -1025,6 +1037,18 @@
       "file": "install-work-worst-case.over.rigel2d",
       "name": "install-work-worst-case:over",
       "note": "the same puppet with one more keypoint on the diagonal, which puts the fill solve one step past the install-work limit"
+    },
+    {
+      "expect": "rejected",
+      "file": "derived-influence-over-limit.rigel2d",
+      "name": "derived-influence-over-limit",
+      "note": "cages at the full grid hanging beneath a stack of them, carrying no parameter — a few kilobytes of file whose derived influence is one leaf cage past what the player's memory budget admits"
+    },
+    {
+      "expect": "rejected",
+      "file": "cage-grid-points-over-aggregate.rigel2d",
+      "name": "cage-grid-points-over-aggregate",
+      "note": "a composite root with a flat fan of cages at the full grid and one 2x2 cage more — a few kilobytes of file whose cage grid points, derived from rows and columns rather than stored, are four past what the whole puppet may hold"
     },
     {
       "expect": "rejected",

@@ -11,6 +11,7 @@ use rigel_format::{Id, Puppet};
 use crate::clamp::ClampReport;
 use crate::composing;
 use crate::counters::Counters;
+use crate::deforming::{self, JointFrame};
 use crate::driving::{self, Playback};
 use crate::handle::{AnimationHandle, ChannelHandle, NodeHandle, ParameterHandle};
 use crate::input::{InputRefused, SceneEvent, Timestep};
@@ -80,6 +81,16 @@ pub struct Runtime {
     resolved: Resolved,
     /// The posed tree, allocated at install and reset per frame.
     pose: Pose,
+    /// Every chain deformer's posed joint frames, laid out by
+    /// [`crate::resolve::ResolvedChain::at`].
+    ///
+    /// Stage 6's own scratch, written whole by the walk each frame and read
+    /// by the blend immediately after. Allocated here for the reason the
+    /// simulation's store is: a buffer sized on first use is first-use work
+    /// inside the frame loop (`WORK-4`). It is not part of the [`Pose`]
+    /// because nothing outside the pass reads it — what a caller sees of a
+    /// posed chain is the geometry beneath it.
+    joint_frames: Vec<JointFrame>,
     /// Every physics node's running state, the **anchor each one reads a
     /// frame late**, and what the last frame's simulation produced.
     ///
@@ -140,12 +151,31 @@ impl Runtime {
     pub fn install_for(embedding: Embedding, puppet: Puppet) -> Runtime {
         let (resolved, name_resolutions) = Resolved::of(&puppet);
         let mut pose = Pose::at_rest(&resolved);
+        // Every scratch buffer a frame needs, sized **here**: sizing one on
+        // first use is first-use work after frame one (`WORK-4`).
+        let mut joint_frames = vec![JointFrame::default(); resolved.joints];
+        let mut counters = Counters {
+            name_resolutions,
+            // Install's, every one of them: the frame loop derives no
+            // influence, so these never move again.
+            influence_derivations: resolved.influence.derivations,
+            origin_derivations: resolved.influence.origin_derivations,
+            points_outside_a_cage: resolved.influence.outside,
+            joint_walks: 0,
+            joint_contributions: 0,
+        };
         // The installed rest state is a **posed** tree, not a half-filled
         // buffer: stage 5 and the geometry it feeds run once here, so that
         // `Runtime::pose` before the first `advance` is the puppet at rest
         // rather than every vertex at the origin.
         tree::tree_transform(&resolved, &mut pose);
         tree::geometry(&resolved, &mut pose);
+        // Stage 6 over the rest state too, so that the installed pose is the
+        // one the first `advance` reproduces: at rest every deformer
+        // contributes exactly zero, and asserting that it does is `DEF-6`.
+        // It walks each chain once, which is why `joint_walks` starts at the
+        // chain count rather than at zero.
+        deforming::deforming(&resolved, &mut pose, &mut joint_frames, &mut counters);
         Runtime {
             embedding,
             // Every bob at rest on its own arm, read off the transforms stage
@@ -159,7 +189,8 @@ impl Runtime {
             drive: vec![0.0; resolved.rest_parameters.len()],
             driven: vec![false; resolved.parameters.len()],
             playback: vec![Playback::default(); resolved.animations.len()],
-            counters: Counters { name_resolutions },
+            counters,
+            joint_frames,
             pose,
             resolved,
             puppet,
@@ -618,17 +649,36 @@ impl Runtime {
         // composed with every ancestor's, root down, as an affine matrix.
         tree::tree_transform(&self.resolved, &mut self.pose);
 
+        // The tail of stage 5: the ancestors' half of each physics node's
+        // **anchor**, for the next frame's one backward read. **Here, and not
+        // after stage 6**, because the transform it composes with has to be
+        // the one stage 5 built this node's own matrix from — stage 6
+        // displaces each origin at its own rest position and does not
+        // cascade, so a parent whose origin it had already moved would carry
+        // that move down a second time.
+        physics::anchors(&self.resolved, &self.pose, &mut self.simulation);
+
         // The geometry stage 7 draws: rest vertices, stage 4's deformation and
-        // stage 5's transform. **Stage 6 — the displacement a deformer
-        // contributes to everything beneath it — is missing**: the stored
-        // form is S4b's and the evaluation half S4c's.
+        // stage 5's transform.
         tree::geometry(&self.resolved, &mut self.pose);
 
-        // The tail of stage 5: each physics node's **anchor**, for the next
-        // frame's one backward read. Written here because it needs this
-        // frame's accumulated transforms and the node's own composed one
-        // before its displacement went on.
-        physics::anchors(&self.resolved, &self.pose, &mut self.simulation);
+        // Stage 6, deformer evaluation: every chain's joints walked once,
+        // then each deformer's displacement — taken from a point's **rest**
+        // coordinates — added into everything beneath it, outermost-last.
+        deforming::deforming(
+            &self.resolved,
+            &mut self.pose,
+            &mut self.joint_frames,
+            &mut self.counters,
+        );
+
+        // The tail of stage 6: what a deformer did to a physics node's own
+        // origin joins that node's anchor. A deformer's displacement is not
+        // the node's own output, so reading it is not the self-reference the
+        // anchor exists to avoid — and a node whose anchor left it out hangs
+        // straight off a bent cage (`docs/evaluation.md`, *Physics reads
+        // backwards, once*).
+        physics::anchor_origins(&self.resolved, &self.pose, &mut self.simulation);
 
         &self.pose
     }

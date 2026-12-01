@@ -27,7 +27,7 @@
 //!   in `crates/rigel-format/tests/acceptance/`. It is owed by whatever builds
 //!   Studio's timeline.
 
-use rigel_format::{Id, Interpolation, Puppet};
+use rigel_format::{BindingKind, Id, Interpolation, Puppet};
 use rigel_runtime::{ClampState, Runtime, predicted_clamps};
 
 use crate::support;
@@ -101,23 +101,73 @@ fn neutral_bits(puppet: &Puppet, parameter: Id) -> Vec<u32> {
         .collect()
 }
 
-/// Whether a binding on this parameter targets a node a physics node hangs
-/// under — the one route by which driving a parameter may legitimately reach
-/// a parameter no track names.
+/// Whether a binding on this parameter reaches a physics node's
+/// [anchor](../../../docs/vocabulary.md) — the one route by which driving a
+/// parameter may legitimately reach a parameter no track names.
 ///
 /// Read out of the tree rather than written down here, because the answer is
 /// a property of the fixture and a fixture is regenerated.
+///
+/// # Three routes, because an anchor is built out of two halves
+///
+/// An anchor is *the ancestors' accumulated transform composed with the
+/// node's own composed transform, including any deformer displacement of its
+/// origin and excluding its own physics displacement*
+/// ([evaluation.md](../../../docs/evaluation.md), *Physics reads backwards,
+/// once*), and the binding kinds reach different parts of it:
+///
+/// | Kind | Reaches an anchor when its target is |
+/// |---|---|
+/// | `transform` | the physics node itself, or a node above it — it moves that node's own composed transform, or an ancestor's accumulated one |
+/// | `deformation` | a **deformer enclosing the physics node**, which displaces that node's own origin and so moves the point it hangs from (S4c tasks 4b and 8b) |
+/// | `joint` | a **joint**, never a node, so the chain deformer owning that joint is what the tree is walked from — under the same rule as a deformation binding |
+///
+/// **Until S4c this was *any* binding whose target is at or above a physics
+/// node**, which [plan.md](../../../docs/wip/plan.md) recorded as knowingly
+/// wrong: before a deformer displaced descendant origins, a deformation
+/// binding moved no anchor at all, and a `joint` binding's target is a joint
+/// identifier that `is_at_or_above` can never match against a node's, so it
+/// read every driven chain as reaching nothing.
+///
+/// **The deformer rows said *the physics node's parent* until task 8b**, and
+/// said it because `physics::anchors` rebuilt the anchor from the parent's
+/// transform alone — so a deformer that was the physics node's **direct
+/// parent** displaced that node's own origin and left the anchor where it
+/// was. That was the gap task 8b closed, and the row now says what the model
+/// says: a deformer anywhere above the node moves the point it hangs from.
 fn moves_a_physics_anchor(puppet: &Puppet, parameter: Id) -> bool {
     let physics = support::physics_nodes(puppet);
     puppet
         .bindings
         .iter()
         .filter(|binding| binding.parameter == parameter)
-        .any(|binding| {
-            physics
+        .any(|binding| match binding.kind {
+            BindingKind::Transform => physics
                 .iter()
-                .any(|node| is_at_or_above(puppet, binding.target, *node))
+                .any(|node| is_at_or_above(puppet, binding.target, *node)),
+            BindingKind::Deformation => physics
+                .iter()
+                .any(|node| is_above(puppet, binding.target, *node)),
+            // A `joint` binding names a joint, which is not a node and never
+            // appears in the tree as an entry of its own
+            // (`docs/vocabulary.md`). What bends is the chain that owns it.
+            BindingKind::Joint => chain_owning(puppet, binding.target)
+                .is_some_and(|chain| physics.iter().any(|node| is_above(puppet, chain, *node))),
         })
+}
+
+/// The chain deformer carrying a joint of this identifier, if any.
+fn chain_owning(puppet: &Puppet, joint: Id) -> Option<Id> {
+    puppet
+        .nodes
+        .iter()
+        .find(|node| match &node.body {
+            rigel_format::NodeBody::ChainDeformer(chain) => {
+                chain.joints.iter().any(|carried| carried.id == joint)
+            }
+            _ => false,
+        })
+        .map(|node| node.id)
 }
 
 /// Whether `ancestor` is `node` itself or sits above it in the tree.
@@ -135,6 +185,165 @@ fn is_at_or_above(puppet: &Puppet, ancestor: Id, node: Id) -> bool {
             .filter(|parent| *parent != Id::NONE);
     }
     false
+}
+
+/// Whether `ancestor` sits **strictly** above `node`. A deformer does not
+/// deform itself, so this is the relation the two deformer rows take.
+fn is_above(puppet: &Puppet, ancestor: Id, node: Id) -> bool {
+    ancestor != node && is_at_or_above(puppet, ancestor, node)
+}
+
+/// Whether driving this parameter away from its neutral keypoint changes any
+/// physics node's **simulation**, which is the thing an anchor that moved
+/// changes and the thing one that did not leaves alone.
+///
+/// Read off [`rigel_runtime::Pose::composed_transform`], which is the node's
+/// own composed transform with its simulated displacement added — so a
+/// parameter reaching the anchor shows up in it, and a parameter reaching the
+/// node's evaluated origin without reaching its anchor does not.
+fn a_physics_simulation_moves(puppet: &Puppet, parameter: Id, away: &[f64]) -> bool {
+    let physics = support::physics_nodes(puppet);
+    let neutral: Vec<f64> = neutral_bits(puppet, parameter)
+        .iter()
+        .map(|bits| f64::from(f32::from_bits(*bits)))
+        .collect();
+    let run = |at: &[f64]| -> Vec<[u32; 3]> {
+        let mut runtime = Runtime::install(puppet.clone());
+        let handle = support::parameter_handle(&runtime, parameter);
+        runtime
+            .drive_parameter(handle, at)
+            .expect("the parameter takes a base driver");
+        // Several frames, because the one backward read makes a physics node
+        // lag by a frame and a chain of them by no more than one.
+        for _ in 0..8 {
+            runtime.advance(support::frame());
+        }
+        let pose = runtime.pose();
+        physics
+            .iter()
+            .map(|node| {
+                let placed = pose.composed_transform(support::node_handle(&runtime, *node));
+                [
+                    placed.rotation.to_bits(),
+                    placed.translation[0].to_bits(),
+                    placed.translation[1].to_bits(),
+                ]
+            })
+            .collect()
+    };
+    run(&neutral) != run(away)
+}
+
+/// **Not a criterion.** The implementer's check of `moves_a_physics_anchor`
+/// above, which `docs/wip/plan.md` carried as knowingly wrong from S4b until a
+/// deformer displaced descendant origins.
+///
+/// It is here rather than beside the implementation because the predicate is,
+/// and because what it has to be checked against is the pass: for each case
+/// the predicate's answer must be the one the runtime gives when the parameter
+/// is actually driven.
+///
+/// Four shapes, each one binding kind on `body_lean` with the others removed
+/// so that no row can pass on another's route:
+///
+/// | Shape | Why it is here |
+/// |---|---|
+/// | the cage's `transform` binding | the route the old reading got right |
+/// | the cage's `deformation` binding | the route that became real at task 4b |
+/// | the chain's `joint` bindings, with a physics subtree moved under the chain | **the row the old reading fails**: a joint binding's target is a joint identifier, which a walk up the node tree can never match |
+/// | the chain's `joint` bindings, with the tree left alone | the converse, so that *true* is not what the predicate says about every joint binding |
+/// | the cage's `deformation` binding, with the **second** physics node moved out from under the cage | **the row the parent-based reading fails**: the only physics node left beneath the cage is its direct child, whose own origin displacement the anchor did not carry until task 8b |
+#[test]
+fn the_physics_anchor_predicate_agrees_with_the_pass() {
+    let subject = support::puppet("rigged");
+    let lean = support::parameter_named(&subject, "body_lean");
+    let cage = support::node_named(&subject, "body");
+    let chain = support::node_named(&subject, "hair_chain");
+    let hanging = support::node_named(&subject, "hair_physics");
+
+    // One binding kind on `body_lean` at a time. Bindings on other parameters
+    // stay: nothing drives those, so they sit at their neutral keypoint and
+    // contribute the same thing in both runs.
+    let only = |kind: BindingKind| -> Puppet {
+        let mut thinned = subject.clone();
+        thinned.animations.clear();
+        thinned
+            .bindings
+            .retain(|binding| binding.parameter != lean || binding.kind == kind);
+        thinned
+    };
+    // The physics subtree moved under the chain deformer, which may contain
+    // any kind. Its *parent* is then the chain, and the anchor of the node
+    // beneath it is the one the chain's bend reaches.
+    let under_the_chain = |mut puppet: Puppet| -> Puppet {
+        for node in &mut puppet.nodes {
+            if node.id == hanging {
+                node.parent = chain;
+            }
+        }
+        puppet
+    };
+    // The second physics node hung from the root instead, so the only one
+    // left beneath the cage is the cage's **direct child** — the shape
+    // `rigged` does not isolate, and the one a predicate reading the
+    // *parent's* enclosing deformers answers *no* for.
+    let one_beneath_the_cage = |mut puppet: Puppet| -> Puppet {
+        let root = puppet.root;
+        for node in &mut puppet.nodes {
+            if node.parent == hanging {
+                node.parent = root;
+            }
+        }
+        puppet
+    };
+
+    let away = [1.0, 1.0];
+    for (label, puppet) in [
+        ("the cage's transform binding", only(BindingKind::Transform)),
+        (
+            "the cage's deformation binding",
+            only(BindingKind::Deformation),
+        ),
+        (
+            "the chain's joint bindings, over a physics subtree beneath it",
+            under_the_chain(only(BindingKind::Joint)),
+        ),
+        (
+            "the chain's joint bindings, over the tree as it stands",
+            only(BindingKind::Joint),
+        ),
+        (
+            "the cage's deformation binding, over one physics node hanging \
+             straight from the cage",
+            one_beneath_the_cage(only(BindingKind::Deformation)),
+        ),
+    ] {
+        assert!(
+            puppet.bindings.iter().any(|b| b.parameter == lean),
+            "{label}: the shape kept no binding on the parameter at all"
+        );
+        assert_eq!(
+            moves_a_physics_anchor(&puppet, lean),
+            a_physics_simulation_moves(&puppet, lean, &away),
+            "{label}: the predicate disagrees with what driving the parameter \
+             does to the simulation"
+        );
+    }
+
+    // And the two joint shapes are not one answer, or the agreement above
+    // would hold for a predicate that returned a constant — and the row the
+    // old reading fails would be indistinguishable from the row it passes.
+    assert_ne!(cage, chain, "the two deformers are distinct nodes");
+    assert!(
+        moves_a_physics_anchor(&under_the_chain(only(BindingKind::Joint)), lean),
+        "a joint binding on a chain enclosing a physics node's parent reaches \
+         its anchor, and the reading this task replaced said it reached nothing"
+    );
+    assert!(
+        !moves_a_physics_anchor(&only(BindingKind::Joint), lean),
+        "the same bindings over a tree whose physics nodes hang elsewhere \
+         reach no anchor"
+    );
 }
 
 // ------------------------------------------------------------------ tracks

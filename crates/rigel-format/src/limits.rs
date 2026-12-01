@@ -173,6 +173,33 @@ pub enum LimitKind {
     /// bound nothing they did not already bound — the same test
     /// [`LimitKind::TotalKeyframeCount`] carries.
     CageGridPointCount,
+    /// Grid points across **every cage in the puppet**, summed.
+    ///
+    /// [`LimitKind::CageGridPointCount`]'s aggregate, standing to it as
+    /// [`LimitKind::TotalKeyframeCount`] stands to
+    /// [`LimitKind::KeyframesPerTrack`]: the per-item figures multiply, so
+    /// [`LimitKind::NodeCount`] cages each at the per-cage maximum is 35 million
+    /// points, and an aggregate is what actually bounds a load.
+    ///
+    /// **A cage's grid points are derived from its `rows` and `columns` rather
+    /// than stored**, so no figure over what the file *contains* can see them: a
+    /// hundred-odd bytes of JSON owns up to [`LimitKind::CageGridPointCount`]
+    /// points, and the runtime materialises every one of them into its rest
+    /// buffer with a deformation and a geometry buffer beside it. Neither is
+    /// [`LimitKind::DerivedInfluenceBytes`], which counts what a point takes
+    /// *from a deformer above it* — a flat tree of cages beneath a composite
+    /// root has no deformer above anything and charges **zero** there and zero
+    /// install work, both of those being charges over passes.
+    ///
+    /// **Checked at load and never at install**, for the reason
+    /// [`LimitKind::InstallWork`] gives: install cannot fail
+    /// ([`I4`](../../../docs/invariants.md)).
+    ///
+    /// Charged as a running total across the node walk rather than over a
+    /// finished collection, which is what *before allocating* means for a count
+    /// only a running total can reach (`LIM-2`) — the same shape
+    /// [`LimitKind::TotalKeyframeCount`] takes, in `crate::decode`.
+    TotalCageGridPointCount,
     /// **Deformers on the path from the root to any one node**, counted through
     /// every entry of the stored tree and refused well below
     /// [`LimitKind::TreeDepth`].
@@ -192,15 +219,20 @@ pub enum LimitKind {
     /// **Operations the install derivation performs over a whole puppet**,
     /// computed from stored counts before any derivation runs.
     ///
-    /// The one limit that is not about memory. A file can be inside every
-    /// figure above and still take minutes to install, because deriving
-    /// influence allocates almost nothing: nesting multiplies the derivation
-    /// over points, and filling a **sparse two-dimensional parameter** solves a
-    /// system cubic in its grid's rows plus columns. A load that never finishes
-    /// is neither a load that failed nor one that succeeded, so
+    /// The one limit about how long a load takes rather than what it holds. A
+    /// file can be inside every byte figure above and still take minutes to
+    /// install: nesting multiplies the derivation over points, and filling a
+    /// **sparse two-dimensional parameter** solves a system cubic in its grid's
+    /// rows plus columns. A load that never finishes is neither a load that
+    /// failed nor one that succeeded, so
     /// [`I4`](../../../docs/invariants.md) does not bite and nothing reports a
     /// failure either (`docs/format.md`, *Load limits*;
     /// `docs/evaluation.md`, *Install derivation*).
+    ///
+    /// **It is not a memory limit.** A build that **keeps** what it derives —
+    /// which is the whole point of deriving once — holds one entry per pass, and
+    /// no work figure sees that. What the store holds is
+    /// [`LimitKind::DerivedInfluenceBytes`], a figure of its own.
     ///
     /// **Checked at load and never at install**, because install cannot fail:
     /// there is no refusal path once it has started.
@@ -208,6 +240,30 @@ pub enum LimitKind {
     /// What the charge counts is in `crate::install_work`, which is the one
     /// place the function lives.
     InstallWork,
+    /// **Bytes of derived influence the install derivation would keep**, over
+    /// the whole puppet, computed from stored counts before any of it runs.
+    ///
+    /// Influence is derived once at install and **kept** — that is what
+    /// deriving once is for — so the store is one entry per point-pass and one
+    /// more per node-pass, and neither is anything a file states. The quantity
+    /// this bounds therefore appears in no byte figure above:
+    /// [`LimitKind::ParseTreeBytes`] and [`LimitKind::TotalLoadMemory`] bound
+    /// the load, and this store is allocated afterwards.
+    ///
+    /// **A cage amplifies, which is why this is a limit and not a budget.** A
+    /// cage's grid points are derived from its `rows` and `columns`, so a
+    /// hundred bytes of JSON owns up to [`LimitKind::CageGridPointCount`]
+    /// points, each taking an entry under every deformer enclosing it. A file
+    /// of a few kilobytes can reach hundreds of megabytes of resident derived
+    /// influence, which is the decompression bomb's shape in a quantity no
+    /// decompressed-byte figure can see.
+    ///
+    /// **Checked at load and never at install**, for the reason
+    /// [`LimitKind::InstallWork`] gives: install cannot fail
+    /// ([`I4`](../../../docs/invariants.md)).
+    ///
+    /// What the charge counts is in `crate::derived_influence`.
+    DerivedInfluenceBytes,
     /// Bytes in any stored string.
     StringBytes,
     /// Namespaces carried under **one object's** `x` marker — how many distinct
@@ -255,8 +311,10 @@ impl LimitKind {
         LimitKind::CageRowCount,
         LimitKind::CageColumnCount,
         LimitKind::CageGridPointCount,
+        LimitKind::TotalCageGridPointCount,
         LimitKind::DeformerNestingDepth,
         LimitKind::InstallWork,
+        LimitKind::DerivedInfluenceBytes,
         LimitKind::StringBytes,
         LimitKind::ExtensionNamespaceCount,
         LimitKind::ExtensionDataBytes,
@@ -292,8 +350,10 @@ impl LimitKind {
             LimitKind::CageRowCount => "cage-row-count",
             LimitKind::CageColumnCount => "cage-column-count",
             LimitKind::CageGridPointCount => "cage-grid-point-count",
+            LimitKind::TotalCageGridPointCount => "total-cage-grid-point-count",
             LimitKind::DeformerNestingDepth => "deformer-nesting-depth",
             LimitKind::InstallWork => "install-work",
+            LimitKind::DerivedInfluenceBytes => "derived-influence-bytes",
             LimitKind::StringBytes => "string-bytes",
             LimitKind::ExtensionNamespaceCount => "extension-namespace-count",
             LimitKind::ExtensionDataBytes => "extension-data-bytes",
@@ -371,6 +431,52 @@ pub struct Figure {
 const fn stress(dimension: u64) -> Option<u64> {
     Some(4 * dimension)
 }
+
+/// Bytes one **point-pass** holds in the derived influence store: one point's
+/// influence under one deformer enclosing it.
+///
+/// A cage's entry is a cell and a pair of bilinear coordinates and a chain's is
+/// a link and a fraction of it, so the two kinds differ — this is the **wider**
+/// of them, charged for both. Over-charging a chain by the difference is safe;
+/// under-charging is the hole the limit exists to close
+/// (`docs/evaluation.md`, *Install derivation*).
+///
+/// **The store is the runtime's and this figure describes it from outside.**
+/// `rigel-format` installs nothing and cannot see `rigel_runtime::influence`,
+/// so the contract is asserted from the other side: a test there fails if an
+/// entry of either kind outgrows this figure. Raising it there without raising
+/// it here would leave this limit measuring a store that no longer exists.
+pub const DERIVED_INFLUENCE_ENTRY_BYTES: u64 = 20;
+
+/// Bytes one **node-pass** holds beyond its origin's entry: the bookkeeping
+/// the store keeps per node per enclosing deformer.
+///
+/// A node beneath a deformer costs a record locating its run of entries and a
+/// record locating its own origin's. Both are per node-pass rather than per
+/// point-pass, so they are charged separately and the charge over-states a
+/// node that owns no points — which has only the second.
+///
+/// Asserted from `rigel-runtime` like [`DERIVED_INFLUENCE_ENTRY_BYTES`].
+pub const DERIVED_INFLUENCE_NODE_PASS_BYTES: u64 = 64;
+
+/// Bytes one **point** costs resident once a puppet is installed, across every
+/// buffer the runtime holds one in.
+///
+/// Today that is three: the rest buffer the install materialises a cage's grid
+/// into, and the deformation and geometry buffers the pose keeps beside it,
+/// each a pair of `f32`. A cage's points are the ones that matter, because they
+/// are the only ones **derived** rather than stored — a mesh's vertices are
+/// text in the file and the payload and parse-tree figures see them coming.
+///
+/// [`LimitKind::TotalCageGridPointCount`] is stated in points rather than in
+/// bytes, as [`LimitKind::TotalKeyframeCount`] is, because points are what a
+/// file's counts multiply out to; this figure is what turns that count into the
+/// memory argument the limit was set by. **A fourth buffer makes the figure
+/// wrong without making the limit fail**, which is what the assertion in
+/// `rigel_runtime::pose` is for — `rigel-format` depends on nothing in that
+/// crate and must not, so the figure lives here and the contract is checked
+/// from the other side, as [`DERIVED_INFLUENCE_ENTRY_BYTES`]'s is.
+pub const CAGE_GRID_POINT_RESIDENT_BYTES: u64 = 24;
 
 /// The one place every load limit is declared (`LIM-1`).
 ///
@@ -529,9 +635,8 @@ pub const FIGURES: &[Figure] = &[
         note: "set from memory rather than from authoring, which is why it is far \
                above the measured corpus. One keyframe per frame is ordinary for \
                script-generated motion and reaches 65536 at about eighteen minutes \
-               at 60fps. The earlier figure of 4096 was justified as `far past any \
-               hand-made animation` and was wrong: a one-minute animation at 60fps \
-               passes it at 68 seconds. docs/format.md, *Load limits*",
+               at 60fps, so a one-minute animation at 60fps is nowhere near it. \
+               docs/format.md, *Load limits*",
     },
     Figure {
         kind: LimitKind::TotalKeyframeCount,
@@ -620,6 +725,36 @@ pub const FIGURES: &[Figure] = &[
                over nothing",
     },
     Figure {
+        kind: LimitKind::TotalCageGridPointCount,
+        limit: Some(1024 * 1024),
+        basis: Basis::Memory,
+        note: "set from memory and not from the workload, and from the player's \
+               budget rather than from any count a file states. A cage's grid \
+               points are derived from its rows and columns rather than stored, \
+               so no figure over what a file contains reaches them: the runtime \
+               materialises every one into its rest buffer and the pose keeps a \
+               deformation and a geometry buffer beside it, which is \
+               CAGE_GRID_POINT_RESIDENT_BYTES a point. 2^20 points is 25 MB \
+               across the three, or 34 MB while the rest buffer's growing vector \
+               holds twice its length -- under a twentieth of \
+               docs/requirements/platform.md's 700 MB resident budget for the \
+               player, on a machine where RAM and GPU memory are one pool and \
+               the stress workload already spends 300 MB of it on textures. The \
+               stress workload carries 6,720 cage grid points and the reference \
+               1,328 -- measured on 2026-12-01 by summing rows times columns \
+               over the generated declarations -- so this is some 156 times \
+               stress, and a cage is a coarse frame over a region rather than a \
+               mesh, so no authored rig comes near it. What it closes: a flat \
+               fan of cages, each at CageGridPointCount, reaches tens of millions \
+               of points from a file of a few kilobytes, charging zero install \
+               work and zero derived influence because both of those are charges \
+               over passes and a flat tree has none. A fourth per-point buffer moves what this figure buys without \
+               moving the figure, which is what the runtime's own assertion \
+               against CAGE_GRID_POINT_RESIDENT_BYTES is there to catch. It must \
+               match TOTAL_CAGE_GRID_POINT_LIMIT in crates/rigel-fixtures, or \
+               cage-grid-points-over-aggregate is just over nothing",
+    },
+    Figure {
         kind: LimitKind::DeformerNestingDepth,
         limit: Some(16),
         basis: Basis::Provisional,
@@ -640,7 +775,10 @@ pub const FIGURES: &[Figure] = &[
         kind: LimitKind::InstallWork,
         limit: Some(16_777_216),
         basis: Basis::Work,
-        note: "set from how long an install may take and not from what it holds. \
+        note: "set from how long an install may take and not from what it holds -- \
+               what it holds is DerivedInfluenceBytes, which this figure used to \
+               stand in for transitively and no longer has to. \
+               See docs/evaluation.md, *Install derivation*. \
                2^24 operations, where an operation is one point's influence \
                derived under one deformer, one link projection of a chain's \
                per-point arc search, or one step of a sparse parameter's fill \
@@ -661,6 +799,30 @@ pub const FIGURES: &[Figure] = &[
                all for a cubic quantity. It must match INSTALL_WORK_LIMIT in \
                crates/rigel-fixtures, or install-work-worst-case:over is just \
                over nothing",
+    },
+    Figure {
+        kind: LimitKind::DerivedInfluenceBytes,
+        limit: Some(64 * 1024 * 1024),
+        basis: Basis::Memory,
+        note: "set from memory and not from the workload, and from the player's \
+               budget rather than from any count a file states. The stress \
+               workload derives 441,320 bytes of influence and the reference \
+               153,400 -- measured on 2026-12-01 by charging this function over \
+               the generated declarations -- so 64 MiB is some 150 times stress \
+               and no authored rig comes near it. The \
+               ceiling it sits under is docs/requirements/platform.md's 700 MB \
+               resident for the player, on a machine where RAM and GPU memory \
+               are one pool and the stress workload already spends 300 MB of it \
+               on textures. 64 MiB is under a tenth of that budget, and still \
+               under a fifth of it if the store's growing vectors hold twice \
+               their length, which a doubling allocator permits. Without this \
+               figure the only thing bounding the store was InstallWork, \
+               transitively, at 2^24 point-passes -- some 335 MB of kept \
+               influence, which is half the player's whole budget reachable \
+               from a few kilobytes of JSON, because a cage's grid points are \
+               derived from its rows and columns rather than stored. It must \
+               match DERIVED_INFLUENCE_LIMIT in crates/rigel-fixtures, or \
+               derived-influence-over-limit is just over nothing",
     },
     Figure {
         kind: LimitKind::StringBytes,
@@ -829,6 +991,27 @@ mod tests {
         assert_eq!(root * root * root, figure, "{figure} is not a cube");
     }
 
+    /// The derived-influence figure binds tighter than the install-work figure
+    /// already did transitively, or it bounds nothing that was not bounded.
+    ///
+    /// The assertion [`LimitKind::TotalKeyframeCount`] carries against the
+    /// per-item limits it aggregates, applied to the one quantity two limits
+    /// reach from different directions. A point-pass under a cage is one
+    /// operation *and* one entry, so the work figure already caps the store at
+    /// its own figure times an entry; a memory figure at or above that product
+    /// would leave every file install-work admits inside it and refuse nothing.
+    #[test]
+    fn the_influence_store_is_bounded_below_what_the_work_figure_already_reached() {
+        let store = declared_limit(LimitKind::DerivedInfluenceBytes).expect("a figure");
+        let transitive = declared_limit(LimitKind::InstallWork).expect("a figure")
+            * DERIVED_INFLUENCE_ENTRY_BYTES;
+        assert!(
+            store < transitive,
+            "install work already held the store under {transitive} bytes and \
+             this figure is {store}, which bounds nothing it did not"
+        );
+    }
+
     /// `LIM-4` fixes a derived limit at four times a `stress` dimension, and
     /// the two traps in that table are the ones a reader of it misses. Asserted
     /// against the figures written out here, so that editing one without the
@@ -886,6 +1069,50 @@ mod tests {
             points >= rows.max(columns),
             "a cage at the maximum on one axis and two on the other must still \
              be admitted, or the factor limits can never fire"
+        );
+    }
+
+    /// A puppet of one cage at the per-cage maximum still loads.
+    ///
+    /// The aggregate's other half — that it binds tighter than the per-item
+    /// limits it aggregates — is in `tests/limits_completeness.rs`, which is
+    /// the home `docs/concerns/security.md` names for that claim and already
+    /// carries it for the keyframe chain. This is the half that goes the other
+    /// way: an aggregate below the per-cage figure would make
+    /// `rigged:cage-grid-over-limit` refused by this limit instead of its own.
+    #[test]
+    fn the_cage_grid_aggregate_admits_a_cage_at_the_per_cage_maximum() {
+        let per_cage = declared_limit(LimitKind::CageGridPointCount).expect("a figure");
+        let aggregate = declared_limit(LimitKind::TotalCageGridPointCount).expect("a figure");
+        assert!(
+            aggregate >= per_cage,
+            "a single cage at the per-cage maximum must still load, or the \
+             per-cage figure can never fire"
+        );
+    }
+
+    /// The cage grid aggregate is what it claims in memory: a figure justified
+    /// against the player's resident budget has to be re-derivable from it.
+    ///
+    /// Not a tolerance — the arithmetic is exact and the assertion is that the
+    /// product sits where the note says it does. A figure raised without the
+    /// budget argument being made again fails here.
+    #[test]
+    fn the_cage_grid_aggregate_costs_what_its_note_says_against_the_player_budget() {
+        let aggregate = declared_limit(LimitKind::TotalCageGridPointCount).expect("a figure");
+        let resident = aggregate * CAGE_GRID_POINT_RESIDENT_BYTES;
+        // `docs/requirements/platform.md`, *The budgets*: 700 MB resident for
+        // the player, decimal as that table's byte rows are, on a machine where
+        // RAM and GPU memory are one pool.
+        const PLAYER_RESIDENT_BUDGET: u64 = 700_000_000;
+        // The rest buffer is grown by `extend` and so may hold twice its
+        // length, which is the trap `docs/wip/s4c-deformer-evaluation.md`
+        // records against the derived-influence figure.
+        let worst = resident + aggregate * 8;
+        assert!(
+            worst * 10 < PLAYER_RESIDENT_BUDGET,
+            "{worst} bytes of materialised cage geometry is not a small share \
+             of the player's {PLAYER_RESIDENT_BUDGET}-byte budget"
         );
     }
 

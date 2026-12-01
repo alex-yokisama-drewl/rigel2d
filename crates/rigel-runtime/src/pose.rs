@@ -57,6 +57,26 @@ impl PosedTransform {
     }
 }
 
+/// One joint's **composed** drive: stage 4's sum of the `joint` bindings on
+/// it.
+///
+/// **A joint is not a node** (`docs/vocabulary.md`), so this is a buffer of
+/// its own rather than an entry in the per-node one. The two quantities
+/// compose the way `docs/evaluation.md` section 4 composes everything else:
+/// **angles sum and length scales multiply**, so the contribution that
+/// changes nothing is `0` for the angle and `1` for the scale.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PosedJoint {
+    /// The bend at this joint, in radians, **relative to the previous link**
+    /// — so a straight chain is all zeros whichever way it points
+    /// (`CHN-10`).
+    pub(crate) angle: f32,
+    /// A scale on the rest length of the link **leaving** this joint. The
+    /// last joint of a chain has no link leaving it, so its own is composed
+    /// and scales nothing.
+    pub(crate) length: f32,
+}
+
 /// One node's **accumulated** transform: stage 5's output, an affine matrix.
 ///
 /// `docs/evaluation.md` section 5–6 accumulates transforms from the root down
@@ -127,6 +147,31 @@ impl AccumulatedTransform {
         ]
     }
 
+    /// This matrix's linear part, as a determinant: the factor it multiplies
+    /// an area by, and the one number that says whether it can be undone.
+    ///
+    /// Signed, because a mirrored node's is negative and a mirror is an
+    /// ordinary thing for a rig to carry.
+    pub(crate) fn determinant(&self) -> f32 {
+        self.linear[0][0] * self.linear[1][1] - self.linear[1][0] * self.linear[0][1]
+    }
+    /// Whether the linear part is invertible **at the precision the pass
+    /// evaluates in**.
+    ///
+    /// A determinant that is not a **normal** number is the test, which is the
+    /// shape every other divisor guard in this crate already takes
+    /// (`docs/concerns/security.md`, *Every divisor reachable from a stored
+    /// value is guarded by a floor at the evaluation precision, never by sign
+    /// or by equality*): zero, subnormal, infinite and `NaN` all fail it, so a
+    /// scale of `1e-300` cannot evade a rule written against zero.
+    ///
+    /// What reads it is [`crate::deforming`]: *a cage or chain node whose own
+    /// transform is not invertible is **inert***
+    /// (`docs/requirements/deformation.md`, `DEG-2`).
+    pub(crate) fn invertible(&self) -> bool {
+        self.determinant().is_normal()
+    }
+
     /// Whether every component of the matrix is a finite number.
     pub(crate) fn finite(&self) -> bool {
         self.linear[0][0].is_finite()
@@ -186,12 +231,33 @@ pub struct Pose {
     /// deformation.
     ///
     /// Written whole every frame, from the rest vertices, stage 4's
-    /// deformation and stage 5's transform. **Stage 6 — the displacement a
-    /// deformer contributes to everything beneath it — is not in it**, and is
-    /// S4c's. See [`Pose::vertices`].
+    /// deformation and stage 5's transform; stage 6 then adds each enclosing
+    /// deformer's displacement into it, outermost-last. See
+    /// [`Pose::vertices`].
     vertices: Vec<[f32; 2]>,
     /// Where each node's run of vertices starts, with the total at the end.
     node_spans: Vec<usize>,
+    /// Stage 6's other output: what each enclosing deformer added to each
+    /// node's **own origin** this frame, summed.
+    ///
+    /// The same quantity [`Pose::displace_origin`] put into the accumulated
+    /// transform's translation, kept beside it because one consumer needs it
+    /// on its own: a physics node's [anchor](../../../docs/vocabulary.md) is
+    /// rebuilt from its ancestors and its own *undisplaced* composed
+    /// transform, so the accumulated translation is the one place this
+    /// contribution is already mixed with the node's own simulation
+    /// ([`crate::physics::anchor_origins`]).
+    ///
+    /// **What was applied, not what was offered**: a displacement that
+    /// overflowed contributed nothing there and contributes nothing here.
+    origin_displacement: Vec<[f32; 2]>,
+    /// Stage 4's third output: each joint's composed drive, flat, one run
+    /// per chain in the layout [`crate::resolve::ResolvedChain::at`] fixes.
+    ///
+    /// Reset to the contribution that changes nothing at the start of every
+    /// frame, for the reason the deformation buffer is: a frame's reset is a
+    /// fill and no frame allocates.
+    joints: Vec<PosedJoint>,
 }
 
 impl Pose {
@@ -218,7 +284,9 @@ impl Pose {
             accumulated: vec![REST_ACCUMULATED; resolved.nodes.len()],
             deformation: vec![[0.0, 0.0]; vertices],
             vertices: vec![[0.0, 0.0]; vertices],
+            origin_displacement: vec![[0.0, 0.0]; resolved.nodes.len()],
             node_spans,
+            joints: vec![UNDRIVEN; resolved.joints],
         };
         pose.reset(resolved);
         pose
@@ -252,6 +320,8 @@ impl Pose {
         // overwrites.
         self.accumulated.copy_from_slice(&resolved.rest_accumulated);
         self.deformation.fill([0.0, 0.0]);
+        self.origin_displacement.fill([0.0, 0.0]);
+        self.joints.fill(UNDRIVEN);
         // The geometry buffer is not reset: stage 5's geometry writes every
         // node's whole run every frame, so a reset would be a copy nothing
         // reads.
@@ -334,6 +404,37 @@ impl Pose {
         &mut self.deformation[self.node_spans[node.0]..self.node_spans[node.0 + 1]]
     }
 
+    /// One joint's composed drive, for the stage that sums into it.
+    ///
+    /// Stage 4 composes **in place**, onto the drive that changes nothing
+    /// the frame's reset put here, for the reason
+    /// [`Pose::parameter_mut`] gives.
+    pub(crate) fn joint_mut(&mut self, at: usize) -> Option<&mut PosedJoint> {
+        self.joints.get_mut(at)
+    }
+
+    /// Every joint's composed drive, for the clamp stage 4 takes after
+    /// composing them.
+    ///
+    /// **Scales multiply**, so many bindings on one joint can reach zero or
+    /// overflow, and the clamp at stage 2 guards a *parameter* rather than
+    /// this (`docs/requirements/deformation.md`, *A parameter drives one
+    /// joint's angle, and optionally its length*). The bounds and the clamp
+    /// itself are [`crate::composing`]'s, which is the stage that composed
+    /// the values.
+    pub(crate) fn joints_mut(&mut self) -> &mut [PosedJoint] {
+        &mut self.joints
+    }
+
+    /// One joint's composed drive, for the walk that poses the chain.
+    ///
+    /// The drive that changes nothing for a joint no buffer covers, which
+    /// needs a puppet whose chains were laid out against a different tree
+    /// and is unreachable from an install.
+    pub(crate) fn joint(&self, at: usize) -> PosedJoint {
+        self.joints.get(at).copied().unwrap_or(UNDRIVEN)
+    }
+
     /// A node's final transform, stage 5: its own composed transform
     /// accumulated with every ancestor's, root down, as an affine matrix.
     ///
@@ -343,6 +444,23 @@ impl Pose {
     /// child's local translation is rotated and scaled by its parent before it
     /// means anything. [`AccumulatedTransform`] says why the result cannot be
     /// a translate-rotate-scale triple.
+    ///
+    /// **Stage 6 is in its translation column.** A node beneath a deformer
+    /// has its own origin displaced by the map at that origin's rest
+    /// position, summed over the deformers enclosing it
+    /// ([`Pose::displace_origin`], `DEF-7`) — so this is the node's origin
+    /// *after* the deformers above it, which is what a physics node's anchor
+    /// and a nested rotation's pivot both need. The linear part is stage 5's
+    /// and carries no deformer contribution: a deformer displaces points, and
+    /// what it would do to a direction is a derivative this model does not
+    /// take.
+    ///
+    /// It follows that **this matrix does not reproduce
+    /// [`Pose::vertices`]**, and a consumer placing geometry reads that
+    /// buffer rather than applying this to a rest vertex. Each is the posed
+    /// position of its own point: a vertex takes the map at the vertex's rest
+    /// position and the origin takes it at the origin's, and the two agree
+    /// only where the map is constant between them.
     ///
     /// A caller that wants a node's **own** transform — what a binding and a
     /// physics displacement left on it, without its ancestors — wants
@@ -365,6 +483,71 @@ impl Pose {
     /// One node's accumulated transform, for stage 5 to write.
     pub(crate) fn set_transform(&mut self, node: NodeHandle, transform: AccumulatedTransform) {
         self.accumulated[node.0] = transform;
+    }
+
+    /// One node's **own origin**, displaced by an enclosing deformer: stage
+    /// 6's other output.
+    ///
+    /// *Everything beneath a deformer passes through its map: mesh vertices,
+    /// and each descendant node's own origin*
+    /// (`docs/requirements/deformation.md`), so a node's origin takes a
+    /// contribution exactly as a vertex does — at **its own** rest position,
+    /// summed over the deformers enclosing it, outermost-last.
+    ///
+    /// **The translation column alone, and no cascade.** The linear part is
+    /// untouched, which is what makes the node's rotation happen about the
+    /// displaced origin (`DEF-7`); and a child's accumulated transform was
+    /// composed at stage 5 from its parent's **undisplaced** one, so a child
+    /// takes the map once, at its own origin, rather than once for itself and
+    /// again for every ancestor. Displacing before the accumulation would be
+    /// the second reading, and it is a point carried through a deformer
+    /// several times — which is what *taken from rest coordinates* refuses.
+    ///
+    /// A displacement that overflows contributes nothing, for the reason the
+    /// geometry it parallels drops one: a non-finite origin is a node whose
+    /// whole subtree would reach the render surface as `NaN`
+    /// ([I2](../../../docs/invariants.md)).
+    ///
+    /// **That deformer's contribution alone is dropped**, and the origin
+    /// keeps the pose as the pass has it — including whatever a deformer
+    /// *inside* this one already moved it by. The three readings this row
+    /// could take agree under one deformer and part under two, so the one
+    /// taken is said here and in `docs/evaluation.md` rather than inferred:
+    /// rewinding to the origin stage 5 left would discard an inner
+    /// deformer's finite, correct contribution because an outer one
+    /// overflowed, which is the opposite of the rule every other row takes —
+    /// *it contributes nothing, and does not take its neighbours with it* —
+    /// and it is the reading the overflowing-vertex row was settled against
+    /// for the same reason. It would also cost a subtraction to recover,
+    /// since nothing keeps the undisplaced translation.
+    pub(crate) fn displace_origin(&mut self, node: NodeHandle, by: [f32; 2]) {
+        let at = &mut self.accumulated[node.0];
+        let placed = [at.translation[0] + by[0], at.translation[1] + by[1]];
+        if placed[0].is_finite() && placed[1].is_finite() {
+            at.translation = placed;
+            // Kept on its own as well, for the one consumer that needs this
+            // node's share of its own origin without its ancestors' and
+            // without its own simulation: see
+            // [`Pose::origin_displacement`].
+            let held = &mut self.origin_displacement[node.0];
+            *held = [held[0] + by[0], held[1] + by[1]];
+        }
+    }
+
+    /// What the deformers above this node added to its **own origin** this
+    /// frame.
+    ///
+    /// Zero for a node no deformer encloses, and zero for every node at rest
+    /// — a deformer nobody deformed contributes exactly zero (`DEF-6`), so
+    /// this is exactly zero rather than nearly it.
+    ///
+    /// Read by [`crate::physics::anchor_origins`], which is the one place a
+    /// node's origin displacement is wanted apart from the accumulated
+    /// transform that already carries it: an anchor is built from the node's
+    /// *undisplaced* composed transform, so it cannot take the translation
+    /// column, which carries the node's own simulated displacement too.
+    pub(crate) fn origin_displacement(&self, node: NodeHandle) -> [f32; 2] {
+        self.origin_displacement[node.0]
     }
 
     /// A node's accumulated per-vertex deformation, stage 4: every deformation
@@ -395,14 +578,9 @@ impl Pose {
     /// reaching geometry (`CLAMP-3`, `UNF-1`, the physics bounds). Every
     /// coordinate here is finite for every file, on every path.
     ///
-    /// **Stage 6 is not in it, and is owed.** A deformer contributes a
-    /// displacement taken from a point's rest coordinates to everything
-    /// beneath it; the stored form that displacement is derived from is
-    /// S4b's and the evaluation half is S4c's. Until it lands a deformer is
-    /// inert, and it is deliberately **not stubbed as a no-op**: a deformer
-    /// at rest contributes zero offset, so a no-op would make every fixture's
-    /// geometry correct at rest with nothing betraying that the model is
-    /// missing.
+    /// **Stage 6 is in it**: each deformer enclosing a point contributes a
+    /// displacement taken from that point's rest coordinates, and the
+    /// contributions sum outermost-last ([`crate::deforming`]).
     ///
     /// Empty for a node with no mesh.
     pub fn vertices(&self, node: NodeHandle) -> &[[f32; 2]] {
@@ -420,6 +598,35 @@ impl Pose {
         let span = self.node_spans[node.0]..self.node_spans[node.0 + 1];
         (&self.deformation[span.clone()], &mut self.vertices[span])
     }
+
+    /// One node's geometry, for the stage that displaces it.
+    ///
+    /// Stage 6 adds each enclosing deformer's contribution into what the
+    /// geometry stage left here, which is why it is a mutable slice rather
+    /// than a second buffer: a second buffer would be a copy per frame of
+    /// what nothing else reads.
+    pub(crate) fn vertices_mut(&mut self, node: NodeHandle) -> &mut [[f32; 2]] {
+        &mut self.vertices[self.node_spans[node.0]..self.node_spans[node.0 + 1]]
+    }
+
+    /// A **cage's** own grid offsets and one node's geometry at once, for
+    /// stage 6.
+    ///
+    /// The two are different nodes and different buffers — a cage's own grid
+    /// points move by the deformation bindings on it, and what it displaces
+    /// is the geometry of everything beneath — so one borrow of each is what
+    /// the loop needs and reaching them through two accessors is what the
+    /// borrow checker refuses. [`Pose::geometry_mut`] is the same shape for
+    /// one node.
+    pub(crate) fn grid_and_geometry(
+        &mut self,
+        cage: NodeHandle,
+        node: NodeHandle,
+    ) -> (&[[f32; 2]], &mut [[f32; 2]]) {
+        let grid = self.node_spans[cage.0]..self.node_spans[cage.0 + 1];
+        let span = self.node_spans[node.0]..self.node_spans[node.0 + 1];
+        (&self.deformation[grid], &mut self.vertices[span])
+    }
 }
 
 /// A node with nothing applied to it: the identity every buffer is sized with
@@ -434,6 +641,13 @@ const REST: PosedTransform = PosedTransform {
     scale: [1.0, 1.0],
 };
 
+/// A joint nothing drives: the contribution that changes nothing, which is
+/// `0` for an angle that sums and `1` for a length scale that multiplies.
+const UNDRIVEN: PosedJoint = PosedJoint {
+    angle: 0.0,
+    length: 1.0,
+};
+
 /// The identity, which is what the accumulated buffer is **sized** with.
 ///
 /// Only a size: the frame's reset copies `Resolved::rest_accumulated` over
@@ -444,3 +658,39 @@ const REST_ACCUMULATED: AccumulatedTransform = AccumulatedTransform {
     linear: [[1.0, 0.0], [0.0, 1.0]],
     translation: [0.0, 0.0],
 };
+
+/// The materialised geometry's side of `rigel_format`'s cage-grid aggregate.
+///
+/// `LimitKind::TotalCageGridPointCount` is a count, not a byte figure — but the
+/// figure was set by what a point costs **resident**, and that cost lives here.
+/// `rigel-format` depends on nothing in this crate and must not, so
+/// `CAGE_GRID_POINT_RESIDENT_BYTES` lives there and the contract is asserted
+/// from this side, as `DERIVED_INFLUENCE_ENTRY_BYTES`'s is in
+/// [`crate::influence`].
+///
+/// A failure here is not a reason to change the assertion. It is a reason to
+/// raise that constant and re-derive the limit beside it against
+/// `docs/requirements/platform.md`'s 700 MB player budget, which is the memory
+/// argument the limit was set by.
+#[cfg(test)]
+mod resident_bytes {
+    use rigel_format::CAGE_GRID_POINT_RESIDENT_BYTES;
+
+    /// The buffers a point is held in once installed, each named so that a
+    /// fourth is a line added here rather than a figure quietly going stale.
+    ///
+    /// `Resolved::rest_vertices` is the one the install materialises a cage's
+    /// grid into; `Pose::deformation` and `Pose::vertices` are the two the pose
+    /// keeps beside it, laid out by the same `node_spans`.
+    const BUFFERS_PER_POINT: usize = 3;
+
+    #[test]
+    fn a_point_costs_what_the_limit_was_set_against() {
+        let held = BUFFERS_PER_POINT * std::mem::size_of::<[f32; 2]>();
+        assert!(
+            held as u64 <= CAGE_GRID_POINT_RESIDENT_BYTES,
+            "a point is held in {held} bytes against a charge of \
+             {CAGE_GRID_POINT_RESIDENT_BYTES}"
+        );
+    }
+}

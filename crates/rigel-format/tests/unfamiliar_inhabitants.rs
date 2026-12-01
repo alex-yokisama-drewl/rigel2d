@@ -134,7 +134,8 @@ const OWED: &[(&str, &str)] = &[(
      holds that default (DET-6). An unfamiliar one would be a second fixture for \
      the gate that rigged:unknown-enum-unmarked and rigged:future-minor already \
      carry; what it would add is a stated inert meaning for a field whose only \
-     reader is S4c's composition pass, which does not exist. Owed with that pass.",
+     reader is the composition pass (stages 3 and 4, in composing.rs). That pass \
+     exists; what is owed is the fixture, which is not yet committed.",
 )];
 
 fn fixture(name: &str) -> PathBuf {

@@ -71,6 +71,22 @@ const JUST_OVER: &[(LimitKind, &str)] = &[
     // `install-work-worst-case`, which loads — so *refused by this limit and not
     // a neighbour* is asserted differentially as well as by this walk.
     (LimitKind::InstallWork, "install-work-worst-case:over"),
+    // The other limit over the same derivation: what installing keeps rather
+    // than what installing costs. Its fixture is one leaf cage past the figure
+    // and carries no parameter at all, so the install-work limit standing
+    // beside it cannot be what refuses it.
+    (
+        LimitKind::DerivedInfluenceBytes,
+        "derived-influence-over-limit",
+    ),
+    // The aggregate over the one quantity a file derives rather than states.
+    // Its fixture's tree is **flat**, so it charges zero install work and zero
+    // derived influence — both of those being charges over passes — and every
+    // cage in it sits exactly on the per-cage grid limit rather than over it.
+    (
+        LimitKind::TotalCageGridPointCount,
+        "cage-grid-points-over-aggregate",
+    ),
 ];
 
 /// A kind whose just-over fixture does not exist yet, and what stands between
@@ -309,18 +325,37 @@ fn each_just_over_fixture_is_refused_by_its_own_limit() {
 /// decorative.
 #[test]
 fn a_declared_aggregate_binds_tighter_than_its_per_item_limits() {
-    let chain = [
-        LimitKind::AnimationCount,
-        LimitKind::TracksPerAnimation,
-        LimitKind::KeyframesPerTrack,
+    // One row per declared aggregate: the kind, and the per-item chain whose
+    // product it has to bind tighter than. A second aggregate added without a
+    // row here is the decorative figure this test exists to catch.
+    const AGGREGATES: &[(LimitKind, &[LimitKind])] = &[
+        (
+            LimitKind::TotalKeyframeCount,
+            &[
+                LimitKind::AnimationCount,
+                LimitKind::TracksPerAnimation,
+                LimitKind::KeyframesPerTrack,
+            ],
+        ),
+        // The second product the format permits, and the one no figure over
+        // stored bytes reaches: a cage's grid points are derived from its rows
+        // and columns, so the chain is the node limit times the per-cage one.
+        (
+            LimitKind::TotalCageGridPointCount,
+            &[LimitKind::NodeCount, LimitKind::CageGridPointCount],
+        ),
     ];
-    let product = chain.iter().fold(1u64, |acc, kind| {
-        acc.saturating_mul(declared_limit(*kind).expect("a declared figure"))
-    });
-    let aggregate = declared_limit(LimitKind::TotalKeyframeCount).expect("a declared figure");
-    assert!(
-        aggregate < product,
-        "the per-item limits permit {product} keyframes and the aggregate is \
-         {aggregate}, which bounds nothing they did not already bound"
-    );
+
+    for (kind, chain) in AGGREGATES {
+        let product = chain.iter().fold(1u64, |acc, kind| {
+            acc.saturating_mul(declared_limit(*kind).expect("a declared figure"))
+        });
+        let aggregate = declared_limit(*kind).expect("a declared figure");
+        assert!(
+            aggregate < product,
+            "the per-item limits permit {product} against {}, which is \
+             {aggregate} and bounds nothing they did not already bound",
+            kind.as_str()
+        );
+    }
 }

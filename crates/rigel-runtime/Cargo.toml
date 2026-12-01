@@ -9,7 +9,7 @@ license.workspace = true
 [dependencies]
 rigel-format.workspace = true
 
-# Used only by the acceptance suite.
+# Used by the acceptance suite and by the unit tests in `src/`.
 [dev-dependencies]
 # The committed expectations a fixture carries ride as marked extension data,
 # which the loader hands back as the bytes it read. Same version the fixture
@@ -19,4 +19,8 @@ serde_json = "1.0.154"
 # rather than committed — a minute of keyframes is why a generator is
 # committed instead. The generator shares no code with this crate, which is
 # what makes the file one from outside.
+#
+# `DEG-4` reaches for its committed SplitMix64 as well, which is the one
+# pseudo-random sequence this repository has and is written out precisely so
+# that it cannot change under a `cargo update` (`rigel_workload::rng`).
 rigel-workload = { path = "../rigel-workload" }

@@ -59,13 +59,13 @@
 //! `docs/evaluation.md` section 4 means by a contribution that changes
 //! nothing.
 //!
-//! # Stage 6 is not here, and is not stubbed
+//! # Stage 6 is not here
 //!
 //! A deformer contributes a displacement taken from a point's rest
-//! coordinates, and that is S4c's to build — the stored form it reads is
-//! S4b's. A no-op stage 6 would be worse than an absent one: a deformer at
-//! rest contributes zero offset, so every fixture's geometry would be correct
-//! at rest and nothing would betray that the model is missing.
+//! coordinates to everything beneath it, which is [`crate::deforming`]'s and
+//! runs over this module's output: the geometry here is what a node's own
+//! vertices, deformation and transform give, before any deformer above it has
+//! been applied.
 //!
 //! # Nothing here allocates, resolves a name, or searches by identifier
 //!
@@ -207,7 +207,10 @@ fn finite(transform: &PosedTransform) -> bool {
 }
 
 /// A deformation offset, or zero where it is not a finite number.
-fn finite_offset(offset: f32) -> f32 {
+///
+/// Stage 6 takes the same rule for a cage's grid offsets, which are the same
+/// quantity read from the same buffer ([`crate::deforming`]).
+pub(crate) fn finite_offset(offset: f32) -> f32 {
     if offset.is_finite() { offset } else { 0.0 }
 }
 

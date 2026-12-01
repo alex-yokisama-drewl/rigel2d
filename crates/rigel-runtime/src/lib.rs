@@ -16,7 +16,7 @@
 //!
 //! **It is a contract**, and the tasks of `docs/wip/s4-evaluation-pass.md`
 //! implement it one at a time rather than inventing one. What is behind it
-//! today is the resolution, the posed tree's storage, **stages 1 to 5** and
+//! today is the resolution, the posed tree's storage, **stages 1 to 6** and
 //! **physics**: every stored identifier resolved to a handle at install, the
 //! buffers one frame writes into, the frame loop's own bookkeeping, one value
 //! per parameter — the base driver, every playing track added, then one clamp
@@ -24,24 +24,29 @@
 //! from the bindings on it in ascending binding identifier with a physics
 //! node's own simulated displacement joining after them, and that transform
 //! composed down the tree — as an [`AccumulatedTransform`], the affine matrix
-//! stage 5 produces — into the geometry [`Pose::vertices`] returns.
+//! stage 5 produces — and each enclosing deformer's displacement added into
+//! the geometry [`Pose::vertices`] returns.
 //!
-//! **Stage 6 is not built.** Both deformer kinds
-//! contribute a displacement to everything beneath them, taken from a point's
-//! rest coordinates: the stored form they are derived from is S4b's and the
-//! evaluation half is S4c's. It is deliberately **not stubbed as a no-op**: a
-//! deformer at rest contributes zero offset, so a no-op would make every
-//! fixture's geometry correct at rest with nothing betraying that the model
-//! does not exist. Where a type is shaped the way it is because a criterion
-//! demands it, the doc comment says which criterion.
+//! **Stage 6 is built for both deformer kinds**: each contributes a
+//! displacement to everything beneath it, taken from a point's rest
+//! coordinates, and the contributions sum outermost-last. **Nothing
+//! degenerate and nothing non-finite reaches geometry** — a deformer whose own
+//! transform is not invertible is inert, a composed length scale is clamped
+//! after composition, and every other fallback the documents state fires and
+//! is finite by construction ([`deforming`], [`tree`]). Where a type is shaped
+//! the way it is because a criterion demands it, the doc comment says which
+//! criterion.
 //!
 //! # The pass
 //!
 //! `docs/evaluation.md` fixes the stages and their order. One pass per frame,
 //! each stage reading only what the stages above it produced, and the one
 //! backward read is backward in *time*: a physics node reads its own
-//! **anchor** — its origin after its ancestors' transforms, with its own
-//! displacement left out — as the previous frame left it.
+//! **anchor** — as the previous frame left it. `docs/evaluation.md`, *Physics
+//! reads backwards, once*, owns what the anchor is: the ancestors' accumulated
+//! transform as stage 5 produced it, composed with the node's own composed
+//! transform including a deformer's displacement of its origin, and excluding
+//! its own simulation's.
 //!
 //! | | Stage | Produces |
 //! |---|---|---|
@@ -50,17 +55,16 @@
 //! | 3 | Binding evaluation | Each binding's interpolated contribution |
 //! | 4 | Composition | Each node's own composed transform, and one accumulated deformation per node |
 //! | 5 | Tree transform | Each node's final transform, an affine matrix composed from its ancestors' |
-//! | 6 | Deformer evaluation | Each deformer's displacement, applied beneath it |
+//! | 6 | Deformer evaluation | Each deformer's displacement, applied beneath it — see [`crate::deforming`] |
 //! | 7 | Render | The frame — **S5's, and nothing here produces it** |
 //!
-//! [`Runtime::advance`] runs stages 1 to 5 and yields a [`Pose`]. It will run
-//! stage 6 when there is a deformation model for it to run.
+//! [`Runtime::advance`] runs stages 1 to 6 and yields a [`Pose`].
 //!
 //! Physics sits either side of that list rather than in it: it reads its own
 //! anchor as the previous frame left it, before stage 1, because a physics
 //! output is a **base driver**; its displacement joins the sum at the end of
-//! stage 4; and the anchor the next frame reads is written at the end of
-//! stage 5. See [`crate::physics`].
+//! stage 4; and the anchor the next frame reads is written in two pieces, one
+//! either side of stage 6. See [`crate::physics`].
 //!
 //! # The precision the pass evaluates in
 //!
@@ -79,8 +83,10 @@
 pub mod clamp;
 mod composing;
 pub mod counters;
+mod deforming;
 mod driving;
 pub mod handle;
+mod influence;
 pub mod input;
 mod physics;
 pub mod pose;
