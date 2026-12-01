@@ -33,10 +33,13 @@ concurrency:
   # `cancelled` check that blocks the merge even though its twin is green. `enforce_admins` is
   # on, so nobody can override it.
   #
-  # Putting both events in one group would not have fixed it either: `cancel-in-progress` would
-  # then reliably leave a *cancelled* check under a required name, which is the same block. The
-  # fix is below -- do not double-trigger in the first place.
-  group: push-gates-${{ github.event.pull_request.head.ref || github.ref_name }}
+  # Putting both events in one group does not fix it either, and the first attempt at this
+  # change did exactly that and was caught by its own pull request: the `pull_request` run --
+  # skipped, carrying no gate -- cancelled the `push` run that carried all of them, leaving
+  # three `cancelled` checks under required names. A skipped run must never be able to cancel
+  # a real one, so the event is part of the key. A push still supersedes the previous push for
+  # its branch, which is the only superseding wanted.
+  group: push-gates-${{ github.event_name }}-${{ github.event.pull_request.head.ref || github.ref_name }}
   cancel-in-progress: true
 
 # One run per commit, and one check per required name.

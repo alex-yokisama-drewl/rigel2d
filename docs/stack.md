@@ -188,6 +188,11 @@ same-repo pull request's checks are already on its head commit before the pull r
 job is skipped when the pull request comes from this repository. A skipped job reports as
 successful to branch protection, so the required contexts stay satisfied by the push run.
 
+**A skipped run must never be able to cancel a real one**, so the concurrency group is keyed by
+event as well as branch. The first attempt at this change keyed both events together and was
+caught by its own pull request: the skipped `pull_request` run cancelled the `push` run carrying
+every gate, leaving three `cancelled` checks under required names.
+
 **Because running both produced a merge block, not just wasted minutes.** Both runs attach check
 runs under the same required context names to the same commit, so a macOS job the runner queue
 times out at fifteen minutes leaves a `cancelled` check that blocks the merge although its twin
