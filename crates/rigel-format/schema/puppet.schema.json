@@ -697,7 +697,10 @@
         "parameter": {
           "$ref": "#/$defs/identifier"
         },
-        "blend_duration": {
+        "blend_in_duration": {
+          "$ref": "#/$defs/non_negative"
+        },
+        "blend_out_duration": {
           "$ref": "#/$defs/non_negative"
         },
         "keyframes": {

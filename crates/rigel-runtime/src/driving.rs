@@ -527,7 +527,8 @@ mod tests {
         Track {
             id: Id(1),
             parameter: Id(2),
-            blend_duration: 0.0,
+            blend_in_duration: 0.0,
+            blend_out_duration: 0.0,
             keyframes,
         }
     }
@@ -583,7 +584,7 @@ mod tests {
     /// a blend duration later, monotonically and with no residue at either
     /// end.
     #[test]
-    fn a_released_track_falls_to_nothing_over_its_own_blend_duration() {
+    fn a_released_track_falls_to_nothing_over_its_own_blend_out_duration() {
         let animation = ending(EndBehaviour::Release, 1.5);
         let blend = 0.75;
         assert_eq!(blend_weight(&animation, 1.5, blend), 1.0);
@@ -608,7 +609,7 @@ mod tests {
     }
 
     /// Two tracks of one animation release at different rates, because
-    /// `blend_duration` is the **track's** and the format defines no other
+    /// `blend_out_duration` is the **track's** and the format defines no other
     /// (`docs/format.md`, *How an animation ends*).
     #[test]
     fn two_tracks_of_one_animation_blend_out_at_their_own_rates() {
@@ -628,7 +629,7 @@ mod tests {
 
     /// A track declaring no blend cuts off at the last keyframe, which is
     /// what its file asks for — and is the behaviour every fixture carrying a
-    /// `blend_duration` of zero had before the ramp existed.
+    /// `blend_out_duration` of zero had before the ramp existed.
     #[test]
     fn a_track_declaring_no_blend_cuts_off_at_the_last_keyframe() {
         let animation = ending(EndBehaviour::Release, 1.5);

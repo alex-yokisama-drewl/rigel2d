@@ -1980,13 +1980,40 @@ fn parameters_and_tracks(c: &mut Catalogue) {
         },
     );
 
+    // One per field, not one for the pair (`VAL-26`, restated 2026-12-03): a
+    // build that validates whichever field it validated before the rename
+    // satisfies a one-fixture row while the other goes unchecked.
     c.variant(
-        "rigged:blend-duration-negative",
+        "rigged:blend-in-duration-negative",
         Expect::Rejected,
-        "a track's blend duration below zero",
+        "a track's blend-in duration below zero",
         |doc| {
             doc.track(A_IDLE, TR_HEAD)
-                .insert("blend_duration".into(), json!(-0.25));
+                .insert("blend_in_duration".into(), json!(-0.25));
+        },
+    );
+
+    c.variant(
+        "rigged:blend-out-duration-negative",
+        Expect::Rejected,
+        "a track's blend-out duration below zero",
+        |doc| {
+            doc.track(A_IDLE, TR_HEAD)
+                .insert("blend_out_duration".into(), json!(-0.25));
+        },
+    );
+
+    // `VAL-33`: the superseded spelling is unmarked core data at this major,
+    // and is refused as such. This is the row that catches a rename "migrated"
+    // through the field rather than through the version rule, which the
+    // version criteria cannot see because the file declares the current one.
+    c.variant(
+        "rigged:blend-duration-old-name",
+        Expect::Rejected,
+        "a track carrying the superseded field name at the current major",
+        |doc| {
+            doc.track(A_IDLE, TR_HEAD)
+                .insert("blend_duration".into(), json!(0.25));
         },
     );
 
@@ -1996,7 +2023,8 @@ fn parameters_and_tracks(c: &mut Catalogue) {
         "one animation carrying two tracks for one parameter",
         |doc| {
             let extra = json!({
-                "blend_duration": 0.25,
+                "blend_in_duration": 0.0,
+                "blend_out_duration": 0.25,
                 "id": SPARE,
                 "keyframes": [
                     {"time": 0.0, "value": [0.0]},
@@ -2369,7 +2397,8 @@ fn triggered(doc: &mut Doc) {
         "ribbon",
         END_HOLD,
         json!([{
-            "blend_duration": 0.25,
+            "blend_in_duration": 0.0,
+            "blend_out_duration": 0.25,
             "id": TR_RIBBON,
             "keyframes": [
                 puppet::keyframe(0.0, 0.0),
@@ -2400,7 +2429,8 @@ fn ordered_parameters(doc: &mut Doc) {
         .and_then(Value::as_array_mut)
         .unwrap()
         .push(json!({
-            "blend_duration": 0.15,
+            "blend_in_duration": 0.0,
+            "blend_out_duration": 0.15,
             "id": 930,
             "keyframes": [
                 puppet::keyframe(0.0, 0.0),
@@ -2462,7 +2492,7 @@ fn animation_shape(c: &mut Catalogue) {
 
     // One animation per end behaviour, each with a known last keyframe,
     // duration and blend. The releasing one carries two tracks with different
-    // blend durations, because `blend_duration` is the track's and tracks in
+    // blend durations, because `blend_out_duration` is the track's and tracks in
     // one animation may release at different rates.
     c.variant(
         "rigged:endings",
@@ -2475,7 +2505,8 @@ fn animation_shape(c: &mut Catalogue) {
                 "held",
                 END_HOLD,
                 json!([{
-                    "blend_duration": 0.5,
+                    "blend_in_duration": 0.0,
+                    "blend_out_duration": 0.5,
                     "id": 911,
                     "keyframes": [
                         puppet::keyframe(0.0, 0.0),
@@ -2491,7 +2522,8 @@ fn animation_shape(c: &mut Catalogue) {
                 END_RELEASE,
                 json!([
                     {
-                        "blend_duration": 0.75,
+                        "blend_in_duration": 0.0,
+                        "blend_out_duration": 0.75,
                         "id": 921,
                         "keyframes": [
                             puppet::keyframe(0.0, 0.0),
@@ -2500,7 +2532,8 @@ fn animation_shape(c: &mut Catalogue) {
                         "parameter": P_HEAD_TURN,
                     },
                     {
-                        "blend_duration": 0.2,
+                        "blend_in_duration": 0.0,
+                        "blend_out_duration": 0.2,
                         "id": 922,
                         "keyframes": [
                             {"time": 0.0, "value": [0.0, 0.0]},
@@ -3023,7 +3056,8 @@ fn pad_past_the_aggregate_keyframe_limit(doc: &mut Doc) {
             .map(|at| json!({"time": at as f64, "value": vec![0.0; axes]}))
             .collect();
         tracks.push(json!({
-            "blend_duration": 0.0,
+            "blend_in_duration": 0.0,
+            "blend_out_duration": 0.0,
             "id": id,
             "keyframes": keyframes,
             "parameter": parameter,
@@ -3723,14 +3757,15 @@ const NEAR_FLOAT_LIMIT: f64 = 3.0e38;
 
 /// A track that holds one value for a second, blending in over nothing.
 ///
-/// `blend_duration` is zero deliberately: a track blends in over its declared
+/// `blend_out_duration` is zero deliberately: a track blends in over its declared
 /// duration, so any other figure would make every expectation below depend on
 /// how many frames had passed since the animation started. The blend itself is
 /// `END-3`'s, over `rigged:endings`, where it is the subject rather than a
 /// confound.
 fn flat_track(id: u64, parameter: u64, value: f64) -> Value {
     json!({
-        "blend_duration": 0.0,
+        "blend_in_duration": 0.0,
+        "blend_out_duration": 0.0,
         "id": id,
         "keyframes": [puppet::keyframe(0.0, value), puppet::keyframe(1.0, value)],
         "parameter": parameter,

@@ -1860,7 +1860,14 @@ fn an_aggregate_limit_exists_where_the_per_item_limits_multiply() {
 /// that stops that working.
 #[test]
 fn a_track_carries_no_field_saying_how_it_composes() {
-    const TRACK_KEYS: &[&str] = &["id", "parameter", "blend_duration", "keyframes", "x"];
+    const TRACK_KEYS: &[&str] = &[
+        "id",
+        "parameter",
+        "blend_in_duration",
+        "blend_out_duration",
+        "keyframes",
+        "x",
+    ];
     const KEYFRAME_KEYS: &[&str] = &["time", "value", "interpolation", "control_points", "x"];
 
     for name in ["rigged", "rigged:mixed-interpolation", "rigged:endings"] {

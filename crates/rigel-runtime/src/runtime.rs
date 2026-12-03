@@ -490,7 +490,7 @@ impl Runtime {
     /// completed*, which a stop taking effect immediately satisfies.
     ///
     /// **A stop is not a release**, which is why it does not use
-    /// `blend_duration`. `docs/format.md`, *How an animation ends*, settles
+    /// `blend_out_duration`. `docs/format.md`, *How an animation ends*, settles
     /// that the duration is measured from the moment a track leaves the sum,
     /// and names the two things that release a track: the playhead reaching
     /// the last keyframe under the `release` end behaviour, and a **clearing
@@ -1116,7 +1116,7 @@ mod tests {
 
         /// The two blend durations of [`releasing`]'s one animation.
         ///
-        /// Different deliberately: `blend_duration` is the **track's**, and
+        /// Different deliberately: `blend_out_duration` is the **track's**, and
         /// the format defines no duration for an animation, so two tracks of
         /// one animation release at different rates
         /// (`docs/format.md`, *How an animation ends*).
@@ -1151,7 +1151,8 @@ mod tests {
             Track {
                 id,
                 parameter,
-                blend_duration: 0.0,
+                blend_in_duration: 0.0,
+                blend_out_duration: 0.0,
                 keyframes: vec![
                     Keyframe {
                         time: 0.0,
@@ -1349,9 +1350,9 @@ mod tests {
         fn releasing() -> Puppet {
             let mut puppet = subject();
             let mut slow = flat(Id(81), BASE, vec![1.0], Interpolation::Linear);
-            slow.blend_duration = SLOW_BLEND;
+            slow.blend_out_duration = SLOW_BLEND;
             let mut quick = flat(Id(82), ORDER, vec![1.0], Interpolation::Linear);
-            quick.blend_duration = QUICK_BLEND;
+            quick.blend_out_duration = QUICK_BLEND;
             let mut animation = animation(RELEASED, slow, EndBehaviour::Release);
             animation.tracks.push(quick);
             puppet.animations = vec![animation];

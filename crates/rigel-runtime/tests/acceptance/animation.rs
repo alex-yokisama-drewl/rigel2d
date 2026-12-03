@@ -1587,7 +1587,7 @@ fn end_2_a_holding_animation_contributes_until_it_is_stopped() {
     );
 
     runtime.stop(handle);
-    let blend_frames = (track.blend_duration * 60.0).ceil() as u32 + 2;
+    let blend_frames = (track.blend_out_duration * 60.0).ceil() as u32 + 2;
     for _ in 0..blend_frames {
         runtime.advance(support::frame());
     }
@@ -1598,7 +1598,7 @@ fn end_2_a_holding_animation_contributes_until_it_is_stopped() {
     );
 }
 
-/// END-3 — **release blends out**, over each track's own `blend_duration`,
+/// END-3 — **release blends out**, over each track's own `blend_out_duration`,
 /// and stays there.
 ///
 /// The two tracks of the releasing animation declare different durations
@@ -1618,7 +1618,7 @@ fn end_3_a_releasing_animation_blends_out_over_each_tracks_own_duration() {
         .tracks
         .clone();
     assert!(
-        tracks.len() >= 2 && tracks[0].blend_duration != tracks[1].blend_duration,
+        tracks.len() >= 2 && tracks[0].blend_out_duration != tracks[1].blend_out_duration,
         "the releasing animation must carry two tracks with different blend durations"
     );
     let length = length_of(&puppet, animation);
@@ -1662,12 +1662,12 @@ fn end_3_a_releasing_animation_blends_out_over_each_tracks_own_duration() {
         };
         let mut previous = distance(&at_the_end[index]);
         for step in 1..=16 {
-            let at = length + track.blend_duration * f64::from(step) / 16.0;
+            let at = length + track.blend_out_duration * f64::from(step) / 16.0;
             let now = distance(&sample_at(at)[index]);
             assert!(
                 now <= previous,
                 "the blend went back up between {} and {at}",
-                at - track.blend_duration / 16.0
+                at - track.blend_out_duration / 16.0
             );
             if step == 8 {
                 assert!(
@@ -1679,12 +1679,12 @@ fn end_3_a_releasing_animation_blends_out_over_each_tracks_own_duration() {
             previous = now;
         }
         assert_eq!(
-            sample_at(length + track.blend_duration)[index],
+            sample_at(length + track.blend_out_duration)[index],
             resting[index],
             "the track still contributed after its own blend duration"
         );
         assert_eq!(
-            sample_at(length + track.blend_duration * 4.0)[index],
+            sample_at(length + track.blend_out_duration * 4.0)[index],
             resting[index],
             "the track came back after its blend had completed"
         );

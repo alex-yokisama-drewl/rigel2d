@@ -369,13 +369,16 @@ pub(crate) struct ResolvedChain {
     pub(crate) directions: Vec<[f32; 2]>,
 }
 
-/// A track's blend duration, sanitised once at install.
+/// A track's blend-out duration, sanitised once at install.
 ///
 /// See [`ResolvedTrack::blend`] for why the sanitising is here and not in the
 /// frame loop.
+///
+/// **The blend-in duration is not read here yet.** It is stored and validated;
+/// honouring it needs the entry clock, which is a later task of this feature.
 fn blend_of(track: &Track) -> f64 {
-    if track.blend_duration.is_finite() && track.blend_duration > 0.0 {
-        track.blend_duration
+    if track.blend_out_duration.is_finite() && track.blend_out_duration > 0.0 {
+        track.blend_out_duration
     } else {
         0.0
     }
@@ -428,7 +431,7 @@ pub(crate) struct ResolvedTrack {
     pub(crate) inert: bool,
     /// How long this track takes to blend out, in seconds.
     ///
-    /// The stored `blend_duration`, **sanitised here rather than in the frame
+    /// The stored `blend_out_duration`, **sanitised here rather than in the frame
     /// loop**: negative and non-finite are refused by the validator
     /// (`blend-duration-negative`, `numbers-finite`, `VAL-26`), so either can
     /// only arrive through an install of a puppet nothing validated — and an
@@ -1898,7 +1901,8 @@ mod tests {
                 tracks: vec![Track {
                     id: Id(61),
                     parameter: Id(22),
-                    blend_duration: 0.0,
+                    blend_in_duration: 0.0,
+                    blend_out_duration: 0.0,
                     keyframes: vec![Keyframe {
                         time: 0.0,
                         value: vec![0.0],

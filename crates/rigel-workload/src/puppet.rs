@@ -836,7 +836,8 @@ impl<'a> Builder<'a> {
                 // parameter count.
                 let plan = &plans[at];
                 json!({
-                    "blend_duration": self.rng.real(0.0, 0.5),
+                    "blend_in_duration": 0.0,
+                    "blend_out_duration": self.rng.real(0.0, 0.5),
                     "id": self.ids.next(),
                     "keyframes": self.keyframes(*keyframes, shape.seconds, &plan.ranges),
                     "parameter": plan.id,

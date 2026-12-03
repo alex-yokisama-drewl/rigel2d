@@ -611,8 +611,15 @@ fn val_26_a_tracks_keyframes_are_validated() {
             "rigged:keyframe-outside-declared-range",
             Rule::KeyframeWithinDeclaredRange,
         ),
+        // One fixture per field, as `VAL-26` restated 2026-12-03 requires: a
+        // build that validates whichever field it validated before the rename
+        // passes a one-fixture row while the other field goes unchecked.
         (
-            "rigged:blend-duration-negative",
+            "rigged:blend-in-duration-negative",
+            Rule::BlendDurationNonNegative,
+        ),
+        (
+            "rigged:blend-out-duration-negative",
             Rule::BlendDurationNonNegative,
         ),
     ];

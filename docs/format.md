@@ -520,9 +520,24 @@ duplicate inexpressible and needs no rule — loses on legibility: it makes the 
 both key and reference, and a third party reading the JSON is the case this format exists to
 serve.
 
-A track carries a **`blend_duration`**. [security.md](concerns/security.md), by way of `VAL-26`,
-requires a track's keyframe times, values and blend durations to be validated, and nothing
-defined one until here.
+A track carries **two blend durations**: a **`blend_in_duration`**, over which it reaches full
+strength after entering the sum, and a **`blend_out_duration`**, over which it falls to nothing
+after leaving. [security.md](concerns/security.md), by way of `VAL-26`, requires a track's
+keyframe times, values and blend durations to be validated, and nothing defined them until here.
+
+**Two numbers and not one**, because a track released at the end of a long fade-in would
+otherwise ramp down over the duration it ramped up with — an authoring constraint nobody asked
+for. **Both are always written, even at zero.** *Absent is zero* is what a **reader** does with
+a field a stranger's writer left out; it is not a licence for ours to omit one, because
+[Canonical serialisation](#canonical-serialisation-and-where-zip-fights-it-proposed) binds omit-when-default to exactly
+the fields this document gives a default, and these are not among them.
+
+**The leaving one was called `blend_duration`** before the entering one existed. The rename cost
+a major version, which is what [The version is readable on its own](#the-version-is-readable-on-its-own-proposed)
+says it must: a file carrying the old spelling meets no rule at the current major and is refused
+as unmarked core data rather than migrated. An unqualified name sitting beside a qualified one
+would have been free and is the thing this format cannot afford, because a third party reading
+the JSON is the case it exists to serve.
 
 **A track composes additively and carries no field that says so.** Its contribution is a
 keyframe-curve value less the parameter's neutral keypoint, summed with the parameter's base
@@ -567,14 +582,14 @@ not, so the validator checks it, along with every control value being finite
 
 **An animation declares what happens at its last keyframe**: it loops (restarts), holds (keeps
 contributing its final values until stopped), or releases (stops contributing, blending out over
-**each track's own `blend_duration`**, which is the only duration this format defines — so
-tracks within one animation may release at different rates, deliberately). It is written
+**each track's own `blend_out_duration`** — so tracks within one animation may release at
+different rates, deliberately). It is written
 always, because no default is stated for it. **It is not a
 type field**: looping is not a different kind of animation, it is one of the answers to the
 question of what happens at the end, and that is the thing that actually differs between a
 breathing idle, a one-off emote and a state a puppet moves into and stays in.
 
-**What `blend_duration` is measured from: the moment the track leaves the sum.** One clock,
+**What `blend_out_duration` is measured from: the moment the track leaves the sum.** One clock,
 started by whichever thing released the track — the playhead reaching the last keyframe under
 the `release` end behaviour, or a clearing event, whichever comes first. The ramp is a function
 of how long ago the release began and of nothing else, and the playhead goes on running under

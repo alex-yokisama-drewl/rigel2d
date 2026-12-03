@@ -15,7 +15,7 @@ new major, and when a file at the superseded major is refused by name with no mi
 
 ## Status
 
-**Current task:** 3 — the format carries both fields
+**Current task:** 4 — the version break
 **Blocked on:** nothing
 
 ---
@@ -216,15 +216,17 @@ phrased over *a* superseded version. `BRK-3` is now ambiguous and is a finding f
 `deformation-acceptance.md`: *the new major* and *the superseded major* are singular and were
 written when there was one of each.
 
-### 3. The format carries both fields — `todo`
+### 3. The format carries both fields — `done`
 
-`Track` gains `blend_in_duration` and renames `blend_duration`; `TRACK_KEYS`, the decoder, the
-writer's canonical order and the validator follow. A negative or non-finite value in either is
-refused by its own named rule with its own rejected fixture. **Both fields are always written**
-— see the decision below — and `format.md` says so where it states the canonical rule.
+Both fields are on `Track`, in `TRACK_KEYS`, in the decoder, in the writer and in the published
+JSON schema. One rule covers both with the violation naming the field; `rigged:blend-in-duration-negative`
+and `rigged:blend-out-duration-negative` replace the single fixture, and
+`rigged:blend-duration-old-name` carries `VAL-33` — the superseded spelling refused as unmarked
+core data. `format.md` describes both fields and why both are always written. The whole suite is
+green and recorded.
 
-**Done when:** `BLEND-1`, `VAL-26` and `VAL-33` hold, both fields round-trip byte-identically,
-each rule has a fixture refused by name, and `cargo test -p rigel-format` passes.
+**Still at version 2.1** — the bump is task 4, so the branch is deliberately inconsistent until
+then: the shape has changed and the declared version has not.
 
 ### 4. The version break — `todo`
 
@@ -235,7 +237,18 @@ refused by name. The fixture corpus regenerates and its digest manifest with it.
 **Done when:** `BRK-1` and `BRK-3` hold for this break, no code path converts 2.x to 3.x, and the
 catalogue and the digest manifest agree with the corpus.
 
-### 5. The runtime honours a blend-in — `todo`
+### 5. Commission the acceptance tests — `todo`
+
+The criteria exist; the **tests** for `BLEND-1` to `BLEND-6`, `VER-7` to `VER-9` and `VAL-33` do
+not. Dispatch an agent that has **not** seen tasks 3, 4 or 6 and does not read the runtime, to
+write them from the criteria alone, with the `rigged:blending` fixture they need. They are
+expected to **fail** on arrival for everything task 6 then builds — that is the point, and a
+test that passes before task 6 is a test asserting nothing.
+
+**Done when:** each criterion has a test, the `BLEND-` tests fail for the stated reason, and the
+format and version tests pass.
+
+### 6. The runtime honours a blend-in — `todo`
 
 `Playback` gains the entry accumulator; `play` and `raise` reset it, `advance_playheads` advances
 and clamps it, `seek` and the loop wrap leave it alone. `blend_weight` multiplies the blend-in
@@ -245,7 +258,7 @@ ramp with the blend-out ramp it already computes.
 blend-in; a scrub does not re-blend; a loop wrap does not re-blend; the per-frame allocation
 counter is still zero; `scripts/test-record.sh` records a pass.
 
-### 6. Finish — `todo`
+### 7. Finish — `todo`
 
 Review, route the handoff, documentation sweep, move `plan.md` on and delete this file.
 
@@ -290,6 +303,17 @@ See *Decisions* above; they move out at finish.
   feature's scope; the row is rewritten at finish.
 
 **Traps:**
+- **The fixture corpus is committed, not generated at test time.** 186 `.rigel2d` files live in
+  `crates/rigel-format/tests/fixtures/` and the reader tests read *those*, so a change to the
+  generator leaves the suite failing with `unmarked-data` on a fixture that is correct when
+  regenerated. `cargo run -p rigel-fixtures -- crates/rigel-format/tests/fixtures` is the
+  regeneration, and `scripts/fixtures-check.sh` prints it. Cost 20 minutes of looking for a
+  decoder bug that was not there.
+- **Three places list a track's members and all three must move together**: `TRACK_KEYS` in
+  `decode.rs`, the published `schema/puppet.schema.json`, and a second `TRACK_KEYS` inside
+  `tests/acceptance/animation_shape.rs`. The schema and the acceptance copy fail separately and
+  later than the decoder, so fixing the first and running the crate's unit tests looks like
+  success.
 
 **Assumptions:**
 - Nothing is published, so the major break costs a fixture regeneration and not a migration
@@ -298,6 +322,14 @@ See *Decisions* above; they move out at finish.
   owner's word. The owner chose the rename on 2026-12-03 with that cost stated.
 
 **Deferred:**
+- **The generated workload stores a zero blend-in**, where it draws a random blend-out. Giving it
+  a draw of its own would reorder the RNG stream and change every generated puppet, which is
+  churn a rename does not need. It costs no fidelity: a blend-in adds no per-frame work beyond a
+  multiply that already happens.
+- **`SUPERSEDED_MAJOR` is a single constant and there are now two superseded majors.** Major 1
+  carries the pre-deformation shapes and major 2 carries `blend_duration`; `superseded-part-deformer`
+  must stay at 1 and this break's fixture must declare 2. Task 4's to resolve, and the same
+  ambiguity the acceptance planner found in `BRK-3`.
 - The clearing-event release clock, with the scene that raises events.
 - **A track entering while it is still blending out** — the flapping-source case. The acceptance
   planner raised it as unsettled, which it is in the documents. It is **unreachable in this

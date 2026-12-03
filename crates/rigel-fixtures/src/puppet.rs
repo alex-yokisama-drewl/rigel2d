@@ -1107,7 +1107,8 @@ fn animations() -> Vec<Value> {
         "name": "idle",
         "tracks": [
             {
-                "blend_duration": 0.25,
+                "blend_in_duration": 0.0,
+                "blend_out_duration": 0.25,
                 "id": TR_HEAD,
                 "keyframes": [
                     {"time": 0.0, "value": [0.0]},
@@ -1117,7 +1118,8 @@ fn animations() -> Vec<Value> {
                 "parameter": P_HEAD_TURN,
             },
             {
-                "blend_duration": 0.1,
+                "blend_in_duration": 0.0,
+                "blend_out_duration": 0.1,
                 "id": TR_LEAN,
                 "keyframes": [
                     {"time": 0.0, "value": [0.0, 0.0]},

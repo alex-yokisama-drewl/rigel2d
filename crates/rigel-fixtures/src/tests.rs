@@ -927,7 +927,9 @@ fn the_endings_fixture_carries_one_animation_per_end_behaviour() {
     );
     // "each with a known last keyframe, duration and blend"
     for (_, track) in tracks_of(puppet) {
-        assert!(track["blend_duration"].as_f64().is_some_and(f64::is_finite));
+        for field in ["blend_in_duration", "blend_out_duration"] {
+            assert!(track[field].as_f64().is_some_and(f64::is_finite));
+        }
         assert!(track["keyframes"].as_array().unwrap().len() >= 2);
     }
     // The releasing animation blends out at two different rates, which is the
@@ -940,7 +942,7 @@ fn the_endings_fixture_carries_one_animation_per_end_behaviour() {
         .as_array()
         .unwrap()
         .iter()
-        .map(|t| t["blend_duration"].to_string())
+        .map(|t| t["blend_out_duration"].to_string())
         .collect();
     assert_eq!(
         rates.len(),

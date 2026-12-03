@@ -162,7 +162,13 @@ pub enum Rule {
     /// A keyframe's value is within the declared range of the parameter its
     /// track drives (`VAL-26`).
     KeyframeWithinDeclaredRange,
-    /// A track's blend duration is at or above zero (`VAL-26`).
+    /// Each of a track's blend durations is at or above zero (`VAL-26`).
+    ///
+    /// **One rule over two fields**, with the violation naming which. The
+    /// criterion asks for a fixture per field rather than a rule per field,
+    /// because what it has to catch is a build validating whichever field it
+    /// validated before the rename and leaving the other unchecked — which two
+    /// fixtures catch and one does not, whatever the rule is called.
     BlendDurationNonNegative,
     /// An animation carries at most one track for any one parameter (`VAL-27`).
     AtMostOneTrackPerParameter,
@@ -1399,14 +1405,18 @@ impl<'a> Checks<'a> {
                 driven.entry(track.parameter).or_default().push(track.id);
                 self.segments(animation.id, track);
 
-                if track.blend_duration < 0.0 {
-                    let found = track.blend_duration;
-                    self.violate(
-                        Rule::BlendDurationNonNegative,
-                        vec![animation.id, track.id],
-                        Some("blend_duration"),
-                        format!("{found} is below zero"),
-                    );
+                for (field, found) in [
+                    ("blend_in_duration", track.blend_in_duration),
+                    ("blend_out_duration", track.blend_out_duration),
+                ] {
+                    if found < 0.0 {
+                        self.violate(
+                            Rule::BlendDurationNonNegative,
+                            vec![animation.id, track.id],
+                            Some(field),
+                            format!("{found} is below zero"),
+                        );
+                    }
                 }
 
                 let mut previous: Option<f64> = None;
@@ -2063,7 +2073,8 @@ impl<'a> Checks<'a> {
 
         for animation in &puppet.animations {
             for track in &animation.tracks {
-                self.number(track.id, "blend_duration", track.blend_duration);
+                self.number(track.id, "blend_in_duration", track.blend_in_duration);
+                self.number(track.id, "blend_out_duration", track.blend_out_duration);
                 for keyframe in &track.keyframes {
                     self.number(track.id, "time", keyframe.time);
                     for coordinate in &keyframe.value {
@@ -2436,7 +2447,8 @@ mod tests {
                 tracks: vec![Track {
                     id: Id(41),
                     parameter: Id(20),
-                    blend_duration: 0.25,
+                    blend_in_duration: 0.0,
+                    blend_out_duration: 0.25,
                     keyframes: vec![
                         Keyframe {
                             interpolation: crate::puppet::Interpolation::Linear,
@@ -3775,25 +3787,38 @@ mod tests {
         outside.animations[0].tracks[0].keyframes[1].value = vec![1.5];
         assert_names(&outside, Rule::KeyframeWithinDeclaredRange);
 
-        let mut blend = subject();
-        blend.animations[0].tracks[0].blend_duration = -0.25;
-        assert_names(&blend, Rule::BlendDurationNonNegative);
+        // Each field in its own right (`VAL-26`): a build that checks
+        // whichever one it checked before the rename passes the other's case.
+        let mut leaving = subject();
+        leaving.animations[0].tracks[0].blend_out_duration = -0.25;
+        assert_names(&leaving, Rule::BlendDurationNonNegative);
+
+        let mut entering = subject();
+        entering.animations[0].tracks[0].blend_in_duration = -0.25;
+        assert_names(&entering, Rule::BlendDurationNonNegative);
     }
 
     /// `VAL-26` asks each of these to name the animation **and** the track, and
     /// a track is reachable only through the animation that holds it.
     #[test]
     fn a_track_rejection_names_the_animation_and_the_track() {
-        let mut broken = subject();
-        broken.animations[0].tracks[0].blend_duration = -1.0;
-        let found = validate(&broken).expect_err("a negative blend duration is rejected");
-        let named = found
-            .iter()
-            .find(|broken| broken.rule == Rule::BlendDurationNonNegative)
-            .expect("the rule");
-        assert!(named.offenders.contains(&Id(40)), "the animation");
-        assert!(named.offenders.contains(&Id(41)), "the track");
-        assert_eq!(named.field.as_deref(), Some("blend_duration"));
+        for field in ["blend_in_duration", "blend_out_duration"] {
+            let mut broken = subject();
+            match field {
+                "blend_in_duration" => broken.animations[0].tracks[0].blend_in_duration = -1.0,
+                _ => broken.animations[0].tracks[0].blend_out_duration = -1.0,
+            }
+            let found = validate(&broken).expect_err("a negative blend duration is rejected");
+            let named = found
+                .iter()
+                .find(|broken| broken.rule == Rule::BlendDurationNonNegative)
+                .expect("the rule");
+            assert!(named.offenders.contains(&Id(40)), "the animation");
+            assert!(named.offenders.contains(&Id(41)), "the track");
+            // Which field, and not merely which rule: one rule covers both, so
+            // the field is what tells a reader where to look.
+            assert_eq!(named.field.as_deref(), Some(field));
+        }
     }
 
     // --------------------------------- segments, triggers and the ending
