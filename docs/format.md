@@ -261,8 +261,9 @@ is the flag **or** the presence of a mapping, and
 
 **A defaulted field is absent when it holds its default.** Without the rule a writer that omits a
 default and one that spells it out produce different bytes for the same puppet. The one
-deliberate exception is `composition_mode`, under
-[an animation and its tracks](#an-animation-and-its-tracks-proposed).
+deliberate exception is `composition_mode`, the **puppet's** own field, which is always written
+even though it holds the only value the format defines. It concerns deformations and transforms
+and not tracks, and the reason it is excepted is stated where the field is.
 
 **The rule binds exactly the fields this document gives a default**, and no others — the physics
 constants, the puppet's gravity. A field with no stated default is **always written**, even where
@@ -542,12 +543,11 @@ a field a stranger's writer left out; it is not a licence for ours to omit one, 
 [Canonical serialisation](#canonical-serialisation-and-where-zip-fights-it-proposed) binds omit-when-default to exactly
 the fields this document gives a default, and these are not among them.
 
-**The leaving one was called `blend_duration`** before the entering one existed. The rename cost
-a major version, which is what [The version is readable on its own](#the-version-is-readable-on-its-own-proposed)
-says it must: a file carrying the old spelling meets no rule at the current major and is refused
-as unmarked core data rather than migrated. An unqualified name sitting beside a qualified one
-would have been free and is the thing this format cannot afford, because a third party reading
-the JSON is the case it exists to serve.
+**A file carrying the old spelling meets no rule at the current major** and is refused as
+unmarked core data rather than migrated;
+[the version section](#the-version-is-readable-on-its-own-proposed) carries that break and what
+it cost. An unqualified name sitting beside a qualified one would have been free, and is what
+this format cannot afford: a third party reading the JSON is the case it exists to serve.
 
 **A track composes additively and carries no field that says so.** Its contribution is a
 keyframe-curve value less the parameter's neutral keypoint, summed with the parameter's base
@@ -864,6 +864,11 @@ rules it cannot:
   defects and a rejection names one. Neither reaches a physics node's per-axis lists, which
   carry no curve;
 - a track's keyframes ordered in time, with values within the parameter's range;
+- **each of a track's two blend durations finite and at or above zero**, named separately in a
+  rejection so a reader knows which end is wrong. Either may be **absent**, which reads as zero
+  and is not a defect — unlike an animation's `end_behaviour` below, whose absence is one,
+  because a missing duration has an answer every build agrees on and a missing end behaviour
+  does not;
 - **a Bézier segment's control times inside the segment, endpoints included.** The reader checks it because Cubism
   guarantees it and a stranger's writer need not. This rule is gated on the mode, deliberately: a
   control time means nothing without a segment to lie inside;
@@ -920,10 +925,10 @@ rules it cannot:
 - enumerated values known, or under `x`, or unfamiliar in a file declaring a later minor version
   — see [an unfamiliar value in a field this build knows](#an-unfamiliar-value-in-a-field-this-build-knows-proposed).
 
-**Nothing has shipped, so a change to what a track means needs no migration.** The format is at
-3.1 and no file exists outside this repository's own fixtures, which are regenerated. That is
-the reason this round could change how tracks compose at all, and the reason a track's blend
-duration could be renamed rather than lived with. It expires at the first release.
+**Nothing has shipped, so a change to what a track means needs no migration.** No file exists
+outside this repository's own fixtures, which are regenerated, and
+[the version section](#the-version-is-readable-on-its-own-proposed) carries where the format has
+got to and what each break cost. This licence expires at the first release.
 
 A generated puppet doubles as the conformance fixture proving a third party can write a valid
 one, which [platform.md](requirements/platform.md) already requires for its own reasons.

@@ -146,10 +146,12 @@ pub(crate) fn advance_playheads(resolved: &Resolved, playback: &mut [Playback], 
 /// all. That exactness is load-bearing: every `DET` criterion and every
 /// committed fixture expectation is read off a track at full weight.
 ///
-/// **The shape is the cubic smoothstep's complement, `1 − (3t² − 2t³)`.**
-/// `docs/evaluation.md` requires only that the transition be continuous and
-/// says nothing about the shape, so this is a decision rather than a reading
-/// — see `docs/wip/s4-evaluation-pass.md`. Linear satisfies the letter of it:
+/// **The shape is the cubic smoothstep's complement, `1 − (3t² − 2t³)`**, and
+/// `docs/evaluation.md`, *A track adds to its parameter*, now states it for
+/// both ends. It was a decision rather than a reading, and it was recorded
+/// only in a feature document that was deleted when that feature finished —
+/// so for two subsystems this comment cited a path that did not exist and no
+/// document carried the shape. Linear satisfies the letter of it:
 /// the contribution has no step. It kinks twice, though, once where the
 /// animation ends and once where the blend completes, and a kink in a pose's
 /// path is a visible change of speed at exactly the moment the rigger asked
@@ -159,7 +161,7 @@ pub(crate) fn advance_playheads(resolved: &Resolved, playback: &mut [Playback], 
 ///
 /// **It is the same function `docs/evaluation.md` names for a chain
 /// deformer's within-link blend, and that is a coincidence of shape rather
-/// than a rule carried over.** That one blends a point's influence across two
+/// than a rule carried over** — which that document now says too. That one blends a point's influence across two
 /// joints in space; this one blends a track's contribution across time, and
 /// nothing about the first implies the second. What does carry is the reason
 /// the document gives for choosing it there — *smoothstep's derivative
