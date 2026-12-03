@@ -15,7 +15,7 @@ new major, and when a file at the superseded major is refused by name with no mi
 
 ## Status
 
-**Current task:** 1 — the requirement states the blend-in half
+**Current task:** 2 — commission the acceptance criteria
 **Blocked on:** nothing
 
 ---
@@ -161,16 +161,13 @@ blend duration* — which is why task 1 comes before task 2.
 
 One commit each. Status: `todo` / `awaiting approval` / `done`.
 
-### 1. The requirement states the blend-in half — `todo`
+### 1. The requirement states the blend-in half — `done`
 
-`performing.md` says a released animation blends out over each track's own blend duration and
-says nothing about entering. Add the entering half in the same voice, so that task 2 has a
-requirement to write criteria from rather than a design document's claim. Anchor
-`evaluation.md`'s *into and out of* sentence to it.
-
-**Done when:** `performing.md` states that a track enters the sum over its own blend-in duration
-measured from the moment it enters, that absent is zero, and that a loop wrap is not an entry;
-`scripts/docs-check.sh` is clean; the section is still `[proposed]`.
+`performing.md` now states the entering half beside the leaving half, in *An animation is
+started by a trigger*: the duration is the track's, absent is zero, and neither a wrap nor a seek
+is an entry. It also says why nothing else covers it — *ease* smooths what the idle is added to
+and never the idle itself. `evaluation.md`'s *into and out of* sentence cites it, and says why
+one number cannot serve both ends.
 
 ### 2. Commission the acceptance criteria — `todo`
 

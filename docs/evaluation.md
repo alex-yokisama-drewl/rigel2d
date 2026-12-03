@@ -131,7 +131,13 @@ leaves the sum** and never to the playhead, so **a loop does not re-blend** — 
 re-enter the sum. **Absent is zero**: a track that declares no blend enters and leaves at full
 strength, and nothing blends in unless asked. This is what lets an author keep every transition
 into and out of a fallback behaviour continuous
-([performing.md](requirements/performing.md#what-the-puppet-does-when-its-source-drops-is-a-scene-setting-decided)).
+([performing.md](requirements/performing.md#what-the-puppet-does-when-its-source-drops-is-a-scene-setting-decided)),
+and **each half of that is a field of its own** — the entering duration and the leaving duration
+are separate numbers on a track, stated in
+[performing.md](requirements/performing.md#an-animation-is-started-by-a-trigger-and-triggers-are-puppet-data-proposed)
+and carried by [format.md](format.md#how-an-animation-ends-proposed). One number cannot serve
+both: a track released at the end of a long fade-in would ramp down over the duration it ramped
+up with, which is an authoring constraint nobody asked for.
 
 **This is the price: an animation can push a parameter but never force it to a value.** *Head
 roll exactly centred regardless of tracking* is inexpressible, because it would mean subtracting
