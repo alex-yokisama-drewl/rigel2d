@@ -164,7 +164,28 @@ blend duration* — which is why task 1 comes before task 2.
 
 ## Caught at gate
 
-- *(nothing yet)*
+- **Code cites feature documents, which are deleted by design, and nothing checks it.** Raised by
+  the owner asking whether `doc-reviewer` should move later in `C. Finish`. It should not, and
+  the reason is structural: **the deletion is what makes the citation false**, so no review
+  scheduled before step 5 can see it — at step 3 the file still exists and the pointer is
+  correct. Measured across the workspace: every completed subsystem has left these behind, and
+  every cited feature document is already gone. `docs-check.sh` reads `crates/` only for the
+  fixture catalogue, so this surface has never been checked.
+  **Dimension:** ops. **The check:** code may cite `docs/wip/plan.md`, which reaches master, and
+  never a feature document. A grep in `docs-check.sh`, firing when the comment is written rather
+  than when the file is deleted, which is the only moment it usefully can. **Report rather than
+  fail until the backlog is paid**, the pattern that file already uses for the fixture-catalogue
+  debt. Paying it is real work — each comment needs a judgement about what it should say
+  instead, and some point at reasoning with no durable home yet, the blend ramp's shape among
+  them.
+- **`doc-reviewer` never reads the `plan.md` rows a feature writes.** `C. Finish` runs the review
+  at step 3 and updates `plan.md` at step 4, so *what the next subsystem inherits* — durable text
+  that reaches master, and where drift collects — is written after the only review that would
+  read it. **Dimension:** ops. **The check:** move the review after the `plan.md` update. This is
+  the half of the owner's question that does land, and it is a separate change from the one
+  above.
+- **Deferred to `finish-cycle` by the owner on 2026-12-03**, rather than done as a small-fix
+  mid-feature.
 
 ---
 
