@@ -4333,6 +4333,77 @@ mod tests {
         crate::json::parse(&raw).expect("the schema is JSON")
     }
 
+    /// The published schema and its README state the version they describe,
+    /// and it is the version this build writes.
+    ///
+    /// **A fourth copy of the version, and the only one nothing checked.**
+    /// `rigel-format` owns it, `rigel-fixtures` repeats it, `rigel-workload`
+    /// repeats it again — and the schema directory repeats it in five more
+    /// places. It went stale at the 1→2 break and nobody noticed:
+    /// `rigel2d.schema.json` still said *This schema describes 1.1* while the
+    /// format was at 2.1, which is the evidence that this copy drifts every
+    /// time and that a reader is the only thing that has ever caught it.
+    ///
+    /// It matters more than the other copies, not less. `schema/README.md`
+    /// says the directory exists so that **a third party who runs the schema
+    /// knows exactly what they have and have not checked**, and serving that
+    /// third party is the whole reason a rename was worth a major version
+    /// (`docs/format.md`, *An animation and its tracks*). A conformance
+    /// artifact labelled at a major this build refuses tells them the one
+    /// thing it exists to get right.
+    #[test]
+    fn the_published_schema_declares_the_version_this_build_writes() {
+        let current = crate::FormatVersion::CURRENT;
+        let version = format!("{}.{}", current.major, current.minor);
+        let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("schema");
+
+        for name in ["puppet.schema.json", "rigel2d.schema.json", "README.md"] {
+            let path = directory.join(name);
+            let raw = std::fs::read(&path).unwrap_or_else(|e| panic!("{path:?} reads: {e}"));
+            let text = String::from_utf8(raw).expect("the schema directory is UTF-8");
+
+            assert!(
+                text.contains(&version),
+                "{name} states no version, or not {version}: the schema directory must say \
+                 which version it describes, because that is what a third party reads it for"
+            );
+            // Any other `<major>.<minor>` here is a version this build does
+            // not write. A superseded one is the shape a break left behind and
+            // belongs in prose about that break, not in a claim about what the
+            // schema describes — and there is no such prose in this directory,
+            // so a mention of one is drift.
+            //
+            // Matched by hand rather than by substring, because `3.1.` ends a
+            // sentence and contains `1.`, which is how the first draft of this
+            // test failed against the file it had just corrected.
+            //
+            // **Only lines that make a version claim**, because a schema is
+            // full of numbers — `1.0` is a scale's default and not a version,
+            // and the second draft failed on one.
+            for major in 1..current.major {
+                for line in text.lines() {
+                    let claim = ["version", "title", "major", "minor"]
+                        .iter()
+                        .any(|word| line.to_ascii_lowercase().contains(word));
+                    if !claim {
+                        continue;
+                    }
+                    let bytes = line.as_bytes();
+                    for (at, _) in line.match_indices(&format!("{major}.")) {
+                        let before = at.checked_sub(1).map(|i| bytes[i]);
+                        let after = bytes.get(at + 2).copied();
+                        let is_version = !matches!(before, Some(b'0'..=b'9' | b'.'))
+                            && matches!(after, Some(b'0'..=b'9'));
+                        assert!(
+                            !is_version,
+                            "{name} still mentions version {major}.x: {line:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     /// The members one `$defs` object lists, with `x` dropped: the marker is
     /// legal on any object and is not a member the core format defines.
     fn members(schema: &crate::json::Json, definition: &str) -> Vec<String> {

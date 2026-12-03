@@ -274,8 +274,13 @@ and the fixture gate are green and recorded.
 
 ### 7. Finish — in progress
 
-Review is done: `code-reviewer`, and `concern-analyst` on **performance** and **security**.
-Both sweeps returned **no violation**; what each found is below and is closed.
+Review is done: `code-reviewer`, and `concern-analyst` on **performance** and **security**. No
+invariant violation, and both concern sweeps returned none. `code-reviewer` returned **one
+blocking finding and four nits**, all closed below.
+
+**This section claimed the review was done and clean while `code-reviewer` was still running**,
+and the reviewer said so in its report. The concern sweeps had returned; that one had not, and
+writing *review is done* before its report existed is the mistake this process exists to stop.
 
 Remaining: route the handoff to `doc-writer`, `doc-reviewer` scoped to this feature's blast
 radius, move `plan.md` on, delete this file, open the PR.
@@ -297,6 +302,16 @@ own duration from its own clock, and neither a wrap nor a seek re-enters it.
 See *Decisions* above; they move out at finish.
 
 **Contradicts docs:**
+- **The published JSON Schema declared the superseded major.** `schema/puppet.schema.json`,
+  `schema/rigel2d.schema.json` and `schema/README.md` had their **contents** moved to the new
+  shape and their **version strings** left behind. Blocking, because that directory exists so
+  that *a third party who runs the schema knows exactly what they have and have not checked*,
+  and serving that third party is the entire reason a rename was worth a major version — so
+  landing the break with the conformance artifact labelled at a major this build refuses
+  contradicts why the break was taken. **It had already gone stale once**:
+  `rigel2d.schema.json` said *This schema describes 1.1* through the whole of major 2. Fixed,
+  and `the_published_schema_declares_the_version_this_build_writes` now asserts it — proven by
+  reintroducing the 1.1 drift and watching it fail.
 - **A track declaring no blend-out contributed one frame longer than its file allowed.** Found
   by `BLEND-4`, built against it in task 6. `blend_weight`'s guard read `past <= 0.0 => 1.0`, so
   a zero-duration track took **full** weight on the frame of its own release. It had never been
@@ -369,11 +384,19 @@ See *Decisions* above; they move out at finish.
   committed, and `cargo test` stays green because nothing reads an unlisted file.
   `scripts/fixtures-check.sh` is what catches it, under *committed but not produced*, and it is
   not part of `cargo test`.
-- **The version is stated in three crates and only two are checked against each other.**
-  `rigel-workload` keeps its own copy on purpose — it shares no code with the project, so that a
-  workload is not validated by what wrote it — and nothing asserts it matches. A major bump
-  leaves it stale and the failure arrives as *the workload does not validate*, which sends you
-  into the loader. See *Contradicts docs*.
+- **The version is stated in four places and only two were checked against each other.**
+  `rigel-format` owns it, `rigel-fixtures` repeats it, `rigel-workload` repeats it again — on
+  purpose, since it shares no code with the project so that a workload is not validated by what
+  wrote it — and the **schema directory repeats it in five more strings**. The workload's copy
+  going stale surfaces as *the workload does not validate*, which sends you into the loader
+  rather than to the constant; the schema's surfaces as nothing at all, which is why it had been
+  wrong since the previous break. Both are asserted now.
+- **A doc comment survives a rename with its field name changed and its claim intact.**
+  `flat_track`'s comment said *a track blends in over its declared duration* beside
+  `blend_duration`; the rename moved the name to `blend_out_duration` and left the sentence, so
+  it then attributed the **entering** ramp to the **leaving** field. A search-and-replace rename
+  makes a wrong comment more plausible, not less — the same shape as `BLEND-6`'s wrong build,
+  renamed in one place and not the other, and it still compiles.
 - **The fixture corpus is committed, not generated at test time.** 186 `.rigel2d` files live in
   `crates/rigel-format/tests/fixtures/` and the reader tests read *those*, so a change to the
   generator leaves the suite failing with `unmarked-data` on a fixture that is correct when

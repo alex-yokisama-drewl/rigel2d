@@ -32,12 +32,13 @@ use crate::handle::ParameterHandle;
 use crate::pose::Pose;
 use crate::resolve::{Resolved, ResolvedAnimation};
 
-/// Where one animation's playhead is, and whether it is running.
+/// What one animation is doing: whether it is running, where its playhead is,
+/// and how long ago its tracks entered the sum.
 ///
 /// One per animation, allocated at install, so that
-/// [`crate::Runtime::play`] writes two fields and allocates nothing — a
-/// playback command is issued at the moment a source drops, which is the
-/// moment it can least be afforded (`docs/concerns/performance.md`).
+/// [`crate::Runtime::play`] writes the fields below in place and allocates
+/// nothing — a playback command is issued at the moment a source drops, which
+/// is the moment it can least be afforded (`docs/concerns/performance.md`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Playback {
     pub(crate) playing: bool,
@@ -51,7 +52,7 @@ pub(crate) struct Playback {
     /// `docs/evaluation.md` keys the blend factor to the moment a track
     /// enters or leaves the sum **and never to the playhead**. The playhead
     /// cannot serve: a wrap would restart the ramp on every loop, and a seek
-    /// would restart it in the middle of a performance. Neither is an entry —
+    /// would restart it mid-stream. Neither is an entry —
     /// the track never left the sum, so there is nothing to re-enter
     /// (`BLEND-5`).
     ///

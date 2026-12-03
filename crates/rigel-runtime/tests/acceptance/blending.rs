@@ -851,7 +851,7 @@ fn blend_5_neither_a_wrap_nor_a_seek_re_enters_a_track() {
 
     // A seek is not an entry. Both runtimes are run past the longest ramp and
     // then sought identically; a build keying the factor to the playhead
-    // restarts the fade in the middle of a performance.
+    // restarts the fade mid-stream.
     //
     // Both animations, because **a looping playhead wraps a negative seek**
     // and *before the first keyframe* is then unobservable on the looping one:

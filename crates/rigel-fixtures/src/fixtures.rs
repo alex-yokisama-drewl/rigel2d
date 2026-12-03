@@ -3872,13 +3872,21 @@ const SMALL: f64 = 1.0;
 /// not, which is the whole of the fixture.
 const NEAR_FLOAT_LIMIT: f64 = 3.0e38;
 
-/// A track that holds one value for a second, blending in over nothing.
+/// A track that holds one value for a second, at full strength from its first
+/// frame and gone the moment it leaves the sum.
 ///
-/// `blend_out_duration` is zero deliberately: a track blends in over its declared
-/// duration, so any other figure would make every expectation below depend on
-/// how many frames had passed since the animation started. The blend itself is
-/// `END-3`'s, over `rigged:endings`, where it is the subject rather than a
-/// confound.
+/// **Both durations are zero, and for different reasons.**
+/// `blend_in_duration` is zero so that no expectation below depends on how
+/// many frames have passed since the animation started;
+/// `blend_out_duration` is zero so that the animation's end is not a confound
+/// either. Each blend is the subject somewhere it belongs — `END-3` and
+/// `BLEND-4`'s leaving half over `rigged:endings`, `BLEND-2` and the rest
+/// over `rigged:blending` — and neither belongs here.
+///
+/// The sentence this replaces said *a track blends in over its declared
+/// duration* while naming the **leaving** field. It was true of neither: no
+/// build has ever blended in over `blend_duration`, and the rename moved the
+/// name without moving the claim.
 fn flat_track(id: u64, parameter: u64, value: f64) -> Value {
     json!({
         "blend_in_duration": 0.0,

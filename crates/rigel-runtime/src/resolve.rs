@@ -444,7 +444,8 @@ pub(crate) struct ResolvedTrack {
     ///
     /// The stored `blend_out_duration`, **sanitised here rather than in the frame
     /// loop**: negative and non-finite are refused by the validator
-    /// (`blend-duration-negative`, `numbers-finite`, `VAL-26`), so either can
+    /// (`blend-in-duration-negative`, `blend-out-duration-negative`,
+    /// `numbers-finite`, `VAL-26`), so either can
     /// only arrive through an install of a puppet nothing validated — and an
     /// install cannot fail ([I4](../../../docs/invariants.md)). Zero is the
     /// answer that blends over no time and cuts off at the last keyframe,
