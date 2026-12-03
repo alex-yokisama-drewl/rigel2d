@@ -17,7 +17,15 @@ use crate::rng::Rng;
 /// It must be the current one: a workload declaring anything else would be
 /// opened under the rules for another version, and the budgets would be stated
 /// against a file no build writes.
-const VERSION_MAJOR: u64 = 2;
+///
+/// **A third copy of the version, and nothing asserts the three agree.**
+/// `rigel-format` owns it, `rigel-fixtures` repeats it and the acceptance suite
+/// asserts those two match; this one is repeated again because this generator
+/// deliberately shares no code with the project, so that a workload is not
+/// validated by the thing that wrote it. The cost is that a major bump leaves
+/// this stale, and the failure arrives as *the workload does not validate*
+/// rather than as *the generator's version is stale*.
+const VERSION_MAJOR: u64 = 3;
 const VERSION_MINOR: u64 = 1;
 
 /// The scene event the first animation waits for. One of the two

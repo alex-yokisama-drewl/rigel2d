@@ -116,6 +116,18 @@
     },
     {
       "expect": "rejected",
+      "file": "superseded-blend-duration.rigel2d",
+      "name": "superseded-blend-duration",
+      "note": "the major the blend fields superseded, carrying a track's blend_duration"
+    },
+    {
+      "expect": "rejected",
+      "file": "superseded-unreadable-body.rigel2d",
+      "name": "superseded-unreadable-body",
+      "note": "the superseded major of the blend fields, with a puppet.json that is not JSON"
+    },
+    {
+      "expect": "rejected",
       "file": "rigged.ext-unmarked.rigel2d",
       "name": "rigged:ext-unmarked",
       "note": "the same extension values with the marker removed, at the current version"
@@ -1130,7 +1142,7 @@
     }
   ],
   "version": {
-    "major": 2,
+    "major": 3,
     "minor": 1
   }
 }

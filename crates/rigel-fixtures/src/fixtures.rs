@@ -1422,10 +1422,47 @@ fn versions(c: &mut Catalogue) {
         "the superseded major, carrying a part that owns its chain deformer",
         archive_of(
             &puppet::superseded_part_deformer(),
-            SUPERSEDED_MAJOR,
+            DEFORMATION_BREAK_MAJOR,
             SUPERSEDED_MINOR,
             &[puppet::texture_payloads()[0].clone()],
         ),
+    );
+
+    // The second break, and the reason the constant above had to be named for
+    // its own break rather than called "the superseded major": there are two,
+    // and a fixture belongs to the one that produced it.
+    c.push(
+        "superseded-blend-duration",
+        Expect::Rejected,
+        "the major the blend fields superseded, carrying a track's blend_duration",
+        archive_of(
+            &puppet::superseded_blend_duration(),
+            BLEND_FIELDS_BREAK_MAJOR,
+            SUPERSEDED_MINOR,
+            &[puppet::texture_payloads()[0].clone()],
+        ),
+    );
+
+    // The same refusal with nothing readable behind it. `VER-8` pairs the two:
+    // if both are refused identically, by the version rule, then nothing read
+    // the body to decide — which is the only way to show a migration is absent
+    // rather than merely unused, since a partial migration would have to parse
+    // something first and this file gives it nothing to parse.
+    c.push(
+        "superseded-unreadable-body",
+        Expect::Rejected,
+        "the superseded major of the blend fields, with a puppet.json that is not JSON",
+        {
+            let (id, payload) = puppet::texture_payloads()[0].clone();
+            archive::write(vec![
+                Entry::new("puppet.json", b"\x00 not json, and never read".to_vec()),
+                Entry::new(
+                    "rigel2d.json",
+                    puppet::manifest(BLEND_FIELDS_BREAK_MAJOR, SUPERSEDED_MINOR).into_bytes(),
+                ),
+                Entry::new(format!("textures/{id}.png"), payload),
+            ])
+        },
     );
 }
 

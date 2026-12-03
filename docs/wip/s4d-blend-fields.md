@@ -15,7 +15,7 @@ new major, and when a file at the superseded major is refused by name with no mi
 
 ## Status
 
-**Current task:** 4 — the version break
+**Current task:** 5 — commission the acceptance tests
 **Blocked on:** nothing
 
 ---
@@ -228,14 +228,19 @@ green and recorded.
 **Still at version 2.1** — the bump is task 4, so the branch is deliberately inconsistent until
 then: the shape has changed and the declared version has not.
 
-### 4. The version break — `todo`
+### 4. The version break — `done`
 
-`FormatVersion::CURRENT` to 3.1, `SUPERSEDED_MAJOR` to 2, in both `rigel-format` and
-`rigel-fixtures`. A fixture in the superseded shape — a 2.x file carrying `blend_duration` — is
-refused by name. The fixture corpus regenerates and its digest manifest with it.
+The format is at **3.1**. `SUPERSEDED_MAJOR` became `FormatVersion::SUPERSEDED`, a list of
+`Superseded { major, because }`, and the fixtures crate's single constant split into
+`DEFORMATION_BREAK_MAJOR` and `BLEND_FIELDS_BREAK_MAJOR` — **this is the `BRK-3` ambiguity
+arriving in code**, and the comment warning against `VERSION_MAJOR - 1` was written for exactly
+this moment. `superseded-blend-duration` and `superseded-unreadable-body` are new; the corpus
+and the workload digests are regenerated, and the stale
+`rigged.blend-duration-negative.rigel2d` is deleted, which regeneration does not do.
 
-**Done when:** `BRK-1` and `BRK-3` hold for this break, no code path converts 2.x to 3.x, and the
-catalogue and the digest manifest agree with the corpus.
+`format.md` now carries a table of the breaks rather than a paragraph about the one, and
+`docs/README.md`'s claim that deformer evaluation is unbuilt — false since S4c — is corrected
+with it.
 
 ### 5. Commission the acceptance tests — `todo`
 
@@ -274,6 +279,11 @@ Review, route the handoff, documentation sweep, move `plan.md` on and delete thi
 See *Decisions* above; they move out at finish.
 
 **Contradicts docs:**
+- **`docs/README.md` said deformer evaluation was not built.** False since S4c; corrected here
+  because the same paragraph carried the version. It had survived S4c's own documentation sweep.
+- **`version.rs` claims the acceptance suite asserts that `rigel-format` and the fixture
+  catalogue agree on the version.** They do — but `rigel-workload` holds a third copy that
+  nothing compares with either, and the doc comment's wording implies the set is covered.
 - **The blend ramp's shape is decided and has no home.** `driving::blend_weight` ramps on the
   cubic smoothstep's complement and documents the choice as *a decision rather than a reading
   — see `docs/wip/s4-evaluation-pass.md`*. **That file was deleted in `4bb3260`**, when S4
@@ -303,6 +313,15 @@ See *Decisions* above; they move out at finish.
   feature's scope; the row is rewritten at finish.
 
 **Traps:**
+- **Regeneration writes fixtures and never deletes them.** A renamed fixture leaves its old file
+  committed, and `cargo test` stays green because nothing reads an unlisted file.
+  `scripts/fixtures-check.sh` is what catches it, under *committed but not produced*, and it is
+  not part of `cargo test`.
+- **The version is stated in three crates and only two are checked against each other.**
+  `rigel-workload` keeps its own copy on purpose — it shares no code with the project, so that a
+  workload is not validated by what wrote it — and nothing asserts it matches. A major bump
+  leaves it stale and the failure arrives as *the workload does not validate*, which sends you
+  into the loader. See *Contradicts docs*.
 - **The fixture corpus is committed, not generated at test time.** 186 `.rigel2d` files live in
   `crates/rigel-format/tests/fixtures/` and the reader tests read *those*, so a change to the
   generator leaves the suite failing with `unmarked-data` on a fixture that is correct when
