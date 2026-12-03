@@ -187,7 +187,14 @@ fn concern_the_frame_loop_allocates_nothing_while_a_track_blends_in() {
 /// test's job and is where the existing ones live.
 #[test]
 fn concern_a_blend_duration_of_hostile_magnitude_stays_finite() {
-    // Legal under *finite and non-negative*, which is the whole rule.
+    // **Not all of these are storable, deliberately.** A validated file cannot
+    // carry anything above the blend-duration ceiling, and `1e300` and
+    // `f64::MAX` were never storable at all — `numbers-finite` judges
+    // finiteness at single precision and has always refused them. What this
+    // defends is the runtime against a puppet that did not come from a
+    // validated file, which an install cannot refuse ([I4]). The subnormals
+    // are the real content: those are storable, and their reciprocals
+    // overflow.
     let magnitudes = [f64::MIN_POSITIVE, 5.0e-324, 1.0e-300, 1.0e300, f64::MAX];
 
     for magnitude in magnitudes {

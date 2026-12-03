@@ -20,6 +20,17 @@
         }
       ]
     },
+    "blend_duration": {
+      "description": "A track's blend duration, bounded at both ends. The ceiling is arbitrary and bounds a behaviour rather than a resource: without one, a released animation stays at near-full weight for as long as the duration says. Expressible here in full, so a third party running this schema checks the same rule the reference reader does.",
+      "allOf": [
+        {
+          "$ref": "#/$defs/non_negative"
+        },
+        {
+          "maximum": 1.25
+        }
+      ]
+    },
     "above_zero": {
       "allOf": [
         {
@@ -698,10 +709,10 @@
           "$ref": "#/$defs/identifier"
         },
         "blend_in_duration": {
-          "$ref": "#/$defs/non_negative"
+          "$ref": "#/$defs/blend_duration"
         },
         "blend_out_duration": {
-          "$ref": "#/$defs/non_negative"
+          "$ref": "#/$defs/blend_duration"
         },
         "keyframes": {
           "type": "array",

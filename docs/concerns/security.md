@@ -185,7 +185,7 @@ Record the threat model, the roles, and anything exempt here on the first planni
 - **Physics simulation constants are range-validated at load, before anything is allocated for them** — `judgment`
   → `test`, one rejected fixture per constant that admits a degenerate value. A finite file does not imply a finite simulation, and nothing downstream re-checks.
   Seeded at planning, 2026-11-27, on the physics-and-track revision.
-- **A track's keyframe times are finite and strictly ordered, its values finite and within its parameter's range, and its blend durations finite and non-negative** — `judgment`
+- **A track's keyframe times are finite and strictly ordered, its values finite and within its parameter's range, and its blend durations finite and within their bounds at both ends** — `judgment`
   → `test`, one rejected fixture per defect. Ordering is load-bearing rather than cosmetic: animation lookup seeks rather than scans, so unordered times give wrong results silently instead of failing.
   Seeded at planning, 2026-11-27, on the physics-and-track revision.
 - **Every stored collection and string has a declared limit, and the limit set and the schema agree** — `test`

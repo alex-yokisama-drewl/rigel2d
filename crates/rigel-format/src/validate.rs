@@ -170,7 +170,7 @@ pub enum Rule {
     /// because what it has to catch is a build validating whichever field it
     /// validated before the rename and leaving the other unchecked — which two
     /// fixtures catch and one does not, whatever the rule is called.
-    BlendDurationNonNegative,
+    BlendDurationWithinBounds,
     /// An animation carries at most one track for any one parameter (`VAL-27`).
     AtMostOneTrackPerParameter,
     /// An animation **declares** what happens at its last keyframe.
@@ -336,7 +336,7 @@ impl Rule {
             Rule::NumbersFinite => "numbers-finite",
             Rule::KeyframesOrdered => "keyframes-ordered",
             Rule::KeyframeWithinDeclaredRange => "keyframe-within-declared-range",
-            Rule::BlendDurationNonNegative => "blend-duration-non-negative",
+            Rule::BlendDurationWithinBounds => "blend-duration-within-bounds",
             Rule::AtMostOneTrackPerParameter => "at-most-one-track-per-parameter",
             Rule::EndBehaviourDeclared => "end-behaviour-declared",
             Rule::InterpolationOpensASegment => "interpolation-opens-a-segment",
@@ -454,38 +454,6 @@ pub struct RangeDeclaration {
 /// `None`, which [`ValidRange::max`] says why of. Finiteness
 /// is [`Rule::NumbersFinite`]'s and is enforced for every number in the file
 /// rather than only for these five.
-/// The longest blend a track may declare, in seconds, at either end.
-///
-/// **Arbitrary, and chosen by the owner on 2026-12-03 as arbitrary.** No
-/// measurement stands behind it and none would: what it bounds is not work or
-/// memory but a **behaviour**. One second was the figure first picked and
-/// `1.25` is what it became, because `rigged:blending` needs a blend-in longer
-/// than twice its loop for `BLEND-5` to span the two wraps that row asserts
-/// its premise on — so a ceiling at `1.0` would have been a figure nobody
-/// chose for a reason, paid for by re-deriving a fixture built blind. An
-/// arbitrary number that collides with real cost should move; that is what
-/// makes it arbitrary. Without a ceiling, `blend_out_duration: 1e300`
-/// is legal under *finite and non-negative*, makes an animation's release tail
-/// that long, and pins a released animation at near-full weight for longer
-/// than any stream lasts. Nothing divides badly and nothing allocates — which
-/// is why this is a value-range rule beside *at or above zero* and not a row
-/// in `limits.rs`, whose figures bound work before it runs.
-///
-/// **Low on purpose.** Raising a bound is backward compatible, since every
-/// file that was valid stays valid; lowering one is a break. So the cheap
-/// mistake is a figure that is too small and the expensive one is a figure
-/// that is too large, and this is the direction that keeps the mistake cheap
-/// while no puppet exists outside this repository's fixtures.
-///
-/// **What it does not settle** is whether refusing the file is the right
-/// answer at all. A duration of three seconds is unusual rather than
-/// dangerous, and `docs/format.md` already splits that question elsewhere —
-/// the link floor is the validator's because it protects a divisor, while *a
-/// link too short to have been meant* is Studio's warning. The same split
-/// probably belongs here, and it needs a Studio that does not exist, so the
-/// question is on the open-questions agenda and this rule stands meanwhile.
-pub const BLEND_DURATION_CEILING: f64 = 1.25;
-
 pub const RANGES: &[RangeDeclaration] = &[
     RangeDeclaration {
         constant: PhysicsConstant::Length,
@@ -615,6 +583,47 @@ pub(crate) fn verdict(opened: &crate::load::Opened) -> Result<(), Rejection> {
 fn finite(value: f64) -> bool {
     value.is_finite() && (value as f32).is_finite()
 }
+
+/// The longest blend a track may declare, in seconds, at either end.
+///
+/// **Arbitrary, and chosen by the owner on 2026-12-03 as arbitrary.** No
+/// measurement stands behind it and none would: what it bounds is not work or
+/// memory but a **behaviour**. One second was the figure first picked and
+/// `1.25` is what it became, because `rigged:blending` needs a blend-in longer
+/// than twice its loop for `BLEND-5` to span the two wraps that row asserts
+/// its premise on — so a ceiling at `1.0` would have been a figure nobody
+/// chose for a reason, paid for by re-deriving a fixture built blind. An
+/// arbitrary number that collides with real cost should move; that is what
+/// makes it arbitrary.
+///
+/// Without a ceiling the largest **storable** duration is about `3.4e38`
+/// seconds, because [`Rule::NumbersFinite`] checks finiteness at the
+/// **single** precision evaluation uses and stops there. That is some `10^31`
+/// years of release tail, and it pins a released animation at near-full weight
+/// for longer than any stream lasts.
+///
+/// **`1e300` is the figure this rule was first argued for, and it was never
+/// storable**: finite as a double, infinite as a single, so `numbers-finite`
+/// has always refused it. The argument survives the correction — `3.4e38`
+/// seconds is no more authored than `1e300` — but the worked example was
+/// wrong, and a false example in a specification is worse than none. Nothing divides badly and nothing allocates — which
+/// is why this is a value-range rule beside *at or above zero* and not a row
+/// in `limits.rs`, whose figures bound work before it runs.
+///
+/// **Low on purpose.** Raising a bound is backward compatible, since every
+/// file that was valid stays valid; lowering one is a break. So the cheap
+/// mistake is a figure that is too small and the expensive one is a figure
+/// that is too large, and this is the direction that keeps the mistake cheap
+/// while no puppet exists outside this repository's fixtures.
+///
+/// **What it does not settle** is whether refusing the file is the right
+/// answer at all. A duration of three seconds is unusual rather than
+/// dangerous, and `docs/format.md` already splits that question elsewhere —
+/// the link floor is the validator's because it protects a divisor, while *a
+/// link too short to have been meant* is Studio's warning. The same split
+/// probably belongs here, and it needs a Studio that does not exist, so the
+/// question is on the open-questions agenda and this rule stands meanwhile.
+pub const BLEND_DURATION_CEILING: f64 = 1.25;
 
 /// The rules of `docs/format.md`'s *Validation* list, over one puppet.
 ///
@@ -1447,14 +1456,14 @@ impl<'a> Checks<'a> {
                     // this must not be the rule that lets one through.
                     if found < 0.0 {
                         self.violate(
-                            Rule::BlendDurationNonNegative,
+                            Rule::BlendDurationWithinBounds,
                             vec![animation.id, track.id],
                             Some(field),
                             format!("{found} is below zero"),
                         );
                     } else if found > BLEND_DURATION_CEILING {
                         self.violate(
-                            Rule::BlendDurationNonNegative,
+                            Rule::BlendDurationWithinBounds,
                             vec![animation.id, track.id],
                             Some(field),
                             format!("{found} is above {BLEND_DURATION_CEILING}"),
@@ -3830,15 +3839,28 @@ mod tests {
         outside.animations[0].tracks[0].keyframes[1].value = vec![1.5];
         assert_names(&outside, Rule::KeyframeWithinDeclaredRange);
 
+        // Exactly the ceiling is **valid**, which is what `docs/format.md`'s
+        // *at or below* says and what nothing else asserts: every fixture in
+        // the corpus sits clear of the bound, so `>` could become `>=` and
+        // the whole suite would stay green while the build refused a file the
+        // specification calls valid.
+        let mut at_the_ceiling = subject();
+        at_the_ceiling.animations[0].tracks[0].blend_in_duration = BLEND_DURATION_CEILING;
+        at_the_ceiling.animations[0].tracks[0].blend_out_duration = BLEND_DURATION_CEILING;
+        assert!(
+            rules(&at_the_ceiling).is_empty(),
+            "a duration of exactly the ceiling is valid"
+        );
+
         // Each field in its own right (`VAL-26`): a build that checks
         // whichever one it checked before the rename passes the other's case.
         let mut leaving = subject();
         leaving.animations[0].tracks[0].blend_out_duration = -0.25;
-        assert_names(&leaving, Rule::BlendDurationNonNegative);
+        assert_names(&leaving, Rule::BlendDurationWithinBounds);
 
         let mut entering = subject();
         entering.animations[0].tracks[0].blend_in_duration = -0.25;
-        assert_names(&entering, Rule::BlendDurationNonNegative);
+        assert_names(&entering, Rule::BlendDurationWithinBounds);
     }
 
     /// `VAL-26` asks each of these to name the animation **and** the track, and
@@ -3854,7 +3876,7 @@ mod tests {
             let found = validate(&broken).expect_err("a negative blend duration is rejected");
             let named = found
                 .iter()
-                .find(|broken| broken.rule == Rule::BlendDurationNonNegative)
+                .find(|broken| broken.rule == Rule::BlendDurationWithinBounds)
                 .expect("the rule");
             assert!(named.offenders.contains(&Id(40)), "the animation");
             assert!(named.offenders.contains(&Id(41)), "the track");
@@ -4713,7 +4735,7 @@ mod tests {
         Rule::NumbersFinite,
         Rule::KeyframesOrdered,
         Rule::KeyframeWithinDeclaredRange,
-        Rule::BlendDurationNonNegative,
+        Rule::BlendDurationWithinBounds,
         Rule::AtMostOneTrackPerParameter,
         Rule::EndBehaviourDeclared,
         Rule::InterpolationOpensASegment,
@@ -4765,7 +4787,7 @@ mod tests {
                 Rule::NumbersFinite => "",
                 Rule::KeyframesOrdered => "",
                 Rule::KeyframeWithinDeclaredRange => "",
-                Rule::BlendDurationNonNegative => "",
+                Rule::BlendDurationWithinBounds => "",
                 Rule::AtMostOneTrackPerParameter => "",
                 Rule::EndBehaviourDeclared => "",
                 Rule::InterpolationOpensASegment => "",

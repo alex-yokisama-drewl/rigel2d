@@ -11,7 +11,7 @@ and say the figure is arbitrary, and when the corpus declares nothing above it.
 
 ## Status
 
-**Current task:** 2 — the documents, and finish
+**Current task:** 2 — finishing
 **Blocked on:** nothing
 
 ---
@@ -74,6 +74,12 @@ to stop an implementer inventing what was asked for, and nothing is being invent
 - **One and a quarter seconds, on both fields, and the figure is arbitrary.** The owner's,
   2026-12-03. **Raising a bound is backward compatible and lowering one is a break**, so starting
   low is the safe direction and is why an arbitrary figure is tolerable here.
+- **The rule is `blend-duration-within-bounds`, renamed from `blend-duration-non-negative`.** It
+  enforces two bounds now, and this enum already spells that case that way —
+  `keyframe-within-declared-range`, `physics-constant-within-range`. A rejection naming
+  *non-negative* while reporting *is above 1.25* contradicts itself, and a rule name is what a
+  stranger debugging a refused file reads first. Renaming one is free only while no puppet exists
+  outside this repository.
 - **An arbitrary figure moves when it collides with real cost.** It began at 1.0 and became 1.25
   when 1.0 turned out to cost a fixture redesign. A number nobody chose for a reason should not
   be defended as though somebody had.
@@ -106,7 +112,7 @@ keyframes and **re-deriving by hand the control samples a blind author derived**
 five criteria depend on. Put to the owner with the cost stated, since the figure was arbitrary
 by their own words; 1.25 leaves the fixture untouched and bounds the same behaviour.
 
-### 2. The documents, and finish — `todo`
+### 2. The documents, and finish — in progress
 
 `format.md`'s validation list states the bound and that the figure is arbitrary; `VAL-26` gains
 the clause; the refuse-versus-warn question is recorded where open questions live. Then review,
@@ -127,8 +133,32 @@ fixture each. `format.md`'s validation list states the bound and that it is arbi
 **Decisions made:**
 
 **Contradicts docs:**
+- **`1e300` was never storable, and three documents said it was.** The S4d security sweep raised
+  this rule by reporting that `blend_out_duration: 1e300` is legal under *finite and
+  non-negative*. It is not: `numbers-finite` judges finiteness at the **single** precision
+  evaluation uses — `value.is_finite() && (value as f32).is_finite()` — and `1e300` overflows
+  `f32`. It has always been refused. The claim was repeated into `format.md`, into the constant's
+  own comment and into this document before anyone checked it. **The conclusion survives**: the
+  largest storable duration was about `3.4e38` seconds, some `10^31` years of release tail, so a
+  ceiling is still worth having. The worked example was fiction and is corrected everywhere.
+- **The published JSON Schema accepted what the reader refused, and its README claimed
+  otherwise.** Both durations still pointed at `$defs/non_negative`, so a third party validating
+  `rigged:blend-out-duration-over-ceiling` against the schema would be told it passes — while the
+  README's row said `yes`, meaning the rule is fully covered. A `$defs/blend_duration` now
+  carries both bounds. **Second time today that directory drifted from the build**; the first was
+  S4d's blocking finding.
+- **`docs/concerns/security.md`'s entry still described the rule as *finite and non-negative*,**
+  which is what a reviewer judges a change against. One clause, corrected.
 
 **Traps:**
+- **A constant inserted above another item's doc comment silently takes it over.** The ceiling
+  was placed between `RANGES` and the comment documenting it, so Rust attached the physics-range
+  prose to `BLEND_DURATION_CEILING` and left `RANGES` — the table `VAL-25` is asserted from —
+  undocumented. It compiles, the suite passes, and it is visible only in `cargo doc`.
+- **A boundary stated in a document and enforced by a comparison is asserted by neither.**
+  `>` could have become `>=` with the whole suite green, because every fixture sits clear of the
+  bound. Only a value at **exactly** the ceiling can fail that, and nothing had one. Proven by
+  flipping the comparison.
 - **`rigged:blending` keeps its figures in two places on purpose, and an edit to one is silent.**
   The fixture builds from `blend_track(.., (in, out), ..)` tuples; a separate committed **plan**
   in the same file restates them, and `the_committed_plan_and_the_fixture_agree` holds the two

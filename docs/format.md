@@ -870,8 +870,10 @@ rules it cannot:
   `end_behaviour` below, whose absence is one, because a missing duration has an answer every
   build agrees on and a missing end behaviour does not. **The ceiling is arbitrary**: it bounds
   no work and no memory, since a blend divides nothing unsafely and allocates nothing, but
-  without one a duration of `1e300` is legal and pins a *released* animation at near-full weight
-  for longer than a stream lasts. Raising it is backward compatible and lowering it is a break,
+  without one the largest **storable** duration is about `3.4e38` seconds — where
+  `numbers-finite` stops, because it judges finiteness at the single precision evaluation uses —
+  and a duration anywhere near it pins a *released* animation at near-full weight for longer
+  than a stream lasts. Raising it is backward compatible and lowering it is a break,
   so it starts low on purpose. **Whether refusing the file is the right answer is `[open]`** — a
   three-second fade is unusual rather than dangerous, and the split this format makes for the
   link floor, validator for the divisor and Studio for *too short to have been meant*, probably
