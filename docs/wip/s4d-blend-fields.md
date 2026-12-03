@@ -15,7 +15,7 @@ new major, and when a file at the superseded major is refused by name with no mi
 
 ## Status
 
-**Current task:** 2 — commission the acceptance criteria
+**Current task:** 3 — the format carries both fields
 **Blocked on:** nothing
 
 ---
@@ -143,6 +143,17 @@ blend duration* — which is why task 1 comes before task 2.
   declares.** It is never sampled for position, only compared against a duration, so clamping it
   costs nothing and removes the drift question that made the playhead wrapped rather than
   accumulated.
+- **A blend duration is always written, never omitted when zero.** *Absent is zero* is the
+  **reader's** rule — a stranger's file omitting the field is read as zero — and not a writer's.
+  `format.md`'s canonical rule binds the omit-when-default behaviour to *exactly the fields this
+  document gives a default*, which lists the physics constants and the puppet's gravity and not
+  these. The writer already always writes `blend_duration`; this states what it does rather than
+  changing it, and `format.md` gains the sentence that was missing. Settling it matters because
+  it decides bytes, and therefore `CANON-1`.
+- **A blend-in ramps on the cubic smoothstep `3t² − 2t³`**, the complement of what the blend-out
+  already uses. No document states the ramp's shape at either end — see *Contradicts docs* —
+  and the reason to match is that a track which fades in and later releases should not change
+  character between its two ends.
 - **`performing.md`'s trigger section is `[proposed]` and this work writes into it.** Per
   `CLAUDE.md` that is the agent's to do and the handoff's to flag. **It is not promoted to
   `[decided]`.**
@@ -169,24 +180,30 @@ is an entry. It also says why nothing else covers it — *ease* smooths what the
 and never the idle itself. `evaluation.md`'s *into and out of* sentence cites it, and says why
 one number cannot serve both ends.
 
-### 2. Commission the acceptance criteria — `todo`
+### 2. Commission the acceptance criteria — `done`
 
-Dispatch `acceptance-planner` with the requirements and **no sight of any implementation or of
-this document's task list**. It writes the new rows into `puppet-acceptance.md` sections E and R,
-and restates `END-3` and `VAL-26` for the renamed field.
+Written design-blind. `BLEND-1` to `BLEND-6` in section R, `VER-7` to `VER-9` in section E,
+`VAL-33` in section H; `END-3` and `VAL-26` restated for the rename, each saying the change is a
+consequence of the rename and naming its cause. New fixtures: `rigged:blending`,
+`superseded-blend-duration`, `superseded-unreadable-body`, and `rigged:endings` gains differing
+durations so that `END-3` is not passed by a build reading one field at both ends.
 
-**Done when:** criteria exist for the stored shape, the validation rules, the version break and
-the runtime behaviour, each naming a fixture, an operation and an assertion; and the restatement
-of `END-3` says it is a rename consequence.
+**Verdict on the previous break's rows**, which the implementer needs: `BRK-1` does not carry
+over — its fixture is a file in the shape the *deformation* model replaced — so `VER-7` is
+written to its shape and cites it. `BRK-2` carries as written, being a negative over all code
+phrased over *a* superseded version. `BRK-3` is now ambiguous and is a finding for whoever owns
+`deformation-acceptance.md`: *the new major* and *the superseded major* are singular and were
+written when there was one of each.
 
 ### 3. The format carries both fields — `todo`
 
 `Track` gains `blend_in_duration` and renames `blend_duration`; `TRACK_KEYS`, the decoder, the
 writer's canonical order and the validator follow. A negative or non-finite value in either is
-refused by its own named rule with its own rejected fixture.
+refused by its own named rule with its own rejected fixture. **Both fields are always written**
+— see the decision below — and `format.md` says so where it states the canonical rule.
 
-**Done when:** both fields round-trip byte-identically, each rule has a fixture refused by name,
-and `cargo test -p rigel-format` passes.
+**Done when:** `BLEND-1`, `VAL-26` and `VAL-33` hold, both fields round-trip byte-identically,
+each rule has a fixture refused by name, and `cargo test -p rigel-format` passes.
 
 ### 4. The version break — `todo`
 
@@ -223,6 +240,24 @@ Review, route the handoff, documentation sweep, move `plan.md` on and delete thi
 See *Decisions* above; they move out at finish.
 
 **Contradicts docs:**
+- **The blend ramp's shape is decided and has no home.** `driving::blend_weight` ramps on the
+  cubic smoothstep's complement and documents the choice as *a decision rather than a reading
+  — see `docs/wip/s4-evaluation-pass.md`*. **That file was deleted in `4bb3260`**, when S4
+  finished, as a feature document is meant to be. The decision was never routed into a durable
+  document on the way out, so the code now cites a path that does not exist and no document
+  states the shape. `evaluation.md` names smoothstep only for a **chain deformer's** within-link
+  blend, which is a different thing that happens to share a curve. This is the handoff-routing
+  step failing silently at S4's finish, and it is why the acceptance planner — reading only the
+  documents — correctly reported that nothing states the ramp's shape.
+- **`format.md` cites `END-2` for a claim `END-2` does not make.** It says *a stop is not a
+  release and still takes effect at once (`END-2`)*; `END-2` says a stopped animation
+  contributes nothing *once any blend it declares has completed*. Not a strict contradiction —
+  a stop taking effect at once satisfies the row vacuously, which is the reasoning
+  `Runtime::stop` already carries — but the row cannot distinguish an immediate stop from a
+  ramping one, so it is a weak criterion of the kind `DEG-2` was, and the format document is
+  leaning on it for the stronger claim. Out of this feature's scope; reported, not edited.
+- **Nothing states whether a zero blend duration is written or omitted**, and the two readings
+  produce different bytes for one puppet. Settled for this feature under *Decisions*.
 - `crates/rigel-fixtures/src/fixtures.rs`, the doc comment on `flat_track`, says *a track blends
   in over its declared duration* and that `blend_duration` being zero is what keeps a test from
   depending on elapsed frames. No build has ever blended **in** over `blend_duration`; the
@@ -243,3 +278,14 @@ See *Decisions* above; they move out at finish.
 
 **Deferred:**
 - The clearing-event release clock, with the scene that raises events.
+- **A track entering while it is still blending out** — the flapping-source case. The acceptance
+  planner raised it as unsettled, which it is in the documents. It is **unreachable in this
+  build**, and that is worth recording rather than leaving open: `play` returns early when an
+  animation is already playing, `raise` skips one that is, and a released animation stays
+  `playing` until `length + release_tail`. So a release cannot be interrupted by a re-entry, and
+  the path that would reach it — a clearing event — is not built. When it is, the question is
+  live: ramping from zero on re-entry steps the contribution **down**, which is the pop the
+  field exists to prevent. `format.md` settles the mirror case, *a release that has begun is
+  never restarted*, and nothing settles this one.
+- **`BRK-3`'s singular wording**, now that there are two superseded majors. Belongs to
+  `deformation-acceptance.md`; routed at finish.
