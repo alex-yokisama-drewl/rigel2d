@@ -1898,3 +1898,96 @@ fn a_track_carries_no_field_saying_how_it_composes() {
     // control points.
     let _ = |k: Keyframe| (k.time, k.value, k.interpolation, k.control_points);
 }
+
+// ------------------------------------------------- a track's two blend durations
+
+/// BLEND-1 — **both durations are the track's, and they are two numbers.**
+///
+/// The evaluated halves — `BLEND-2` … `BLEND-6` — are `rigel-runtime`'s, and
+/// need a pass to have run. What a file can answer is here: each track carries
+/// its own `blend_in_duration` and `blend_out_duration`, each comes back
+/// holding the value authored, and **the animation carries neither**.
+///
+/// # Why the fixture's numbers are what make this able to fail
+///
+/// `rigged:blending` gives no track two equal values and no two tracks the
+/// same pair. A fixture whose durations happened to agree would be read back
+/// correctly by all three shapes — two numbers per track, one number per track
+/// serving both ends, and one pair per animation — so the assertions below
+/// would hold of a build with nowhere to put what the file carries. The two
+/// wrong shapes are not hypothetical: one of them is what this format carried
+/// until major 3, and a rename that reached one end and not the other still
+/// compiles.
+#[test]
+fn blend_1_each_track_carries_its_own_two_durations_and_the_animation_neither() {
+    let doc = puppet_json(&fixture("rigged:blending"));
+    let animations = doc["animations"].as_array().expect("an animations array");
+
+    let mut pairs: Vec<(Id, f64, f64)> = Vec::new();
+    for animation in animations {
+        for key in animation.as_object().expect("an object").keys() {
+            assert!(
+                !key.contains("blend"),
+                "an animation carries {key:?}: a duration is the track's, and one pair per \
+                 animation denies that the parts of one idle may fade up at different rates"
+            );
+        }
+        for track in animation["tracks"].as_array().expect("a tracks array") {
+            let id = Id(track["id"].as_u64().expect("a track identifier"));
+            let blend_in = track["blend_in_duration"]
+                .as_f64()
+                .unwrap_or_else(|| panic!("track {id:?} carries no blend_in_duration"));
+            let blend_out = track["blend_out_duration"]
+                .as_f64()
+                .unwrap_or_else(|| panic!("track {id:?} carries no blend_out_duration"));
+            assert_ne!(
+                blend_in, blend_out,
+                "track {id:?} carries two equal durations, and a build holding one number \
+                 per track would read it back correctly"
+            );
+            pairs.push((id, blend_in, blend_out));
+        }
+    }
+
+    assert!(
+        pairs.len() >= 5,
+        "the fixture carries the five tracks the BLEND rows are written against: {pairs:?}"
+    );
+    for (first, second) in pairs
+        .iter()
+        .enumerate()
+        .flat_map(|(i, a)| pairs[i + 1..].iter().map(move |b| (a, b)))
+    {
+        assert!(
+            (first.1, first.2) != (second.1, second.2),
+            "tracks {:?} and {:?} carry the same pair, so one pair per animation would \
+             read them back correctly",
+            first.0,
+            second.0
+        );
+    }
+
+    // The values come back as authored, and survive a save and a load.
+    let subject = puppet("rigged:blending");
+    let reloaded = round_trip("rigged:blending", "blending");
+    for (id, blend_in, blend_out) in &pairs {
+        for (where_from, carried) in [("the load", &subject), ("the round trip", &reloaded)] {
+            let track = carried
+                .animations
+                .iter()
+                .flat_map(|a| a.tracks.iter())
+                .find(|t| t.id == *id)
+                .unwrap_or_else(|| panic!("{where_from} dropped track {id:?}"));
+            assert_eq!(
+                (track.blend_in_duration, track.blend_out_duration),
+                (*blend_in, *blend_out),
+                "{where_from}: track {id:?} does not hold the pair the file authored"
+            );
+        }
+    }
+    assert_eq!(
+        bytes(&fixture("rigged:blending")),
+        bytes(&save_to(&subject, "blending-bytes")),
+        "and the pair is written back byte-stably"
+    );
+}

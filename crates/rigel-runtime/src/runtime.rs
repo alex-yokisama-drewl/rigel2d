@@ -481,6 +481,9 @@ impl Runtime {
         }
         state.playing = true;
         state.playhead = 0.0;
+        // Entering the sum, which is the moment a blend-in is measured from
+        // (`docs/evaluation.md`, `BLEND-2`).
+        state.since_entry = 0.0;
     }
 
     /// Stops an animation, which then contributes nothing (`END-2`).
@@ -571,6 +574,10 @@ impl Runtime {
             if !state.playing {
                 state.playing = true;
                 state.playhead = 0.0;
+                // The same entry as [`Runtime::play`]'s, and `BLEND-2`
+                // asserts the two routes are one moment rather than two
+                // mechanisms.
+                state.since_entry = 0.0;
             }
         }
     }

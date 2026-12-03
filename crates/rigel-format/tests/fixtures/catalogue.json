@@ -638,6 +638,12 @@
     },
     {
       "expect": "accepted",
+      "file": "rigged.blending.rigel2d",
+      "name": "rigged:blending",
+      "note": "two animations whose five tracks each own a parameter, no track carrying two equal blend durations and no two tracks the same pair, with the blend-in-absent control samples committed"
+    },
+    {
+      "expect": "accepted",
       "file": "rigged.three-deform.rigel2d",
       "name": "rigged:three-deform",
       "note": "three deformation bindings on one node, on three parameters whose identifiers run the other way, with the composed offsets committed"

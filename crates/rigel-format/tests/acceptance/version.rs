@@ -7,10 +7,13 @@
 //! message for `rigged:future-minor` and `rigged:ext-unknown`. Both are set out
 //! in `docs/wip/s2-format.md`, task 9.
 
-use rigel_format::{FormatVersion, Rejection, SaveStep, load, save, save_with_injected_failure};
+use rigel_format::{
+    FormatVersion, Rejection, SaveStep, load, read_version, save, save_with_injected_failure,
+};
 
 use crate::support::{
-    bytes, catalogue, fixture, fixture_copy, modified, puppet_json, scratch, version_json,
+    all_strings, bytes, catalogue, fixture, fixture_copy, modified, puppet_json, scratch,
+    version_json,
 };
 
 /// The corpus and the build must agree about what *the current version* is.
@@ -253,6 +256,249 @@ fn ver_6_a_later_version_file_round_trips_byte_stably() {
         bytes(&first),
         bytes(&second),
         "two serialisations of a file carrying unfamiliar material are identical"
+    );
+}
+
+// --------------------------------------------- the break the rename cost
+
+/// The fixtures that declare a major this build does not implement.
+///
+/// **A stated list, not a derived one** (`VER-9`): a fixture that joined it by
+/// accident has left every criterion that loads one, and a derivation from
+/// *whatever declares an old major* could not tell that apart. It grows by one
+/// per break.
+///
+/// `rigged:breaking-version` is here and is **not** in the list `VER-9`
+/// states. It declares major 4 — a version ahead of this build rather than
+/// behind it — because that is the whole of what `VER-2` asserts, and a row
+/// saying *the superseded fixtures are the only exceptions* cannot be true of
+/// a corpus that also has to carry a file declaring a break. Reported as a
+/// defect in the criterion rather than worked around silently.
+const NOT_AT_THE_CURRENT_MAJOR: &[&str] = &[
+    "superseded-blend-duration",
+    "superseded-unreadable-body",
+    "superseded-part-deformer",
+    "rigged:breaking-version",
+];
+
+/// VER-7 — **a file at the superseded major is refused by name**, naming the
+/// version that wrote it *and* the version this build implements, opening
+/// nothing and writing nothing.
+///
+/// A **sibling** of `BRK-1` rather than the same row: that one's fixture is in
+/// the shape the deformation model replaced, at a major this break supersedes
+/// in turn, and a break needs a file in the shape *it* replaced or it asserts
+/// nothing about itself. The two fixtures therefore declare different majors,
+/// which is asserted here so that this row cannot quietly become a second
+/// reading of `BRK-1`.
+///
+/// `I4`'s half — *a puppet already displayed still renders unchanged* — holds
+/// structurally here, as it does for `VER-2`: a load produces a value rather
+/// than mutating one, so there is no partial-replacement path. The half that
+/// needs a pass to have run is in `rigel-runtime`'s acceptance suite.
+#[test]
+fn ver_7_a_file_at_the_superseded_major_is_refused_naming_both_versions() {
+    let path = fixture_copy("superseded-blend-duration");
+    let before = bytes(&path);
+    let before_modified = modified(&path);
+
+    let declared = read_version(&path).expect("the manifest is readable on its own");
+    assert_ne!(
+        declared.major,
+        FormatVersion::CURRENT.major,
+        "the fixture is at a superseded major, or this row asserts nothing"
+    );
+    assert!(
+        FormatVersion::SUPERSEDED
+            .iter()
+            .any(|superseded| superseded.major == declared.major),
+        "the major the fixture declares is one this build records as superseded"
+    );
+    assert_ne!(
+        declared.major,
+        read_version(&fixture("superseded-part-deformer"))
+            .expect("the manifest is readable")
+            .major,
+        "a break needs a file in the shape it replaced: this fixture and BRK-1's must not \
+         be at one major, or one of the two breaks has no fixture of its own"
+    );
+
+    let rejection = load(&path).expect_err("a superseded major is refused");
+    match &rejection {
+        Rejection::IncompatibleVersion { found, known } => {
+            assert_eq!(*found, declared, "the refusal names what wrote the file");
+            assert_eq!(
+                *known,
+                FormatVersion::CURRENT,
+                "and the version this build implements"
+            );
+            let text = rejection.to_string();
+            assert!(
+                text.contains(&format!("{}.{}", found.major, found.minor)),
+                "the message names the version that wrote the file: {text}"
+            );
+            assert!(
+                text.contains(&format!("{}.{}", known.major, known.minor)),
+                "and the version this build understands, or the person holding the file \
+                 cannot tell what wrote it: {text}"
+            );
+        }
+        other => panic!(
+            "refused for the wrong reason — a generic parse failure sends a rigger looking \
+             for a corrupt file rather than an old one: {other:?}"
+        ),
+    }
+    assert!(
+        rejection.offenders().is_empty() && rejection.violations().is_empty(),
+        "nothing opened partially: a refusal by the version rule names no entity"
+    );
+
+    assert_eq!(before, bytes(&path), "a refused load never writes");
+    assert_eq!(before_modified, modified(&path));
+}
+
+/// VER-8 — **no migration path exists, not even a partial one.**
+///
+/// The pair is what makes this able to fail. Both fixtures declare the same
+/// superseded major; one is well-formed at it and one has a body that is
+/// readable at no version. A build that reads the superseded field and fills
+/// the new one from it has to treat them differently, because only one of them
+/// has a body to read — so *identical refusals* is the assertion, and it is
+/// stronger than either file on its own.
+///
+/// The negative over all code stays `BRK-2`'s, which is written over *a
+/// superseded version* rather than over one of them.
+#[test]
+fn ver_8_neither_superseded_fixture_is_migrated_and_neither_body_is_read() {
+    let readable = fixture("superseded-blend-duration");
+    let unreadable = fixture("superseded-unreadable-body");
+    assert_eq!(
+        read_version(&readable).expect("a manifest"),
+        read_version(&unreadable).expect("a manifest"),
+        "the pair declares one version, or they are not the same case"
+    );
+
+    let first = load(&readable).expect_err("a superseded major is refused");
+    let second = load(&unreadable).expect_err("a superseded major is refused");
+
+    for (name, rejection) in [
+        ("superseded-blend-duration", &first),
+        ("superseded-unreadable-body", &second),
+    ] {
+        assert!(
+            matches!(rejection, Rejection::IncompatibleVersion { .. }),
+            "{name} must be refused by the version rule and not as a parse failure: \
+             {rejection:?}"
+        );
+        assert!(
+            rejection.violations().is_empty() && rejection.offenders().is_empty(),
+            "{name}'s refusal reports an entity taken from the body, so the body was read"
+        );
+    }
+
+    assert_eq!(
+        first, second,
+        "the two refusals differ in something other than the file named, so something read \
+         the body to decide — which is a migration arriving as a default"
+    );
+    assert_eq!(
+        first.to_string(),
+        second.to_string(),
+        "and the messages differ, which is the same finding read by a person"
+    );
+
+    // Nothing of the readable fixture's body reaches its refusal. The parameter
+    // names are read out of the file rather than written down here, because the
+    // corpus is regenerated.
+    let body = puppet_json(&readable);
+    let message = first.to_string();
+    for name in all_strings(&body) {
+        if name.len() >= 4 {
+            assert!(
+                !message.contains(&name),
+                "the refusal carries {name:?}, which is a value out of the body"
+            );
+        }
+    }
+}
+
+/// VER-9 — **every current fixture declares the new major, and the minor is
+/// not zero.**
+///
+/// The two failures this guards are opposite and both silent. Bumping the
+/// writer and leaving the minor at zero strands `VER-4`: there is then no
+/// earlier version at the current major to upgrade from, and the upgrading
+/// save ships behind a criterion nothing can instantiate. Bumping the fixtures
+/// and not the writer makes a load-save round trip rewrite every fixture's
+/// declared version, and `CANON-1` then fails for a reason nobody looks for in
+/// a version number.
+#[test]
+fn ver_9_every_current_fixture_declares_the_new_major_and_the_minor_is_not_zero() {
+    assert_ne!(
+        FormatVersion::CURRENT.minor,
+        0,
+        "the minor is never zero: VER-4 needs an earlier minor at this major to upgrade from"
+    );
+
+    for entry in &catalogue().fixtures {
+        let path = fixture(&entry.name);
+        // An archive this build cannot open has no declared version to read,
+        // and whether it is refused is its own criterion's. `rigel2d.json` is
+        // a bounded read before anything else, so this is the whole of the
+        // skip.
+        let Ok(declared) = read_version(&path) else {
+            continue;
+        };
+        if NOT_AT_THE_CURRENT_MAJOR.contains(&entry.name.as_str()) {
+            assert_ne!(
+                declared.major,
+                FormatVersion::CURRENT.major,
+                "{} is on the stated exception list and declares the current major, so the \
+                 criterion it exists for is asserting nothing",
+                entry.name
+            );
+            continue;
+        }
+        assert_eq!(
+            declared.major,
+            FormatVersion::CURRENT.major,
+            "{} declares major {}, and only the stated exceptions may — a fixture that \
+             joined that list by accident has left every criterion that loads one",
+            entry.name,
+            declared.major
+        );
+    }
+
+    // The later-minor and earlier-minor fixtures, named, because a minor is the
+    // only thing their names vary and they are the two the rule above is
+    // easiest to get wrong on.
+    let later = read_version(&fixture("rigged:future-minor")).expect("a manifest");
+    assert_eq!(later.major, FormatVersion::CURRENT.major);
+    assert!(later.minor > FormatVersion::CURRENT.minor);
+
+    let earlier = read_version(&fixture("rigged:old-version")).expect("a manifest");
+    assert_eq!(
+        earlier.major,
+        FormatVersion::CURRENT.major,
+        "VER-4's fixture declares the same major, since a differing one is refused rather \
+         than upgraded"
+    );
+    assert!(
+        earlier.minor < FormatVersion::CURRENT.minor,
+        "with a lower minor, or there is nothing to upgrade"
+    );
+
+    // What the writer emits.
+    let dir = scratch("ver-9");
+    let written = dir.join("written.rigel2d");
+    let subject = load(&fixture("rigged"))
+        .expect("the base fixture loads")
+        .puppet;
+    save(&subject, &written).expect("the save succeeds");
+    assert_eq!(
+        read_version(&written).expect("the written manifest is readable"),
+        FormatVersion::CURRENT,
+        "the writer emits the current major and a non-zero minor"
     );
 }
 

@@ -15,7 +15,7 @@ new major, and when a file at the superseded major is refused by name with no mi
 
 ## Status
 
-**Current task:** 5 — commission the acceptance tests
+**Current task:** 7 — finish
 **Blocked on:** nothing
 
 ---
@@ -242,26 +242,25 @@ and the workload digests are regenerated, and the stale
 `docs/README.md`'s claim that deformer evaluation is unbuilt — false since S4c — is corrected
 with it.
 
-### 5. Commission the acceptance tests — `todo`
+### 5. Commission the acceptance tests — `done`
 
-The criteria exist; the **tests** for `BLEND-1` to `BLEND-6`, `VER-7` to `VER-9` and `VAL-33` do
-not. Dispatch an agent that has **not** seen tasks 3, 4 or 6 and does not read the runtime, to
-write them from the criteria alone, with the `rigged:blending` fixture they need. They are
-expected to **fail** on arrival for everything task 6 then builds — that is the point, and a
-test that passes before task 6 is a test asserting nothing.
+Written implementation-blind, in `crates/rigel-runtime/tests/acceptance/blending.rs` and across
+the format crate's acceptance modules, with the `rigged:blending` fixture. Four arrived failing
+— `BLEND-2`, `BLEND-3`, `BLEND-4`, `BLEND-5` — and that was the deliverable.
 
-**Done when:** each criterion has a test, the `BLEND-` tests fail for the stated reason, and the
-format and version tests pass.
+The fixture gives every track its own parameter with no base driver and no binding, so a
+parameter's value is one track's contribution and nothing else; it commits a timestep of **1/64
+s** rather than 1/60 because 1/64 is exact in binary, which keeps every blend boundary strictly
+between two samples instead of landing on one. `rigged:endings` did **not** already satisfy its
+restated row and was corrected.
 
-### 6. The runtime honours a blend-in — `todo`
+### 6. The runtime honours a blend-in — `done`
 
-`Playback` gains the entry accumulator; `play` and `raise` reset it, `advance_playheads` advances
-and clamps it, `seek` and the loop wrap leave it alone. `blend_weight` multiplies the blend-in
-ramp with the blend-out ramp it already computes.
-
-**Done when:** a triggered track's contribution is continuous from zero over its declared
-blend-in; a scrub does not re-blend; a loop wrap does not re-blend; the per-frame allocation
-counter is still zero; `scripts/test-record.sh` records a pass.
+`Playback` carries `since_entry`, reset by `play` and by `raise`, advanced by
+`advance_playheads` and stopped once it passes the animation's `longest_blend_in`; `seek` and
+the loop wrap do not touch it. `entry_weight` is the cubic smoothstep and multiplies the
+blend-out ramp. All four blind tests pass and nothing else broke; the suite, the allocation gate
+and the fixture gate are green and recorded.
 
 ### 7. Finish — `todo`
 
@@ -274,11 +273,41 @@ Review, route the handoff, documentation sweep, move `plan.md` on and delete thi
 ## Handoff
 
 **Built:**
+A track carries `blend_in_duration` and `blend_out_duration`, stored, validated, written,
+round-tripped at format **3.1**, and **honoured** — a track entering the sum ramps up over its
+own duration from its own clock, and neither a wrap nor a seek re-enters it.
 
 **Decisions made:**
 See *Decisions* above; they move out at finish.
 
 **Contradicts docs:**
+- **A track declaring no blend-out contributed one frame longer than its file allowed.** Found
+  by `BLEND-4`, built against it in task 6. `blend_weight`'s guard read `past <= 0.0 => 1.0`, so
+  a zero-duration track took **full** weight on the frame of its own release. It had never been
+  reachable: `release_tail` is the **longest** of an animation's blend-outs, so while every
+  track of `rigged:endings` declared one, a zero-duration track stopped being played at the same
+  instant and no frame asked about it. The branch below that guard carried a comment calling
+  itself unreachable, and it was right until a fixture mixed a zero with a non-zero.
+- **A unit test asserted the wrong half of that.** `a_track_declaring_no_blend_cuts_off_at_the_last_keyframe`
+  asserted full weight at the last keyframe — it read the guard back to itself, which is exactly
+  what `testing.md` says a test written beside its own implementation does. Corrected and
+  renamed, with the reason on it. **Not an acceptance test**, so correcting it is not the
+  reportable event that changing a criterion is.
+- **`VER-9`'s stated list of exceptions is incomplete, and the criterion is wrong as written.**
+  It says every fixture declares the current major *with the superseded fixtures as the only
+  exceptions*; `rigged:breaking-version` declares a major **ahead** of this build, which is the
+  whole of what `VER-2` asserts, so no corpus can satisfy the row. Reported, not edited — the
+  same route the S4c amendments went through. **Needs the owner's word**, as those did.
+- **`BLEND-5` names only `rigged:blending` and asks for a seek to before the first keyframe**,
+  which is unobservable on a looping animation: the seek wraps, correctly. The row should say
+  which of the fixture's animations it means. Implemented over both, so the clause is asserted
+  where it is real.
+- **`BLEND-2`'s *the entry frame* is underdetermined.** Strictly, the factor is zero at entry,
+  which is only observable at zero elapsed time — `play` then a zero timestep, the sampling
+  route `END-1`, `INTERP-1` and `LONG-1` already use. Under a non-zero first timestep a correct
+  build is already partway up its ramp. That reading is recorded at the test; if the intended
+  one is *the first frame after the play command*, the criterion needs restating and not the
+  build.
 - **`docs/README.md` said deformer evaluation was not built.** False since S4c; corrected here
   because the same paragraph carried the version. It had survived S4c's own documentation sweep.
 - **`version.rs` claims the acceptance suite asserts that `rigel-format` and the fixture
@@ -313,6 +342,13 @@ See *Decisions* above; they move out at finish.
   feature's scope; the row is rewritten at finish.
 
 **Traps:**
+- **`END-3` is narrower than it was, and `BLEND-6` is why that is not a loss.** `rigged:endings`
+  now gives one releasing track no blend-out, so `END-3`'s per-track loop skips it and the row no
+  longer demonstrates *tracks release at different rates* on its own. `BLEND-6` does, on
+  `rigged:blending`'s releasing animation, whose two tracks carry **transposed** duration pairs —
+  which also catches a build reading one field at both ends, and is stronger than what `END-3`
+  carried. Checked rather than assumed: the fixture requirement came from the blind planner's
+  catalogue row, not from the implementation.
 - **Regeneration writes fixtures and never deletes them.** A renamed fixture leaves its old file
   committed, and `cargo test` stays green because nothing reads an unlisted file.
   `scripts/fixtures-check.sh` is what catches it, under *committed but not produced*, and it is
