@@ -93,6 +93,194 @@ fn concern_a_playback_command_and_a_trigger_allocate_nothing() {
     assert_eq!(allocated, 0, "firing a trigger allocated {allocated} bytes");
 }
 
+/// performance, *The frame loop* — **the frame loop allocates nothing while a
+/// track is blending in.**
+///
+/// The entry clock is **per-frame state that did not exist before** the blend
+/// fields, and the combined-fixture entry this checklist carries names a
+/// released animation mid-blend-*out* and nothing at the other end. The
+/// narrow assertion is here so that the new state is covered now rather than
+/// when that fixture is built.
+///
+/// The animation is started **inside** the measured window, so the measurement
+/// covers the entry itself and not only the frames after it.
+#[test]
+fn concern_the_frame_loop_allocates_nothing_while_a_track_blends_in() {
+    let puppet = support::puppet("rigged:blending");
+    let longest = puppet
+        .animations
+        .iter()
+        .flat_map(|animation| animation.tracks.iter())
+        .map(|track| track.blend_in_duration)
+        .fold(0.0f64, f64::max);
+    assert!(
+        longest > 0.0,
+        "rigged:blending must declare a blend-in, or this asserts nothing"
+    );
+    let animations: Vec<Id> = puppet.animations.iter().map(|a| a.id).collect();
+
+    let mut runtime = Runtime::install(support::puppet("rigged:blending"));
+    let handles: Vec<_> = animations
+        .iter()
+        .map(|id| runtime.animation(*id).expect("the animation"))
+        .collect();
+    // The first presented frame, which is where *from the first presented
+    // frame onward* starts.
+    runtime.advance(support::frame());
+
+    // Enough frames to carry every ramp from its start past its end, so the
+    // measurement spans entering, ramping and running at full strength.
+    // `support::frame()` is a sixtieth of a second.
+    let frames = (longest * 60.0).ceil() as usize + 240;
+    let allocated = crate::counting::peak_bytes(|| {
+        for handle in &handles {
+            runtime.play(*handle);
+        }
+        for _ in 0..frames {
+            runtime.advance(support::frame());
+        }
+    });
+    assert_eq!(
+        allocated, 0,
+        "{frames} frames across a blend-in allocated {allocated} bytes"
+    );
+}
+
+/// security, *Animation evaluation is finite for every finite file* — **a
+/// blend duration of hostile magnitude never reaches geometry as a
+/// non-finite value.**
+///
+/// Both durations are stored f64 values that go straight into a **division**
+/// in the frame loop. Validation refuses negative and non-finite, which
+/// leaves every positive magnitude legal: a subnormal, whose reciprocal
+/// overflows, and `f64::MAX`, which makes a ramp that never visibly moves.
+///
+/// **The guard that holds today is a `clamp` and nothing names it**, so a
+/// later edit could remove it and no fixture would notice — the same shape as
+/// the link floor, which this project has already had to fix twice.
+///
+/// # Finiteness alone does not catch it, and this test was wrong once for
+/// that reason
+///
+/// Removing the clamp sends a subnormal duration's `t` to infinity, the
+/// weight to `-inf`, and the summed contribution to a non-finite value — at
+/// which point **`CLAMP-3` rests the parameter at its neutral keypoint**,
+/// exactly as it should, and the pose is finite again. A test asserting only
+/// finiteness passes against a build with no clamp at all, because the
+/// invariant downstream cleans up after it.
+///
+/// So this asserts the **contribution survives**: at a duration this small the
+/// ramp completes inside one frame, so the animation must be driving its
+/// parameters away from rest. A build that loses the weight to infinity gets
+/// rested at neutral and fails here. Proven by removing the entering clamp,
+/// which this catches.
+///
+/// # What it does not prove
+///
+/// **Removing the *leaving* clamp is not observable here**, and that is a fact
+/// about the build rather than a gap in the fixture: `advance_playheads` stops
+/// a release at `length + release_tail`, and `release_tail` is the longest
+/// blend-out, so a subnormal duration stops the animation before the playhead
+/// can run far enough past the last keyframe for the quotient to overflow.
+/// That divisor has two guards and this reaches only the second. A test for
+/// the first would have to drive `blend_weight` directly, which is a unit
+/// test's job and is where the existing ones live.
+#[test]
+fn concern_a_blend_duration_of_hostile_magnitude_stays_finite() {
+    // Legal under *finite and non-negative*, which is the whole rule.
+    let magnitudes = [f64::MIN_POSITIVE, 5.0e-324, 1.0e-300, 1.0e300, f64::MAX];
+
+    for magnitude in magnitudes {
+        for entering in [true, false] {
+            let mut puppet = support::puppet("rigged:blending");
+            let animations: Vec<Id> = puppet.animations.iter().map(|a| a.id).collect();
+            for animation in &mut puppet.animations {
+                for track in &mut animation.tracks {
+                    if entering {
+                        track.blend_in_duration = magnitude;
+                    } else {
+                        track.blend_out_duration = magnitude;
+                    }
+                }
+            }
+
+            let end = if entering { "entering" } else { "leaving" };
+            // Only the parameters these tracks drive. `rigged`'s physics node
+            // and its mapped channel move on their own, so a check over every
+            // parameter is answered by them and says nothing about the blend.
+            let driven: Vec<Id> = puppet
+                .animations
+                .iter()
+                .flat_map(|animation| animation.tracks.iter())
+                .map(|track| track.parameter)
+                .collect();
+            let mut runtime = Runtime::install(puppet);
+            let handles: Vec<_> = animations
+                .iter()
+                .map(|id| runtime.animation(*id).expect("the animation"))
+                .collect();
+
+            // Rest, before anything plays: what the parameters read when no
+            // animation contributes, which is also where `CLAMP-3` puts them
+            // when a sum goes non-finite. The two being the same value is the
+            // whole reason finiteness alone proves nothing here.
+            runtime.advance(support::frame());
+            let parameters = runtime.parameters();
+            let resting: Vec<Vec<f32>> = parameters
+                .iter()
+                .map(|handle| runtime.pose().parameter(*handle).to_vec())
+                .collect();
+            let watched: Vec<usize> = driven
+                .iter()
+                .filter_map(|id| runtime.parameter(*id))
+                .map(|handle| {
+                    parameters
+                        .iter()
+                        .position(|other| *other == handle)
+                        .expect("a driven parameter is one of the puppet's")
+                })
+                .collect();
+            assert!(
+                !watched.is_empty(),
+                "no parameter is driven by a track, so this asserts nothing"
+            );
+
+            for handle in &handles {
+                runtime.play(*handle);
+            }
+
+            let mut moved = vec![false; watched.len()];
+            for frame in 0..600 {
+                let pose = runtime.advance(support::frame());
+                for (at, handle) in parameters.iter().enumerate() {
+                    for (axis, value) in pose.parameter(*handle).iter().enumerate() {
+                        assert!(
+                            value.is_finite(),
+                            "a blend duration of {magnitude:e} on the {end} end put \
+                             {value} on axis {axis} at frame {frame}"
+                        );
+                        if let Some(index) = watched.iter().position(|w| *w == at) {
+                            moved[index] |= *value != resting[at][axis];
+                        }
+                    }
+                }
+            }
+
+            // A ramp this short completes inside one frame, so every track
+            // must be contributing at full strength. `1e300` and `f64::MAX`
+            // are the opposite case — a ramp that never visibly moves — and a
+            // track still at zero strength is what that file asked for.
+            if magnitude < 1.0 {
+                assert!(
+                    moved.iter().all(|m| *m),
+                    "a blend duration of {magnitude:e} on the {end} end left a driven \
+                     parameter at rest: the contribution was lost, not ramped"
+                );
+            }
+        }
+    }
+}
+
 /// performance, *Physics timing* — **previous-frame transform storage is
 /// allocated at load**, and the frame loop allocates nothing.
 ///

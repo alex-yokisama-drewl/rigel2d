@@ -164,6 +164,16 @@ blend duration* — which is why task 1 comes before task 2.
 
 ## Caught at gate
 
+- **A test I wrote to catch a missing clamp did not catch it, twice.** Not caught by the owner
+  — caught by running it against a deliberately broken build, which is the only reason it is
+  not in the branch as a test that asserts nothing. Both false passes came from a downstream
+  guard doing the catching: first `CLAMP-3`, which rests a non-finite sum at its neutral
+  keypoint, so asserting *finite* passes against a build with no clamp at all; then a `moved`
+  check answered by `rigged`'s physics node and mapped channel, which move whatever the blend
+  does. **Dimension:** ops, or testing. **The check:** a test whose whole purpose is to catch
+  the removal of a specific guard is run against a build with that guard removed, before it is
+  committed. S4 already did this once — *a fixture proven against a deliberately broken
+  validator* — and it is not a rule anywhere, which is why it was not done here by default.
 - **Code cites feature documents, which are deleted by design, and nothing checks it.** Raised by
   the owner asking whether `doc-reviewer` should move later in `C. Finish`. It should not, and
   the reason is structural: **the deletion is what makes the citation false**, so no review
@@ -262,7 +272,13 @@ the loop wrap do not touch it. `entry_weight` is the cubic smoothstep and multip
 blend-out ramp. All four blind tests pass and nothing else broke; the suite, the allocation gate
 and the fixture gate are green and recorded.
 
-### 7. Finish — `todo`
+### 7. Finish — in progress
+
+Review is done: `code-reviewer`, and `concern-analyst` on **performance** and **security**.
+Both sweeps returned **no violation**; what each found is below and is closed.
+
+Remaining: route the handoff to `doc-writer`, `doc-reviewer` scoped to this feature's blast
+radius, move `plan.md` on, delete this file, open the PR.
 
 Review, route the handoff, documentation sweep, move `plan.md` on and delete this file.
 
@@ -377,6 +393,25 @@ See *Decisions* above; they move out at finish.
   owner's word. The owner chose the rename on 2026-12-03 with that cost stated.
 
 **Deferred:**
+- **A blend duration has no upper bound, and a stranger's file can exploit that.**
+  `blend_out_duration: 1e300` is legal under *finite and non-negative*, makes `release_tail`
+  that large, and pins a released animation at near-full weight for longer than the stream will
+  last. Work stays bounded — the animation only stays *playing* — so it is not a security
+  defect, and the security sweep said so. **It is a product question**: whether a blend has a
+  maximum, and what happens past it. Raised by the S4d security review; no figure is chosen
+  here because choosing one is the owner's.
+- **Two checklist entries the security sweep proposed**, reported and not added: a
+  hostile-magnitude test for every stored divisor rather than only these two, and a
+  superseded-major fixture with an unreadable body for **every** entry in
+  `FormatVersion::SUPERSEDED` — only the blend-fields break has one, so *refused before its body
+  is read* is proven for one break and merely asserted for the other.
+- **Two the performance sweep proposed**: a per-playing-state clock bounded by install-derived
+  data and asserted in the soak, and the combined-frame fixture entry, which is widened here
+  rather than deferred.
+- **Two older violations the performance sweep found and marked as not this branch's**:
+  `advance_playheads` iterates all playback rather than the playing set, and `raise` is linear
+  in animations times triggers. Both were caught on 2026-11-30 and are still open; this branch
+  makes each loop body slightly heavier and changes nothing else about them.
 - **The generated workload stores a zero blend-in**, where it draws a random blend-out. Giving it
   a draw of its own would reorder the RNG stream and change every generated puppet, which is
   churn a rename does not need. It costs no fidelity: a blend-in adds no per-frame work beyond a
