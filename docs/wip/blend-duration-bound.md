@@ -11,7 +11,7 @@ and say the figure is arbitrary, and when the corpus declares nothing above it.
 
 ## Status
 
-**Current task:** 1 — the rule and its fixtures
+**Current task:** 2 — the documents, and finish
 **Blocked on:** nothing
 
 ---
@@ -71,10 +71,12 @@ to stop an implementer inventing what was asked for, and nothing is being invent
 
 ## Decisions
 
-- **One second, on both fields, and the figure is arbitrary.** The owner's, 2026-12-03, stated
-  as arbitrary and revisitable. **Raising a limit is backward compatible and lowering one is a
-  break**, so starting low is the safe direction and is why an arbitrary figure is tolerable
-  here.
+- **One and a quarter seconds, on both fields, and the figure is arbitrary.** The owner's,
+  2026-12-03. **Raising a bound is backward compatible and lowering one is a break**, so starting
+  low is the safe direction and is why an arbitrary figure is tolerable here.
+- **An arbitrary figure moves when it collides with real cost.** It began at 1.0 and became 1.25
+  when 1.0 turned out to cost a fixture redesign. A number nobody chose for a reason should not
+  be defended as though somebody had.
 - **The rule names the field**, as *at or above zero* already does, so a rejection says which
   end is wrong.
 
@@ -90,14 +92,19 @@ to stop an implementer inventing what was asked for, and nothing is being invent
 
 ## Tasks
 
-### 1. The rule, its fixtures, and the corpus — `todo`
+### 1. The rule, its fixtures, and the corpus — `done`
 
-The validator refuses a duration above one second, per field, each with its own just-over
-fixture. `rigged:blending` declares **1.1s** on two tracks and must come down; its blend-in has
-to stay longer than the fixture's 0.5s loop, because `BLEND-5` reads the ramp across a wrap.
+`BLEND_DURATION_CEILING` is **1.25 seconds**, enforced per field by the rule that already
+carried *at or above zero*, with `rigged:blend-in-duration-over-ceiling` and
+`rigged:blend-out-duration-over-ceiling` a sixty-fourth over it. `VAL-26`'s test takes both.
 
-**Done when:** both fixtures are refused by name, `rigged:blending` is inside the bound with
-`BLEND-5` still meaningful, the corpus regenerates and the suite is green.
+**The figure moved from 1.0, and that is the whole of what this task learned.**
+`rigged:blending` declares a 1.1s blend-in because `BLEND-5` asserts its own premise — the ramp
+must span **two** wraps — and the fixture's loop is 0.5s, so the ramp has to beat 1.0s to do it.
+A ceiling at 1.0 was therefore payable only by shortening that loop, rescaling three tracks'
+keyframes and **re-deriving by hand the control samples a blind author derived**, in a fixture
+five criteria depend on. Put to the owner with the cost stated, since the figure was arbitrary
+by their own words; 1.25 leaves the fixture untouched and bounds the same behaviour.
 
 ### 2. The documents, and finish — `todo`
 
@@ -113,12 +120,25 @@ this file.
 ## Handoff
 
 **Built:**
+A track's blend durations are bounded above as well as below, per field, with a just-over
+fixture each. `format.md`'s validation list states the bound and that it is arbitrary;
+`open-questions.md` carries what it leaves open.
 
 **Decisions made:**
 
 **Contradicts docs:**
 
 **Traps:**
+- **`rigged:blending` keeps its figures in two places on purpose, and an edit to one is silent.**
+  The fixture builds from `blend_track(.., (in, out), ..)` tuples; a separate committed **plan**
+  in the same file restates them, and `the_committed_plan_and_the_fixture_agree` holds the two
+  together. A search-and-replace that matched the plan's `"blend_in_duration": 1.1` and not the
+  tuple changed one side only — which is exactly what the second list exists to catch, and it
+  would have caught it on the next run.
+- **An acceptance test can assert a premise the fixture only just satisfies.** `BLEND-5` needs
+  two wraps inside the ramp, so the fixture's blend-in must beat **twice** its loop. Nothing
+  states that relationship outside the test; a ceiling chosen without reading it looks free and
+  is not.
 
 **Assumptions:**
 

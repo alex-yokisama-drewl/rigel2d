@@ -2044,6 +2044,31 @@ fn parameters_and_tracks(c: &mut Catalogue) {
     // and is refused as such. This is the row that catches a rename "migrated"
     // through the field rather than through the version rule, which the
     // version criteria cannot see because the file declares the current one.
+    // Just over the ceiling, per field: a bound checked on whichever field the
+    // author of the check had in mind leaves the other unbounded, which is the
+    // same evasion the negative case needs two fixtures for. A sixty-fourth
+    // over, because the ceiling is a bound on an authored value and the file
+    // that tests it should be one somebody could plausibly have written.
+    c.variant(
+        "rigged:blend-in-duration-over-ceiling",
+        Expect::Rejected,
+        "a track's blend-in duration above the ceiling",
+        |doc| {
+            doc.track(A_IDLE, TR_HEAD)
+                .insert("blend_in_duration".into(), json!(1.25 + 1.0 / 64.0));
+        },
+    );
+
+    c.variant(
+        "rigged:blend-out-duration-over-ceiling",
+        Expect::Rejected,
+        "a track's blend-out duration above the ceiling",
+        |doc| {
+            doc.track(A_IDLE, TR_HEAD)
+                .insert("blend_out_duration".into(), json!(1.25 + 1.0 / 64.0));
+        },
+    );
+
     c.variant(
         "rigged:blend-duration-old-name",
         Expect::Rejected,

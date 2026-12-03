@@ -162,7 +162,8 @@ pub enum Rule {
     /// A keyframe's value is within the declared range of the parameter its
     /// track drives (`VAL-26`).
     KeyframeWithinDeclaredRange,
-    /// Each of a track's blend durations is at or above zero (`VAL-26`).
+    /// Each of a track's blend durations is within its bounds (`VAL-26`):
+    /// at or above zero, and at or below [`BLEND_DURATION_CEILING`].
     ///
     /// **One rule over two fields**, with the violation naming which. The
     /// criterion asks for a fixture per field rather than a rule per field,
@@ -453,6 +454,38 @@ pub struct RangeDeclaration {
 /// `None`, which [`ValidRange::max`] says why of. Finiteness
 /// is [`Rule::NumbersFinite`]'s and is enforced for every number in the file
 /// rather than only for these five.
+/// The longest blend a track may declare, in seconds, at either end.
+///
+/// **Arbitrary, and chosen by the owner on 2026-12-03 as arbitrary.** No
+/// measurement stands behind it and none would: what it bounds is not work or
+/// memory but a **behaviour**. One second was the figure first picked and
+/// `1.25` is what it became, because `rigged:blending` needs a blend-in longer
+/// than twice its loop for `BLEND-5` to span the two wraps that row asserts
+/// its premise on — so a ceiling at `1.0` would have been a figure nobody
+/// chose for a reason, paid for by re-deriving a fixture built blind. An
+/// arbitrary number that collides with real cost should move; that is what
+/// makes it arbitrary. Without a ceiling, `blend_out_duration: 1e300`
+/// is legal under *finite and non-negative*, makes an animation's release tail
+/// that long, and pins a released animation at near-full weight for longer
+/// than any stream lasts. Nothing divides badly and nothing allocates — which
+/// is why this is a value-range rule beside *at or above zero* and not a row
+/// in `limits.rs`, whose figures bound work before it runs.
+///
+/// **Low on purpose.** Raising a bound is backward compatible, since every
+/// file that was valid stays valid; lowering one is a break. So the cheap
+/// mistake is a figure that is too small and the expensive one is a figure
+/// that is too large, and this is the direction that keeps the mistake cheap
+/// while no puppet exists outside this repository's fixtures.
+///
+/// **What it does not settle** is whether refusing the file is the right
+/// answer at all. A duration of three seconds is unusual rather than
+/// dangerous, and `docs/format.md` already splits that question elsewhere —
+/// the link floor is the validator's because it protects a divisor, while *a
+/// link too short to have been meant* is Studio's warning. The same split
+/// probably belongs here, and it needs a Studio that does not exist, so the
+/// question is on the open-questions agenda and this rule stands meanwhile.
+pub const BLEND_DURATION_CEILING: f64 = 1.25;
+
 pub const RANGES: &[RangeDeclaration] = &[
     RangeDeclaration {
         constant: PhysicsConstant::Length,
@@ -1409,12 +1442,22 @@ impl<'a> Checks<'a> {
                     ("blend_in_duration", track.blend_in_duration),
                     ("blend_out_duration", track.blend_out_duration),
                 ] {
+                    // Non-finite is `numbers-finite`'s and is reported there;
+                    // a comparison against a `NaN` is false either way, so
+                    // this must not be the rule that lets one through.
                     if found < 0.0 {
                         self.violate(
                             Rule::BlendDurationNonNegative,
                             vec![animation.id, track.id],
                             Some(field),
                             format!("{found} is below zero"),
+                        );
+                    } else if found > BLEND_DURATION_CEILING {
+                        self.violate(
+                            Rule::BlendDurationNonNegative,
+                            vec![animation.id, track.id],
+                            Some(field),
+                            format!("{found} is above {BLEND_DURATION_CEILING}"),
                         );
                     }
                 }

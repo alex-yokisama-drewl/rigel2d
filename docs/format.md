@@ -864,11 +864,18 @@ rules it cannot:
   defects and a rejection names one. Neither reaches a physics node's per-axis lists, which
   carry no curve;
 - a track's keyframes ordered in time, with values within the parameter's range;
-- **each of a track's two blend durations finite and at or above zero**, named separately in a
-  rejection so a reader knows which end is wrong. Either may be **absent**, which reads as zero
-  and is not a defect — unlike an animation's `end_behaviour` below, whose absence is one,
-  because a missing duration has an answer every build agrees on and a missing end behaviour
-  does not;
+- **each of a track's two blend durations finite, at or above zero, and at or below one and a
+  quarter seconds**, named separately in a rejection so a reader knows which end is wrong.
+  Either may be **absent**, which reads as zero and is not a defect — unlike an animation's
+  `end_behaviour` below, whose absence is one, because a missing duration has an answer every
+  build agrees on and a missing end behaviour does not. **The ceiling is arbitrary**: it bounds
+  no work and no memory, since a blend divides nothing unsafely and allocates nothing, but
+  without one a duration of `1e300` is legal and pins a *released* animation at near-full weight
+  for longer than a stream lasts. Raising it is backward compatible and lowering it is a break,
+  so it starts low on purpose. **Whether refusing the file is the right answer is `[open]`** — a
+  three-second fade is unusual rather than dangerous, and the split this format makes for the
+  link floor, validator for the divisor and Studio for *too short to have been meant*, probably
+  belongs here too;
 - **a Bézier segment's control times inside the segment, endpoints included.** The reader checks it because Cubism
   guarantees it and a stranger's writer need not. This rule is gated on the mode, deliberately: a
   control time means nothing without a segment to lie inside;

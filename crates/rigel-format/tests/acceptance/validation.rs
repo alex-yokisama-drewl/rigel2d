@@ -622,6 +622,17 @@ fn val_26_a_tracks_keyframes_are_validated() {
             "rigged:blend-out-duration-negative",
             Rule::BlendDurationNonNegative,
         ),
+        // The other end of the same rule, added 2026-12-03. A bound is not a
+        // sign check: a build that refuses a negative duration and lets any
+        // positive magnitude through passes every row above.
+        (
+            "rigged:blend-in-duration-over-ceiling",
+            Rule::BlendDurationNonNegative,
+        ),
+        (
+            "rigged:blend-out-duration-over-ceiling",
+            Rule::BlendDurationNonNegative,
+        ),
     ];
     let base = load(&fixture("rigged")).expect("it loads").puppet;
     let animations: BTreeSet<Id> = base.animations.iter().map(|a| a.id).collect();
