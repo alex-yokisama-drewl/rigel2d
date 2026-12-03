@@ -58,6 +58,7 @@ mod counting;
 static ALLOCATOR: counting::Counting = counting::Counting;
 
 mod animation;
+mod blending;
 mod concerns;
 mod deformation;
 mod determinism;

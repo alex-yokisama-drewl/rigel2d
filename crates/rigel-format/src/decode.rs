@@ -201,7 +201,17 @@ pub(crate) const ANIMATION_KEYS: &[&str] = &["id", "name", "tracks", "end_behavi
 /// growing a condition or a target ([I1](../../../docs/invariants.md),
 /// `LOST-4`).
 pub(crate) const TRIGGER_KEYS: &[&str] = &["event"];
-pub(crate) const TRACK_KEYS: &[&str] = &["id", "parameter", "blend_duration", "keyframes"];
+/// `blend_duration`, the superseded spelling of `blend_out_duration`, is
+/// deliberately **not** here: at the current major it is unmarked core data
+/// and is refused as such (`VAL-33`). That is the rename arriving through
+/// the version rule rather than through a migration, which `BRK-2` forbids.
+pub(crate) const TRACK_KEYS: &[&str] = &[
+    "id",
+    "parameter",
+    "blend_in_duration",
+    "blend_out_duration",
+    "keyframes",
+];
 pub(crate) const KEYFRAME_KEYS: &[&str] = &["time", "value", "interpolation", "control_points"];
 /// A control point is shaped like a keyframe — a time and a value per axis — so
 /// a reader meets one shape rather than two.
@@ -1755,7 +1765,8 @@ impl Decoder {
                 self.required(fields, "parameter", "a track")?,
                 "a track's parameter",
             )?,
-            blend_duration: self.number_or(fields, "blend_duration", 0.0)?,
+            blend_in_duration: self.number_or(fields, "blend_in_duration", 0.0)?,
+            blend_out_duration: self.number_or(fields, "blend_out_duration", 0.0)?,
             keyframes,
         })
     }

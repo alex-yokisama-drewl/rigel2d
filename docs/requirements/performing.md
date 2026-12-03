@@ -261,11 +261,27 @@ name another animation cannot sequence one, so a state machine is inexpressible 
 forbidden by a sentence someone later reads as advice.
 
 **Stopping is a rule, not a trigger.** An animation started by an event that can clear is
-released when it clears, blending out over each track's own blend duration, **measured from the
-clear** — one clock, started by whichever thing released the track
+released when it clears, blending out over each track's own blend-out duration, **measured from
+the clear** — one clock, started by whichever thing released the track
 ([format.md](../format.md#how-an-animation-ends-proposed)). *Source regained* therefore
 needs no trigger of its own, and a tracker that recovers never leaves an idle layered over live
 tracking. *On load* does not clear, so what it starts runs to its end behaviour.
+
+**Entering is the same rule read the other way: a track enters the sum over its own blend-in
+duration, measured from the moment it enters.** Without it the animation a *source lost* trigger
+starts appears at full strength on the frame the source dropped — the pop this mechanism already
+exists to prevent at the other end, arriving at the worse moment of the two, because a dropped
+tracker is when a streamer is least able to do anything about it. The duration is the **track's**,
+as the blend-out duration is, so the parts of one idle may fade up at different rates.
+
+**Nothing else covers it.** *Ease to a neutral pose* governs the base drivers only, and a
+triggered animation composes on top of whichever resting behaviour the scene chose — so easing
+the drivers smooths what the idle is added to and never the idle itself.
+
+**Absent is zero**, as at the other end: a track that declares no blend-in enters at full
+strength, and nothing fades in unless the file asks for it. **A wrap is not an entry, and neither
+is a seek** — the track never left the sum, so there is nothing to re-enter. A looping idle fades
+up once, when it starts, and never again.
 
 **A person can always stop a playing animation**, and for an animation started *on load* and
 held, that is the only exit — one started by an event that can clear is released when it

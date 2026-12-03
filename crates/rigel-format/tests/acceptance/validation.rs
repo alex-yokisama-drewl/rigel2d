@@ -611,8 +611,15 @@ fn val_26_a_tracks_keyframes_are_validated() {
             "rigged:keyframe-outside-declared-range",
             Rule::KeyframeWithinDeclaredRange,
         ),
+        // One fixture per field, as `VAL-26` restated 2026-12-03 requires: a
+        // build that validates whichever field it validated before the rename
+        // passes a one-fixture row while the other field goes unchecked.
         (
-            "rigged:blend-duration-negative",
+            "rigged:blend-in-duration-negative",
+            Rule::BlendDurationNonNegative,
+        ),
+        (
+            "rigged:blend-out-duration-negative",
             Rule::BlendDurationNonNegative,
         ),
     ];
@@ -966,4 +973,60 @@ fn a_bindings_values_are_one_per_keypoint_of_its_parameter() {
             parameter.id
         );
     }
+}
+
+/// VAL-33 — **the field name the rename superseded is not accepted at the
+/// current major.**
+///
+/// `VAL-8`'s rule, stated again for the one field where a build plausibly
+/// still has code for the old name. The fixture declares the **current**
+/// version, so it never reaches the version rule: `VER-7` and `VER-8` cannot
+/// see this, and a build that accepted both spellings and read the old one
+/// into `blend_out_duration` would be migrating through the field instead of
+/// through the version, which is the one route those two leave open.
+///
+/// The fixture carries that field and no other defect, so the rejection names
+/// one rule and the rejection cannot be attributed elsewhere.
+#[test]
+fn val_33_the_superseded_field_name_is_refused_at_the_current_major() {
+    let name = "rigged:blend-duration-old-name";
+    assert_rejected_naming(name, Rule::UnmarkedData);
+
+    // The premise: it declares the current version. A defect fixture at a
+    // later version would be *accepted*, and this criterion would silently
+    // stop testing anything.
+    assert_eq!(
+        rigel_format::read_version(&fixture(name)).expect("a manifest"),
+        rigel_format::FormatVersion::CURRENT,
+        "the fixture declares the current version, which is what makes the unmarked-data \
+         rule bind at all"
+    );
+
+    let rejection = load(&fixture(name)).expect_err("the superseded spelling is refused");
+    let violations = rejection.violations();
+    assert_eq!(
+        violations.len(),
+        1,
+        "the fixture carries one defect and must name one rule: {violations:?}"
+    );
+    assert_eq!(
+        violations[0].field.as_deref(),
+        Some("blend_duration"),
+        "the rejection names the member the core format does not define"
+    );
+
+    // And the offender is the track that carries it, so a person is told where
+    // to look rather than that the file is wrong somewhere.
+    let tracks: BTreeSet<Id> = load(&fixture("rigged"))
+        .expect("the base fixture loads")
+        .puppet
+        .animations
+        .iter()
+        .flat_map(|a| a.tracks.iter().map(|t| t.id))
+        .collect();
+    assert!(
+        rejection.offenders().iter().any(|id| tracks.contains(id)),
+        "the rejection names the track carrying the superseded field: {:?}",
+        rejection.offenders()
+    );
 }

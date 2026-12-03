@@ -867,7 +867,7 @@ pub enum EndBehaviour {
     /// Keeps contributing its final values until stopped.
     Hold,
     /// Stops contributing, blending out over each track's own
-    /// [`Track::blend_duration`].
+    /// [`Track::blend_out_duration`].
     Release,
     /// A behaviour this build has never heard of, carrying the token verbatim.
     Unfamiliar(String),
@@ -902,8 +902,25 @@ pub struct Track {
     pub id: Id,
     /// The one parameter this track drives (`TRACK-1`).
     pub parameter: Id,
-    /// At or above zero (`VAL-26`).
-    pub blend_duration: f64,
+    /// How long this track takes to reach full strength after it **enters**
+    /// the sum, in seconds. At or above zero (`VAL-26`).
+    ///
+    /// **Always written, never omitted when zero.** *Absent is zero* is the
+    /// reader's rule — a stranger's writer may leave it out — and not the
+    /// writer's: `docs/format.md`'s canonical rule binds omit-when-default to
+    /// exactly the fields that document gives a default, and these are not
+    /// among them.
+    pub blend_in_duration: f64,
+    /// How long this track takes to fall to nothing after it **leaves** the
+    /// sum, in seconds. At or above zero (`VAL-26`).
+    ///
+    /// **Two numbers and not one** (`BLEND-1`): a track released at the end of
+    /// a long fade-in would otherwise ramp down over the duration it ramped up
+    /// with, an authoring constraint `docs/evaluation.md` says nobody asked
+    /// for. Named `blend_out_duration` rather than `blend_duration` because an
+    /// unqualified name beside a qualified one is ambiguous to the third-party
+    /// reader this format is JSON for; the rename cost a major version.
+    pub blend_out_duration: f64,
     /// Ordered in time, each value within the parameter's declared range
     /// (`VAL-26`).
     pub keyframes: Vec<Keyframe>,
@@ -1213,7 +1230,8 @@ mod tests {
                 tracks: vec![Track {
                     id: Id(12),
                     parameter: Id(8),
-                    blend_duration: 0.0,
+                    blend_in_duration: 0.0,
+                    blend_out_duration: 0.0,
                     keyframes: vec![Keyframe {
                         interpolation: crate::puppet::Interpolation::Linear,
                         control_points: None,

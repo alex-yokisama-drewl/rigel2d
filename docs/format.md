@@ -54,19 +54,27 @@ set is wider than the writer's output, so the two are tested separately.
 
 `rigel2d.json` exists so that deciding whether to refuse a file costs one small bounded read,
 before any load limit is at risk and before the manifest is parsed. It carries a major and a
-minor number and nothing a reader needs to interpret. The current format version is **2.1**.
+minor number and nothing a reader needs to interpret. The current format version is **3.1**.
 **The minor is never zero**: `VER-4` needs a fixture at *an earlier version this build
 upgrades*, a differing major is refused rather than upgraded, so the upgradeable earlier
 version must share the current major — which the first minor of a major has none of. The
-same rule held at 1.1.
+same rule held at 1.1 and at 2.1.
 
-**The major went from 1 to 2 for the deformation model**, which reshaped the node tree: a mesh
-group became a [cage](#a-cage-proposed), a [chain deformer](#a-chain-deformer-proposed) became a
-node kind of its own, a part lost the chain deformer it used to carry, and a binding gained a
-target kind. A file written at 1.x carries shapes no rule at major 2 admits, so it is refused by the
-major rule below rather than migrated — **no puppet exists outside this repository's generated
-fixtures**, which is what made a clean break available and what it costs when it stops being
-true ([requirements/deformation.md](requirements/deformation.md#the-format-breaks-cleanly-decided)).
+**There have been two breaks, and each keeps its own fixture.** A superseded major is refused
+for the shape *it* carried, so a fixture belongs to the break that produced it and not to
+whichever break was most recent.
+
+| Major | What it carried that no later rule admits | Its fixture |
+|---|---|---|
+| 1 | A mesh group rather than a [cage](#a-cage-proposed); a chain deformer owned by a part rather than a [node kind of its own](#a-chain-deformer-proposed); a binding without a target kind | `superseded-part-deformer` |
+| 2 | A track's `blend_duration`, which became `blend_out_duration` when `blend_in_duration` joined it — see [An animation and its tracks](#an-animation-and-its-tracks-proposed) | `superseded-blend-duration` |
+
+Neither is migrated. There is no code path from any superseded major to the current one, and
+there must not be one — **no puppet exists outside this repository's generated fixtures**, which
+is what makes a clean break available and what it costs when it stops being true
+([requirements/deformation.md](requirements/deformation.md#the-format-breaks-cleanly-decided)).
+That second break is the whole price of the rename, and it was taken while the price was a
+fixture regeneration rather than a migration path.
 
 | | |
 |---|---|
@@ -129,8 +137,10 @@ version**, never on recognisability. What differs is only that the core format n
 When a build opens a file declaring a lower minor and saves it, it writes the file at the current
 version and preserves the bytes it read as a sibling file in the same directory, named by
 appending `.bak-<major>.<minor>` to the original file name. The suffix is the version the backup
-*holds*, not the version written: `hero.rigel2d` upgraded from 2.0 becomes `hero.rigel2d` at 2.1
-beside `hero.rigel2d.bak-2.0`.
+*holds*, not the version written: `hero.rigel2d` upgraded from 3.0 becomes `hero.rigel2d` at 3.1
+beside `hero.rigel2d.bak-3.0`. **An `x.0` exists only as the earlier-version fixture `VER-4`
+needs** — no build writes one, because *the minor is never zero* binds what this build emits and
+not what it can open.
 
 **Because** an upgrade is the one save that cannot be undone by saving again — the previous build
 can no longer open what replaced it — and [I7](invariants.md) makes losing the puppet worse than
@@ -251,8 +261,9 @@ is the flag **or** the presence of a mapping, and
 
 **A defaulted field is absent when it holds its default.** Without the rule a writer that omits a
 default and one that spells it out produce different bytes for the same puppet. The one
-deliberate exception is `composition_mode`, under
-[an animation and its tracks](#an-animation-and-its-tracks-proposed).
+deliberate exception is `composition_mode`, the **puppet's** own field, which is always written
+even though it holds the only value the format defines. It concerns deformations and transforms
+and not tracks, and the reason it is excepted is stated where the field is.
 
 **The rule binds exactly the fields this document gives a default**, and no others — the physics
 constants, the puppet's gravity. A field with no stated default is **always written**, even where
@@ -520,9 +531,23 @@ duplicate inexpressible and needs no rule — loses on legibility: it makes the 
 both key and reference, and a third party reading the JSON is the case this format exists to
 serve.
 
-A track carries a **`blend_duration`**. [security.md](concerns/security.md), by way of `VAL-26`,
-requires a track's keyframe times, values and blend durations to be validated, and nothing
-defined one until here.
+A track carries **two blend durations**: a **`blend_in_duration`**, over which it reaches full
+strength after entering the sum, and a **`blend_out_duration`**, over which it falls to nothing
+after leaving. [security.md](concerns/security.md), by way of `VAL-26`, requires a track's
+keyframe times, values and blend durations to be validated, and nothing defined them until here.
+
+**Two numbers and not one**, because a track released at the end of a long fade-in would
+otherwise ramp down over the duration it ramped up with — an authoring constraint nobody asked
+for. **Both are always written, even at zero.** *Absent is zero* is what a **reader** does with
+a field a stranger's writer left out; it is not a licence for ours to omit one, because
+[Canonical serialisation](#canonical-serialisation-and-where-zip-fights-it-proposed) binds omit-when-default to exactly
+the fields this document gives a default, and these are not among them.
+
+**A file carrying the old spelling meets no rule at the current major** and is refused as
+unmarked core data rather than migrated;
+[the version section](#the-version-is-readable-on-its-own-proposed) carries that break and what
+it cost. An unqualified name sitting beside a qualified one would have been free, and is what
+this format cannot afford: a third party reading the JSON is the case it exists to serve.
 
 **A track composes additively and carries no field that says so.** Its contribution is a
 keyframe-curve value less the parameter's neutral keypoint, summed with the parameter's base
@@ -567,14 +592,14 @@ not, so the validator checks it, along with every control value being finite
 
 **An animation declares what happens at its last keyframe**: it loops (restarts), holds (keeps
 contributing its final values until stopped), or releases (stops contributing, blending out over
-**each track's own `blend_duration`**, which is the only duration this format defines — so
-tracks within one animation may release at different rates, deliberately). It is written
+**each track's own `blend_out_duration`** — so tracks within one animation may release at
+different rates, deliberately). It is written
 always, because no default is stated for it. **It is not a
 type field**: looping is not a different kind of animation, it is one of the answers to the
 question of what happens at the end, and that is the thing that actually differs between a
 breathing idle, a one-off emote and a state a puppet moves into and stays in.
 
-**What `blend_duration` is measured from: the moment the track leaves the sum.** One clock,
+**What `blend_out_duration` is measured from: the moment the track leaves the sum.** One clock,
 started by whichever thing released the track — the playhead reaching the last keyframe under
 the `release` end behaviour, or a clearing event, whichever comes first. The ramp is a function
 of how long ago the release began and of nothing else, and the playhead goes on running under
@@ -839,6 +864,11 @@ rules it cannot:
   defects and a rejection names one. Neither reaches a physics node's per-axis lists, which
   carry no curve;
 - a track's keyframes ordered in time, with values within the parameter's range;
+- **each of a track's two blend durations finite and at or above zero**, named separately in a
+  rejection so a reader knows which end is wrong. Either may be **absent**, which reads as zero
+  and is not a defect — unlike an animation's `end_behaviour` below, whose absence is one,
+  because a missing duration has an answer every build agrees on and a missing end behaviour
+  does not;
 - **a Bézier segment's control times inside the segment, endpoints included.** The reader checks it because Cubism
   guarantees it and a stranger's writer need not. This rule is gated on the mode, deliberately: a
   control time means nothing without a segment to lie inside;
@@ -895,10 +925,10 @@ rules it cannot:
 - enumerated values known, or under `x`, or unfamiliar in a file declaring a later minor version
   — see [an unfamiliar value in a field this build knows](#an-unfamiliar-value-in-a-field-this-build-knows-proposed).
 
-**Nothing has shipped, so a change to what a track means needs no migration.** The format is at
-2.1 and no file exists outside this repository's own fixtures, which are regenerated. That is
-the reason this round could change how tracks compose at all, and it expires at the first
-release.
+**Nothing has shipped, so a change to what a track means needs no migration.** No file exists
+outside this repository's own fixtures, which are regenerated, and
+[the version section](#the-version-is-readable-on-its-own-proposed) carries where the format has
+got to and what each break cost. This licence expires at the first release.
 
 A generated puppet doubles as the conformance fixture proving a third party can write a valid
 one, which [platform.md](requirements/platform.md) already requires for its own reasons.

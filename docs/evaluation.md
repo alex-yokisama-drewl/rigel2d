@@ -131,7 +131,28 @@ leaves the sum** and never to the playhead, so **a loop does not re-blend** — 
 re-enter the sum. **Absent is zero**: a track that declares no blend enters and leaves at full
 strength, and nothing blends in unless asked. This is what lets an author keep every transition
 into and out of a fallback behaviour continuous
-([performing.md](requirements/performing.md#what-the-puppet-does-when-its-source-drops-is-a-scene-setting-decided)).
+([performing.md](requirements/performing.md#what-the-puppet-does-when-its-source-drops-is-a-scene-setting-decided)),
+and **each half of that is a field of its own** — the entering duration and the leaving duration
+are separate numbers on a track, stated in
+[performing.md](requirements/performing.md#an-animation-is-started-by-a-trigger-and-triggers-are-puppet-data-proposed)
+and carried by [format.md](format.md#how-an-animation-ends-proposed). One number cannot serve
+both: a track released at the end of a long fade-in would ramp down over the duration it ramped
+up with, which is an authoring constraint nobody asked for.
+
+**Both ramps are the cubic smoothstep `3t² − 2t³`** of the elapsed fraction — rising at the
+entering end, falling at the leaving end. **This is a decision and not a reading**: what the
+requirement asks for is a transition with no step, and linear satisfies that. Linear kinks
+twice, though, once where the ramp starts and once where it completes, and a kink in a pose's
+path is a visible change of speed at exactly the moment a rigger asked for a graceful one.
+Smoothstep's derivative vanishes at both ends, so a track leaves its curve at the speed the
+curve had and arrives at nothing with none. The two ends share the function so that a track
+which fades in and later releases does not change character between them.
+
+It is the same function a [chain deformer](requirements/deformation.md) uses to blend a point
+across the two joints bracketing it, **and that is a coincidence of shape rather than a rule
+carried over**: one blends influence across space, this blends a contribution across time, and
+nothing about either implies the other. What does carry is the reason — the derivative
+vanishing at each end — which is wanted in both places.
 
 **This is the price: an animation can push a parameter but never force it to a value.** *Head
 roll exactly centred regardless of tracking* is inexpressible, because it would mean subtracting

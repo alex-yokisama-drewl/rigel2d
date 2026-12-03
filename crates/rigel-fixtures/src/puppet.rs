@@ -15,18 +15,35 @@ use crate::json::Doc;
 /// The minor is 1 rather than 0 because `rigged:old-version` has to declare "an
 /// earlier version this build upgrades" (VER-4), and an earlier *minor* only
 /// exists if the current one is not the first. README.md carries the note. That
-/// held at 1.1 and it holds again at 2.1: the major bump for the deformation
-/// model does not retire VER-4, so the first *usable* minor of a major is 1.
-pub const VERSION_MAJOR: u64 = 2;
+/// held at 1.1 and at 2.1 and it holds again at 3.1: a major bump does not
+/// retire VER-4, so the first *usable* minor of a major is 1.
+pub const VERSION_MAJOR: u64 = 3;
 pub const VERSION_MINOR: u64 = 1;
 
-/// The superseded major: the one the deformation model broke away from, and the
-/// one `superseded-part-deformer` declares.
+/// The major the deformation model broke away from, and the one
+/// `superseded-part-deformer` declares.
 ///
-/// Stated here rather than written as `VERSION_MAJOR - 1` so that the next major
-/// bump does not silently move it — the fixture is for *that* stored shape, not
-/// for whatever the previous number happens to be.
-pub const SUPERSEDED_MAJOR: u64 = 1;
+/// Stated rather than written as `VERSION_MAJOR - n` so that a later major bump
+/// does not silently move it: the fixture is for *that* stored shape — a part
+/// that owns its chain deformer — and not for whatever the previous number
+/// happens to be. That note was here before there was a second break, and the
+/// second break is what it was written for.
+pub const DEFORMATION_BREAK_MAJOR: u64 = 1;
+
+/// The major the blend fields broke away from, and the one
+/// `superseded-blend-duration` declares.
+///
+/// Its stored shape is a track carrying `blend_duration`, which at the current
+/// major is unmarked core data — so this fixture and `rigged:blend-duration-old-name`
+/// are the same defect either side of the version rule, and that is deliberate:
+/// one proves the file is refused for its version, the other that the field is
+/// refused on its own at a version that admits no such field.
+pub const BLEND_FIELDS_BREAK_MAJOR: u64 = 2;
+
+/// The minor every superseded fixture declares.
+///
+/// One value for both, because the minor carries no meaning across a major and
+/// `1` is what each of those majors actually shipped.
 pub const SUPERSEDED_MINOR: u64 = 1;
 
 pub const PUPPET: u64 = 1;
@@ -1107,7 +1124,8 @@ fn animations() -> Vec<Value> {
         "name": "idle",
         "tracks": [
             {
-                "blend_duration": 0.25,
+                "blend_in_duration": 0.0,
+                "blend_out_duration": 0.25,
                 "id": TR_HEAD,
                 "keyframes": [
                     {"time": 0.0, "value": [0.0]},
@@ -1117,7 +1135,8 @@ fn animations() -> Vec<Value> {
                 "parameter": P_HEAD_TURN,
             },
             {
-                "blend_duration": 0.1,
+                "blend_in_duration": 0.0,
+                "blend_out_duration": 0.1,
                 "id": TR_LEAN,
                 "keyframes": [
                     {"time": 0.0, "value": [0.0, 0.0]},
@@ -1593,6 +1612,72 @@ pub fn superseded_part_deformer() -> Doc {
             "crop": [16, 12, 24, 20],
             "id": T_FACE,
             "name": "face",
+        }]),
+    );
+    Doc::new(Value::Object(root))
+}
+
+/// A puppet in the shape major 2 admitted: a track carrying `blend_duration`.
+///
+/// **Frozen, and built from literals for the reason [`superseded_part_deformer`]
+/// is** — the fixture is for *that* stored shape. Deriving it from `rigged`
+/// would make a later change to `rigged` put a shape no major-2 build ever
+/// wrote inside a file declaring major 2, and the fixture would go on passing
+/// while asserting about a file that never existed.
+///
+/// The body is **never read**: the version rule refuses the file before
+/// `puppet.json` is parsed, which is the whole of `VER-7`. What it is for is
+/// the reader of the corpus, who should be able to see what the shape was.
+pub fn superseded_blend_duration() -> Doc {
+    let mut root = Map::new();
+    root.insert("composition_mode".into(), json!("sum"));
+    root.insert("high_water_mark".into(), json!(HIGH_WATER_MARK));
+    root.insert("id".into(), json!(3));
+    root.insert("name".into(), json!("superseded-blend-duration"));
+    root.insert(
+        "nodes".into(),
+        json!([node(N_ROOT, "composite", "root", 0, identity())]),
+    );
+    root.insert("root".into(), json!(N_ROOT));
+    // A texture, because every well-formed fixture in this corpus carries a
+    // payload — the archive is ordinary in every way but its version, which is
+    // what makes the refusal legible as a version refusal and not as a reader
+    // tripping over something else.
+    root.insert(
+        "textures".into(),
+        json!([{
+            "authored_size": [64, 64],
+            "crop": [16, 12, 24, 20],
+            "id": T_FACE,
+            "name": "face",
+        }]),
+    );
+    root.insert(
+        "parameters".into(),
+        json!([{
+            "axes": [{"maximum": 1.0, "minimum": -1.0, "neutral": 0.0}],
+            "id": 60,
+            "keypoints": [[-1.0], [0.0], [1.0]],
+            "name": "head_turn",
+        }]),
+    );
+    root.insert(
+        "animations".into(),
+        json!([{
+            "end_behaviour": "release",
+            "id": 70,
+            "name": "idle",
+            "tracks": [{
+                // The field major 3 renamed. A literal, not a constant: this
+                // spelling must not move when the current one does.
+                "blend_duration": 0.25,
+                "id": 71,
+                "keyframes": [
+                    {"time": 0.0, "value": [0.0]},
+                    {"time": 1.0, "value": [0.5]},
+                ],
+                "parameter": 60,
+            }],
         }]),
     );
     Doc::new(Value::Object(root))

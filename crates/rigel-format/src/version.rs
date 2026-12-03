@@ -33,26 +33,54 @@ impl FormatVersion {
     /// one version and a build writing another would make every version criterion
     /// silently vacuous.
     ///
-    /// **The major is 2** for the deformation model, which reshaped the node
-    /// tree. A file at major 1 is refused by
+    /// **The major is 3** for the blend fields, which renamed a track's
+    /// `blend_duration` to `blend_out_duration` and added a
+    /// `blend_in_duration` beside it. A file at an earlier major is refused by
     /// [`crate::Rejection::IncompatibleVersion`] and never migrated — there is
-    /// no code path from 1.x to 2.x anywhere in this crate, and there must not
-    /// be one (`BRK-2`).
+    /// no code path from any superseded major to this one anywhere in this
+    /// crate, and there must not be one (`BRK-2`).
     ///
-    /// **The minor is 1 rather than 0** for the reason it was 1 at the previous
-    /// major: `VER-4` needs a fixture declaring "an earlier version this build
-    /// upgrades", and an earlier *minor* only exists if the current one is not
-    /// the first. `crates/rigel-fixtures/src/puppet.rs` carries the same note
-    /// beside the figure the corpus is built from.
-    pub const CURRENT: FormatVersion = FormatVersion { major: 2, minor: 1 };
+    /// **The minor is 1 rather than 0** for the reason it was 1 at both
+    /// previous majors: `VER-4` needs a fixture declaring "an earlier version
+    /// this build upgrades", and an earlier *minor* only exists if the current
+    /// one is not the first. `crates/rigel-fixtures/src/puppet.rs` carries the
+    /// same note beside the figure the corpus is built from.
+    pub const CURRENT: FormatVersion = FormatVersion { major: 3, minor: 1 };
 
-    /// The major this build refuses by name: the one the deformation model
-    /// superseded.
+    /// The majors this build refuses by name, each with the break that
+    /// superseded it.
     ///
-    /// Nothing in the loader branches on this value — a major that differs is
-    /// refused, and `1` is not special among the majors that differ. It exists
-    /// so that a test asserting the superseded shape is refused names the
-    /// version rather than a literal, and so that the next major bump cannot
+    /// Nothing in the loader branches on these — a major that differs is
+    /// refused, and none of them is special among the majors that differ. They
+    /// exist so that a test asserting a superseded shape is refused names its
+    /// own break rather than a literal, and so that the next major bump cannot
     /// leave that test asserting about the wrong number.
-    pub const SUPERSEDED_MAJOR: u32 = 1;
+    ///
+    /// **A list, because there is more than one.** It was a single constant
+    /// while there had been one break, and the wording that came with it — *the*
+    /// superseded major — stopped being true at the second. A fixture belongs
+    /// to the break that produced it and not to whichever break was most
+    /// recent: `superseded-part-deformer` is a major-1 file forever, whatever
+    /// this build's major becomes.
+    pub const SUPERSEDED: &'static [Superseded] = &[
+        Superseded {
+            major: 1,
+            because: "the deformation model reshaped the node tree",
+        },
+        Superseded {
+            major: 2,
+            because: "a track's blend_duration became blend_out_duration",
+        },
+    ];
+}
+
+/// A major this build refuses, and what broke away from it.
+///
+/// The reason is carried so that a test, a message or a reader can say which
+/// break a refused file belongs to. Nothing reads it to decide anything: the
+/// decision is *the major differs*, and that is made without this table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Superseded {
+    pub major: u32,
+    pub because: &'static str,
 }

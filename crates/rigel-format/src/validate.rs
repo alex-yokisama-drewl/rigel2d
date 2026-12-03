@@ -162,7 +162,13 @@ pub enum Rule {
     /// A keyframe's value is within the declared range of the parameter its
     /// track drives (`VAL-26`).
     KeyframeWithinDeclaredRange,
-    /// A track's blend duration is at or above zero (`VAL-26`).
+    /// Each of a track's blend durations is at or above zero (`VAL-26`).
+    ///
+    /// **One rule over two fields**, with the violation naming which. The
+    /// criterion asks for a fixture per field rather than a rule per field,
+    /// because what it has to catch is a build validating whichever field it
+    /// validated before the rename and leaving the other unchecked — which two
+    /// fixtures catch and one does not, whatever the rule is called.
     BlendDurationNonNegative,
     /// An animation carries at most one track for any one parameter (`VAL-27`).
     AtMostOneTrackPerParameter,
@@ -1399,14 +1405,18 @@ impl<'a> Checks<'a> {
                 driven.entry(track.parameter).or_default().push(track.id);
                 self.segments(animation.id, track);
 
-                if track.blend_duration < 0.0 {
-                    let found = track.blend_duration;
-                    self.violate(
-                        Rule::BlendDurationNonNegative,
-                        vec![animation.id, track.id],
-                        Some("blend_duration"),
-                        format!("{found} is below zero"),
-                    );
+                for (field, found) in [
+                    ("blend_in_duration", track.blend_in_duration),
+                    ("blend_out_duration", track.blend_out_duration),
+                ] {
+                    if found < 0.0 {
+                        self.violate(
+                            Rule::BlendDurationNonNegative,
+                            vec![animation.id, track.id],
+                            Some(field),
+                            format!("{found} is below zero"),
+                        );
+                    }
                 }
 
                 let mut previous: Option<f64> = None;
@@ -2063,7 +2073,8 @@ impl<'a> Checks<'a> {
 
         for animation in &puppet.animations {
             for track in &animation.tracks {
-                self.number(track.id, "blend_duration", track.blend_duration);
+                self.number(track.id, "blend_in_duration", track.blend_in_duration);
+                self.number(track.id, "blend_out_duration", track.blend_out_duration);
                 for keyframe in &track.keyframes {
                     self.number(track.id, "time", keyframe.time);
                     for coordinate in &keyframe.value {
@@ -2436,7 +2447,8 @@ mod tests {
                 tracks: vec![Track {
                     id: Id(41),
                     parameter: Id(20),
-                    blend_duration: 0.25,
+                    blend_in_duration: 0.0,
+                    blend_out_duration: 0.25,
                     keyframes: vec![
                         Keyframe {
                             interpolation: crate::puppet::Interpolation::Linear,
@@ -3775,25 +3787,38 @@ mod tests {
         outside.animations[0].tracks[0].keyframes[1].value = vec![1.5];
         assert_names(&outside, Rule::KeyframeWithinDeclaredRange);
 
-        let mut blend = subject();
-        blend.animations[0].tracks[0].blend_duration = -0.25;
-        assert_names(&blend, Rule::BlendDurationNonNegative);
+        // Each field in its own right (`VAL-26`): a build that checks
+        // whichever one it checked before the rename passes the other's case.
+        let mut leaving = subject();
+        leaving.animations[0].tracks[0].blend_out_duration = -0.25;
+        assert_names(&leaving, Rule::BlendDurationNonNegative);
+
+        let mut entering = subject();
+        entering.animations[0].tracks[0].blend_in_duration = -0.25;
+        assert_names(&entering, Rule::BlendDurationNonNegative);
     }
 
     /// `VAL-26` asks each of these to name the animation **and** the track, and
     /// a track is reachable only through the animation that holds it.
     #[test]
     fn a_track_rejection_names_the_animation_and_the_track() {
-        let mut broken = subject();
-        broken.animations[0].tracks[0].blend_duration = -1.0;
-        let found = validate(&broken).expect_err("a negative blend duration is rejected");
-        let named = found
-            .iter()
-            .find(|broken| broken.rule == Rule::BlendDurationNonNegative)
-            .expect("the rule");
-        assert!(named.offenders.contains(&Id(40)), "the animation");
-        assert!(named.offenders.contains(&Id(41)), "the track");
-        assert_eq!(named.field.as_deref(), Some("blend_duration"));
+        for field in ["blend_in_duration", "blend_out_duration"] {
+            let mut broken = subject();
+            match field {
+                "blend_in_duration" => broken.animations[0].tracks[0].blend_in_duration = -1.0,
+                _ => broken.animations[0].tracks[0].blend_out_duration = -1.0,
+            }
+            let found = validate(&broken).expect_err("a negative blend duration is rejected");
+            let named = found
+                .iter()
+                .find(|broken| broken.rule == Rule::BlendDurationNonNegative)
+                .expect("the rule");
+            assert!(named.offenders.contains(&Id(40)), "the animation");
+            assert!(named.offenders.contains(&Id(41)), "the track");
+            // Which field, and not merely which rule: one rule covers both, so
+            // the field is what tells a reader where to look.
+            assert_eq!(named.field.as_deref(), Some(field));
+        }
     }
 
     // --------------------------------- segments, triggers and the ending
@@ -4306,6 +4331,77 @@ mod tests {
             .join("puppet.schema.json");
         let raw = std::fs::read(&path).unwrap_or_else(|e| panic!("{path:?} reads: {e}"));
         crate::json::parse(&raw).expect("the schema is JSON")
+    }
+
+    /// The published schema and its README state the version they describe,
+    /// and it is the version this build writes.
+    ///
+    /// **A fourth copy of the version, and the only one nothing checked.**
+    /// `rigel-format` owns it, `rigel-fixtures` repeats it, `rigel-workload`
+    /// repeats it again — and the schema directory repeats it in five more
+    /// places. It went stale at the 1→2 break and nobody noticed:
+    /// `rigel2d.schema.json` still said *This schema describes 1.1* while the
+    /// format was at 2.1, which is the evidence that this copy drifts every
+    /// time and that a reader is the only thing that has ever caught it.
+    ///
+    /// It matters more than the other copies, not less. `schema/README.md`
+    /// says the directory exists so that **a third party who runs the schema
+    /// knows exactly what they have and have not checked**, and serving that
+    /// third party is the whole reason a rename was worth a major version
+    /// (`docs/format.md`, *An animation and its tracks*). A conformance
+    /// artifact labelled at a major this build refuses tells them the one
+    /// thing it exists to get right.
+    #[test]
+    fn the_published_schema_declares_the_version_this_build_writes() {
+        let current = crate::FormatVersion::CURRENT;
+        let version = format!("{}.{}", current.major, current.minor);
+        let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("schema");
+
+        for name in ["puppet.schema.json", "rigel2d.schema.json", "README.md"] {
+            let path = directory.join(name);
+            let raw = std::fs::read(&path).unwrap_or_else(|e| panic!("{path:?} reads: {e}"));
+            let text = String::from_utf8(raw).expect("the schema directory is UTF-8");
+
+            assert!(
+                text.contains(&version),
+                "{name} states no version, or not {version}: the schema directory must say \
+                 which version it describes, because that is what a third party reads it for"
+            );
+            // Any other `<major>.<minor>` here is a version this build does
+            // not write. A superseded one is the shape a break left behind and
+            // belongs in prose about that break, not in a claim about what the
+            // schema describes — and there is no such prose in this directory,
+            // so a mention of one is drift.
+            //
+            // Matched by hand rather than by substring, because `3.1.` ends a
+            // sentence and contains `1.`, which is how the first draft of this
+            // test failed against the file it had just corrected.
+            //
+            // **Only lines that make a version claim**, because a schema is
+            // full of numbers — `1.0` is a scale's default and not a version,
+            // and the second draft failed on one.
+            for major in 1..current.major {
+                for line in text.lines() {
+                    let claim = ["version", "title", "major", "minor"]
+                        .iter()
+                        .any(|word| line.to_ascii_lowercase().contains(word));
+                    if !claim {
+                        continue;
+                    }
+                    let bytes = line.as_bytes();
+                    for (at, _) in line.match_indices(&format!("{major}.")) {
+                        let before = at.checked_sub(1).map(|i| bytes[i]);
+                        let after = bytes.get(at + 2).copied();
+                        let is_version = !matches!(before, Some(b'0'..=b'9' | b'.'))
+                            && matches!(after, Some(b'0'..=b'9'));
+                        assert!(
+                            !is_version,
+                            "{name} still mentions version {major}.x: {line:?}"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     /// The members one `$defs` object lists, with `x` dropped: the marker is

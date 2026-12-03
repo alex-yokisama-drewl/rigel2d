@@ -116,6 +116,18 @@
     },
     {
       "expect": "rejected",
+      "file": "superseded-blend-duration.rigel2d",
+      "name": "superseded-blend-duration",
+      "note": "the major the blend fields superseded, carrying a track's blend_duration"
+    },
+    {
+      "expect": "rejected",
+      "file": "superseded-unreadable-body.rigel2d",
+      "name": "superseded-unreadable-body",
+      "note": "the superseded major of the blend fields, with a puppet.json that is not JSON"
+    },
+    {
+      "expect": "rejected",
       "file": "rigged.ext-unmarked.rigel2d",
       "name": "rigged:ext-unmarked",
       "note": "the same extension values with the marker removed, at the current version"
@@ -374,9 +386,21 @@
     },
     {
       "expect": "rejected",
-      "file": "rigged.blend-duration-negative.rigel2d",
-      "name": "rigged:blend-duration-negative",
-      "note": "a track's blend duration below zero"
+      "file": "rigged.blend-in-duration-negative.rigel2d",
+      "name": "rigged:blend-in-duration-negative",
+      "note": "a track's blend-in duration below zero"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.blend-out-duration-negative.rigel2d",
+      "name": "rigged:blend-out-duration-negative",
+      "note": "a track's blend-out duration below zero"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.blend-duration-old-name.rigel2d",
+      "name": "rigged:blend-duration-old-name",
+      "note": "a track carrying the superseded field name at the current major"
     },
     {
       "expect": "rejected",
@@ -611,6 +635,12 @@
       "file": "rigged.keyframes-over-aggregate.rigel2d",
       "name": "rigged:keyframes-over-aggregate",
       "note": "one keyframe more than the whole-puppet aggregate limit, with every per-track and per-animation count inside its own"
+    },
+    {
+      "expect": "accepted",
+      "file": "rigged.blending.rigel2d",
+      "name": "rigged:blending",
+      "note": "two animations whose five tracks each own a parameter, no track carrying two equal blend durations and no two tracks the same pair, with the blend-in-absent control samples committed"
     },
     {
       "expect": "accepted",
@@ -1118,7 +1148,7 @@
     }
   ],
   "version": {
-    "major": 2,
+    "major": 3,
     "minor": 1
   }
 }

@@ -10,7 +10,7 @@ so that a third party who runs the schema knows exactly what they have and have 
 | `rigel2d.schema.json` | the `rigel2d.json` archive entry |
 | `puppet.schema.json` | the `puppet.json` archive entry |
 
-Both are JSON Schema draft 2020-12, and both describe **format version 2.1**. Neither describes
+Both are JSON Schema draft 2020-12, and both describe **format version 3.1**. Neither describes
 the archive around them — entry names, compression, ordering and the load limits are the
 container's rules and are in `docs/format.md`.
 
@@ -28,7 +28,7 @@ Each rule the validator names, and which side of the line it falls on. The rule 
 |---|---|---|
 | `identifier-zero-reserved` | yes | `entity_identifier` has a minimum of one; the reserved zero is admitted only where a *reference* may be empty |
 | `axis-polarity-declared` | yes | the member is required, which is the whole rule: an absence is not the value `unknown` |
-| `enumerated-value-known` | partly | every enumerated field carries its list. What a schema cannot express is the **version gate** — an unfamiliar value is legal in a file declaring a later minor, and a schema pinned to 2.1 has no way to say so |
+| `enumerated-value-known` | partly | every enumerated field carries its list. What a schema cannot express is the **version gate** — an unfamiliar value is legal in a file declaring a later minor, and a schema pinned to 3.1 has no way to say so |
 | `unmarked-data` | yes | `additionalProperties: false`, and `unevaluatedProperties: false` on a node, whose members depend on its kind. The same gate applies: a later minor licenses the material |
 | `extension-declares-version`, `extension-declares-name` | yes | both are required members of an `x` entry |
 | `numbers-finite` | yes | every interpreted number is bounded at the single-precision limits, which is the rule stated rather than approximated: finiteness is judged at the precision evaluation uses, so a value finite as a double and infinite as a single is out of range here too |
@@ -89,7 +89,7 @@ its branch, so `docs/format.md` is the only standing record.
 - **An `x` entry requires `data`.** `EXT-3` names `version` and `name`; the document names no
   third required member, and the reader requires `data` as well.
 - **A node's `kind` is one of the kinds the table in `docs/format.md` declares, and a binding's
-  `kind` one of the three *A binding* declares.** That is the rule at version 2.1. A file
+  `kind` one of the three *A binding* declares.** That is the rule at version 3.1. A file
   declaring a later minor may carry a kind this build has never heard of in either field, which
   loads and is preserved opaquely (`UNK-1`, `UNK-4`) — so running this schema over such a file
   reports material the format expects it to carry. It is the version gate the row for

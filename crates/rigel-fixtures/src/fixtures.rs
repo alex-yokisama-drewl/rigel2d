@@ -1422,10 +1422,47 @@ fn versions(c: &mut Catalogue) {
         "the superseded major, carrying a part that owns its chain deformer",
         archive_of(
             &puppet::superseded_part_deformer(),
-            SUPERSEDED_MAJOR,
+            DEFORMATION_BREAK_MAJOR,
             SUPERSEDED_MINOR,
             &[puppet::texture_payloads()[0].clone()],
         ),
+    );
+
+    // The second break, and the reason the constant above had to be named for
+    // its own break rather than called "the superseded major": there are two,
+    // and a fixture belongs to the one that produced it.
+    c.push(
+        "superseded-blend-duration",
+        Expect::Rejected,
+        "the major the blend fields superseded, carrying a track's blend_duration",
+        archive_of(
+            &puppet::superseded_blend_duration(),
+            BLEND_FIELDS_BREAK_MAJOR,
+            SUPERSEDED_MINOR,
+            &[puppet::texture_payloads()[0].clone()],
+        ),
+    );
+
+    // The same refusal with nothing readable behind it. `VER-8` pairs the two:
+    // if both are refused identically, by the version rule, then nothing read
+    // the body to decide — which is the only way to show a migration is absent
+    // rather than merely unused, since a partial migration would have to parse
+    // something first and this file gives it nothing to parse.
+    c.push(
+        "superseded-unreadable-body",
+        Expect::Rejected,
+        "the superseded major of the blend fields, with a puppet.json that is not JSON",
+        {
+            let (id, payload) = puppet::texture_payloads()[0].clone();
+            archive::write(vec![
+                Entry::new("puppet.json", b"\x00 not json, and never read".to_vec()),
+                Entry::new(
+                    "rigel2d.json",
+                    puppet::manifest(BLEND_FIELDS_BREAK_MAJOR, SUPERSEDED_MINOR).into_bytes(),
+                ),
+                Entry::new(format!("textures/{id}.png"), payload),
+            ])
+        },
     );
 }
 
@@ -1980,13 +2017,40 @@ fn parameters_and_tracks(c: &mut Catalogue) {
         },
     );
 
+    // One per field, not one for the pair (`VAL-26`, restated 2026-12-03): a
+    // build that validates whichever field it validated before the rename
+    // satisfies a one-fixture row while the other goes unchecked.
     c.variant(
-        "rigged:blend-duration-negative",
+        "rigged:blend-in-duration-negative",
         Expect::Rejected,
-        "a track's blend duration below zero",
+        "a track's blend-in duration below zero",
         |doc| {
             doc.track(A_IDLE, TR_HEAD)
-                .insert("blend_duration".into(), json!(-0.25));
+                .insert("blend_in_duration".into(), json!(-0.25));
+        },
+    );
+
+    c.variant(
+        "rigged:blend-out-duration-negative",
+        Expect::Rejected,
+        "a track's blend-out duration below zero",
+        |doc| {
+            doc.track(A_IDLE, TR_HEAD)
+                .insert("blend_out_duration".into(), json!(-0.25));
+        },
+    );
+
+    // `VAL-33`: the superseded spelling is unmarked core data at this major,
+    // and is refused as such. This is the row that catches a rename "migrated"
+    // through the field rather than through the version rule, which the
+    // version criteria cannot see because the file declares the current one.
+    c.variant(
+        "rigged:blend-duration-old-name",
+        Expect::Rejected,
+        "a track carrying the superseded field name at the current major",
+        |doc| {
+            doc.track(A_IDLE, TR_HEAD)
+                .insert("blend_duration".into(), json!(0.25));
         },
     );
 
@@ -1996,7 +2060,8 @@ fn parameters_and_tracks(c: &mut Catalogue) {
         "one animation carrying two tracks for one parameter",
         |doc| {
             let extra = json!({
-                "blend_duration": 0.25,
+                "blend_in_duration": 0.0,
+                "blend_out_duration": 0.25,
                 "id": SPARE,
                 "keyframes": [
                     {"time": 0.0, "value": [0.0]},
@@ -2369,7 +2434,8 @@ fn triggered(doc: &mut Doc) {
         "ribbon",
         END_HOLD,
         json!([{
-            "blend_duration": 0.25,
+            "blend_in_duration": 0.0,
+            "blend_out_duration": 0.25,
             "id": TR_RIBBON,
             "keyframes": [
                 puppet::keyframe(0.0, 0.0),
@@ -2400,7 +2466,8 @@ fn ordered_parameters(doc: &mut Doc) {
         .and_then(Value::as_array_mut)
         .unwrap()
         .push(json!({
-            "blend_duration": 0.15,
+            "blend_in_duration": 0.0,
+            "blend_out_duration": 0.15,
             "id": 930,
             "keyframes": [
                 puppet::keyframe(0.0, 0.0),
@@ -2462,8 +2529,24 @@ fn animation_shape(c: &mut Catalogue) {
 
     // One animation per end behaviour, each with a known last keyframe,
     // duration and blend. The releasing one carries two tracks with different
-    // blend durations, because `blend_duration` is the track's and tracks in
+    // blend durations, because `blend_out_duration` is the track's and tracks in
     // one animation may release at different rates.
+    //
+    // **Its two tracks declare a blend-in that differs from their own
+    // blend-out, and one of them declares no blend-out at all** — the catalogue
+    // row restated 2026-12-03. Both halves are what a rename breaks: a build
+    // reading `blend_in_duration` at the leaving end cuts the head-turn track
+    // off at its last keyframe, which `END-3` catches, and fades the body-lean
+    // track over `0.4`s where the file asked for nothing, which `BLEND-4`'s
+    // leaving half catches. A fixture whose two tracks both blended out could
+    // not state the second of those.
+    //
+    // The head-turn track keeps a blend-in of **zero** deliberately: `END-3`
+    // samples the release by seeking, and a track that had to ramp in would
+    // contribute nothing at a seek-and-sample taken the instant the animation
+    // started, which is a fact about the sampling route rather than about the
+    // release. The body-lean track is sampled by playing forward, where its
+    // `0.4`s blend-in completes a second before the release.
     c.variant(
         "rigged:endings",
         Expect::Accepted,
@@ -2475,7 +2558,8 @@ fn animation_shape(c: &mut Catalogue) {
                 "held",
                 END_HOLD,
                 json!([{
-                    "blend_duration": 0.5,
+                    "blend_in_duration": 0.0,
+                    "blend_out_duration": 0.5,
                     "id": 911,
                     "keyframes": [
                         puppet::keyframe(0.0, 0.0),
@@ -2491,7 +2575,8 @@ fn animation_shape(c: &mut Catalogue) {
                 END_RELEASE,
                 json!([
                     {
-                        "blend_duration": 0.75,
+                        "blend_in_duration": 0.0,
+                        "blend_out_duration": 0.75,
                         "id": 921,
                         "keyframes": [
                             puppet::keyframe(0.0, 0.0),
@@ -2500,7 +2585,8 @@ fn animation_shape(c: &mut Catalogue) {
                         "parameter": P_HEAD_TURN,
                     },
                     {
-                        "blend_duration": 0.2,
+                        "blend_in_duration": 0.4,
+                        "blend_out_duration": 0.0,
                         "id": 922,
                         "keyframes": [
                             {"time": 0.0, "value": [0.0, 0.0]},
@@ -3023,7 +3109,8 @@ fn pad_past_the_aggregate_keyframe_limit(doc: &mut Doc) {
             .map(|at| json!({"time": at as f64, "value": vec![0.0; axes]}))
             .collect();
         tracks.push(json!({
-            "blend_duration": 0.0,
+            "blend_in_duration": 0.0,
+            "blend_out_duration": 0.0,
             "id": id,
             "keyframes": keyframes,
             "parameter": parameter,
@@ -3706,6 +3793,70 @@ const KT_LIFTED: u64 = 1413;
 const KT_BOTH: u64 = 1414;
 const BT_HAIR_FLICK: u64 = 1415;
 
+// --------------------------------------------------------- `rigged:blending`
+//
+// Five parameters, one per track, so that **no track sums with another** and a
+// parameter's evaluated value is that one track's contribution and nothing
+// else. Each carries a neutral keypoint at `0.25` — `rigged:layered`'s
+// non-zero neutral, which `BLEND-3` needs: a build weighting the keyframe
+// value rather than the keyframe value less the neutral keypoint contributes
+// `−neutral` at a factor of zero, and a neutral of zero hides it.
+//
+// Every figure here is exact in binary, so the committed control samples are
+// equalities rather than tolerances, and **no figure here is a ramp value**:
+// no document states what shape a blend ramp has, so the fixture commits none
+// (`Criteria not written`, `docs/requirements/puppet-acceptance.md`).
+
+/// The track whose curve **changes sign inside its own blend-in interval**,
+/// which is what tells a weight on the contribution from a delayed playhead:
+/// at the committed sample the curve has already crossed, so a build that
+/// delays the playhead reads back the pre-crossing sign rather than a merely
+/// smaller number (`BLEND-3`).
+const PB_SIGN: u64 = 1430;
+const KB_SIGN_LOW: u64 = 1431;
+const KB_SIGN_NEUTRAL: u64 = 1432;
+const KB_SIGN_HIGH: u64 = 1433;
+
+/// The track with the **longest blend-in**, longer than the animation's loop,
+/// so that its ramp spans a wrap (`BLEND-5`). Its curve is flat, so the
+/// parameter shows the factor directly and a wrap cannot be mistaken for the
+/// curve moving.
+const PB_FLAT: u64 = 1434;
+const KB_FLAT_LOW: u64 = 1435;
+const KB_FLAT_NEUTRAL: u64 = 1436;
+const KB_FLAT_HIGH: u64 = 1437;
+
+/// The track declaring **no blend-in** and a non-zero blend-out — the entering
+/// half of `BLEND-4`, which has to be at full strength on the entry frame
+/// while the two above are ramping in the same run.
+const PB_ABSENT: u64 = 1438;
+const KB_ABSENT_LOW: u64 = 1439;
+const KB_ABSENT_NEUTRAL: u64 = 1440;
+const KB_ABSENT_HIGH: u64 = 1441;
+
+/// The releasing animation's two tracks, whose pairs are **transposed**
+/// (`BLEND-6`): a build reading one field at both ends agrees with a correct
+/// one wherever a track's two durations agree, and these never do.
+const PB_LEAD: u64 = 1442;
+const KB_LEAD_LOW: u64 = 1443;
+const KB_LEAD_NEUTRAL: u64 = 1444;
+const KB_LEAD_HIGH: u64 = 1445;
+const PB_FOLLOW: u64 = 1446;
+const KB_FOLLOW_LOW: u64 = 1447;
+const KB_FOLLOW_NEUTRAL: u64 = 1448;
+const KB_FOLLOW_HIGH: u64 = 1449;
+
+const AB_LOOP: u64 = 1450;
+const TB_SIGN: u64 = 1451;
+const TB_FLAT: u64 = 1452;
+const TB_ABSENT: u64 = 1453;
+const AB_RELEASE: u64 = 1455;
+const TB_LEAD: u64 = 1456;
+const TB_FOLLOW: u64 = 1457;
+
+/// The neutral keypoint every `rigged:blending` parameter carries.
+const BLEND_NEUTRAL: f64 = 0.25;
+
 /// The large value, its negation and the small one, in the order the sum is
 /// specified to take them.
 ///
@@ -3721,16 +3872,25 @@ const SMALL: f64 = 1.0;
 /// not, which is the whole of the fixture.
 const NEAR_FLOAT_LIMIT: f64 = 3.0e38;
 
-/// A track that holds one value for a second, blending in over nothing.
+/// A track that holds one value for a second, at full strength from its first
+/// frame and gone the moment it leaves the sum.
 ///
-/// `blend_duration` is zero deliberately: a track blends in over its declared
-/// duration, so any other figure would make every expectation below depend on
-/// how many frames had passed since the animation started. The blend itself is
-/// `END-3`'s, over `rigged:endings`, where it is the subject rather than a
-/// confound.
+/// **Both durations are zero, and for different reasons.**
+/// `blend_in_duration` is zero so that no expectation below depends on how
+/// many frames have passed since the animation started;
+/// `blend_out_duration` is zero so that the animation's end is not a confound
+/// either. Each blend is the subject somewhere it belongs — `END-3` and
+/// `BLEND-4`'s leaving half over `rigged:endings`, `BLEND-2` and the rest
+/// over `rigged:blending` — and neither belongs here.
+///
+/// The sentence this replaces said *a track blends in over its declared
+/// duration* while naming the **leaving** field. It was true of neither: no
+/// build has ever blended in over `blend_duration`, and the rename moved the
+/// name without moving the claim.
 fn flat_track(id: u64, parameter: u64, value: f64) -> Value {
     json!({
-        "blend_duration": 0.0,
+        "blend_in_duration": 0.0,
+        "blend_out_duration": 0.0,
         "id": id,
         "keyframes": [puppet::keyframe(0.0, value), puppet::keyframe(1.0, value)],
         "parameter": parameter,
@@ -4822,7 +4982,256 @@ fn float_range(doc: &mut Doc) {
     );
 }
 
+/// One `rigged:blending` parameter: a unipolar axis over `[0, 1]` with a
+/// neutral keypoint off zero and no driver of its own.
+///
+/// No base driver and no binding, deliberately. The parameter's evaluated
+/// value is then its one track's contribution added to the neutral keypoint
+/// and nothing else, so the samples `BLEND-2` … `BLEND-6` compare are about
+/// the blend factor rather than about what else the puppet was doing.
+fn blend_parameter(doc: &mut Doc, id: u64, name: &str, keypoints: [u64; 3]) {
+    push_parameter(
+        doc,
+        json!({
+            "axes": [{"polarity": "unipolar", "range": [0.0, 1.0]}],
+            "id": id,
+            "keypoints": [
+                {"id": keypoints[0], "position": [0.0]},
+                {"id": keypoints[1], "neutral": true, "position": [BLEND_NEUTRAL]},
+                {"id": keypoints[2], "position": [1.0]},
+            ],
+            "name": name,
+        }),
+    );
+}
+
+/// One track of `rigged:blending`, with its two durations stated separately.
+fn blend_track(id: u64, parameter: u64, durations: (f64, f64), keyframes: Value) -> Value {
+    json!({
+        "blend_in_duration": durations.0,
+        "blend_out_duration": durations.1,
+        "id": id,
+        "keyframes": keyframes,
+        "parameter": parameter,
+    })
+}
+
+/// `rigged:blending`: two animations whose five tracks each own a parameter,
+/// and whose ten durations deny every coincidence a wrong build could pass on.
+///
+/// | Track | Parameter | Blend in | Blend out | Why it is here |
+/// |---|---|---|---|---|
+/// | `TB_SIGN` | `fade_sign_change` | 0.3 | 1.1 | its curve crosses its neutral keypoint inside the blend-in interval (`BLEND-3`) |
+/// | `TB_FLAT` | `fade_flat` | 1.1 | 0.3 | the longest blend-in, longer than the loop, and a flat curve so a wrap cannot move it (`BLEND-5`) |
+/// | `TB_ABSENT` | `fade_absent` | — | 0.6 | declares no blend-in, and must be at full strength while the two above ramp (`BLEND-4`) |
+/// | `TB_LEAD` | `emote_lead` | 0.45 | 0.7 | the releasing animation, whose blend-ins complete long before its last keyframe (`BLEND-6`) |
+/// | `TB_FOLLOW` | `emote_follow` | 0.7 | 0.45 | the transpose of the row above, so one field read at both ends gives a different answer |
+///
+/// **No track carries two equal durations and no two tracks carry the same
+/// pair** (`BLEND-1`): a fixture whose durations happened to agree would be
+/// read back correctly by a build holding one number per track and by one
+/// holding a pair per animation alike.
+///
+/// The looping animation's last keyframe is at `0.5` and its longest blend-in
+/// is `1.1`, so **the ramp spans two wraps**; `BLEND-5` is what that is for.
+/// Its trigger names the source-lost event, which is `BLEND-2`'s second route
+/// in — the one the field exists for, since an idle that appears at full
+/// strength the instant a tracker drops is the pop at the worst moment.
+///
+/// # What is committed and what is not
+///
+/// The committed samples are of the **control**: the same puppet with every
+/// blend-in absent, which is the run every criterion here compares against.
+/// They are hand-derived from `docs/evaluation.md` — a track's contribution is
+/// the curve's value less the neutral keypoint, so a parameter with no other
+/// driver evaluates to the curve — and every one of them is exact in binary.
+///
+/// **No ramp value is committed.** Neither `performing.md` nor `format.md`
+/// says what shape a blend ramp has, so there is nothing to commit and
+/// `BLEND-2` asserts the endpoints, monotonicity and a strict interior
+/// instead.
+fn blending(doc: &mut Doc) {
+    blend_parameter(
+        doc,
+        PB_SIGN,
+        "fade_sign_change",
+        [KB_SIGN_LOW, KB_SIGN_NEUTRAL, KB_SIGN_HIGH],
+    );
+    blend_parameter(
+        doc,
+        PB_FLAT,
+        "fade_flat",
+        [KB_FLAT_LOW, KB_FLAT_NEUTRAL, KB_FLAT_HIGH],
+    );
+    blend_parameter(
+        doc,
+        PB_ABSENT,
+        "fade_absent",
+        [KB_ABSENT_LOW, KB_ABSENT_NEUTRAL, KB_ABSENT_HIGH],
+    );
+    blend_parameter(
+        doc,
+        PB_LEAD,
+        "emote_lead",
+        [KB_LEAD_LOW, KB_LEAD_NEUTRAL, KB_LEAD_HIGH],
+    );
+    blend_parameter(
+        doc,
+        PB_FOLLOW,
+        "emote_follow",
+        [KB_FOLLOW_LOW, KB_FOLLOW_NEUTRAL, KB_FOLLOW_HIGH],
+    );
+
+    push_animation(
+        doc,
+        AB_LOOP,
+        "fallback_idle",
+        END_LOOP,
+        json!([
+            blend_track(
+                TB_SIGN,
+                PB_SIGN,
+                (0.3, 1.1),
+                json!([
+                    puppet::keyframe(0.0, 0.5),
+                    puppet::keyframe(0.25, 0.125),
+                    puppet::keyframe(0.5, 0.5),
+                ]),
+            ),
+            blend_track(
+                TB_FLAT,
+                PB_FLAT,
+                (1.1, 0.3),
+                json!([puppet::keyframe(0.0, 0.75), puppet::keyframe(0.5, 0.75)]),
+            ),
+            blend_track(
+                TB_ABSENT,
+                PB_ABSENT,
+                (0.0, 0.6),
+                json!([puppet::keyframe(0.0, 0.5), puppet::keyframe(0.5, 0.5)]),
+            ),
+        ]),
+    );
+    set_triggers(doc, AB_LOOP, json!([puppet::trigger(EVENT_SOURCE_LOST)]));
+
+    push_animation(
+        doc,
+        AB_RELEASE,
+        "emote",
+        END_RELEASE,
+        json!([
+            blend_track(
+                TB_LEAD,
+                PB_LEAD,
+                (0.45, 0.7),
+                json!([puppet::keyframe(0.0, 0.75), puppet::keyframe(2.0, 0.75)]),
+            ),
+            blend_track(
+                TB_FOLLOW,
+                PB_FOLLOW,
+                (0.7, 0.45),
+                json!([puppet::keyframe(0.0, 0.5), puppet::keyframe(2.0, 0.5)]),
+            ),
+        ]),
+    );
+
+    expect_evaluation(
+        doc,
+        json!({
+            // A sixty-fourth of a second, so that a sample time is exact in
+            // binary and accumulating them is too. Every blend boundary below
+            // falls **between** two samples, so no assertion about which
+            // sample a ramp ended on turns on a last-bit tie.
+            "timestep": 0.015625,
+            "neutral": BLEND_NEUTRAL,
+            "trigger_event": EVENT_SOURCE_LOST,
+            "looping": {
+                "animation": AB_LOOP,
+                "length": 0.5,
+                "tracks": [
+                    {
+                        "role": "sign_change",
+                        "track": TB_SIGN,
+                        "parameter": PB_SIGN,
+                        "blend_in_duration": 0.3,
+                        "blend_out_duration": 1.1,
+                    },
+                    {
+                        "role": "flat",
+                        "track": TB_FLAT,
+                        "parameter": PB_FLAT,
+                        "blend_in_duration": 1.1,
+                        "blend_out_duration": 0.3,
+                    },
+                    {
+                        "role": "no_blend_in",
+                        "track": TB_ABSENT,
+                        "parameter": PB_ABSENT,
+                        "blend_in_duration": 0.0,
+                        "blend_out_duration": 0.6,
+                    },
+                ],
+            },
+            "releasing": {
+                "animation": AB_RELEASE,
+                "length": 2.0,
+                "tracks": [
+                    {
+                        "role": "lead",
+                        "track": TB_LEAD,
+                        "parameter": PB_LEAD,
+                        "blend_in_duration": 0.45,
+                        "blend_out_duration": 0.7,
+                    },
+                    {
+                        "role": "follow",
+                        "track": TB_FOLLOW,
+                        "parameter": PB_FOLLOW,
+                        "blend_in_duration": 0.7,
+                        "blend_out_duration": 0.45,
+                    },
+                ],
+            },
+            // `BLEND-3`'s sample: inside `TB_SIGN`'s blend-in interval of
+            // `0.3` and **after** its curve crosses the neutral keypoint,
+            // which it does at a sixth of a second. The control value is
+            // negative against the neutral keypoint; a delayed playhead reads
+            // back a positive one.
+            "sign_change_sample": {
+                "time": 0.25,
+                "parameter": PB_SIGN,
+                "control_value": 0.125,
+            },
+            // The control: this puppet with every blend-in absent, played
+            // from a fresh load. A parameter here has no other driver, so its
+            // value is its track's curve — derived by hand, exact in binary.
+            "control_samples": [
+                {"animation": AB_LOOP, "time": 0.0, "parameter": PB_SIGN, "value": 0.5},
+                {"animation": AB_LOOP, "time": 0.125, "parameter": PB_SIGN, "value": 0.3125},
+                {"animation": AB_LOOP, "time": 0.25, "parameter": PB_SIGN, "value": 0.125},
+                {"animation": AB_LOOP, "time": 0.375, "parameter": PB_SIGN, "value": 0.3125},
+                {"animation": AB_LOOP, "time": 0.0, "parameter": PB_FLAT, "value": 0.75},
+                {"animation": AB_LOOP, "time": 0.375, "parameter": PB_FLAT, "value": 0.75},
+                {"animation": AB_LOOP, "time": 0.0, "parameter": PB_ABSENT, "value": 0.5},
+                {"animation": AB_LOOP, "time": 0.375, "parameter": PB_ABSENT, "value": 0.5},
+                {"animation": AB_RELEASE, "time": 0.0, "parameter": PB_LEAD, "value": 0.75},
+                {"animation": AB_RELEASE, "time": 1.0, "parameter": PB_LEAD, "value": 0.75},
+                {"animation": AB_RELEASE, "time": 0.0, "parameter": PB_FOLLOW, "value": 0.5},
+                {"animation": AB_RELEASE, "time": 1.0, "parameter": PB_FOLLOW, "value": 0.5},
+            ],
+        }),
+    );
+}
+
 fn evaluation(c: &mut Catalogue) {
+    c.variant(
+        "rigged:blending",
+        Expect::Accepted,
+        "two animations whose five tracks each own a parameter, no track carrying two equal \
+         blend durations and no two tracks the same pair, with the blend-in-absent control \
+         samples committed",
+        blending,
+    );
     c.variant(
         "rigged:three-deform",
         Expect::Accepted,

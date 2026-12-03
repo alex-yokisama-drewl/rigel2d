@@ -1433,7 +1433,11 @@ impl Writer<'_> {
         let mut out = Object::new();
         out.integer("id", track.id.0);
         out.integer("parameter", track.parameter.0);
-        out.number("blend_duration", track.blend_duration);
+        // Both are written whatever they hold. *Absent is zero* is the
+        // reader's rule and not the writer's (`docs/format.md`,
+        // *Canonical serialisation*), so neither is omitted at zero.
+        out.number("blend_in_duration", track.blend_in_duration);
+        out.number("blend_out_duration", track.blend_out_duration);
         out.put(
             "keyframes",
             Json::Array(
@@ -2204,7 +2208,8 @@ mod tests {
             tracks: vec![Track {
                 id: Id(41),
                 parameter: Id(20),
-                blend_duration: 0.0,
+                blend_in_duration: 0.0,
+                blend_out_duration: 0.0,
                 keyframes: vec![
                     crate::puppet::Keyframe {
                         interpolation: crate::puppet::Interpolation::Linear,

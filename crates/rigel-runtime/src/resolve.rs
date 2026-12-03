@@ -45,7 +45,6 @@
 
 use rigel_format::{
     BindingKind, BindingValues, EndBehaviour, Id, Interpolation, NodeBody, OutputSource, Puppet,
-    Track,
 };
 
 use crate::handle::{AnimationHandle, ChannelHandle, NodeHandle, ParameterHandle};
@@ -369,13 +368,15 @@ pub(crate) struct ResolvedChain {
     pub(crate) directions: Vec<[f32; 2]>,
 }
 
-/// A track's blend duration, sanitised once at install.
+/// A stored duration, sanitised once at install.
 ///
 /// See [`ResolvedTrack::blend`] for why the sanitising is here and not in the
-/// frame loop.
-fn blend_of(track: &Track) -> f64 {
-    if track.blend_duration.is_finite() && track.blend_duration > 0.0 {
-        track.blend_duration
+/// frame loop. Both of a track's durations go through it, because both are
+/// refused by the same validation rule and so can only arrive wrong through an
+/// install of a puppet nothing validated.
+fn duration_of(stored: f64) -> f64 {
+    if stored.is_finite() && stored > 0.0 {
+        stored
     } else {
         0.0
     }
@@ -410,6 +411,13 @@ pub(crate) struct ResolvedAnimation {
     /// had before task 8b and is still what a file declaring no blend asks
     /// for.
     pub(crate) release_tail: f64,
+    /// The longest blend-in any of its tracks declares.
+    ///
+    /// What [`crate::driving::advance_playheads`] stops the entry clock at:
+    /// past this, every track of this animation is at full strength and the
+    /// clock has nothing left to decide. Zero where no track declares a
+    /// blend-in, which stops the clock before it starts.
+    pub(crate) longest_blend_in: f64,
 }
 
 /// One track: the part of an animation that drives one parameter.
@@ -426,11 +434,18 @@ pub(crate) struct ResolvedTrack {
     /// boundary (`UNF-1`, `docs/format.md`). Decided here so that the frame
     /// loop never walks a track's keyframes looking for one.
     pub(crate) inert: bool,
+    /// How long this track takes to reach full strength after entering the
+    /// sum, in seconds. Sanitised as [`ResolvedTrack::blend`] is.
+    ///
+    /// Read against [`crate::driving::Playback::since_entry`] and never
+    /// against the playhead, so a wrap and a seek leave it alone (`BLEND-5`).
+    pub(crate) blend_in: f64,
     /// How long this track takes to blend out, in seconds.
     ///
-    /// The stored `blend_duration`, **sanitised here rather than in the frame
+    /// The stored `blend_out_duration`, **sanitised here rather than in the frame
     /// loop**: negative and non-finite are refused by the validator
-    /// (`blend-duration-negative`, `numbers-finite`, `VAL-26`), so either can
+    /// (`blend-in-duration-negative`, `blend-out-duration-negative`,
+    /// `numbers-finite`, `VAL-26`), so either can
     /// only arrive through an install of a puppet nothing validated — and an
     /// install cannot fail ([I4](../../../docs/invariants.md)). Zero is the
     /// answer that blends over no time and cuts off at the last keyframe,
@@ -788,7 +803,8 @@ impl Resolved {
                         inert: track.keyframes.iter().any(|keyframe| {
                             matches!(keyframe.interpolation, Interpolation::Unfamiliar(_))
                         }),
-                        blend: blend_of(track),
+                        blend_in: duration_of(track.blend_in_duration),
+                        blend: duration_of(track.blend_out_duration),
                     })
                     .collect(),
                 startable: !matches!(animation.end_behaviour, EndBehaviour::Unfamiliar(_)),
@@ -798,7 +814,16 @@ impl Resolved {
                     .iter()
                     .filter_map(|track| track.keyframes.last().map(|keyframe| keyframe.time))
                     .fold(0.0f64, f64::max),
-                release_tail: animation.tracks.iter().map(blend_of).fold(0.0f64, f64::max),
+                release_tail: animation
+                    .tracks
+                    .iter()
+                    .map(|track| duration_of(track.blend_out_duration))
+                    .fold(0.0f64, f64::max),
+                longest_blend_in: animation
+                    .tracks
+                    .iter()
+                    .map(|track| duration_of(track.blend_in_duration))
+                    .fold(0.0f64, f64::max),
             })
             .collect();
 
@@ -1898,7 +1923,8 @@ mod tests {
                 tracks: vec![Track {
                     id: Id(61),
                     parameter: Id(22),
-                    blend_duration: 0.0,
+                    blend_in_duration: 0.0,
+                    blend_out_duration: 0.0,
                     keyframes: vec![Keyframe {
                         time: 0.0,
                         value: vec![0.0],
