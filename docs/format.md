@@ -118,6 +118,7 @@ field with a timeline:
 | End behaviour | The animation **never starts**. Treating it as loop, hold or release is the guess the rule forbids |
 | A node's `kind` | The node and its subtree are **kept and drawn at rest**, not dropped — on a stream, hair that is stiff beats hair that is missing, and the requirement makes that trade explicitly. The node deforms nothing, a recognised deformer enclosing it still acts on it, and **it may contain any kind** while never being the root. The whole entry round-trips untouched |
 | A binding's `kind` | The binding **contributes nothing, with no default and no guess** — the kind selects the shape of `values`, so there is no typed binding to build and the entry is carried whole. Substituting the nearest known kind would move geometry by a rule the file never asked for |
+| A `blend_mode` | The node is **drawn as `normal`**, and the user is warned on open naming the part. This looks like the guess the rule forbids and is not one: it is behaving as though the field were **absent**, which is what *inert* means and exactly what `EXT-7` tests by removal. The trade is the one the `kind` row above makes — on a stream, a shaded cheek drawn plainly beats a cheek that is missing |
 
 A trigger's event is not in this table because it is not an enumerated field: it names a scene
 event outward, the set of names is open at every version, and a name nothing raises is a normal
@@ -306,8 +307,9 @@ stranger's writer has no rule to match.
 ## The node tree **[proposed]**
 
 The kinds of node are **part**, **cage**, **chain deformer**, **composite** and **physics**.
-Every node carries an identifier, a name and a local transform. What separates the kinds is what
-each draws and what each may contain.
+Every node carries an identifier, a name and a local transform; a **part** and a **composite**
+also carry an opacity, a blend mode and any masks that restrict them — all three below. What
+separates the kinds is what each draws and what each may contain.
 
 **What a kind may contain is a property of the kind, declared in one table**, and the validator
 reads that table rather than carrying rules that name kinds.
@@ -360,6 +362,62 @@ rigger nothing and removes a re-rooting path from every import.
 **Physics containing only physics is what keeps a deletion cascade off artwork.** A pendulum
 chain is an ordinary subtree, so nesting supplies it with no new mechanism; and because no part
 can sit beneath a physics node, no cascade that reaches one can reach a part through it.
+
+### Opacity and blend mode **[proposed]**
+
+Added at minor **3.2**. A part and a composite each carry an `opacity` and a `blend_mode`;
+[requirements/puppet.md](requirements/puppet.md#a-part-carries-an-opacity-and-a-blend-mode-decided)
+owns what they mean, and this says how they are stored and what the validator refuses.
+
+| Field | Stored | Absent means |
+|---|---|---|
+| `opacity` | A number, finite, at or above zero and at or below one | Fully opaque |
+| `blend_mode` | One of `normal`, `multiply`, `screen` | `normal` |
+
+**Absence is the stored form of the default, and no flag sits beside it** — the rule a `joint`
+binding's `length` already follows, so a state has exactly one stored form and cannot contradict
+itself. The canonical writer therefore omits a field at its default, while the reader accepts it
+written out, which is the asymmetry
+[The reader accepts more than the writer emits](#the-reader-accepts-more-than-the-writer-emits-proposed)
+already sets out.
+
+**The stored tokens are part of the wire contract**, as the node kinds are: a third-party writer
+spells them exactly as written above.
+
+**Neither field is on a cage, a chain deformer or a physics node.** Those draw nothing of their
+own, so an opacity on one would have to mean *everything beneath it*, which is the composite's
+job and is a different thing — a group composited once, rather than each descendant faded
+separately. Giving a deformer an opacity would offer two spellings of one intent and make the
+cheaper-looking one wrong.
+
+### Masks **[proposed]**
+
+**This document described masks nowhere before minor 3.2**, although the format has carried a
+`mask` field since the beginning. A third-party writer had nothing to spell them from.
+
+A part or a composite carries `masks`, an array. Each entry carries a `source` — the identifier
+of the **part** whose evaluated geometry restricts — and `invert`, written only when true.
+
+| Field | Stored | Absent means |
+|---|---|---|
+| `source` | The identifier of a part | Required; its absence is a defect |
+| `invert` | `true` | Not inverted |
+
+**The array replaces the single `mask` field, and this stays a minor rather than a break.** The
+reader accepts a 3.1 file's `mask` and reads it as a one-entry array that is not inverted; the
+canonical writer emits only `masks`. That is the documented asymmetry again, and it means no file
+this build can read becomes unreadable. What a 3.1 build makes of a 3.2 file is governed by
+[the compatibility rule](requirements/puppet.md#a-build-works-with-what-it-understands-and-preserves-the-rest-decided)
+like any other minor: it opens, warns naming what it does not understand, preserves the array
+untouched, and draws the node unmasked.
+
+**A mask's `source` must name a part**, not a composite and not a deformer, and the validator
+refuses anything else. **What may be masked is wider than what may mask**: the target is the node
+carrying the array, which is a part or a composite.
+
+**Several entries union** and the order of the array does not matter to the result — so the
+canonical writer sorts them by `source`, as it sorts every other collection, and a reordering is
+not a different puppet.
 
 ### A part's mesh **[proposed]**
 
@@ -768,6 +826,7 @@ holds:
 |---|---|---|
 | `transform` | A node | A translation, a rotation and a scale |
 | `deformation` | A node that owns points — a part, or a cage | One offset per point the target owns |
+| `opacity` | A node that draws — a part, or a composite | One opacity |
 | `joint` | A **joint** of a chain deformer | `angle`, always written; and `length`, a scale on the link, written **only when the author drives one** — its absence *is* the stored form of *not driven*, and there is no flag beside it |
 
 **A `joint` binding names one joint, not a chain.** A binding over a whole chain would carry a
@@ -850,6 +909,19 @@ rules it cannot:
 - identifiers unique, and none above the high-water mark;
 - the tree acyclic with one root, and that root a kind that contains;
 - every node's children of a kind its parent's kind may contain, read from the table above;
+- **an `opacity` finite, at or above zero and at or below one.** A non-finite or out-of-range
+  value is a defect in the file and is refused, which is distinct from the runtime's fallback for
+  a value a *binding* composes to — the file states a rest value, and a rest value nobody can
+  mean is not a pose that got away;
+- **a `blend_mode` naming one of the tokens this version lists**, at the current declared
+  version. At a later declared version an unfamiliar token loads and is inert, under
+  [An unfamiliar value in a field this build knows](#an-unfamiliar-value-in-a-field-this-build-knows-proposed);
+- **every mask's `source` resolving to a node that is a part**, and never to the node carrying
+  it. A composite may be masked and may not mask; a node masking itself is circular and has no
+  reading;
+- **no two of a node's masks naming the same `source`.** A union with itself is the first entry,
+  so a duplicate is at best redundant — and two entries differing only in `invert` state a
+  contradiction the file has no way to resolve;
 - every reference resolves, or is the reserved zero;
 - keypoints ordered and within their parameter's range;
 - **every parameter carrying at most one base driver** — a channel mapping, a physics output, or
@@ -960,6 +1032,15 @@ trusts the header has a decompression bomb.
 A second sharpening is that a size inside its own limit can still cost many times itself once it
 is held in memory, so what is bounded has to be the **held** quantity and not only the stored
 one. A payload's bytes and the structure parsed out of them are therefore limited separately.
+
+**Masks are a new unbounded collection at minor 3.2 unless they are bounded here.** A node's
+`masks` array is limited per node, and **a second limit bounds the total across the puppet**,
+because a per-node figure multiplied by a node count permits a quantity no per-node limit
+describes — the same shape that made `TotalKeyframeCount` necessary beside `KeyframesPerTrack`.
+Both figures live in `limits.rs`; the basis is the mask dimension of the stress puppet, not
+memory, because a mask is a reference rather than a payload. **The aggregate is the one that
+decides whether a load can exhaust memory**, and the per-node one exists so a rejection names the
+node.
 
 **Two limits on animation are set from memory and not from the workload**, because a limit
 stops a hostile file and a budget describes what is tuned for

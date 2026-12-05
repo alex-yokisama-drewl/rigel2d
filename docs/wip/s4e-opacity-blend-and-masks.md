@@ -17,7 +17,7 @@ kind is forgotten entirely.
 
 ## Status
 
-**Current task:** 1 — the stored form, in `format.md`
+**Current task:** 2 — acceptance criteria, design-blind
 **Blocked on:** nothing. Every product decision this needs was settled with the owner on
 2026-12-05 and is in [requirements/puppet.md](../requirements/puppet.md).
 
@@ -110,6 +110,22 @@ there immediately. This list is everything else, and it survives every task clea
   [evaluation.md](../evaluation.md) picks the value whose failure is least destructive, and
   across this project losing art is consistently the worse outcome — the same reasoning that made
   an unrecognised blend mode draw rather than vanish.
+- **The mask array replaces the single `mask` field and this stays a minor, not a break.** The
+  reader accepts a 3.1 `mask` as a one-entry uninverted array and the canonical writer emits only
+  `masks` — the asymmetry *The reader accepts more than the writer emits* already licenses. No
+  file this build can read becomes unreadable, and the forward direction is what every minor has
+  anyway. The alternative, carrying both fields, gives one state two stored forms, which is the
+  thing this format refuses everywhere else.
+- **An unfamiliar `blend_mode` drawing as `normal` is not the guess `format.md` forbids.** That
+  section says a build with no code for a value must not fall back to a default. Drawing as
+  `normal` is not a reading of the unknown token — it is behaving as though the field were
+  **absent**, which is what *inert* means and exactly what `EXT-7` tests by removing the
+  material. Recorded because the two rules look like they collide and a later reader will think
+  so too.
+- **Opacity and blend mode are on a part and a composite only.** A cage, a chain deformer or a
+  physics node draws nothing of its own, so an opacity on one could only mean *everything beneath
+  it* — which is the composite's job, and a different thing: a group composited once rather than
+  each descendant faded separately.
 
 ## Tried and rejected
 
@@ -125,14 +141,11 @@ there immediately. This list is everything else, and it survives every task clea
 
 One commit each. Status: `todo` / `awaiting approval` / `done`.
 
-### 1. The stored form, in `format.md` — `todo`
-Design and document how an opacity, a blend mode and masks are stored: the fields, where they sit
-in the node-kind table, the validation rules, the load limit bounding the mask collection, and the
-move to minor **3.2**. **`format.md` documents masks nowhere today**, so this writes the section
-that was never written as well as widening it from one mask to many with inversion.
-**Done when:** `format.md` carries it, `scripts/docs-check.sh` is clean, and a third-party writer
-could spell the data from the document alone. No user gate — a technical design, announced here
-rather than submitted.
+### 1. The stored form, in `format.md` — `done`
+`format.md` gained *Opacity and blend mode* and *Masks*, the `opacity` binding kind, four
+validation rules, a `blend_mode` row in the inert-means table, and the two load limits the mask
+array needs. A third-party writer can now spell all of it; before this, masks appeared nowhere in
+the document at all.
 
 ### 2. Acceptance criteria, design-blind — `todo`
 Dispatch `acceptance-planner` against the requirements and task 1's format design, before any
@@ -168,10 +181,16 @@ Filled as work proceeds; routed to the project documentation at finish. Leave a 
 than deleting it.
 
 **Built:**
+- `format.md`'s stored form for opacity, blend modes and masks, with validation and limits.
 
 **Decisions made:**
+- See *Decisions* above; the mask-array-as-minor and the unfamiliar-mode readings are the two a
+  reviewer should check hardest.
 
 **Contradicts docs:**
+- **The schema carries `mask` on the part branch only.** A composite may now be masked, so
+  `crates/rigel-format/schema/puppet.schema.json` is narrower than the requirement in a second
+  way beyond the single-versus-many one. Task 4's.
 
 **Traps:**
 
