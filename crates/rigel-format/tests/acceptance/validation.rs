@@ -616,11 +616,22 @@ fn val_26_a_tracks_keyframes_are_validated() {
         // passes a one-fixture row while the other field goes unchecked.
         (
             "rigged:blend-in-duration-negative",
-            Rule::BlendDurationNonNegative,
+            Rule::BlendDurationWithinBounds,
         ),
         (
             "rigged:blend-out-duration-negative",
-            Rule::BlendDurationNonNegative,
+            Rule::BlendDurationWithinBounds,
+        ),
+        // The other end of the same rule, added 2026-12-03. A bound is not a
+        // sign check: a build that refuses a negative duration and lets any
+        // positive magnitude through passes every row above.
+        (
+            "rigged:blend-in-duration-over-ceiling",
+            Rule::BlendDurationWithinBounds,
+        ),
+        (
+            "rigged:blend-out-duration-over-ceiling",
+            Rule::BlendDurationWithinBounds,
         ),
     ];
     let base = load(&fixture("rigged")).expect("it loads").puppet;

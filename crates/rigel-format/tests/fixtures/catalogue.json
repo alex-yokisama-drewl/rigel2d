@@ -398,6 +398,18 @@
     },
     {
       "expect": "rejected",
+      "file": "rigged.blend-in-duration-over-ceiling.rigel2d",
+      "name": "rigged:blend-in-duration-over-ceiling",
+      "note": "a track's blend-in duration above the ceiling"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.blend-out-duration-over-ceiling.rigel2d",
+      "name": "rigged:blend-out-duration-over-ceiling",
+      "note": "a track's blend-out duration above the ceiling"
+    },
+    {
+      "expect": "rejected",
       "file": "rigged.blend-duration-old-name.rigel2d",
       "name": "rigged:blend-duration-old-name",
       "note": "a track carrying the superseded field name at the current major"
