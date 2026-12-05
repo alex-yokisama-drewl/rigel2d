@@ -79,6 +79,19 @@ Rules:
   functional changes after that point.
 - **Say what to look at.** A gate that says "please check the page" wastes the gate. Name the
   thing, and name what would count as wrong.
+- **Say what correct looks like, derived from the source data rather than from the output.**
+  Naming the property is not enough: *check the draw order* is unanswerable by someone who does
+  not know the order. Write the expected result out of the stored inputs — the tree, the
+  positions, which thing masks which — so the reviewer compares the output against an intent,
+  not against an impression. **Derived from the output it is checking, it asserts nothing.**
+  This costs an hour and is the difference between a gate and a formality; S5's gate was
+  returned unanswerable with exactly this missing, and writing the intent down caught an error
+  in its own author's description on first use.
+- **A fixture a human gate reads must be legible to a human.** A fixture built for an assertion
+  identifies a thing by a value a test can read; a person looking at a picture cannot read one.
+  Where the two needs collide, build a second fixture rather than compromising the first — S5
+  found three parts sharing one texture, which no amount of looking could ever have told apart,
+  in a corpus that was correct for every test that used it.
 - **Gate only what a person can actually settle.** If the owner could answer only by re-running
   what you already ran, or by owning hardware they do not have, it is not a gate — it is a round
   trip, and the evidence you already hold is the answer. Say what remains genuinely unverified

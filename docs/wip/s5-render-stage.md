@@ -17,12 +17,10 @@ draws a loaded puppet in a window.
 
 ## Status
 
-**Current task:** 11 — a fixture a person can read, **built and `awaiting approval`** beside
-task 10, whose gate it exists to make answerable. Nothing else is outstanding in this feature.
-**Blocked on:** the owner looking at the frames and answering task 10's gate. What to look at,
-and where the captures are, is in task 10 below; **start at `legible.png` and
-`legible.flat.png`**, which are task 11's and are the only captures whose parts can be told
-apart without reading the fixture builder.
+**Current task:** none. Every task is `done` and **the gate is answered** — approved
+2026-12-06 on `legible` and `legible:flat`.
+**Blocked on:** nothing. The feature is at **finish**: review, route the handoff into the
+permanent documents, move [plan.md](plan.md) on and retire this file.
 
 **What the viewer found is for the owner to read before answering**, because some of it is
 about gates other than this one and some of it changes which fixture a gate can be answered on:
@@ -189,7 +187,28 @@ and measuring, which is why each says what it was settled against.
 
 ## Caught at gate
 
-- *(nothing yet — no gate has run; task 10 carries the only one)*
+**Approved 2026-12-06**, on `legible` and `legible:flat`: the cascade's stacking, the mask pair
+reading as complements, and the group's overlap flat in one picture and two-toned in the other.
+The owner's words were *everything correct exactly as you described*, which is the bar — the
+frames were checked against a written intent rather than against an impression.
+
+Three catches, and none of them was a defect in the build. **Every one was a defect in the
+gate**, which is the more expensive kind, because a gate that cannot be answered is discovered
+only by asking someone to answer it.
+
+- **The gate named what to look at and never said what correct was.** It asked for *parts in the
+  tree's order* and handed over colourful checkerboards. The owner's reply is the whole finding:
+  *"I have no way of knowing what is intended."* Fixed by writing each capture's expected picture
+  out of the stored files — the tables now under *What each picture is supposed to be*.
+- **The corpus could not answer a question about draw order even in principle.** `rigged`'s
+  `hair`, `hair_highlight` and `hair_back` all carry texture `21`: the same image, at nearly the
+  same place. Every other fixture's artwork is one seeded pattern, so parts are told apart by a
+  texel's value — which a test can read and a person cannot. Fixed by task 11.
+- **A capture was described wrongly, and the owner caught it against the description.** This
+  document said `masked.png` showed *nothing visible*; it shows a full square, because the
+  fixture carries an unmasked `control` part over the masked one. The restriction is what is
+  invisible, not the puppet. **The written intent caught its own author's error on the first
+  use**, which is the argument for writing it down.
 
 ## Found when the suite first ran green
 
@@ -476,7 +495,7 @@ host that has one and asserts coverage — `masked` and `masked:inverted` land a
 which is the assertion worth having, since a mask that admits everything and a backend with no
 masking at all look identical. On a host with no adapter it asserts nothing and says so.
 
-### 10. The throwaway viewer — `awaiting approval`
+### 10. The throwaway viewer — `done`
 An example binary opening a decoration-free winit window that loads a puppet and draws it, the
 runtime handed the surface rather than owning it.
 
@@ -687,7 +706,7 @@ the transparency spike ([2026-11-27-transparency-spike.md](../research/2026-11-2
 and this window's encoding mismatch darkens the image enough to confound a fringe judged by eye.
 Judging either here would be judging the compositor, not the build.
 
-### 11. A fixture a person can read — `awaiting approval`
+### 11. A fixture a person can read — `done`
 `legible` and `legible:flat`, built because task 10's gate could not be answered — and for a
 reason that is a defect rather than inattention. Every other fixture's artwork is one pattern:
 a four-pixel checkerboard in blue with red and green ramping by position and seed, so two parts
