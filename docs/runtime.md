@@ -28,11 +28,20 @@ The runtime renders in **one** colour and alpha convention, never varied per pla
 output path converts from it at its own boundary, and **each conversion is established by
 measurement rather than assumed**.
 
-**Which convention it is, is `[open]`.** The rule above binds whatever it turns out to be, and
-nothing should be built assuming a particular one. It cannot sensibly be chosen before the
-plugin in [performing.md](requirements/performing.md) has a format, and both **capture** routes
-are reachable from any single convention by a conversion at the boundary — which is not true of
-the third row below, for the reason given under it.
+**The convention is linear light with premultiplied alpha** — settled 2026-12-05, and recorded
+in [decisions.md](decisions.md) because the surface format that stores it is the thing a
+newcomer would "fix". The rule above binds it as it would have bound any other.
+
+**It was chosen rather than deferred**, because the deferral rested on a reason this section
+contradicted two paragraphs below. [decisions.md](decisions.md) carries that reasoning. What is
+not reachable by conversion is the third row below — the editor's viewport, which is Studio's and
+which this phase does not build.
+
+Linear premultiplied costs no conversion on the Linux capture route, and it is the space in which
+a GPU blends correctly; Windows converts at its own boundary by the identity measured below.
+**It is not the surface format.** The surface stays `Bgra8Unorm` with its colour space pinned
+explicitly, because an sRGB surface applies the transfer function a second time — see
+[stack.md](stack.md).
 
 **Because two hosts were measured and neither assumed what the other did**
 ([2026-11-27-transparency-spike.md](research/2026-11-27-transparency-spike.md)):
@@ -145,7 +154,7 @@ rules rather than merely numbers:
 
 - **Name resolutions must be zero.** Identifiers resolve to handles once, at install and at source
   connection. A non-zero count is a defect, not a regression.
-- **GPU resource creations must be zero after the first presented frame.** This is
+- **GPU resource creations must be zero from the first presented frame onward.** This is
   [I5](invariants.md), and it is asserted as *no first-use work*: every render state any puppet
   can reach is prepared during load.
 
@@ -211,7 +220,7 @@ invariants are for cliffs.
 and compiles shaders when asked, which is why it satisfies [I5](invariants.md) at all — but it
 creates render passes and framebuffers lazily, on first use, which lands inside the frame loop
 on the first frame that reaches a given configuration. They are cheap metadata objects and not
-shader compiles, and a non-zero resource-creation counter after frame one is still I5 violated
+shader compiles, and a non-zero resource-creation counter from the first presented frame onward is still I5 violated
 as stated. So the load path must begin every attachment-and-load-op configuration the loaded
 puppet can reach, and *every state a puppet can reach* has the sharp edge named above: it is
 enumerated from puppet data, not discovered when a parameter first moves far enough to reveal a

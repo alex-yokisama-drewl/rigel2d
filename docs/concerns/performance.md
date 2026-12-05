@@ -83,8 +83,8 @@ Universal entries reference them.
 - **Event matching is a lookup, not a scan** — `test`
   Assert that raising a scene event costs the same on a puppet with many animations as on one with few. *Catches:* the trigger scan being linear in animations times triggers, run at the moment a source drops — the one moment the entry above measures allocation at, but not time.
   Caught at review, 2026-11-30, on the S4 evaluation-pass review.
-- **No first-use work after the first presented frame** — `judgment`
-  → `test`: resource creations and pipeline preparation after frame one are zero, for every blend, mask and composite combination the puppet uses.
+- **No first-use work from the first presented frame onward** — `judgment`
+  → `test`: resource creations and pipeline preparation are zero on every frame from the first presented frame onward, for every blend, mask and composite combination the puppet uses.
   Seeded at planning, 2026-11-26.
 - **A soak run at the stated stream length leaves counters and resident bytes flat** — `judgment`
   → `test`. The length is four hours, set in `docs/requirements/platform.md`.

@@ -43,6 +43,42 @@ reader would reach for next belongs here above all others.>
 
 ## Entries
 
+## 2026-12-05 — The runtime renders in linear light with premultiplied alpha
+
+**Decided:** The runtime's single internal colour and alpha convention is linear light,
+premultiplied. Every output path converts from it at its own boundary, and each conversion is
+established by measurement. The convention is **not** the surface format: the surface is
+`Bgra8Unorm` with its colour space pinned explicitly on every platform.
+
+**Because:** `runtime.md` had deferred the choice on the grounds that it waited on the OBS
+plugin's format, while the same section recorded that both capture routes are reachable from any
+single convention by a boundary conversion. The second statement dissolves the first. Of the
+conventions available, linear premultiplied costs no conversion on the Linux capture route
+measured in the transparency spike, and it is the space a GPU blends correctly in — blending in
+encoded space is wrong in a way that shows on every soft edge and every composite group. The
+Windows route converts at its boundary by the identity the spike measured: Linux stores `L·a` and
+emits `E(L·a)`; Windows stores `E(L)` and emits `E(D(E(L))·a) = E(L·a)`, equal for every `L` and
+`a`.
+
+**Rejected:** *sRGB-encoded with straight alpha* — the convention the Windows Game Capture route
+reads natively. It would move the conversion from Windows to Linux and change nothing about how
+many conversions exist, while making every blend in the frame loop happen in encoded space. The
+reader reaching for it is reaching for "match the host we found hardest", which is the wrong
+axis to optimise. *Leaving it open and parameterising the convention at one boundary* — the
+project's usual move for a provisional figure, and wrong here: a convention is not a figure to be
+revised by measurement later, it is a thing every shader and every blend state is written
+against, and carrying it as a variable buys optionality nobody will exercise. *An sRGB surface
+format* is a different question with a different answer, and the dangerous one: it applies the
+transfer function a second time, silently, and `SurfaceConfiguration::color_space` defaults to
+`Auto`, which resolves to `Srgb`. Both must be set explicitly.
+
+**Consequences:** Studio's viewport owns a conversion that cannot be avoided — a desktop
+compositor blends in encoded space, so a window left transparent for the desktop to fill shows a
+different composite from the one going to the stream. `runtime.md` already requires the viewport
+to composite inside the frame, and this is why. Separately, storing linear values in eight bits
+quantises dark tones more coarsely than storing encoded ones; this is unmeasured here, and a
+wider surface format is the lever if it ever shows.
+
 ## 2026-11-28 — The aggregate keyframe limit is set from the parse tree, not from residency
 
 **Decided:** the puppet-wide keyframe limit is 262,144, set against the `ParseTreeBytes` ceiling

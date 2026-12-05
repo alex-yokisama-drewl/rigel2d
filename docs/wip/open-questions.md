@@ -70,9 +70,10 @@ because the API surface is deliberately undesigned.
 `scripts/docs-check.sh` derives the full `[open]` set from the tags and is the complete list.
 This file is narrower on purpose: it carries the questions that are *waiting on someone*, so
 that the first group above can be read as an agenda. A question that is open but not blocked —
-the runtime's colour convention, the stack's remaining exposures, several rows of
+the stack's remaining exposures, several rows of
 [puppet-acceptance.md](../requirements/puppet-acceptance.md)'s *Criteria not written* — is real
-and is not here.
+and is not here. The runtime's colour convention stood here as the example of one and was settled
+on 2026-12-05, before S5 built against it; [decisions.md](../decisions.md) carries it.
 
 **The ones that gate the next subsystem are in [plan.md](plan.md)**, under *What S4 onward
 inherit*. Nothing on this list blocks the subsystem in flight.

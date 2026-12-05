@@ -93,7 +93,8 @@ Both are deliberate and both are specified elsewhere:
 
 A reference to anything in the pieces list of
 [What a puppet is](requirements/puppet.md#what-a-puppet-is-proposed) has no such excuse and is
-covered without exception — a mask, being a part-to-part reference, included.
+covered without exception — a mask, which references a part from a part or a composite,
+included.
 
 ## I4. A load that fails never replaces what is already displayed
 
@@ -101,8 +102,10 @@ covered without exception — a mask, being a part-to-part reference, included.
 error texture is visible to an audience.
 **Violation looks like:** anything other than the previous content rendering after a failed load;
 the rendered output changing when a hostile fixture is loaded alongside a good puppet.
-**Checked by:** test — load a hostile fixture while a good puppet renders and assert the rendered
-buffer is unchanged. `docs/concerns/security.md`.
+**Checked by:** test — load a hostile fixture while a good puppet renders and assert the frame
+the runtime emits is unchanged, command for command. **Not the rendered buffer**:
+`docs/testing.md` asserts on structure and never on pixels, and no test requires a GPU.
+`docs/concerns/security.md`.
 
 **What this binds.** Loading an *additional* puppet is additive and cannot displace anything, so
 it is outside this rule. What it binds is the replace path: reloading a puppet that changed on
@@ -113,9 +116,11 @@ disk, and swapping one in a scene.
 **Why:** creating a texture or compiling a shader mid-frame is a visible hitch, and on some
 drivers a stall of hundreds of milliseconds. Steady state means every resource the puppet can
 need already exists before the first presented frame.
-**Violation looks like:** a non-zero resource-creation or pipeline-preparation counter after
-frame one, for any blend, mask or composite combination the puppet uses.
-**Checked by:** test — *no first-use work after the first presented frame*,
+**Violation looks like:** a non-zero resource-creation or pipeline-preparation counter on any
+frame **from the first presented frame onward**, for any blend, mask or composite combination the
+puppet uses. Tightened on 2026-12-05 from *after frame one*; the owner regards the tightening
+as reversible if it ever costs real work.
+**Checked by:** test — *no first-use work from the first presented frame onward*,
 `docs/concerns/performance.md`.
 
 **CPU allocation in the frame loop is a budget, not an invariant**, and it stays one now for a

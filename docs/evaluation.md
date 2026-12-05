@@ -515,7 +515,7 @@ stored, and part of what canonical serialisation pins.
 everything else.** A node whose parent is such an entry hangs from whatever encloses *it*, so a
 recognised deformer above an unfamiliar one still acts on the subtree beneath it — an unreadable
 kind must not take a subtree out of the deformer above it. Everything else about the entry stays
-unanswerable: a binding's target and a part's mask resolve against the nodes this build can read
+unanswerable: a binding's target and a node's mask resolve against the nodes this build can read
 and come back absent, because passing those through would be a guess about what the kind is
 *for*. *Where is this in the tree* is answered by the identifier the entry carries; *what does
 this kind do* has no answer at all, and `UNK-1` and `UNK-4` are where that is accepted.
@@ -731,7 +731,15 @@ mid-frame, and [I4](invariants.md) binds the load rather than the pose.
 ## 7. Render **[proposed]**
 
 Draw order is the tree's order. A composite renders its children to an offscreen buffer so that
-blending and masking apply to the group; a mask restricts where another part draws.
+blending and masking apply to the group, and a mask restricts where a node draws.
+
+**What a mask may restrict, what several of them do, whether one may be inverted, and whether the
+masking part is itself drawn are in
+[requirements/puppet.md](requirements/puppet.md#a-mask-restricts-a-node-by-another-parts-evaluated-geometry-decided)**,
+which owns those rules; they are not restated here. The same document carries a node's
+**opacity**, which this stage applies, and its **blend mode**, which selects the render state
+this stage draws with — and which [I5](invariants.md) requires to exist before the first
+presented frame.
 
 Offscreen passes are the dominant cost on the reference machine's integrated graphics, which is
 why they are a counted quantity rather than an implementation detail —

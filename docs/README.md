@@ -59,6 +59,7 @@ it: it was measured on 2026-11-27 and the output route is settled — see
 | [requirements/authoring-acceptance.md](requirements/authoring-acceptance.md) | How would we know the editor's copy, paste and mirror operations were right? Criteria for those operations only, written before any implementation |
 | [requirements/performing.md](requirements/performing.md) | What must the player do, from tracking input to streaming output? |
 | [requirements/platform.md](requirements/platform.md) | What must it run on, and to what frame budget? |
+| [requirements/platform-acceptance.md](requirements/platform-acceptance.md) | How would we know the render stage and the counters carry the frame budget? Criteria, written before any implementation |
 
 ## Design
 
