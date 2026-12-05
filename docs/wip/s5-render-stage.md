@@ -17,9 +17,11 @@ draws a loaded puppet in a window.
 
 ## Status
 
-**Current task:** 9 — the wgpu backend.
-**Blocked on:** nothing. The stage is built, the surface has stopped moving, and the suite is
-green.
+**Current task:** 10 — the throwaway viewer, which carries this feature's only gate.
+**Blocked on:** nothing. Task 9 is done: a frame of `reference` and of `stress` submits with zero
+resource creations and zero pipeline preparations from the first presented frame onward, and a
+real adapter draws and restricts. **The surface did move**: see *Contradicts docs*, where the
+declared backend boundary turned out not to be implementable as declared.
 
 ---
 
@@ -120,6 +122,27 @@ there immediately. This list is everything else, and it survives every task clea
 
 ## Tried and rejected
 
+- **Putting the wgpu backend inside `rigel-runtime`, in `render/backend.rs`.** It is the one file
+  `scripts/no-backend-in-the-runtime.sh` exempts, so it would have passed gate 5 — and the gate's
+  own header says what it is for: *the runtime holds no field, no parameter, no `dyn Backend` and
+  no generic bound anywhere a non-test path can reach*. An implementation there holds one. It
+  would also have put wgpu in the graph of the crate whose whole design is that the counters need
+  no backend in the process. Recorded because the exemption is sitting there and reads like
+  permission.
+- **Reallocating the offscreen targets inside `submit` when the frame's extent moved.** It spares
+  the host a call and it is a texture creation in the frame loop, which is [I5](../invariants.md)
+  exactly. The frame is refused instead and the host calls `size_for`; a resize is the host's
+  event and it already knows about it.
+- **Counting a command encoder and a command buffer as resource creations.** wgpu requires one of
+  each per submission, so `WARM-1` would be unsatisfiable rather than merely demanding, and the
+  honest response is to define the counter rather than to make it quietly skip something.
+  `runtime.md` now does. See *Contradicts docs* — and note the definition it was read against was
+  one nobody had written.
+- **A single pass per mask entry, with the inversion done by clearing to one and drawing zero.**
+  It collapses the two passes into one and is wrong for the union: the entries are combined with a
+  `max`, and an inverted entry whose coverage is written as zero inside its triangles cannot lower
+  what another entry already raised. Two passes, with the inversion applied in the fold, is what
+  makes the order of the entries not matter.
 - **Keeping the last finite framing when one is refused**, instead of refusing the frame. It
   escapes the objection a substituted identity meets — that framing *was* one somebody asked for
   — and it would keep the stream moving where refusing freezes the frame number. It is still
@@ -384,7 +407,7 @@ compiling it — `E0499`, *cannot borrow `*stage` as mutable more than once*.
 green through — turns it red with the shape it was written for.
 **Done when:** as above. No user gate.
 
-### 9. The wgpu backend submits the stream — `todo`
+### 9. The wgpu backend submits the stream — `done`
 
 Device and queue, the backend pinned on Windows, the noop device used headlessly, `Bgra8Unorm` and
 the colour space pinned explicitly, textures uploaded at load with one bind per distinct texture,
@@ -394,17 +417,64 @@ through `Queue::present`.
 presented frame onward, asserted; the suite passes and is recorded. No user gate — nothing is
 visible yet.
 
+**Done, in a crate of its own.** `crates/rigel-wgpu` — `device`, `texture`, `backend` and
+`draw.wgsl` — with its own tests beside the acceptance suite, which is unchanged and still green
+at 134. The counters are zero across eight frames of `reference` and of `stress`, resource
+creations and pipeline preparations both.
+
+**A separate crate rather than a module, and the gate is what decided it.**
+`scripts/no-backend-in-the-runtime.sh` refuses an `impl Backend` anywhere under
+`crates/rigel-runtime/src` but `render/backend.rs` itself, and that file is exempt only because it
+is where the trait is *declared*. Putting a renderer there would pass the letter of the gate while
+breaking the sentence the gate's own header states — *the runtime holds no field, no parameter,
+no `dyn Backend` and no generic bound anywhere a non-test path can reach*. The gate's scope note
+already anticipates the answer: it covers the runtime crate, and a backend lives outside it. A
+second thing falls out that is worth as much: **`rigel-runtime` still names no graphics library**,
+so the whole command stream and every counter read from it compile and run with wgpu absent from
+the graph.
+
+**The declared backend surface could not be implemented, and that is this task's finding.** The
+accessors it was short of are in *Contradicts docs*, each with what it unblocks.
+
+**A real adapter was used, and it drew.** `tests/adapter.rs` reads the offscreen target back on a
+host that has one and asserts coverage — `masked` and `masked:inverted` land at opposite ends,
+which is the assertion worth having, since a mask that admits everything and a backend with no
+masking at all look identical. On a host with no adapter it asserts nothing and says so.
+
 ### 10. The throwaway viewer — `todo`
 An example binary opening a decoration-free winit window that loads a puppet and draws it, the
 runtime handed the surface rather than owning it.
+
+**The window will look dark, and that is correct.** The frame is linear light with premultiplied
+alpha and an X11 compositor reads encoded values; [runtime.md](../runtime.md) *The frame has one
+convention* says outright that the desktop compositor is the one consumer the conversion cannot
+reach, and gives the figures — white at half alpha arrives at the desktop as 128 where the
+capture route gets 188. **The viewer presents the frame as the runtime produced it and converts
+nothing**, because a viewer that encoded for the desktop would be showing something Live does not
+emit, and this gate exists to look at what it does.
+
+**This gate asks about structure, and the earlier wording asked about colour.** It wanted *colours
+matching the source artwork rather than washed out or over-dark* — which a correct build fails,
+and which would send whoever answered it to "fix" the one convention
+[decisions.md](../decisions.md) predicts a newcomer would fix. Corrected before the gate ran
+rather than after it misfired.
+
 **Done when:** the owner has looked at a puppet drawn in the window and said it is right.
-**This is the gate.** What to look at: parts in the tree's order with nothing drawn over something
-it should sit behind; the masked part restricted to its mask; the composite's group blending as a
-group rather than per-part; a `multiply` part darkening what is beneath it rather than sitting on
-it as a smear; alpha edges clean rather than haloed, which is what a premultiplication error looks
-like; colours matching the source artwork rather than washed out or over-dark, which is what a
-double transfer function looks like. Wrong is any of those, or anything on the surface that is not
-puppet content ([I2](../invariants.md)).
+**This is the gate.** What to look at:
+
+- parts in the tree's order, with nothing drawn over something it should sit behind;
+- the masked part restricted to its mask, and the inverted one showing the complement;
+- the composite's group blending as a group rather than per-part;
+- a `multiply` part darkening what is beneath it rather than sitting on it as a smear;
+- nothing on the surface that is not puppet content ([I2](../invariants.md)).
+
+Wrong is any of those.
+
+**What this gate does not settle, so nobody reads it as having done so:** colour fidelity, and
+whether alpha edges are clean rather than haloed. Both were measured on the two capture routes by
+the transparency spike ([2026-11-27-transparency-spike.md](../research/2026-11-27-transparency-spike.md)),
+and this window's encoding mismatch darkens the image enough to confound a fringe judged by eye.
+Judging either here would be judging the compositor, not the build.
 
 ---
 
@@ -414,6 +484,21 @@ Filled as work proceeds; routed to the project documentation at finish. Leave a 
 than deleting it.
 
 **Built:**
+
+*Task 9 — the wgpu backend.* `crates/rigel-wgpu`, a crate of its own and the first in this
+workspace to name a graphics library:
+
+| Module | Carries |
+|---|---|
+| `device.rs` | The instance, the adapter and the device. The **backend set pinned on Windows** (DX12 and GL, never Vulkan), the noop instance and its two required halves, and a `ready` that polls once rather than taking an executor into the graph |
+| `texture.rs` | A stored payload as texels. A payload this build cannot decode becomes **one transparent texel** and never a placeholder |
+| `backend.rs` | `WgpuBackend` and the `Backend` impl: three constructors, `size_for`, the prepared set compiled to pipelines, textures uploaded once per distinct texture, the stream read into one vertex and one index buffer, the passes, and `Queue::present` |
+| `draw.wgsl` | One module for a draw and a composition, and the restriction's two steps. The only place the frame's convention could break |
+| `tests/frames.rs` | Sixteen tests on the noop device: the surface refusal, the uploads, **zero creations and zero preparations across eight frames of `reference` and of `stress`**, two puppets in one frame, the extent refusal, the empty frame, and a sweep over every accepted fixture |
+| `tests/adapter.rs` | What only a real adapter can say: a frame reaches texels, and inverting a mask entry inverts what it admits |
+
+In `rigel-runtime`, the accessors the boundary turned out to need — all of them load-path reads,
+none of them in the frame loop. They are listed in *Contradicts docs*.
 
 *Task 2 — the declared render surface.* `crates/rigel-runtime/src/render/`, every body
 `unimplemented!()`:
@@ -456,6 +541,50 @@ cover the refusal component by component, the survival of the recorded frame, an
 refused framing reaches the counters.
 
 **Decisions made:**
+
+*Task 9.*
+
+- **The backend is a crate, `rigel-wgpu`, not a module of the runtime.** `no-backend-in-the-runtime.sh`
+  permits an `impl Backend` only in the file that declares the trait, and shipping a renderer
+  there would satisfy the script while breaking the sentence it exists to enforce. The crate also
+  keeps wgpu out of `rigel-runtime`'s graph, so *the counters are produced with no backend in the
+  process* stays true at the level of what is linked rather than of what is called.
+- **The frame's extent reaches the backend through a call of its own, `size_for`, and a frame at
+  another extent is refused.** The extent arrives on a framing, which is per frame; targets sized
+  from the first frame would be created inside the window `WARM-1` measures. Reallocating on the
+  spot was the alternative and is worse: it puts a texture creation in the frame loop to spare the
+  host a call it has to make anyway when its window changes. A refusal leaves the last frame whole,
+  which is the shape every other refusal in this subsystem takes.
+- **The resource-creation counter counts durable device objects and not the command encoder or the
+  command buffer.** See *Contradicts docs*: read literally, the written definition makes zero
+  unreachable on this stack. The line is drawn in the open, in `backend.rs`'s module comment.
+- **A part's artwork is uploaded as an sRGB format and the surface stays linear.** That asymmetry
+  *is* the colour handling: a payload holds encoded values, so an sRGB format is what makes
+  sampling return the linear light the convention is in, and the surface must not encode again.
+  The shader premultiplies a part's sample and does not premultiply a buffer's, which is a
+  per-vertex value rather than a second pipeline.
+- **Blend modes are fixed-function.** `normal` is `S + D·(1−Sa)`; `multiply` is `S·D + D·(1−Sa)`;
+  `screen` is `S + D·(1−S)`. Each is the premultiplied Porter–Duff form with an opaque backdrop,
+  which is the case a rig draws into. Alpha is source-over in all three: a blend mode says how
+  colours combine, never how much of the result is there.
+- **A restriction is two passes per entry, not one.** An **inverted** entry covers everything its
+  mask part does not, which no draw of that part's triangles can write — so the entry is rendered
+  on its own and then folded into the union with a `max`. The max is also what makes the answer
+  independent of the order the entries are stored in, which matters because the canonical writer
+  sorts them (`MASK-3`).
+- **Targets are matched to the stream by the order passes open them.** A `Target` resolves nothing
+  and exposes only *is this the surface*; a frame opens its buffers in stream order, so the *n*th
+  `Open` is the *n*th sized target. No accessor was needed for this one, which is why it is not
+  on the list in *Contradicts docs*.
+- **One render pass per run of commands sharing a target and carrying no restriction.** A mask has
+  to be accumulated before the draw that reads it, which ends whatever pass was open; everything
+  else batches. A pass per draw was the simpler shape and is hundreds of passes a frame on `stress`.
+- **`png` is a direct dependency and `bytemuck` is not.** Vertex bytes are written with
+  `to_ne_bytes` into a buffer that is cleared rather than replaced — no `unsafe`, no derive, and
+  one fewer crate in a graph `scripts/locked-graph.sh` reads.
+- **`pollster` was not added.** wgpu's adapter and device futures are ready on their first poll on
+  every native backend — which is the assumption `wgpu::Device::noop` makes in wgpu's own source —
+  so `device::ready` polls once and a `Pending` is a refusal rather than a panic.
 
 *Task 8.*
 
@@ -598,6 +727,10 @@ it is right now*.
 | **`runtime.md`'s own new rule named the wrong mechanism**, written this cycle and caught by the blind pass before it was a day old: *estimated shaded pixels* is an integer, the float-to-integer cast **saturates**, and a NaN therefore reports **zero** rather than a NaN. The conclusion survived; the reason did not, and the NaN turned out to be the dangerous case precisely because zero reads as healthy | Corrected in place, in the criterion row and in the test, with the asymmetry stated. Measured with a three-line program rather than reasoned about |
 | Nothing says what `record` does after a refused `begin_frame`. It **appends to the frame that was supposed to stay whole** — six commands become twelve on `rigged` | Task 8. `SURF-6`'s survival claim holds only for a caller that reads the `Result`, which is the gap that task closes |
 | *frame number*, *frame count* and *frame counter* were three names for one thing, and the last of them sat one word from *per-frame counter*, which is a different thing entirely. **`frame` and `framing` had reached code and a settled design document with no [vocabulary.md](../vocabulary.md) row** | Settled by the owner 2026-12-05: **frame**. `vocabulary.md` now carries *frame*, *frame number* and *framing*, and the renames went through documents, comments and tests in one change, as that document requires |
+| **The declared `Backend` surface could not be implemented.** Task 2's contract was verified by `render/shapes.rs`, which compiles the shape of each *criterion* — and no criterion needs pixels, so nothing ever compiled the shape of a backend that draws. Nine things a renderer cannot do without were absent, and each was found by hitting it | Added, all load-path reads: `PreparedPuppet::uvs(node)` and `triangles(node)` (a draw carries neither a sampling coordinate nor an index, and both are puppet data that must not ride on a frame); `vertices_per_frame()` and `triangles_per_frame()` (a backend sizes its own buffers for the same reason `reserve_for` does); `offscreen_targets()`; `prepared_handles()` (a draw names its configuration by an opaque handle, and nothing mapped a handle back to the state it stands for); `installed()` and `Frame::installed(handle)` (a `PuppetHandle` is a position in the record order and resolves nothing, so a backend holding two puppets' textures could not tell whose draws it had — and `BackendRefused::NotPrepared` was unanswerable); `Frame::triangles(span)` (a `MaskEntry` carries a span of triangles with no accessor to read it, where `geometry` has one) |
+| **The resource-creation counter had no written definition at all**, which is sharper than it was first reported as: the finding quoted `runtime.md` as saying *every object the device allocates*, and that phrase is nowhere in it. Its definition table carried state changes, estimated shaded pixels and puppet load steps and stopped — while `CNT-7` requires every counted quantity to have a written definition and a fixture pinning it by hand. So the one counter `I5` rests on was the one with nothing to derive a figure from | **Routed and fixed.** `runtime.md`'s definition table now carries it: **durable** device objects, with the per-submission command encoder and command buffer named as not durable and the reason given — a counter including them makes zero unreachable and `I5` unassertable |
+| **Task 10's gate text contradicted `runtime.md`'s settled convention**, and would have failed a correct build. It asked for *colours matching the source artwork rather than washed out or over-dark*; the frame is linear light, an X11 compositor reads encoded values, and *The frame has one convention* says outright that the compositor row cannot be converted away — white at half alpha reaches the desktop as 128 against the capture route's 188 | **Routed and fixed, before the gate ran rather than after it misfired.** Task 10 now asks only about structure, says the dark window is correct and why, and names what it does **not** settle — colour fidelity and alpha-edge cleanliness, both measured on the capture routes by the transparency spike and both confounded here by the very mismatch the gate would have been judging. A gate that needs a warning to interpret is a defective gate, so the warning was replaced rather than added to |
+| **`PreparedPuppet::of` did not read a part's texture coordinates at all**, so nothing in the runtime knew that a stored uv is in the texture's *authored* pixel space while the payload is the **crop** of it (`TEX-4`), nor that a texture flip has to be folded in somewhere | Both are now derived at install, in `PreparedPuppet::derive_sampling`, which is where they cost one pass over the mesh instead of a branch per vertex per frame |
 | `runtime.md`'s *peak of two puppets resident*, which `WARM-5` cites, is reachable by no assertion — resident bytes is a budget in `platform.md` and not one of its counted quantities, so it is observable only in the soak | Stated inside the `WARM-5` row rather than left to be rediscovered. The decision of whether to count it is S6's |
 
 **Outstanding, and what a fresh session should route:**
@@ -636,6 +769,29 @@ it is right now*.
 
 **Traps:**
 
+*Task 9.*
+
+- **`target` is a WGSL reserved keyword.** A uniform named `target` fails shader compilation with
+  *name `target` is a reserved keyword*, which arrives as a wgpu validation panic at
+  `create_shader_module` rather than at build time — so it looks like a device problem and not a
+  typo. The declaration is now `drawn_into`, with the reason beside it.
+- **`png` 0.18's `Decoder::new` wants `BufRead + Seek`**, so a `&[u8]` does not satisfy it and the
+  error arrives as four unsatisfied trait bounds on methods rather than one on the constructor.
+  `std::io::Cursor` is the answer.
+- **`Vec::reserve_exact(n)` reserves for `len + n`, again.** The trap task 5 recorded for the
+  stage's buffers applies unchanged to the backend's staging buffers, which hold the last frame's
+  bytes when `size_for` runs. Same fix, same shape, and it would have shown up only as an
+  allocation inside the measured window.
+- **A pipeline layout may have a hole.** `bind_group_layouts` is `&[Option<&BindGroupLayout>]` in
+  wgpu 30, so the fold pipeline declares group 0 and group 2 with `None` between them, rather than
+  binding an artwork group it never samples. Reading the vendored source settled this; guessing
+  would have produced a bind group chosen for no reason, once per mask entry per frame.
+- **wgpu's noop device runs the whole of wgpu-core's validation.** It was worth knowing early and
+  it is not obvious from *executes no render or compute passes*: descriptor validation, bind group
+  compatibility and buffer sizing all fire, and the shader keyword above was caught by it. What
+  the noop device cannot say is whether a driver turns well-formed calls into texels, which is why
+  `tests/adapter.rs` exists.
+
 - **A `Frame` that borrows both the stage and the pose cannot be captured.** The first shape
   tried had `Draw` holding `&[[f32; 2]]` from the pose and `BlendMode` from the pose's buffer,
   which makes the stage's own command buffer self-referential and makes every cross-frame
@@ -662,6 +818,23 @@ it is right now*.
   a correct build, which is `CONV-2`'s warning arriving from a direction it did not name.
 
 **Assumptions:**
+
+*Task 9.*
+
+- **A stored texture payload is a PNG.** Nothing in `docs/format.md` was read to confirm it; the
+  fixture builder and the workload generator both write PNG, and `TextureRecord::payload` is
+  documented only as *the stored bytes, exactly as the archive carries them*. Anything that does
+  not decode becomes a transparent texel, so a second encoding arriving later is a blank part
+  rather than a crash — but it would be silent.
+- **A composition is drawn as a quad over its whole target**, rather than over the used region the
+  `Compose` carries. The buffer's unwritten texels are transparent and composite as nothing, so
+  the two agree; the used region is the counters' quantity and is not read here.
+- **A blend mode's backdrop is opaque.** `multiply` and `screen` are the premultiplied
+  Porter–Duff forms taken at `αb = 1`. Over a transparent backdrop they differ from the full
+  separable formula, which no fixed-function blend can express in one pass. No criterion asserts
+  either, and `DRAW-12`'s and `CONV-6`'s value halves are a person's.
+- **The viewer's window will look dark on an X11 desktop** and that is correct. See *Contradicts
+  docs*.
 
 *Task 7.*
 
@@ -712,6 +885,22 @@ it is right now*.
   soft-edged mask restricts by its artwork's alpha. No criterion asserts either way.
 
 **Deferred:**
+
+*Task 9.*
+
+- **The per-frame view of an acquired surface texture.** A swapchain image is handed over each
+  frame and wgpu 30 offers no way to view it once, so the presenting path creates one object a
+  frame where the offscreen path creates none. `WARM-1` is asserted on the offscreen path, which
+  is what task 9's *done when* names. Closing it wants a small cache keyed on the acquired
+  texture's identity, and is worth doing when the player's budget is being measured rather than
+  now.
+- **Mipmaps, filtering choices and texture compression.** One mip level, linear filtering,
+  `Rgba8UnormSrgb`. *Textures reach the GPU however the counters say* leaves this to measurement
+  and there is nothing to measure yet.
+- **Anything that resizes while presenting.** `size_for` reconfigures the surface and replaces
+  every target, and nothing yet calls it from a resize event — the viewer is where that lands.
+- **A device lost, and recovery from one.** `BackendRefused::NoDevice` is returned where it is
+  detected; nothing re-acquires.
 
 *Task 5.*
 

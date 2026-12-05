@@ -516,6 +516,16 @@ impl<'stage> Frame<'stage> {
         &self.stage.geometry[span.range()]
     }
 
+    /// One run of a mask part's triangles, as a [`MaskEntry`] names it.
+    ///
+    /// The mirror of [`Frame::geometry`], and needed for the same reason: an
+    /// entry carries a [`Span`] rather than a slice so that a command stays
+    /// plain data, and a span is only ever handed back to the frame it came
+    /// from.
+    pub fn triangles(&self, span: Span) -> &'stage [[u32; 3]] {
+        &self.stage.triangles[span.range()]
+    }
+
     /// Every placed vertex this frame emitted, in one run.
     ///
     /// What `DRAW-8` asserts finiteness over, and the second half of the
@@ -537,5 +547,23 @@ impl<'stage> Frame<'stage> {
     /// Every mask entry this frame emitted, in one run.
     pub fn all_masks(&self) -> &'stage [MaskEntry] {
         &self.stage.masks
+    }
+
+    /// Which installed puppet one of this frame's [`PuppetHandle`]s stands
+    /// for, as [`PreparedPuppet::installed`] numbers it.
+    ///
+    /// **A handle here is a position in the record order and resolves
+    /// nothing**, so a consumer holding per-puppet state — a backend holding
+    /// one puppet's textures and another's — has no other way to tell whose
+    /// draws these are. Two puppets in one frame is the case that needs it
+    /// (`SURF-4`), and a frame submitted for a puppet that was never prepared
+    /// is the case a backend answers with
+    /// [`BackendRefused::NotPrepared`](super::BackendRefused::NotPrepared).
+    ///
+    /// `None` for a handle this frame never issued.
+    ///
+    /// [`PreparedPuppet::installed`]: super::PreparedPuppet::installed
+    pub fn installed(&self, puppet: PuppetHandle) -> Option<u64> {
+        self.stage.installed.get(puppet.0 as usize).copied()
     }
 }

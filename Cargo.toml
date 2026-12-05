@@ -6,6 +6,7 @@ members = [
     "crates/rigel-runtime",
     "crates/rigel-studio",
     "crates/rigel-live",
+    "crates/rigel-wgpu",
     "crates/rigel-workload",
 ]
 

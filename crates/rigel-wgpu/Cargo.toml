@@ -1,0 +1,45 @@
+[package]
+name = "rigel-wgpu"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+rigel-format.workspace = true
+rigel-runtime.workspace = true
+
+wgpu = { version = "30.0.2", default-features = false, features = [
+    "std",
+    "parking_lot",
+    "wgsl",
+    "noop",
+    "vulkan",
+    "gles",
+    "dx12",
+    "metal",
+] }
+png = { version = "0.18.0", default-features = false }
+
+[dev-dependencies]
+# The reference and the stress workloads are generated rather than committed,
+# which is what `WARM-1` is asserted over here.
+rigel-workload = { path = "../rigel-workload" }
+# The fixture catalogue is JSON, and this is the version every other suite in
+# the workspace locks, so the graph gains nothing.
+serde_json = "1.0.154"
+# `tests/adapter.rs` copies the offscreen target back to the host, which is
+# wgpu's API rather than this crate's. Same version and features as above, so
+# the locked graph gains nothing.
+wgpu = { version = "30.0.2", default-features = false, features = [
+    "std",
+    "parking_lot",
+    "wgsl",
+    "noop",
+    "vulkan",
+    "gles",
+    "dx12",
+    "metal",
+] }
+

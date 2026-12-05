@@ -118,6 +118,11 @@ pub struct PreparedPuppet {
     plan: Vec<Planned>,
     /// The render configurations this puppet can reach, each once.
     prepared: Vec<RenderState>,
+    /// The same list as handles, so that
+    /// [`PreparedPuppet::prepared_handles`] can hand back a slice rather than
+    /// build one — the shape [`PreparedPuppet::texture_handles`] already
+    /// takes.
+    prepared_handles: Vec<RenderStateHandle>,
     /// The distinct textures its drawn parts and its mask parts reference.
     textures: Vec<Id>,
     /// The same list as handles, so that [`PreparedPuppet::textures`] can hand
@@ -136,6 +141,36 @@ pub struct PreparedPuppet {
     vertices: usize,
     /// How many offscreen buffers one frame of this puppet opens.
     offscreen: u16,
+    /// How many triangles one frame of this puppet submits, counted as
+    /// [`PreparedPuppet::vertices`] is.
+    drawn_triangles: usize,
+    /// What a backend samples and indexes one node's placed vertices with,
+    /// one entry per node of the tree.
+    sampling: Vec<Sampling>,
+    /// Every node's sampling coordinates, flat; [`Sampling`] names a run.
+    uvs: Vec<[f32; 2]>,
+    /// Every node's own triangles, flat, likewise. Apart from
+    /// [`PreparedPuppet::triangles`], which holds a copy **per mask entry** so
+    /// that recording one is a copy rather than a reach back into the puppet.
+    mesh_triangles: Vec<[u32; 3]>,
+    /// Which installed puppet this is. See [`PreparedPuppet::installed`].
+    installed: u64,
+}
+
+/// Where one node's sampling coordinates and triangles are.
+///
+/// Empty for a node with no mesh, which is every kind but a part.
+#[derive(Clone, Copy, Debug)]
+struct Sampling {
+    uvs: Span,
+    triangles: Span,
+}
+
+impl Sampling {
+    const EMPTY: Sampling = Sampling {
+        uvs: Span::EMPTY,
+        triangles: Span::EMPTY,
+    };
 }
 
 /// One planned mask entry: the reference, resolved, and the geometry it will
@@ -263,6 +298,7 @@ impl PreparedPuppet {
         let mut prepared = PreparedPuppet {
             plan: Vec::new(),
             prepared: Vec::new(),
+            prepared_handles: Vec::new(),
             textures: Vec::new(),
             texture_handles: Vec::new(),
             masks: Vec::new(),
@@ -270,7 +306,13 @@ impl PreparedPuppet {
             draw_order: Vec::new(),
             vertices: 0,
             offscreen: 0,
+            drawn_triangles: 0,
+            sampling: vec![Sampling::EMPTY; count],
+            uvs: Vec::new(),
+            mesh_triangles: Vec::new(),
+            installed: next_installed(),
         };
+        prepared.derive_sampling(puppet);
 
         let mut stack: Vec<Step> = roots
             .iter()
@@ -319,6 +361,10 @@ impl PreparedPuppet {
                             });
                             prepared.draw_order.push(node);
                             prepared.vertices += resolved.nodes[node.0].vertices;
+                            prepared.drawn_triangles += match drawn_mesh(body) {
+                                Some(mesh) => mesh.triangles.len(),
+                                None => 0,
+                            };
                         }
                         target
                     };
@@ -344,6 +390,44 @@ impl PreparedPuppet {
         }
 
         prepared
+    }
+
+    /// Read every part's mesh once, at install, into the form a backend
+    /// samples and indexes with.
+    ///
+    /// **Both halves are puppet data and neither belongs in a frame.** The
+    /// stored coordinates are in the texture's *authored* pixel space, which
+    /// is what makes cropping move nothing (`TEX-4`); what a backend needs is
+    /// a position in the payload it uploaded, so the crop and the authored
+    /// size are read here and the result is in `[0, 1]`. A **texture flip** is
+    /// stored state on the part's reference to the texture rather than an
+    /// operation — it creates nothing (`docs/vocabulary.md`) — so it is folded
+    /// in here too, where it costs one pass over the mesh at load instead of
+    /// a branch per vertex per frame.
+    fn derive_sampling(&mut self, puppet: &rigel_format::Puppet) {
+        for (at, node) in puppet.nodes.iter().enumerate() {
+            let NodeBody::Part(part) = &node.body else {
+                continue;
+            };
+            // A reference naming no texture leaves the coordinates as the
+            // mesh stores them: there is no payload to be in the space of,
+            // and the loader has already refused a part that draws with one
+            // that is not there.
+            let record = puppet
+                .textures
+                .iter()
+                .find(|texture| texture.id == part.texture);
+            let uvs = self.uvs.len();
+            for uv in &part.mesh.uvs {
+                self.uvs.push(sampled(*uv, part.texture_flip, record));
+            }
+            let triangles = self.mesh_triangles.len();
+            self.mesh_triangles.extend_from_slice(&part.mesh.triangles);
+            self.sampling[at] = Sampling {
+                uvs: Span::between(uvs, self.uvs.len()),
+                triangles: Span::between(triangles, self.mesh_triangles.len()),
+            };
+        }
     }
 
     /// Whether a composite has nothing for an offscreen pass to do.
@@ -383,7 +467,9 @@ impl PreparedPuppet {
             Some(at) => RenderStateHandle(at),
             None => {
                 self.prepared.push(state);
-                RenderStateHandle(self.prepared.len() - 1)
+                let handle = RenderStateHandle(self.prepared.len() - 1);
+                self.prepared_handles.push(handle);
+                handle
             }
         }
     }
@@ -439,6 +525,7 @@ impl PreparedPuppet {
                 triangles,
             });
             self.vertices += runtime.resolved().nodes[source.0].vertices;
+            self.drawn_triangles += triangles.len();
             // A mask part's own artwork reaches the device too: its alpha is
             // what a soft-edged mask restricts by.
             self.texture_for(runtime, source);
@@ -455,6 +542,18 @@ impl PreparedPuppet {
     /// criterion in that section.
     pub fn prepared(&self) -> &[RenderState] {
         &self.prepared
+    }
+
+    /// The handle each member of the prepared set is named by, in the same
+    /// order [`PreparedPuppet::prepared`] lists them.
+    ///
+    /// **What lets a consumer key its own work on the handle a command
+    /// carries.** A [`Draw`] names its configuration by handle and the handle
+    /// is opaque, so a backend compiling one pipeline per configuration has
+    /// no way to put the two together without this — and resolving it per
+    /// draw instead would be the search `LOOP-2` exists to forbid.
+    pub fn prepared_handles(&self) -> &[RenderStateHandle] {
+        &self.prepared_handles
     }
 
     /// One prepared configuration, as a [`Draw`] or a [`Compose`] names it.
@@ -492,6 +591,133 @@ impl PreparedPuppet {
     pub fn draw_order(&self) -> &[NodeHandle] {
         &self.draw_order
     }
+
+    /// Where one node's placed vertices sample its texture, in `[0, 1]` of the
+    /// payload the backend uploaded.
+    ///
+    /// Parallel to the vertices a [`Draw`] carries — the *n*th coordinate
+    /// belongs to the *n*th placed vertex — because both come from the same
+    /// mesh and nothing reorders either. Empty for a kind that owns no mesh.
+    ///
+    /// **Load-path work for a backend to read once.** It is here rather than
+    /// on a command because it cannot change with the pose: a frame carrying
+    /// it would copy a rig's whole texture-coordinate set every frame to say
+    /// what install already knew (`DRAW-15`).
+    pub fn uvs(&self, node: NodeHandle) -> &[[f32; 2]] {
+        &self.uvs[self.sampling[node.0].uvs.range()]
+    }
+
+    /// How one node's placed vertices are assembled into triangles.
+    ///
+    /// Indices into that node's own run, as [`PreparedPuppet::uvs`] is.
+    /// Apart from the copy a [`MaskEntry`] carries, which is per **entry** and
+    /// is in the frame because a restriction is answered from the frame.
+    pub fn triangles(&self, node: NodeHandle) -> &[[u32; 3]] {
+        &self.mesh_triangles[self.sampling[node.0].triangles.range()]
+    }
+
+    /// How many offscreen buffers one frame of this puppet opens.
+    ///
+    /// What a backend sizes its offscreen targets by before the first frame is
+    /// presented, rather than counting the passes a frame turned out to carry
+    /// and allocating inside it
+    /// ([I5](../../../docs/invariants.md), `WARM-1`).
+    pub fn offscreen_targets(&self) -> u16 {
+        self.offscreen
+    }
+
+    /// How many placed vertices one frame of this puppet writes.
+    ///
+    /// Its drawn parts' meshes, plus a mask part's mesh **once per entry
+    /// naming it** — the same figure [`RenderStage::reserve_for`] sizes the
+    /// stage's own buffers with, and for the same reason: a backend that grew
+    /// a vertex buffer on the frame that first needed it would create a
+    /// resource inside the window `WARM-1` measures, and `CNT-5` counts
+    /// allocations from the **first** presented frame rather than after it.
+    pub fn vertices_per_frame(&self) -> usize {
+        self.vertices
+    }
+
+    /// How many triangles one frame of this puppet submits, counted the same
+    /// way: its drawn parts', plus a mask part's once per entry naming it.
+    ///
+    /// A composition back from a pass is not here. It carries no mesh of the
+    /// puppet's — what it submits is a quad over its target — so a backend
+    /// derives it from [`PreparedPuppet::offscreen_targets`], which is the
+    /// number of them.
+    pub fn triangles_per_frame(&self) -> usize {
+        self.drawn_triangles
+    }
+
+    /// Which installed puppet this is.
+    ///
+    /// Unique among the `PreparedPuppet`s one process has built, and the only
+    /// thing that says **which** puppet a frame's [`PuppetHandle`] stands for:
+    /// that handle is a position in the frame's record order and resolves
+    /// nothing, so a backend holding resources for two puppets has no other
+    /// way to tell one frame's draws from the other's
+    /// ([`Frame::installed`], `SURF-4`). It is also what lets a backend answer
+    /// [`BackendRefused::NotPrepared`] rather than draw with the wrong
+    /// puppet's textures.
+    ///
+    /// **Never written to a file**, for the reason a
+    /// [handle](crate::handle) is not: it is a position in this process and
+    /// means nothing in the next one.
+    pub fn installed(&self) -> u64 {
+        self.installed
+    }
+}
+
+/// The next installed puppet's number.
+///
+/// A counter rather than an address, because an address is reused the moment a
+/// `PreparedPuppet` is dropped and a backend keyed on one would hand the new
+/// puppet the old one's textures. It never wraps in a run that could reach it:
+/// at one install per nanosecond it lasts some hundreds of years.
+fn next_installed() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+/// One stored texture coordinate, in the space the payload was uploaded in.
+///
+/// The stored value is in the texture's **authored** pixel space and the
+/// payload is the **crop** of it, so the crop's origin and size are what take
+/// one to the other. A flip reverses the coordinate within the payload, which
+/// is what *the texture is sampled reversed along that axis* means.
+fn sampled(
+    uv: [f64; 2],
+    flip: rigel_format::TextureFlip,
+    record: Option<&rigel_format::TextureRecord>,
+) -> [f32; 2] {
+    let Some(record) = record else {
+        return [uv[0] as f32, uv[1] as f32];
+    };
+    let [x, y, width, height] = record.crop;
+    // A zero dimension would divide by zero and place every vertex nowhere,
+    // which is the one thing this must not do ([I2](../../../docs/invariants.md)).
+    // The loader refuses a crop outside the authored size, so this is the
+    // degenerate rather than the hostile case.
+    let across = |value: f64, origin: u32, extent: u32| -> f32 {
+        if extent == 0 {
+            return 0.0;
+        }
+        ((value - f64::from(origin)) / f64::from(extent)) as f32
+    };
+    let placed = [across(uv[0], x, width), across(uv[1], y, height)];
+    [
+        if flip.left_right {
+            1.0 - placed[0]
+        } else {
+            placed[0]
+        },
+        if flip.top_bottom {
+            1.0 - placed[1]
+        } else {
+            placed[1]
+        },
+    ]
 }
 
 /// Records frames. One per render surface, and not one per puppet.
@@ -557,6 +783,10 @@ pub struct RenderStage {
     target_bounds: Vec<Bounds>,
     /// How many puppets have been recorded into the frame being recorded.
     recorded: u16,
+    /// Which installed puppet each of them is, in record order, so that a
+    /// frame's [`PuppetHandle`] can be resolved back to the
+    /// [`PreparedPuppet`] a backend prepared ([`PreparedPuppet::installed`]).
+    installed: Vec<u64>,
     /// The next offscreen buffer number this frame, so that two puppets'
     /// passes never collide.
     next_target: u16,
@@ -573,6 +803,7 @@ struct Required {
     masks: usize,
     triangles: usize,
     targets: usize,
+    puppets: usize,
 }
 
 impl RenderStage {
@@ -588,6 +819,7 @@ impl RenderStage {
             triangles: Vec::new(),
             target_bounds: vec![Bounds::EMPTY],
             recorded: 0,
+            installed: Vec::new(),
             next_target: 1,
             required: Required {
                 targets: 1,
@@ -613,11 +845,13 @@ impl RenderStage {
         self.required.masks += prepared.masks.len();
         self.required.triangles += prepared.triangles.len();
         self.required.targets += prepared.offscreen as usize;
+        self.required.puppets += 1;
 
         reserve(&mut self.commands, self.required.commands);
         reserve(&mut self.geometry, self.required.geometry);
         reserve(&mut self.masks, self.required.masks);
         reserve(&mut self.triangles, self.required.triangles);
+        reserve(&mut self.installed, self.required.puppets);
         // Length rather than capacity: the accumulators are indexed by target
         // number, so they have to exist before the first pass writes one.
         self.target_bounds
@@ -648,6 +882,7 @@ impl RenderStage {
         self.geometry.clear();
         self.masks.clear();
         self.triangles.clear();
+        self.installed.clear();
         self.target_bounds.fill(Bounds::EMPTY);
         self.framing = Some(framing);
         self.recorded = 0;
@@ -677,6 +912,7 @@ impl RenderStage {
             .expect("a frame was begun; `FrameRecorder` is the only route here");
         let puppet = PuppetHandle(self.recorded);
         self.recorded += 1;
+        self.installed.push(prepared.installed);
         // Each puppet's planned buffer numbers are its own, counted from one.
         // Shifting them by what the frame has already opened is what lets two
         // puppets share a frame without their passes colliding (`SURF-4`).
