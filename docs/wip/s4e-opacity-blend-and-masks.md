@@ -17,7 +17,7 @@ kind is forgotten entirely.
 
 ## Status
 
-**Current task:** 3 — opacity and blend mode: read, validate, write
+**Current task:** 3 — the format crate carries 3.2
 **Blocked on:** nothing. Every product decision this needs was settled with the owner on
 2026-12-05 and is in [requirements/puppet.md](../requirements/puppet.md).
 
@@ -162,20 +162,22 @@ The gaps it found are closed rather than carried: opacity's composition is now s
 — a kind that draws nothing carrying one of the new fields, and a node carrying both `mask` and
 `masks`.
 
-### 3. Opacity and blend mode: read, validate, write — `todo`
-The format crate carries both fields through load, validation, canonical write and byte-identical
-round trip, each with its own defect fixture. An unfamiliar mode survives untouched.
-**Done when:** the task-2 criteria covering storage pass and `scripts/test-record.sh` records it.
-No user gate.
+### 3. The format crate carries 3.2 — `todo`
+Opacity, blend mode **and** the mask array, in one change: both fields through load, validation,
+canonical write and byte-identical round trip, each with its own defect fixture; the mask shape
+moving from a single reference on a part to a bounded collection on a part or a composite, each
+entry carrying its inversion; the two mask load limits biting before allocating; an unfamiliar
+mode surviving untouched.
 
-### 4. Masks: one becomes many, with inversion and composite targets — `todo`
-The stored shape moves from a single reference to a bounded collection, each carrying its
-inversion flag, and a mask may name a composite as its target. The load limit bites before
-allocating.
-**Done when:** the task-2 criteria covering masks pass, including the limit's defect fixture. No
-user gate.
+**Originally two tasks, merged on 2026-12-05.** Splitting them would make the version bump mean
+two different things on one branch — 3.2 reached in the first and the stored shape changed again
+in the second — and `ID-8`, the criterion that matters most here, asserts opacity, blend mode and
+the mask array together, so the split would have left it failing between two commits.
 
-### 5. Evaluation: an opacity binding, and the mode reaching the pose — `todo`
+**Done when:** the task-2 criteria covering storage, validation and limits pass, and
+`scripts/test-record.sh` records it. No user gate — all of it is assertable.
+
+### 4. Evaluation: an opacity binding, and the mode reaching the pose — `todo`
 A new binding kind drives a node's opacity; contributions sum and clamp; a non-finite value
 resolves to opaque. The posed tree carries each node's opacity and blend mode so S5 has something
 to read.
