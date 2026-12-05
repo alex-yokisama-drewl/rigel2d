@@ -32,13 +32,10 @@ measurement rather than assumed**.
 in [decisions.md](decisions.md) because the surface format that stores it is the thing a
 newcomer would "fix". The rule above binds it as it would have bound any other.
 
-**It was chosen rather than deferred, because the deferral's reasoning did not survive reading.**
-This section had said the convention could not sensibly be chosen before the plugin in
-[performing.md](requirements/performing.md) has a format — while also saying, two paragraphs
-below, that both **capture** routes are reachable from any single convention by a conversion at
-the boundary. Both cannot hold: if any convention reaches either route, the choice was never
-waiting on the plugin. What is genuinely not reachable by conversion is the third row below —
-the editor's viewport, which is Studio's and which this phase does not build.
+**It was chosen rather than deferred**, because the deferral rested on a reason this section
+contradicted two paragraphs below. [decisions.md](decisions.md) carries that reasoning. What is
+not reachable by conversion is the third row below — the editor's viewport, which is Studio's and
+which this phase does not build.
 
 Linear premultiplied costs no conversion on the Linux capture route, and it is the space in which
 a GPU blends correctly; Windows converts at its own boundary by the identity measured below.
@@ -157,7 +154,7 @@ rules rather than merely numbers:
 
 - **Name resolutions must be zero.** Identifiers resolve to handles once, at install and at source
   connection. A non-zero count is a defect, not a regression.
-- **GPU resource creations must be zero after the first presented frame.** This is
+- **GPU resource creations must be zero from the first presented frame onward.** This is
   [I5](invariants.md), and it is asserted as *no first-use work*: every render state any puppet
   can reach is prepared during load.
 

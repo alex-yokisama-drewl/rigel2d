@@ -73,7 +73,7 @@ Record the threat model, the roles, and anything exempt here on the first planni
   → `script` once `scripts/allocation-bounded.sh --self-test` plants a deletion in every source shape the gate scans rather than in the two it carries. The self-test proves the gate catches a sizing expression with no limit check in the shapes it knows about; the two holes S3 found were shapes it did not — a reservation `rustfmt` had wrapped, and a name checked in one match arm counting as checked in its sibling — each confirmed by running the previous script against a planted tree and watching it report `clean`. A gate nobody has seen fail is indistinguishable from one that is not running — which is how a `close`-named awk function made the whole scanner a syntax error and every planted violation pass.
   Harvested at the S3 review, 2026-11-29.
 - **A failed load leaves the displayed puppet unchanged** — `judgment`
-  → `test`: load a hostile fixture while a good puppet renders, and assert the rendered buffer is unchanged. Asserts [I4](../invariants.md).
+  → `test`: load a hostile fixture while a good puppet renders, and assert the frame the runtime emits is unchanged, command for command. **Not the rendered buffer** — [testing.md](../testing.md) asserts on structure and never on pixels, and no test requires a GPU. Asserts [I4](../invariants.md).
   Seeded at planning, 2026-11-26.
 - **Peak memory during a load stays under the whole-load budget, for the largest legal payload** — `test`
   A fixture whose entry is just under the payload byte limit and dense with tiny array elements, loaded under the counting allocator. The JSON reader holds every number as a separately allocated string, which is what makes the amplification large. *Would have caught:* a tiny archive reaching nearly twice the whole-load budget resident, because the limit counted decompressed bytes and never saw the parse tree.
@@ -231,7 +231,7 @@ Record the threat model, the roles, and anything exempt here on the first planni
 - **Every store written one frame and read the next is finite after the write** — `test`
   Overflow a binding on a **root** physics node and assert the anchor store is finite at the end of that frame. *Catches:* a non-finite value surviving into the next frame because the guard sits on the read rather than the write — safe today only because a second guard happens to catch it, and bounded only by a clamp that was protecting something else.
   Caught at review, 2026-11-30, on the S4 evaluation-pass review.
-- **No consumer outside the runtime reads a pose value from before its guard** — `script`
+- **No consumer outside the evaluation pass reads a pose value from before its guard** — `script`
   A node's composed transform and its deformation offsets are **not** guarded; the substitutions happen where the fallback is knowable, in the tree and geometry stages, so only the accumulated transform and the evaluated vertices are safe to place geometry with. Assert that the render stage and Studio's gizmos read those two. *Catches:* a consumer walking around [I2](../invariants.md), which binds every failure path — today prevented only by a doc comment.
   Caught at review, 2026-11-30, on the S4 evaluation-pass review.
 - **A conditional member is rejected when its condition does not hold** — `test`

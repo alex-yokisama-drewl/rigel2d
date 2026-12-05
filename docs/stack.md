@@ -314,7 +314,8 @@ should be built that assumes any of them has gone well.
    Pipelines and shaders — the expensive part — are eager, which is why wgpu passes at all. These
    two are cheap metadata objects and a warm-up pass during load is the mitigation
    [platform.md](requirements/platform.md) already prescribes, but they are a non-zero
-   resource-creation counter after frame one, which is [I5](invariants.md) as stated.
+   resource-creation counter from the first presented frame onward, which is
+   [I5](invariants.md) as stated.
 
 **Re-check this document at the start of each cycle.** wgpu's major versions move fast and the
 `wgpu-hal` internals the second point rests on are not a stable API.

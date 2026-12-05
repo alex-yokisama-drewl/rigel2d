@@ -38,8 +38,9 @@ Its pieces, named in [vocabulary.md](../vocabulary.md):
   writes**, which is the expected state and not a sign it is unused. A parameter also has a
   place in an order the rigger sets and a `mappable` flag saying whether Live offers it
   ([below](#parameters-are-ordered-and-declared-mappable-or-not-proposed));
-- **bindings**, each mapping a parameter to something that changes — a node transform, or
-  per-vertex offsets on a mesh — with values stored at keypoints and interpolated between;
+- **bindings**, each mapping a parameter to something that changes — a node transform,
+  per-vertex offsets on a mesh, one joint's angle and length scale, or **a node's opacity** —
+  with values stored at keypoints and interpolated between;
 - **physics**, a kind of node: simulated motion anchored in the tree, which reads its own
   accumulated transform from the previous frame, displaces that node's own transform by the
   result, and may drive one parameter. **Driving a parameter is optional**, because a physics
@@ -102,8 +103,9 @@ already requires an import to explain itself when it meets a mode it does not su
 the admission that modes arrive whether or not the format stores them.
 
 **The set is deliberately small and grows additively.** These three cover what a PSD import meets
-and what a rigger reaches for. More may arrive later under the rule that an older build opens a
-newer-but-additive puppet read-only ([decisions.md](../decisions.md)).
+and what a rigger reaches for. More may arrive later under the rule that a build opens a file carrying data it
+does not understand, stays fully editable, warns on open naming what is missing, and writes that
+data back untouched ([decisions.md](../decisions.md)).
 
 **Opacity is not a blend mode, and the distinction binds the runtime.** An opacity is a value
 handed to a shader that is already compiled; a blend mode is compiled state. Every blend mode a
@@ -715,7 +717,7 @@ chosen on what it costs the rigger rather than on validity.
 | The reference is | Then | Examples |
 |---|---|---|
 | **Constitutive** — the dependent cannot exist without it | The dependent is removed, and the closure continues through it | A **part** without its **texture**; a **binding** or a **channel mapping** without its **parameter**; a **track** without the parameter it drives |
-| **Incidental** — the dependent is whole without it | The reference drops and the dependent stays. The closure stops here, because nothing was removed | A part that was **masked** by a removed part, which survives unmasked; a **physics node** whose driven parameter went, which survives as a link in its chain |
+| **Incidental** — the dependent is whole without it | The reference drops and the dependent stays. The closure stops here, because nothing was removed | A part **or composite** that was **masked** by a removed part, which survives unmasked; a **physics node** whose driven parameter went, which survives as a link in its chain |
 
 **A part without its texture stays declared constitutive although nothing can now delete a
 texture.** The declaration is what the closure is computed from, and the kind is still exercised
