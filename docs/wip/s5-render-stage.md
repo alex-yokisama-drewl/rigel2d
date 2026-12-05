@@ -17,7 +17,7 @@ draws a loaded puppet in a window.
 
 ## Status
 
-**Current task:** 1 — the definitions land in the design documents
+**Current task:** 2 — the render surface is declared
 **Blocked on:** nothing.
 
 ---
@@ -142,15 +142,30 @@ target's area; what a *puppet load step* is. Then strike the rows they answer fr
 hand-derived from, and no criterion still defers to a gap that is closed. No user gate — these are
 technical decisions, announced rather than submitted.
 
-### 2. The acceptance tests, written apart and committed failing — `todo`
-Commission the tests for the criteria from an agent that has not seen an implementation, and
-**commit them failing, on their own, before any implementer runs.** This is the lesson S4e
-recorded and did not manage: its claim to have done this was not checkable, because the tests
-landed in the same commit as the code.
-**Done when:** the tests exist, the suite is red for exactly those criteria and for nothing else,
-and the commit containing them carries no production code. No user gate.
+### 2. The render surface is declared — `todo`
+Types, signatures and doc comments for the command stream, the counters read from it, and the
+backend boundary. **Bodies are `unimplemented!()`; no behaviour.** The declared surface is the
+precedent `tests/acceptance/main.rs` records for S4.
 
-### 3. The command stream, and the counters read from it — `todo`
+**Why this is a task and not part of writing the tests.** [plan.md](plan.md)'s *The tests, and
+why they are not written yet* settles that a test author inventing a crate's public API is doing
+the design and the implementation both, and destroys the independence the tests exist for. S4e's
+evaluation tests could be written first because `Pose` already existed; **no render API exists at
+all**, so somebody has to name one before a test can call it. The split keeps what matters: the
+surface is the implementer's, the **behaviour** under test is not.
+**Done when:** the workspace compiles, every public item the criteria need is reachable, and no
+body does anything. No user gate.
+
+### 3. The acceptance tests, written apart and committed failing — `todo`
+Commission the tests from an agent that has not seen an implementation, against task 2's declared
+surface, and **commit them failing, on their own, before any implementer runs.** This is the
+lesson S4e recorded and could not claim honestly: its separation was real but unverifiable,
+because the tests landed in the same commit as the code.
+**Done when:** the tests exist, the suite is red for exactly those criteria and nothing else,
+each failing at an `unimplemented!()` rather than at compilation, and **the commit carries no
+production code**. No user gate — the commit is the evidence.
+
+### 4. The command stream, and the counters read from it — `todo`
 A render stage that turns a posed tree into an explicit command stream: draw order is the tree's
 order, a composite renders its children to an offscreen buffer, a mask restricts where a node
 draws, opacity and blend mode reach the draw. The counters are computed by reading the stream,
@@ -158,14 +173,14 @@ with no device. Reads only the accumulated transform and the evaluated vertices.
 **Done when:** the counters are produced headlessly on `reference` and `stress`, the `DRAW-`,
 `CNT-` and `LOOP-` criteria pass, and `scripts/test-record.sh` records it. No user gate.
 
-### 4. The warm-up pass — `todo`
+### 5. The warm-up pass — `todo`
 Enumerate from puppet data, at load, every blend, mask and composite configuration the loaded
 puppet can reach, and prepare each. **`late-blend` is the fixture that makes this bite** — its
 only `screen` and only mask sit at opacity zero at every neutral keypoint.
 **Done when:** the `WARM-` criteria pass, including that the prepared set is bounded by the puppet
 and not by the format. No user gate.
 
-### 5. The wgpu backend submits the stream — `todo`
+### 6. The wgpu backend submits the stream — `todo`
 Device and queue, the backend pinned on Windows, the noop device used headlessly, `Bgra8Unorm` and
 the colour space pinned explicitly, textures uploaded at load with one bind per distinct texture,
 pipelines compiled during warm-up, the stream submitted to an offscreen target. Presentation
@@ -174,7 +189,7 @@ through `Queue::present`.
 presented frame onward, asserted; the suite passes and is recorded. No user gate — nothing is
 visible yet.
 
-### 6. The throwaway viewer — `todo`
+### 7. The throwaway viewer — `todo`
 An example binary opening a decoration-free winit window that loads a puppet and draws it, the
 runtime handed the surface rather than owning it.
 **Done when:** the owner has looked at a puppet drawn in the window and said it is right.
