@@ -17,8 +17,12 @@ a window.
 
 ## Status
 
-**Current task:** 2 — acceptance criteria, design-blind
-**Blocked on:** nothing
+**Current task:** 3 — the command stream, and the counters read from it
+**Blocked on:** nothing for task 3. **Task 4 cannot be finished, and task 6's gate is weakened,**
+until the owner answers the requirement gaps the criteria surfaced — chiefly whether a part and a
+composite carry a blend mode and an opacity, which decides whether the warm-up pass has anything
+to enumerate at all. The gaps, and what each one needs, are in *Criteria not written* in
+[platform-acceptance.md](../requirements/platform-acceptance.md). They are not restated here.
 
 ---
 
@@ -145,14 +149,16 @@ Linear premultiplied is named in [runtime.md](../runtime.md), carried with its r
 in [open-questions.md](open-questions.md). The section's own `[proposed]` tag was left alone — the
 owner settled which convention it is, not whether the one-convention rule is agreed.
 
-### 2. Acceptance criteria, design-blind — `todo`
-Dispatch `acceptance-planner` to write `docs/requirements/platform-acceptance.md` from
-[platform.md](../requirements/platform.md)'s *How this is verified*, [evaluation.md](../evaluation.md)'s
-stage 7, and [runtime.md](../runtime.md)'s warm-up obligation. It must not be shown any
-implementation, and no implementation exists yet. Route the gaps it finds back into the
-requirements before task 3 starts.
-**Done when:** the criteria exist, are listed in [README.md](../README.md), and the gaps are routed
-or recorded as `[open]`. No user gate.
+### 2. Acceptance criteria, design-blind — `done`
+[platform-acceptance.md](../requirements/platform-acceptance.md) carries them, written without
+sight of any implementation and indexed in [README.md](../README.md). Prefixes: `DRAW-`, `CNT-`,
+`WARM-`, `LOOP-`, `SURF-`, `CONV-`.
+
+The gaps are recorded in its *Criteria not written* section rather than routed, because answering
+them is the owner's. Two of them bite inside this feature and are named under *Status*. The
+fixtures the criteria introduce are not yet seen by `scripts/docs-check.sh`, whose catalogue check
+reads only the puppet and deformation acceptance documents — it needs a third entry in the change
+that first generates one of them.
 
 ### 3. The command stream, and the counters read from it — `todo`
 A render stage that turns a posed tree into an explicit command stream: draw order is the tree's
@@ -213,6 +219,26 @@ than deleting it.
   paragraphs later, that both capture routes are reachable from any single convention by a
   boundary conversion. The second statement makes the first false. Corrected in task 1 rather
   than carried, and the correction is the reason the convention could be settled at all.
+- **[invariants.md](../invariants.md) I5 and [concerns/performance.md](../concerns/performance.md)
+  name a combination of "blend mode, mask and composite", and no document gives a part or a
+  composite a blend mode or an opacity.** Verified by search across [format.md](../format.md) and
+  [requirements/puppet.md](../requirements/puppet.md). The invariant names a feature the format
+  does not carry. **Owner's to settle** — an invariant's wording is never an agent's call.
+- **[evaluation.md](../evaluation.md) *7. Render* says masking applies to a composite's group;
+  [requirements/puppet.md](../requirements/puppet.md) defines a mask as "a reference from one part
+  to another".** A composite is not a part, so no stored mask can reach a group. Verified.
+- **Whether the first presented frame may create a GPU resource is stated both ways.**
+  [concerns/performance.md](../concerns/performance.md) says resource creations "after frame one"
+  are zero, which permits them during frame one; [vocabulary.md](../vocabulary.md) defines steady
+  state as "everything from the first presented frame onward. No warm-up is excluded." Verified.
+  The criteria assert the stricter reading and say so.
+- **Reported by the planner and not yet verified by this session:** [invariants.md](../invariants.md)
+  I4's *Checked by* line asks for an assertion on a rendered buffer, which
+  [testing.md](../testing.md) forbids twice over; [concerns/security.md](../concerns/security.md)'s
+  entry on unguarded pose values is titled "no consumer **outside the runtime**" while its body
+  tests the render stage, which is inside it; [platform.md](../requirements/platform.md)'s
+  dimension table gives offscreen passes the same figure as masks and composites while its prose
+  says neither row is evidence about the other.
 
 **Traps:**
 
