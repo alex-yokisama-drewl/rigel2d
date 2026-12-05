@@ -867,9 +867,10 @@ fn lim_10_masks_are_bounded_per_node_and_in_aggregate() {
 
 /// An `opacity` binding's stored values are within `[0, 1]`.
 ///
-/// **Written from a review finding, not from the criteria** — no row in
-/// `puppet-acceptance.md` names it, and it is marked so that nobody mistakes it
-/// for one. What the review found: the committed schema bounds these values and
+/// **Found by review before it was a criterion, and now it is one** —
+/// `VAL-39` in `puppet-acceptance.md` carries it, added after this test was
+/// written, so the row and the test say the same thing from the two
+/// directions. What the review found: the committed schema bounds these values and
 /// the reader did not, so a file **our own reader accepted failed our own
 /// published schema** — the artifact a third-party writer is told to run.
 ///

@@ -64,4 +64,5 @@ mod deformation;
 mod determinism;
 mod grid;
 mod mapping;
+mod opacity;
 mod physics;

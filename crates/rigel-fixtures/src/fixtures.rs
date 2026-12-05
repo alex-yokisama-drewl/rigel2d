@@ -4699,6 +4699,372 @@ fn sparse_grid_transform_authored(doc: &mut Doc) {
         .push(transform_delta(-6.0, 24.0, 1.0, 2.0, 4.0));
 }
 
+// --------------------------------------- opacity composition (OPA-6 … OPA-8)
+
+// Identifiers for the opacity-composition fixtures, in a block of their own as
+// every fixture added after `rigged` takes. Keypoint identifiers run from a
+// base rather than being named one by one: no criterion names a keypoint of
+// these grids, and twenty-four constants nothing reads is twenty-four things
+// to keep in step.
+const PO_FADE_A: u64 = 1500;
+const PO_FADE_B: u64 = 1501;
+const BO_FADE_A: u64 = 1502;
+const BO_FADE_B: u64 = 1503;
+const KO_FADE_A_NONE: u64 = 1504;
+const KO_FADE_A_HALF: u64 = 1505;
+const KO_FADE_B_NONE: u64 = 1506;
+const KO_FADE_B_HALF: u64 = 1507;
+
+const PO_OVER: u64 = 1510;
+const BO_OVER: u64 = 1511;
+const KO_OVER_BASE: u64 = 1520;
+
+const PO_UNDER_A: u64 = 1560;
+const BO_UNDER_A: u64 = 1561;
+const KO_UNDER_A_BASE: u64 = 1570;
+const PO_UNDER_B: u64 = 1600;
+const BO_UNDER_B: u64 = 1601;
+const KO_UNDER_B_BASE: u64 = 1610;
+
+/// The stored opacity the opacity-composition fixtures give the hair part.
+///
+/// **Below one on purpose.** A build that ignores a node's own stored opacity
+/// and multiplies the bindings alone agrees with the rule wherever that value
+/// is `1` — which is every other node in this corpus — so the factor that
+/// catches it has to be one this fixture states.
+const HAIR_OPACITY: f64 = 0.5;
+
+/// `rigged:opacity-multi`: one part, a stored opacity below one, and two
+/// `opacity` bindings on two different parameters.
+///
+/// `rigged`'s own opacity binding cannot fail `OPA-6`: it is a single binding
+/// on a node whose stored opacity is absent and therefore `1`, so the product,
+/// the product over the bindings alone, and a build that keeps only the last
+/// contribution all agree there.
+///
+/// The part is the **hair**, which carries no other binding, so what a test
+/// reads on it is these two bindings and the stored value and nothing else.
+///
+/// # The numbers, and why these
+///
+/// Stored opacity `0.5`; each binding stores `1` at its neutral keypoint and
+/// `0.5` at its other one. At the far keypoints the three readings are:
+///
+/// ```text
+/// the product        0.5 × 0.5 × 0.5 = 0.125   ← the rule
+/// the bindings alone       0.5 × 0.5 = 0.25    ← the stored value ignored
+/// a sum              0.5 + 0.5 + 0.5 = 1.5     ← opacity read as additive
+/// ```
+///
+/// Three different numbers, so each wrong build lands where the others do not,
+/// and every one is exactly representable in `f32` — so the criteria are
+/// equalities rather than tolerances.
+///
+/// At the neutral keypoints both contributions are `1` and the result is the
+/// stored `0.5` exactly, which is `OPA-7`. Under the additive reading it would
+/// be `2.5` there, and the part a rigger left alone would be the brightest
+/// thing on screen.
+fn opacity_multi(doc: &mut Doc) {
+    doc.node(N_HAIR)
+        .insert("opacity".into(), json!(HAIR_OPACITY));
+
+    for (parameter, name, neutral, far) in [
+        (PO_FADE_A, "fade_a", KO_FADE_A_NONE, KO_FADE_A_HALF),
+        (PO_FADE_B, "fade_b", KO_FADE_B_NONE, KO_FADE_B_HALF),
+    ] {
+        push_parameter(
+            doc,
+            json!({
+                "axes": [{"polarity": "unipolar", "range": [0.0, 1.0]}],
+                "id": parameter,
+                "keypoints": [
+                    {"id": neutral, "neutral": true, "position": [0.0]},
+                    {"id": far, "position": [1.0]},
+                ],
+                "name": name,
+            }),
+        );
+    }
+
+    for (binding, parameter) in [(BO_FADE_A, PO_FADE_A), (BO_FADE_B, PO_FADE_B)] {
+        push_binding(
+            doc,
+            json!({
+                "id": binding,
+                "kind": "opacity",
+                "parameter": parameter,
+                "target": N_HAIR,
+                "values": [1.0, 0.5],
+            }),
+        );
+    }
+
+    expect_evaluation(
+        doc,
+        json!({
+            "node": N_HAIR,
+            "parameters": [PO_FADE_A, PO_FADE_B],
+            "stored_opacity": HAIR_OPACITY,
+            "cases": [
+                {
+                    "name": "both_contributions_change_nothing",
+                    "at": [0.0, 0.0],
+                    "expected": HAIR_OPACITY,
+                    "summed": 2.5,
+                },
+                {
+                    "name": "both_contributions_halve",
+                    "at": [1.0, 1.0],
+                    "expected": 0.125,
+                    "bindings_alone": 0.25,
+                    "summed": 1.5,
+                },
+                {
+                    "name": "one_contribution_halves",
+                    "at": [1.0, 0.0],
+                    "expected": 0.25,
+                    "bindings_alone": 0.5,
+                    "summed": 2.0,
+                },
+            ],
+        }),
+    );
+}
+
+/// The eight stored factors of `rigged:opacity-sparse-overshoot`, by `[u][v]`,
+/// with `(2, 2)` unstored and carrying no entry.
+///
+/// Every one is within `[0, 1]`, so the file is lawful and `VAL-39` has
+/// nothing to refuse: **the out-of-range factor this fixture is for is one
+/// nothing stores.**
+const OVERSHOOT_STORED: [[f64; 3]; 3] = [
+    [0.0, 0.0, 1.0],
+    [0.0, 1.0, 1.0],
+    [1.0, 0.75, f64::NAN], // the unstored position; never written
+];
+
+/// What the separable extension completes `(2, 2)` to. Derived by hand on
+/// [`opacity_sparse_overshoot`].
+const OVERSHOOT_FIT: f64 = 1.625;
+
+/// What completing `(2, 2)` from the three corners of its own cell gives
+/// instead — `GRID-4`'s wrong build, which this fixture separates too.
+const OVERSHOOT_LOCAL: f64 = 0.75;
+
+/// Appends a 3×3 grid with its far corner unstored, and an `opacity` binding
+/// on the hair part reading it.
+///
+/// **Three coordinates on each axis, so the grid is two cells wide and two
+/// cells tall.** `OPA-8`'s fixture row insists on it: the whole-parameter fit
+/// and the holding cell's shortcut agree on any grid small enough to hold one
+/// cell, so a one-cell fixture would exhibit the overshoot and fail to tell a
+/// per-cell build from a correct one.
+fn push_overshoot_grid(
+    doc: &mut Doc,
+    parameter: u64,
+    binding: u64,
+    keypoint_base: u64,
+    name: &str,
+    stored: &[[f64; 3]; 3],
+) {
+    let mut keypoints = Vec::new();
+    let mut values = Vec::new();
+    let mut next = keypoint_base;
+    for (u, row) in stored.iter().enumerate() {
+        for (v, value) in row.iter().enumerate() {
+            if u == 2 && v == 2 {
+                continue; // the position nobody authored
+            }
+            let mut keypoint = json!({"id": next, "position": [u as f64, v as f64]});
+            if u == 0 && v == 0 {
+                keypoint
+                    .as_object_mut()
+                    .expect("a keypoint is an object")
+                    .insert("neutral".into(), json!(true));
+            }
+            keypoints.push(keypoint);
+            values.push(json!(value));
+            next += 1;
+        }
+    }
+
+    push_parameter(
+        doc,
+        json!({
+            "axes": [
+                {"polarity": "unipolar", "range": [0.0, 2.0]},
+                {"polarity": "unipolar", "range": [0.0, 2.0]},
+            ],
+            "id": parameter,
+            "keypoints": keypoints,
+            "name": name,
+        }),
+    );
+    push_binding(
+        doc,
+        json!({
+            "id": binding,
+            "kind": "opacity",
+            "parameter": parameter,
+            "target": N_HAIR,
+            "values": values,
+        }),
+    );
+}
+
+/// `rigged:opacity-sparse-overshoot`: a lawful file whose **completed**
+/// opacity factor leaves `[0, 1]`.
+///
+/// The fixture `OPA-8` turns on, and the reason the clamp in
+/// `docs/evaluation.md` stage 4 sits on each factor **as it enters the
+/// product** rather than on the product afterwards.
+///
+/// # The grid
+///
+/// A 3×3 parameter with `(2, 2)` unstored, read by an `opacity` binding on the
+/// hair part, whose own stored opacity is [`HAIR_OPACITY`].
+///
+/// | | `v = 0` | `v = 1` | `v = 2` |
+/// |---|---|---|---|
+/// | `u = 0` | 0 | 0 | 1 |
+/// | `u = 1` | 0 | 1 | 1 |
+/// | `u = 2` | 1 | 0.75 | **nothing is stored** |
+///
+/// # The fit, by hand
+///
+/// Minimising `Σ (y − a(u) − b(v))²` over the eight stored positions under the
+/// gauge `b(0) = 0`. Writing `S(u)` for a row's stored sum and `T(v)` for a
+/// column's, `S = (1, 2, 1.75)` and `T = (1, 1.75, 2)`:
+///
+/// ```text
+/// b(1) = (T(1) − T(0)) / 3                  = 0.75 / 3 = 0.25
+/// a(2) = (S(2) − b(1)) / 2                  = 1.5 / 2  = 0.75
+/// a(0) = (S(0) − b(1) − b(2)) / 3
+/// a(1) = (S(1) − b(1) − b(2)) / 3
+/// a(0) + a(1) + a(2) = T(0) = 1
+///   ⇒ (2.5 − 2·b(2)) / 3 = 0.25             ⇒ b(2)     = 0.875
+/// a(0) = −1/24      a(1) = 7/24      a(2) = 18/24
+/// ```
+///
+/// All six normal equations check — every row's and every column's residuals
+/// sum to zero. **The unstored position takes `a(2) + b(2) = 1.625`**, above
+/// one, out of a file in which every stored number is inside `[0, 1]`. The
+/// fitted `a(0)` is itself negative, which costs nothing: a stored position
+/// evaluates to its stored value and never to the fit (`GRID-1`).
+///
+/// Completing the corner from its own cell gives
+/// `y(2,1) + y(1,2) − y(1,1) = 0.75 + 1 − 1 = 0.75` instead — in range, so it
+/// clamps to nothing and the per-cell build lands on a third number.
+///
+/// # The three readings, at `(2, 2)`
+///
+/// ```text
+/// each factor clamped   clamp(1.625) × 0.5 = 1 × 0.5 = 0.5      ← the rule
+/// the product clamped         1.625 × 0.5            = 0.8125   ← in range already
+/// completed per cell           0.75 × 0.5            = 0.375    ← GRID-4's build
+/// ```
+///
+/// **The result-clamping build is not caught by its own clamp**, which is the
+/// point: its product is inside `[0, 1]`, so nothing it does looks wrong from
+/// the inside. The part the rigger faded to half comes back at four fifths.
+fn opacity_sparse_overshoot(doc: &mut Doc) {
+    doc.node(N_HAIR)
+        .insert("opacity".into(), json!(HAIR_OPACITY));
+    push_overshoot_grid(
+        doc,
+        PO_OVER,
+        BO_OVER,
+        KO_OVER_BASE,
+        "fade_over",
+        &OVERSHOOT_STORED,
+    );
+
+    expect_evaluation(
+        doc,
+        json!({
+            "node": N_HAIR,
+            "parameters": [PO_OVER],
+            "stored_opacity": HAIR_OPACITY,
+            "at": [2.0, 2.0],
+            "completed_factor": OVERSHOOT_FIT,
+            "local_factor": OVERSHOOT_LOCAL,
+            "expected": 0.5,
+            "result_clamped": 0.8125,
+            "completed_per_cell": 0.375,
+        }),
+    );
+}
+
+/// `rigged:opacity-sparse-undershoot`: **two** completed factors, each below
+/// zero.
+///
+/// The sign case, and the reason it needs two bindings rather than one. With a
+/// single negative factor the two clamping points agree — clamping it gives
+/// `0 × 0.5 = 0` and clamping the product gives `−0.3125`, which clamps to `0`
+/// as well, so nothing separates them. **Two negatives multiply to a
+/// positive**, and the result-clamping build then brings back a part the
+/// rigger hid rather than merely brightening a faded one.
+///
+/// Each grid is [`opacity_sparse_overshoot`]'s with every stored value
+/// replaced by `1 − y`. A least-squares fit is affine-equivariant, so the
+/// fitted surface is `1 − f` and the completed corner is
+/// `1 − 1.625 = −0.625` — no second derivation, and the first one is checked
+/// by the symmetry. The per-cell completion is `1 − 0.75 = 0.25`.
+///
+/// # The three readings, at `(2, 2)` on both parameters
+///
+/// ```text
+/// each factor clamped   clamp(−0.625)² × 0.5 = 0 × 0 × 0.5 = 0           ← the rule
+/// the product clamped        (−0.625)² × 0.5 = 0.390625 × 0.5 = 0.1953125
+/// completed per cell            0.25² × 0.5                  = 0.03125
+/// ```
+fn opacity_sparse_undershoot(doc: &mut Doc) {
+    doc.node(N_HAIR)
+        .insert("opacity".into(), json!(HAIR_OPACITY));
+    let mirrored = {
+        let mut out = OVERSHOOT_STORED;
+        for (u, row) in out.iter_mut().enumerate() {
+            for (v, value) in row.iter_mut().enumerate() {
+                if !(u == 2 && v == 2) {
+                    *value = 1.0 - *value;
+                }
+            }
+        }
+        out
+    };
+    push_overshoot_grid(
+        doc,
+        PO_UNDER_A,
+        BO_UNDER_A,
+        KO_UNDER_A_BASE,
+        "fade_under_a",
+        &mirrored,
+    );
+    push_overshoot_grid(
+        doc,
+        PO_UNDER_B,
+        BO_UNDER_B,
+        KO_UNDER_B_BASE,
+        "fade_under_b",
+        &mirrored,
+    );
+
+    expect_evaluation(
+        doc,
+        json!({
+            "node": N_HAIR,
+            "parameters": [PO_UNDER_A, PO_UNDER_B],
+            "stored_opacity": HAIR_OPACITY,
+            "at": [2.0, 2.0],
+            "completed_factor": -0.625,
+            "local_factor": 0.25,
+            "expected": 0.0,
+            "result_clamped": 0.1953125,
+            "completed_per_cell": 0.03125,
+        }),
+    );
+}
+
 /// `rigged:off-centre-curve`: a response curve that maps a channel value of
 /// zero to something other than the parameter's neutral keypoint.
 ///
@@ -5346,6 +5712,27 @@ fn evaluation(c: &mut Catalogue) {
         "`rigged:sparse-grid-transform` with its unstored position authored at the separable \
          value, and nothing else changed",
         sparse_grid_transform_authored,
+    );
+    c.variant(
+        "rigged:opacity-multi",
+        Expect::Accepted,
+        "a part with a stored opacity below one and two opacity bindings on two parameters, \
+         with the product committed beside the sum and beside the bindings alone",
+        opacity_multi,
+    );
+    c.variant(
+        "rigged:opacity-sparse-overshoot",
+        Expect::Accepted,
+        "a lawful file whose completed opacity factor is above one, with the factor-clamped \
+         reading committed beside the result-clamped and the per-cell ones",
+        opacity_sparse_overshoot,
+    );
+    c.variant(
+        "rigged:opacity-sparse-undershoot",
+        Expect::Accepted,
+        "two completed opacity factors each below zero, which multiply to a positive unless \
+         each is clamped as it enters the product",
+        opacity_sparse_undershoot,
     );
 }
 

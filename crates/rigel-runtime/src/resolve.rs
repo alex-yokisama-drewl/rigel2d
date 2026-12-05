@@ -44,7 +44,8 @@
 #![allow(dead_code)]
 
 use rigel_format::{
-    BindingKind, BindingValues, EndBehaviour, Id, Interpolation, NodeBody, OutputSource, Puppet,
+    BindingKind, BindingValues, BlendMode, EndBehaviour, Id, Interpolation, NodeBody, OutputSource,
+    Puppet,
 };
 
 use crate::handle::{AnimationHandle, ChannelHandle, NodeHandle, ParameterHandle};
@@ -246,6 +247,11 @@ impl Fill {
     const ANGLE: usize = 0;
     const LENGTH: usize = 1;
 
+    /// Where an **opacity** binding's one component lives in a block. One
+    /// number per keypoint, so the block is a single value and the constant
+    /// exists to say which one rather than to choose between several.
+    const OPACITY: usize = 0;
+
     /// Where a transform binding's five components live in a block.
     const TRANSLATION_X: usize = 0;
     const TRANSLATION_Y: usize = 1;
@@ -278,6 +284,19 @@ impl Fill {
             self.at(position, Self::ANGLE)?,
             self.at(position, Self::LENGTH)?,
         ])
+    }
+
+    /// An opacity binding's extended factor at an unstored grid position.
+    ///
+    /// **This is the value `OPA-8` is about.** A stored factor is bounded at
+    /// both ends by the validator; a completed one is not, because the fit is
+    /// over the stored values and not inside their range — so this may return
+    /// `1.625` from a file in which every stored number is inside `[0, 1]`.
+    /// What bounds it is the clamp stage 4 applies as the factor enters the
+    /// product, and clamping here instead would make the fit disagree with
+    /// itself at a stored position.
+    pub(crate) fn opacity(&self, position: (usize, usize)) -> Option<f64> {
+        self.at(position, Self::OPACITY)
     }
 
     /// A deformation binding's extended offset for one vertex at an unstored
@@ -552,6 +571,29 @@ pub(crate) struct Resolved {
     /// node, and the reset's values are ones stage 5 then writes over
     /// (`docs/concerns/performance.md`, *The frame loop*).
     pub(crate) rest_accumulated: Vec<AccumulatedTransform>,
+    /// Each node's **stored** opacity, narrowed to the precision the pass
+    /// evaluates in, and clamped as the factor it is.
+    ///
+    /// What the pose's opacity buffer is reset to at the start of every frame:
+    /// the stored value is one of the factors of stage 4's product rather than
+    /// a starting point the bindings replace (`docs/evaluation.md`, *Opacity
+    /// multiplies*). `1` for a kind that carries none.
+    ///
+    /// Derived here rather than in the reset for the reason
+    /// [`Resolved::rest_accumulated`] is: a frame's reset is a copy.
+    pub(crate) rest_opacity: Vec<f32>,
+    /// Each node's blend mode, with the unfamiliar inhabitant resolved.
+    ///
+    /// **A token this build has never heard of becomes
+    /// [`BlendMode::Normal`] here, at install**, which is what *inert* means
+    /// for this field: the node is drawn as though it carried none
+    /// (`docs/format.md`, *An unfamiliar value in a field this build knows*;
+    /// `DRAW-14`). Resolving it here rather than at the draw keeps the frame
+    /// loop off a `String` comparison and gives stage 7 one answer per node.
+    ///
+    /// The token itself is not lost: it stays in the puppet and
+    /// `rigel-format` writes it back verbatim (`UNF-2`).
+    pub(crate) blend_modes: Vec<BlendMode>,
     /// Each node's mesh as authored — the [rest
     /// pose](../../../docs/vocabulary.md) — narrowed to the precision the
     /// pass evaluates in. Flat, one run per node, laid out by
@@ -675,13 +717,18 @@ impl Resolved {
                 let (vertices, mask, texture, drives) = match &node.body {
                     NodeBody::Part(part) => (
                         part.mesh.vertices.len(),
-                        // **The first entry only, which is this subsystem's
-                        // next task and not this one.** A node's masks became
-                        // an array at format 3.2 and the runtime still carries
-                        // one handle; taking the first keeps every existing
-                        // single-mask puppet resolving exactly as it did while
-                        // the wider shape lands with the evaluation pass
-                        // (`docs/wip/s4e-opacity-blend-and-masks.md`, task 4).
+                        // **The first entry only, and the rest is the render
+                        // stage's.** A node's masks became an array at format
+                        // 3.2 and the runtime still carries one handle;
+                        // taking the first keeps every existing single-mask
+                        // puppet resolving exactly as it did. What several
+                        // masks do — they **union**, and one may be inverted
+                        // — is a question about what is drawn rather than
+                        // about the pass, and `masked:two` and
+                        // `masked:inverted` in
+                        // `docs/requirements/platform-acceptance.md` are
+                        // where it is asserted. Nothing in this crate reads
+                        // this handle for anything but *does it resolve*.
                         part.masks.first().and_then(|mask| node_of(mask.source)),
                         find(&textures_by_id, part.texture),
                         None,
@@ -790,12 +837,7 @@ impl Resolved {
                 BindingValues::Transform(values) => Values::Transform(values),
                 BindingValues::Deformation(values) => Values::Deformation(values),
                 BindingValues::Joint(values) => Values::Joint(values),
-                // **No fill for an opacity binding yet.** Nothing evaluates
-                // one, so a separable extension over a sparse grid would fit
-                // values nothing reads. It lands with the evaluation of the
-                // kind, in this subsystem's next task
-                // (`docs/wip/s4e-opacity-blend-and-masks.md`).
-                BindingValues::Opacity(_) => continue,
+                BindingValues::Opacity(values) => Values::Opacity(values),
             };
             binding.fill = plan.apply(values);
         }
@@ -859,6 +901,26 @@ impl Resolved {
             .iter()
             .map(AccumulatedTransform::of)
             .collect();
+        // A kind that carries no opacity is fully opaque, and one that carries
+        // no blend mode is `normal` — the absent form of each, which the
+        // stored form has no second spelling for (`docs/format.md`, *Opacity
+        // and blend mode*).
+        let rest_opacity: Vec<f32> = puppet
+            .nodes
+            .iter()
+            .map(|node| crate::opacity_factor(node.body.opacity().unwrap_or(1.0) as f32))
+            .collect();
+        let blend_modes: Vec<BlendMode> = puppet
+            .nodes
+            .iter()
+            .map(|node| match node.body.blend_mode() {
+                Some(BlendMode::Multiply) => BlendMode::Multiply,
+                Some(BlendMode::Screen) => BlendMode::Screen,
+                // `normal`, absent, and a token from a later version all land
+                // here, which is the whole of what this mapping decides.
+                _ => BlendMode::Normal,
+            })
+            .collect();
 
         let rest_vertices = rest_vertices(puppet);
         let node_spans = spans(nodes.iter().map(|node| node.vertices));
@@ -890,6 +952,8 @@ impl Resolved {
             parameter_track_spans,
             rest_transforms,
             rest_accumulated,
+            rest_opacity,
+            blend_modes,
             rest_vertices,
             node_spans,
             influence,
@@ -1305,6 +1369,7 @@ struct FillPlan {
 enum Values<'a> {
     Transform(&'a [rigel_format::Transform]),
     Deformation(&'a [Vec<[f64; 2]>]),
+    Opacity(&'a [f64]),
     Joint(&'a [rigel_format::JointDrive]),
 }
 
@@ -1320,6 +1385,7 @@ impl Values<'_> {
         match self {
             Values::Transform(_) => 5,
             Values::Deformation(values) => 2 * values.iter().map(Vec::len).min().unwrap_or(0),
+            Values::Opacity(_) => 1,
             Values::Joint(_) => 2,
         }
     }
@@ -1328,6 +1394,7 @@ impl Values<'_> {
         match self {
             Values::Transform(values) => values.len(),
             Values::Deformation(values) => values.len(),
+            Values::Opacity(values) => values.len(),
             Values::Joint(values) => values.len(),
         }
     }
@@ -1345,6 +1412,9 @@ impl Values<'_> {
                 }
             }
             Values::Deformation(values) => values[keypoint][component / 2][component % 2],
+            // One component, so the index says which and there is nothing to
+            // choose between.
+            Values::Opacity(values) => values[keypoint],
             // **A length that is not driven is `1`**, the contribution that
             // changes nothing for a quantity that composes by multiplication
             // (`docs/requirements/deformation.md`). The fit sees the value
@@ -1976,6 +2046,63 @@ mod tests {
     /// to name the entity rather than its position.
     fn at(resolved: &Resolved, id: u64) -> NodeHandle {
         resolved.node(Id(id)).expect("the node resolves")
+    }
+
+    /// A node's **stored** opacity is what the pose rests at, and a kind that
+    /// carries none rests fully opaque.
+    ///
+    /// The install-time half of `docs/evaluation.md` stage 4: the stored value
+    /// is a factor of the product rather than a starting point the bindings
+    /// replace, so it has to be in the buffer before stage 4 multiplies into
+    /// it.
+    #[test]
+    fn a_stored_opacity_is_what_the_pose_rests_at() {
+        let mut puppet = subject();
+        let NodeBody::Part(part) = &mut puppet.nodes[0].body else {
+            panic!("node 11 is a part")
+        };
+        part.opacity = 0.25;
+
+        let resolved = Resolved::of(&puppet).0;
+        assert_eq!(resolved.rest_opacity[at(&resolved, 11).0], 0.25);
+        assert_eq!(
+            resolved.rest_opacity[at(&resolved, 12).0],
+            1.0,
+            "a physics node carries no opacity and is fully opaque"
+        );
+    }
+
+    /// **A blend mode this build has never heard of resolves to `normal` at
+    /// install**, which is what *inert* means for this field: the node is
+    /// drawn as though it carried none (`DRAW-14`,
+    /// `docs/format.md`, *An unfamiliar value in a field this build knows*).
+    ///
+    /// Resolved here rather than at the draw, so that the frame loop never
+    /// compares a token and stage 7 has one answer per node. The token itself
+    /// stays in the puppet, which is what writes it back verbatim.
+    #[test]
+    fn an_unfamiliar_blend_mode_resolves_to_normal() {
+        let mut puppet = subject();
+        let NodeBody::Part(part) = &mut puppet.nodes[0].body else {
+            panic!("node 11 is a part")
+        };
+        part.blend_mode = BlendMode::Unfamiliar(String::from("overlay"));
+
+        let resolved = Resolved::of(&puppet).0;
+        assert_eq!(
+            resolved.blend_modes[at(&resolved, 11).0],
+            BlendMode::Normal,
+            "the node is drawn as though the field were absent"
+        );
+
+        // And a mode it does know is carried through, so the arm above is not
+        // simply answering `normal` to everything.
+        let NodeBody::Part(part) = &mut puppet.nodes[0].body else {
+            panic!("node 11 is a part")
+        };
+        part.blend_mode = BlendMode::Screen;
+        let resolved = Resolved::of(&puppet).0;
+        assert_eq!(resolved.blend_modes[at(&resolved, 11).0], BlendMode::Screen);
     }
 
     #[test]

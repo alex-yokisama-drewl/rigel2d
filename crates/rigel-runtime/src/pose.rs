@@ -11,7 +11,7 @@
 //! clamp that reached the file would make a puppet churn with the last
 //! performance it was in.
 
-use rigel_format::Transform;
+use rigel_format::{BlendMode, Transform};
 
 use crate::handle::{NodeHandle, ParameterHandle};
 use crate::resolve::Resolved;
@@ -258,6 +258,28 @@ pub struct Pose {
     /// frame, for the reason the deformation buffer is: a frame's reset is a
     /// fill and no frame allocates.
     joints: Vec<PosedJoint>,
+    /// Stage 4's fourth output: each node's composed opacity.
+    ///
+    /// Reset to the node's **stored** opacity rather than to `1`, because the
+    /// stored value is one of the factors of the product rather than a
+    /// starting point the bindings replace (`docs/evaluation.md` stage 4,
+    /// *Opacity multiplies*). A kind that carries no opacity rests at `1`,
+    /// which is what *a node that carries none is fully opaque* means
+    /// (`docs/vocabulary.md`).
+    opacity: Vec<f32>,
+    /// Each node's blend mode, which **nothing evaluates**: no binding kind
+    /// drives one and no stage writes this buffer.
+    ///
+    /// It is here because stage 7 reads the pose and the mode is what selects
+    /// its render state (`DRAW-13`). It is never reset, for the same reason —
+    /// a frame cannot have changed it.
+    ///
+    /// **This buffer never holds [`BlendMode::Unfamiliar`].** A token this
+    /// build has never heard of resolves to [`BlendMode::Normal`] at install:
+    /// the node is drawn as though the field were absent, which is what inert
+    /// means for this field, and the token itself is kept in the puppet and
+    /// written back verbatim by `rigel-format` (`DRAW-14`, `UNF-2`).
+    blend_modes: Vec<BlendMode>,
 }
 
 impl Pose {
@@ -287,6 +309,12 @@ impl Pose {
             origin_displacement: vec![[0.0, 0.0]; resolved.nodes.len()],
             node_spans,
             joints: vec![UNDRIVEN; resolved.joints],
+            opacity: vec![OPAQUE; resolved.nodes.len()],
+            // Cloned once, at install. Nothing evaluates a blend mode, so the
+            // alternative — reaching back into the resolved puppet from the
+            // accessor — would buy nothing and would make a pose depend on
+            // something it does not hold.
+            blend_modes: resolved.blend_modes.clone(),
         };
         pose.reset(resolved);
         pose
@@ -322,6 +350,10 @@ impl Pose {
         self.deformation.fill([0.0, 0.0]);
         self.origin_displacement.fill([0.0, 0.0]);
         self.joints.fill(UNDRIVEN);
+        // **The stored opacity, not `1`**: it is a factor of the product and
+        // not a starting point the bindings replace. A copy out of the
+        // install-time values, like every other line of this reset.
+        self.opacity.copy_from_slice(&resolved.rest_opacity);
         // The geometry buffer is not reset: stage 5's geometry writes every
         // node's whole run every frame, so a reset would be a copy nothing
         // reads.
@@ -609,6 +641,51 @@ impl Pose {
         &mut self.vertices[self.node_spans[node.0]..self.node_spans[node.0 + 1]]
     }
 
+    /// A node's composed opacity: its **stored** value multiplied by every
+    /// `opacity` binding's contribution, each factor clamped to `[0, 1]` as it
+    /// entered the product.
+    ///
+    /// Always inside `[0, 1]`, for every file and on every path — the clamp is
+    /// on the factors, so the product cannot leave the range and nothing
+    /// clamps it afterwards (`docs/evaluation.md` stage 4, `OPA-8`).
+    ///
+    /// `1` for a kind that carries no opacity — a cage, a chain deformer, a
+    /// physics node — which is *a node that carries none is fully opaque*
+    /// rather than a missing answer. A file that put an opacity on one of
+    /// those is refused at load (`OPA-4`), so nothing is being ignored here.
+    ///
+    /// **Guarded, unlike [`Pose::composed_transform`]**: the fallback for a
+    /// non-finite factor is knowable where the factor is — it is `1` — so it
+    /// is applied there and what is stored here is already safe for stage 7
+    /// to draw with.
+    pub fn opacity(&self, node: NodeHandle) -> f32 {
+        self.opacity[node.0]
+    }
+
+    /// One contribution multiplied into a node's opacity, for the stage that
+    /// composes them.
+    ///
+    /// The factor goes through [`crate::opacity_factor`], which is the one
+    /// place the clamp and the non-finite fallback are written. Stage 4
+    /// composes **in place**, onto the stored opacity the frame's reset put
+    /// here, for the reason [`Pose::parameter_mut`] gives.
+    pub(crate) fn multiply_opacity(&mut self, node: NodeHandle, factor: f32) {
+        self.opacity[node.0] *= crate::opacity_factor(factor);
+    }
+
+    /// A node's blend mode: the arithmetic by which it combines with what is
+    /// already drawn beneath it.
+    ///
+    /// **Stored rather than evaluated.** No binding kind drives one, so this
+    /// is what the file carries, and it is on the pose because stage 7 reads
+    /// the pose. `normal` for a kind that carries none, and `normal` for a
+    /// token this build has never heard of — which is the field being inert
+    /// rather than a guess, and is exactly what `DRAW-14` compares against a
+    /// sibling carrying no `blend_mode` at all.
+    pub fn blend_mode(&self, node: NodeHandle) -> &BlendMode {
+        &self.blend_modes[node.0]
+    }
+
     /// A **cage's** own grid offsets and one node's geometry at once, for
     /// stage 6.
     ///
@@ -640,6 +717,14 @@ const REST: PosedTransform = PosedTransform {
     rotation: 0.0,
     scale: [1.0, 1.0],
 };
+
+/// Fully opaque, which is what the opacity buffer is **sized** with.
+///
+/// Only a size: the frame's reset copies `Resolved::rest_opacity` over every
+/// entry before any stage reads one. It is also the value a node carrying no
+/// opacity rests at, which is why the two are the same number for two
+/// different reasons.
+const OPAQUE: f32 = 1.0;
 
 /// A joint nothing drives: the contribution that changes nothing, which is
 /// `0` for an angle that sums and `1` for a length scale that multiplies.

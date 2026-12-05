@@ -17,7 +17,8 @@ kind is forgotten entirely.
 
 ## Status
 
-**Current task:** 4 — evaluation: an opacity binding, and the mode reaching the pose
+**Current task:** none — every task is `done`. What remains is review, the documentation sweep
+and the merge.
 **Blocked on:** nothing. Every product decision this needs was settled with the owner on
 2026-12-05 and is in [requirements/puppet.md](../requirements/puppet.md).
 
@@ -187,10 +188,15 @@ the mask array together, so the split would have left it failing between two com
 **Done when:** the task-2 criteria covering storage, validation and limits pass, and
 `scripts/test-record.sh` records it. No user gate — all of it is assertable.
 
-### 4. Evaluation: an opacity binding, and the mode reaching the pose — `todo`
-A new binding kind drives a node's opacity; contributions sum and clamp; a non-finite value
-resolves to opaque. The posed tree carries each node's opacity and blend mode so S5 has something
-to read.
+### 4. Evaluation: an opacity binding, and the mode reaching the pose — `done`
+A new binding kind drives a node's opacity; the node's stored opacity and every contribution
+**multiply**, each factor clamped as it enters the product; a non-finite factor resolves to
+opaque. The posed tree carries each node's opacity and blend mode so S5 has something to read.
+
+**This line said *contributions sum and clamp* until task 4 ran.** It was written before the
+reversal the *Decisions* list above records and
+[evaluation.md](../evaluation.md) stage 4 carries, and corrected here rather than implemented:
+summing is the wrong build `OPA-6` is shaped to catch.
 **Done when:** the evaluation criteria pass, the frame loop still allocates nothing and resolves
 nothing by name, and the suite is recorded. No user gate — all of it is assertable.
 
@@ -394,3 +400,81 @@ above stands unless a line here says otherwise.
   argument `VAL-34` makes for the node's own field: the file states a value nobody can mean. The
   clamp `OPA-8` specifies bounds a factor the separable extension *completed*, which no file
   states.
+
+---
+
+### Task 4 — evaluation
+
+**The tests had an independent author.** `crates/rigel-runtime/tests/acceptance/opacity.rs` and
+the two seams it rests on were written by an agent that had not seen any implementation of
+evaluation, against section O and [evaluation.md](../evaluation.md) stage 4; they were committed
+failing, on the seams, and the implementer below wired the seams without editing a line of the
+tests. That is the separation [testing.md](../../.claude/rules/testing.md) asks for and the one
+task 3 did not get — recorded here because *the tests were written apart* is a claim worth being
+able to check later rather than take.
+
+**Built:**
+- **`Pose` carries an opacity per node and a blend mode per node**, which is what stage 7 reads.
+  The opacity buffer is sized at install and **reset to each node's stored value**, because that
+  value is a factor of the product rather than a starting point the bindings replace. The blend
+  modes are never reset: nothing evaluates one.
+- **`opacity_factor` and `compose_opacity`**, public on `rigel-runtime`. The first is the one
+  place the clamp and the non-finite fallback are written; the second folds it. The pass
+  multiplies each contribution through the same function, in place, so the seam `OPA-9` injects
+  into exercises shipped arithmetic rather than a copy of the rule.
+- **The `opacity` binding kind composes**: `opacity_at` interpolates a contribution the way
+  every other kind's is interpolated, including the **separable extension** at an unstored grid
+  position, and `Fill` gained its one-component case so a sparse grid completes for an opacity
+  binding as it does for the others.
+- **An unfamiliar blend mode resolves to `normal` at install**, which is what *inert* means for
+  the field and what `DRAW-14` will compare against a sibling carrying none.
+
+**Decisions made:**
+- **The blend mode lives in the pose rather than being read back out of the resolved puppet.**
+  The pose is what stage 7 holds, and an accessor that reached past it would make a pose depend
+  on something it does not carry. The cost is one `Vec` cloned per install.
+- **The unfamiliar inhabitant is resolved at install, not at the draw.** It keeps a `String`
+  comparison out of the frame loop and gives stage 7 one answer per node; the token itself is
+  untouched in the puppet, which is what writes it back.
+- **Nothing clamps the product.** Every factor is inside `[0, 1]` by the time it multiplies, so
+  the product cannot leave the range — and a clamp there would be the wrong build `OPA-8`
+  separates, not a belt-and-braces guard.
+- **`Pose::opacity` is guarded where the other evaluated accessors are not.** The fallback for a
+  non-finite factor is knowable where the factor is, so it is applied there and the buffer is
+  already safe for stage 7 — unlike `composed_transform` and `deformation`, whose fallbacks need
+  something the pose does not hold.
+
+**Contradicts docs:**
+- **This document's own task-4 line said *contributions sum and clamp*.** It predates the
+  reversal recorded in *Decisions* above, and summing is precisely the wrong build `OPA-6` is
+  built to catch. Corrected in place.
+- **A comment this branch added in `rigel-runtime::resolve` said that widening a node's masks
+  past the first entry was task 4's.** It is not: what several masks do — they union, and one
+  may be inverted — is a question about what is **drawn**, and
+  [platform-acceptance.md](../requirements/platform-acceptance.md)'s `masked:two` and
+  `masked:inverted` are where it is asserted. The comment now names the render stage. Nothing in
+  the runtime reads that handle for anything but *does it resolve*.
+- **Nothing in `evaluation.md` says where a node's blend mode goes.** Stage 4 settles what an
+  opacity *composes* to and the stage table ends at *the frame*, but the mode is stored state
+  that no stage evaluates and that stage 7 needs; which buffer carries it was decided here. A
+  sentence in stage 4 or in the stage table would make it readable without reading the code —
+  routed, not written.
+
+**Traps:**
+- **`clamp` alone gets the non-finite fallback wrong in one direction.**
+  `(-f32::INFINITY).clamp(0.0, 1.0)` is `0.0`, and `0` is the end that hides art on a stream.
+  The finiteness test has to come first, which is why the rule is one function and not a
+  `clamp` call at each site.
+
+**Assumptions:**
+- **A kind that carries no opacity poses at `1`.** `Pose::opacity` answers for every node,
+  including a cage and a physics node, because `OPA-8`'s range half walks every node the runtime
+  carries. *A node that carries none is fully opaque* ([vocabulary.md](../vocabulary.md)) is
+  read as covering a kind that cannot carry one at all.
+
+**Deferred:**
+- **The render stage**, which is S5: what a blend mode does to pixels, what a composite's
+  opacity does to the group, and what several masks do. Everything this task produced is what
+  that stage reads.
+- **A node's masks still resolve to the first entry** in `rigel-runtime::resolve`, for the same
+  reason.

@@ -543,3 +543,41 @@ pub fn saved_bytes(puppet: &Puppet, scratch: &Scratch, name: &str) -> Vec<u8> {
     rigel_format::save(puppet, &path).expect("the puppet saves");
     fs::read(&path).expect("the saved file reads")
 }
+
+// ------------------------------------------------------ the opacity seams
+
+/// A node's evaluated opacity after a frame.
+///
+/// **A seam, not an assertion.** It was written while nothing evaluated an
+/// opacity, so that the `OPA-` tests could be written against the criteria
+/// before there was an implementation to read — a criterion is confirmed by a
+/// test that is written and fails for the stated reason
+/// (`.claude/rules/testing.md`), and the alternative — tests naming a method
+/// which does not exist — is a suite that does not compile and so runs none of
+/// its other criteria.
+///
+/// **Wired by task 4**, to the accessor the seam named: one line, in this
+/// file, and nothing in `opacity.rs` touched.
+pub fn opacity_of(pose: &Pose, node: NodeHandle) -> f32 {
+    pose.opacity(node)
+}
+
+/// The rule of `docs/evaluation.md` stage 4, as a function: a node's stored
+/// opacity and the factors its bindings contributed, composed.
+///
+/// **A seam for the one criterion no file can reach.** `OPA-9` asserts that a
+/// **non-finite** factor resolves to `1`, and no lawful file is known to
+/// produce one — the completion is finite arithmetic over values the
+/// validator has already bounded. So the criterion is an injection test
+/// permanently, and this is what it injects into.
+///
+/// **Wired by task 4** to `rigel_runtime::compose_opacity`, which is the
+/// composition stage's own arithmetic rather than a copy of it: it folds
+/// `rigel_runtime::opacity_factor`, and that function is the single place the
+/// clamp and the non-finite fallback are written — the pass multiplies each
+/// contribution into the pose through the same one. So what this exercises is
+/// shipped code, and the two cannot disagree about a factor without the whole
+/// pass disagreeing with itself.
+pub fn opacity_from_factors(stored: f32, factors: &[f32]) -> f32 {
+    rigel_runtime::compose_opacity(stored, factors)
+}

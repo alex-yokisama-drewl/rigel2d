@@ -721,6 +721,24 @@
       "note": "`rigged:sparse-grid-transform` with its unstored position authored at the separable value, and nothing else changed"
     },
     {
+      "expect": "accepted",
+      "file": "rigged.opacity-multi.rigel2d",
+      "name": "rigged:opacity-multi",
+      "note": "a part with a stored opacity below one and two opacity bindings on two parameters, with the product committed beside the sum and beside the bindings alone"
+    },
+    {
+      "expect": "accepted",
+      "file": "rigged.opacity-sparse-overshoot.rigel2d",
+      "name": "rigged:opacity-sparse-overshoot",
+      "note": "a lawful file whose completed opacity factor is above one, with the factor-clamped reading committed beside the result-clamped and the per-cell ones"
+    },
+    {
+      "expect": "accepted",
+      "file": "rigged.opacity-sparse-undershoot.rigel2d",
+      "name": "rigged:opacity-sparse-undershoot",
+      "note": "two completed opacity factors each below zero, which multiply to a positive unless each is clamped as it enters the product"
+    },
+    {
       "expect": "rejected",
       "file": "rigged.nan.rigel2d",
       "name": "rigged:nan",
