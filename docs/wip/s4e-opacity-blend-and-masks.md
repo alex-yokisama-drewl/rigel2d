@@ -407,11 +407,25 @@ above stands unless a line here says otherwise.
 
 **The tests had an independent author.** `crates/rigel-runtime/tests/acceptance/opacity.rs` and
 the two seams it rests on were written by an agent that had not seen any implementation of
-evaluation, against section O and [evaluation.md](../evaluation.md) stage 4; they were committed
-failing, on the seams, and the implementer below wired the seams without editing a line of the
-tests. That is the separation [testing.md](../../.claude/rules/testing.md) asks for and the one
-task 3 did not get — recorded here because *the tests were written apart* is a claim worth being
-able to check later rather than take.
+evaluation, against section O and [evaluation.md](../evaluation.md) stage 4. That is the
+separation [testing.md](../../.claude/rules/testing.md) asks for and the one task 3 did not get.
+
+**What git can and cannot show, stated precisely, because the first version of this paragraph
+claimed more than it could support.** The tests were written in the working tree and **not
+committed before the implementation**; `opacity.rs` first appears in `1ba91fb`, which also
+carries the production code and the three fixtures. So there is no failing-first commit to point
+at. What was done instead: the main session ran the suite after the test author returned and
+before the implementer was dispatched, and recorded that seven tests failed at the seam
+(`unimplemented!`) with eighty passing beside them — failing at the missing behaviour rather than
+at compilation. After the implementation it verified the seven names were unchanged, none
+`#[ignore]`d, and no `todo!` left in the file. **A reviewer re-derived the three fixtures'
+committed expectations by hand** and found them correct, which is the half that mattered most,
+since `OPA-6` and `OPA-8` compare against numbers that landed in the same commit as the
+arithmetic producing them.
+
+**The lesson for the next feature is a commit, not a paragraph:** commit the tests failing, on
+their own, before dispatching the implementer. Then the claim is checkable by anyone later
+instead of resting on a session transcript nobody can read.
 
 **Built:**
 - **`Pose` carries an opacity per node and a blend mode per node**, which is what stage 7 reads.
