@@ -118,7 +118,7 @@ field with a timeline:
 | End behaviour | The animation **never starts**. Treating it as loop, hold or release is the guess the rule forbids |
 | A node's `kind` | The node and its subtree are **kept and drawn at rest**, not dropped — on a stream, hair that is stiff beats hair that is missing, and the requirement makes that trade explicitly. The node deforms nothing, a recognised deformer enclosing it still acts on it, and **it may contain any kind** while never being the root. The whole entry round-trips untouched |
 | A binding's `kind` | The binding **contributes nothing, with no default and no guess** — the kind selects the shape of `values`, so there is no typed binding to build and the entry is carried whole. Substituting the nearest known kind would move geometry by a rule the file never asked for |
-| A `blend_mode` | The node is **drawn as `normal`**, and the user is warned on open naming the part. This looks like the guess the rule forbids and is not one: it is behaving as though the field were **absent**, which is what *inert* means and exactly what `EXT-7` tests by removal. The trade is the one the `kind` row above makes — on a stream, a shaded cheek drawn plainly beats a cheek that is missing |
+| A `blend_mode` | The node is **drawn as `normal`**, and the user is warned on open naming the part. This looks like the guess the rule forbids and is not one: it is behaving as though the field were **absent**, which is what *inert* means and exactly what `EXT-7` tests by removal — *reported entity* there means what the puppet contains, not what the load said about it, so the warning below is not an entity EXT-7 counts. The trade is the one the `kind` row above makes — on a stream, a shaded cheek drawn plainly beats a cheek that is missing |
 
 A trigger's event is not in this table because it is not an enumerated field: it names a scene
 event outward, the set of names is open at every version, and a name nothing raises is a normal
@@ -909,6 +909,14 @@ rules it cannot:
 - identifiers unique, and none above the high-water mark;
 - the tree acyclic with one root, and that root a kind that contains;
 - every node's children of a kind its parent's kind may contain, read from the table above;
+- **neither an `opacity` nor a `blend_mode` on a kind that draws nothing of its own** — a cage, a
+  chain deformer, a physics node, or an unfamiliar kind. A rule of its own rather than the
+  unmarked-data rule, so that a rejection names the field and the kind instead of reporting an
+  unexpected member, and so a defect fixture has a rule to be refused *for*;
+- **never both `mask` and `masks` on one node.** The reader accepts either — `mask` is how a 3.1
+  file spells a single entry — and a file carrying both is a half-finished migration or a
+  confused writer. Union, prefer-one and refuse are all defensible, and they are different files;
+  refusing is the only one that cannot silently pick the wrong reading of someone's rig;
 - **an `opacity` finite, at or above zero and at or below one.** A non-finite or out-of-range
   value is a defect in the file and is refused, which is distinct from the runtime's fallback for
   a value a *binding* composes to — the file states a rest value, and a rest value nobody can
@@ -1037,8 +1045,12 @@ one. A payload's bytes and the structure parsed out of them are therefore limite
 `masks` array is limited per node, and **a second limit bounds the total across the puppet**,
 because a per-node figure multiplied by a node count permits a quantity no per-node limit
 describes — the same shape that made `TotalKeyframeCount` necessary beside `KeyframesPerTrack`.
-Both figures live in `limits.rs`; the basis is the mask dimension of the stress puppet, not
-memory, because a mask is a reference rather than a payload. **The aggregate is the one that
+Both figures live in `limits.rs`, and their basis is a multiple of the stress puppet rather than
+memory, because a mask is a reference rather than a payload. **Which row of the dimension table
+that multiple is taken from needs settling**: [platform.md](requirements/platform.md) carries
+*Masks and composites*, measured as mask references, and *Offscreen passes per frame*, and warns
+that neither row is evidence about the other — and neither counts masks per node, which is what
+is bounded here. **The aggregate is the one that
 decides whether a load can exhaust memory**, and the per-node one exists so a rejection names the
 node.
 

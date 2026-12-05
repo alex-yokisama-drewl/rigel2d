@@ -17,7 +17,7 @@ kind is forgotten entirely.
 
 ## Status
 
-**Current task:** 2 — acceptance criteria, design-blind
+**Current task:** 3 — opacity and blend mode: read, validate, write
 **Blocked on:** nothing. Every product decision this needs was settled with the owner on
 2026-12-05 and is in [requirements/puppet.md](../requirements/puppet.md).
 
@@ -103,9 +103,13 @@ Already written and **not** this subsystem's to satisfy: the render criteria in
 Made for this feature. Anything meeting [decisions.md](../decisions.md)'s admission test moves
 there immediately. This list is everything else, and it survives every task cleanup.
 
-- **Opacity bindings sum, then clamp to `[0,1]`.** Consistent with transform bindings, which
-  [decisions.md](../decisions.md) settled sum componentwise rather than composing. Clamping last
-  matches stage 2's treatment of a parameter.
+- **Opacity multiplies — reversing the decision this document opened with.** It first said
+  bindings sum and then clamp, by analogy with transform bindings. Writing the criteria exposed
+  that as wrong: under a sum, *no change* is `0`, so an author fading a part out keyframes `-1`,
+  and two bindings each halving a part cancel to nothing instead of quartering it. Multiplying
+  makes *no change* `1`, matches how every rigger thinks about opacity, and keeps the result in
+  range for free, since every factor is within `[0, 1]`. It is the same carve-out scale already
+  has, for the same reason. In [evaluation.md](../evaluation.md) stage 4.
 - **A non-finite opacity resolves to fully opaque.** The fallback pattern in
   [evaluation.md](../evaluation.md) picks the value whose failure is least destructive, and
   across this project losing art is consistently the worse outcome — the same reasoning that made
@@ -147,11 +151,16 @@ validation rules, a `blend_mode` row in the inert-means table, and the two load 
 array needs. A third-party writer can now spell all of it; before this, masks appeared nowhere in
 the document at all.
 
-### 2. Acceptance criteria, design-blind — `todo`
-Dispatch `acceptance-planner` against the requirements and task 1's format design, before any
-implementation exists. Must not be shown the crate. Covers the round-trip refresh, the validation
-rules, the mask semantics and the unrecognised-mode behaviour.
-**Done when:** the criteria exist and the gaps they find are routed or recorded. No user gate.
+### 2. Acceptance criteria, design-blind — `done`
+[puppet-acceptance.md](../requirements/puppet-acceptance.md) gained section T plus `VAL-34`…`VAL-37`,
+`LIM-10` and `MSG-3`, and **`ID-8` now names opacity, blend mode and masks** — the catch-all that
+fires when a kind is forgotten entirely, which would not have caught any of this being dropped.
+[platform-acceptance.md](../requirements/platform-acceptance.md) gained `DRAW-14`.
+
+The gaps it found are closed rather than carried: opacity's composition is now settled in
+[evaluation.md](../evaluation.md), and `format.md` gained the two validation rules it was missing
+— a kind that draws nothing carrying one of the new fields, and a node carrying both `mask` and
+`masks`.
 
 ### 3. Opacity and blend mode: read, validate, write — `todo`
 The format crate carries both fields through load, validation, canonical write and byte-identical
@@ -182,12 +191,18 @@ than deleting it.
 
 **Built:**
 - `format.md`'s stored form for opacity, blend modes and masks, with validation and limits.
+- The acceptance criteria for all of it, written without sight of an implementation.
 
 **Decisions made:**
 - See *Decisions* above; the mask-array-as-minor and the unfamiliar-mode readings are the two a
   reviewer should check hardest.
 
 **Contradicts docs:**
+- **`format.md`'s `blend_mode` inert row cited `EXT-7` in a way that could not hold**: EXT-7
+  asserts removal changes no *reported entity*, while the row also requires a warning that
+  removal does not produce. Resolved in place by saying *reported entity* means the puppet's
+  contents rather than the load's messages. **`EXT-7`'s own wording may still deserve the same
+  sentence** — routed, not fixed.
 - **The schema carries `mask` on the part branch only.** A composite may now be masked, so
   `crates/rigel-format/schema/puppet.schema.json` is narrower than the requirement in a second
   way beyond the single-versus-many one. Task 4's.

@@ -443,6 +443,15 @@ rather than an edge case. They combine by **summation**:
   reason for refusing matrix composition is order-dependence, and multiplying scalars per
   component is commutative and associative exactly as summing them is. What it costs is this
   carve-out and nothing else.
+- **Opacity multiplies, and the node's stored opacity is one of the factors.** A contribution that
+  changes nothing is therefore `1`, as it is for scale, and the carve-out is the same one for the
+  same reason. Summing was considered and lost: with a sum, *no change* is `0` and an author
+  fading a part out has to keyframe `-1`, which is not how anyone thinks about opacity, and two
+  bindings each halving a part would cancel to nothing instead of quartering it. **Multiplication
+  also keeps the result in range for free** — every factor is within `[0, 1]`, which the validator
+  enforces on the stored value and on every keypoint, so the product cannot leave it. The clamp
+  that follows is a guard against a non-finite factor rather than an arithmetic necessity, and a
+  non-finite opacity resolves to `1`: of the two ends, the one that keeps art on screen.
 
 **Transforms are never composed by multiplying matrices at this stage.** Matrix multiplication
 is order-dependent, so two bindings rotating one node would give a different result depending on
