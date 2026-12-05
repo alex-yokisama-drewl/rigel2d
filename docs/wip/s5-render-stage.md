@@ -17,7 +17,7 @@ a window.
 
 ## Status
 
-**Current task:** not started
+**Current task:** 2 — acceptance criteria, design-blind
 **Blocked on:** nothing
 
 ---
@@ -139,13 +139,11 @@ there immediately — a narrow set. This list is everything else, and it survive
 
 One commit each. Status: `todo` / `awaiting approval` / `done`.
 
-### 1. The colour convention is settled on disk — `todo`
-Promote the `[open]` under *The frame has one convention* in [runtime.md](../runtime.md) to
-`[decided]`, naming linear premultiplied, and write the [decisions.md](../decisions.md) entry with
-what each capture route converts at its own boundary and why an sRGB surface is wrong. State that
-the compositor row is Studio's conversion to make.
-**Done when:** `scripts/docs-check.sh` passes and no document still calls the convention open. No
-user gate — the decision is already taken; this records it.
+### 1. The colour convention is settled on disk — `done`
+Linear premultiplied is named in [runtime.md](../runtime.md), carried with its reasoning in
+[decisions.md](../decisions.md), and no longer stands as the example of an unblocked open question
+in [open-questions.md](open-questions.md). The section's own `[proposed]` tag was left alone — the
+owner settled which convention it is, not whether the one-convention rule is agreed.
 
 ### 2. Acceptance criteria, design-blind — `todo`
 Dispatch `acceptance-planner` to write `docs/requirements/platform-acceptance.md` from
@@ -204,8 +202,17 @@ than deleting it.
 **Built:**
 
 **Decisions made:**
+- **The runtime renders in linear light with premultiplied alpha.** In
+  [decisions.md](../decisions.md), which carries the reasoning and what it costs Studio.
+  **Touched an `[open]` section** — *The frame has one convention* in
+  [runtime.md](../runtime.md).
 
 **Contradicts docs:**
+- **[runtime.md](../runtime.md), *The frame has one convention*, argued against itself.** It
+  said the convention "cannot sensibly be chosen before the plugin has a format" and, two
+  paragraphs later, that both capture routes are reachable from any single convention by a
+  boundary conversion. The second statement makes the first false. Corrected in task 1 rather
+  than carried, and the correction is the reason the convention could be settled at all.
 
 **Traps:**
 

@@ -28,11 +28,23 @@ The runtime renders in **one** colour and alpha convention, never varied per pla
 output path converts from it at its own boundary, and **each conversion is established by
 measurement rather than assumed**.
 
-**Which convention it is, is `[open]`.** The rule above binds whatever it turns out to be, and
-nothing should be built assuming a particular one. It cannot sensibly be chosen before the
-plugin in [performing.md](requirements/performing.md) has a format, and both **capture** routes
-are reachable from any single convention by a conversion at the boundary — which is not true of
-the third row below, for the reason given under it.
+**The convention is linear light with premultiplied alpha** — settled 2026-12-05, and recorded
+in [decisions.md](decisions.md) because the surface format that stores it is the thing a
+newcomer would "fix". The rule above binds it as it would have bound any other.
+
+**It was chosen rather than deferred, because the deferral's reasoning did not survive reading.**
+This section had said the convention could not sensibly be chosen before the plugin in
+[performing.md](requirements/performing.md) has a format — while also saying, two paragraphs
+below, that both **capture** routes are reachable from any single convention by a conversion at
+the boundary. Both cannot hold: if any convention reaches either route, the choice was never
+waiting on the plugin. What is genuinely not reachable by conversion is the third row below —
+the editor's viewport, which is Studio's and which this phase does not build.
+
+Linear premultiplied costs no conversion on the Linux capture route, and it is the space in which
+a GPU blends correctly; Windows converts at its own boundary by the identity measured below.
+**It is not the surface format.** The surface stays `Bgra8Unorm` with its colour space pinned
+explicitly, because an sRGB surface applies the transfer function a second time — see
+[stack.md](stack.md).
 
 **Because two hosts were measured and neither assumed what the other did**
 ([2026-11-27-transparency-spike.md](research/2026-11-27-transparency-spike.md)):
