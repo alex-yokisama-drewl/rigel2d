@@ -89,6 +89,19 @@ What follows is the reason for the split:
   with its own repaint cadence, idle unless something is being adjusted, it is not in the frame
   loop that the budget binds.
 
+**Tethering the two windows was tried and rejected**, on 2026-12-05. The bare render window is
+awkward to live with: it swallows clicks over a rectangle nobody can see, it does not minimise
+with anything, and the desktop glares through it. Having the control window own the render
+window's position, its minimise state and its click-through all works mechanically — and was
+rejected anyway, on stacking. The render window is either always on top, which puts an immovable
+rectangle over everything the person does, or an ordinary window that disappears behind the next
+one they open; the toggle between those is a third state to explain. **A child window is not the
+mechanism**, though winit offers one: on X11 and on Windows alike a child is confined to its
+parent's client area, and OBS builds its window lists from top-level windows, so the capture
+target would be the thing lost. Recorded so it is not re-proposed —
+[2026-12-05-stock-window-capture-and-the-tether.md](research/2026-12-05-stock-window-capture-and-the-tether.md)
+carries the mechanism that worked and what Windows would do differently.
+
 ### Workspace **[proposed]**
 
 | Crate | Owns |

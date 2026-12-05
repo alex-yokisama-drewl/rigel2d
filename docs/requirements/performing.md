@@ -24,7 +24,7 @@ spike this section previously deferred to.
 
 | Platform | Route | State |
 |---|---|---|
-| Linux | **Our own plugin** | To be built. No route that ships with OBS carries alpha here |
+| Linux | **Our own plugin** | To be built. Stock window capture **does** carry alpha under X11, observed 2026-12-05, so the plugin is not a precondition for transparent output there. Unmeasured on Wayland, which the intended audience runs |
 | Windows | Stock OBS **Game Capture** | Observed working on one machine, with two caveats below |
 | macOS | Stock OBS **Syphon client** `[proposed]` | **Unmeasured** — no Mac was reachable, so this row rests on reading source, as the whole section once did |
 
@@ -35,10 +35,23 @@ correct for one is wrong for the other by an amount that reads as a plausible pi
 a fault. A plugin of our own controls the import and declares what it is being sent. That
 argument did not exist when this section was written, because the behaviour was unknown.
 
-The supporting reasons are the ones already recorded: on Linux no stock route carries alpha at
-all, `libobs` has one texture-import call per platform so extending later is open without being
+The supporting reasons are the ones already recorded, **less one that turned out to be false**:
+`libobs` has one texture-import call per platform so extending later is open without being
 committed to now, and the plugin is the *small* half of the work — the sender is per-platform
 under every option, so owning the plugin adds less than it appears to.
+
+**What has gone is "on Linux no stock route carries alpha at all".** OBS's own window capture
+does, observed under X11 on 2026-12-05
+([2026-12-05-stock-window-capture-and-the-tether.md](../research/2026-12-05-stock-window-capture-and-the-tether.md)).
+The spike did not miss this by error: the Linux routes it measured were `obs-vkcapture` and the
+desktop compositor, and OBS's XComposite window capture was not among the routes it set out to
+measure.
+
+**That changes the ordering and not the decision.** Live can emit transparent output on X11
+before any plugin exists, so the plugin is scheduling rather than a precondition. The primary
+reason above is untouched — this route's colour behaviour is **unmeasured**, which makes it a
+fresh instance of the hazard the plugin exists to remove rather than an exception to it. Wayland
+is unmeasured in both halves, and it is what Ubuntu's default desktop runs.
 
 **The alternatives and why they lost are in [decisions.md](../decisions.md)**, with the date.
 The short of it: `obs-vkcapture` works today but would put the route carrying our output in
