@@ -704,6 +704,87 @@ impl Pose {
         let span = self.node_spans[node.0]..self.node_spans[node.0 + 1];
         (&self.deformation[grid], &mut self.vertices[span])
     }
+
+    /// This pose, narrowed to what a consumer placing geometry may read.
+    ///
+    /// The one route to a [`PosedTree`], and the reason the render stage
+    /// cannot reach [`Pose::composed_transform`] or [`Pose::deformation`] at
+    /// all rather than merely declining to: see [`PosedTree`] for which
+    /// quantities are guarded and which are not
+    /// (`docs/concerns/security.md`, [I2](../../../docs/invariants.md)).
+    pub fn posed_tree(&self) -> PosedTree<'_> {
+        PosedTree { pose: self }
+    }
+}
+
+/// The part of a [`Pose`] a consumer that places geometry may read.
+///
+/// **A narrowing, and the narrowing is the point.** A node's composed transform
+/// and its raw deformation offsets are **not** guarded — the substitutions
+/// happen where the fallback is knowable, in the tree and geometry stages — so
+/// only the accumulated transform and the evaluated vertices are safe to place
+/// geometry with (`docs/concerns/security.md`, *No consumer outside the
+/// evaluation pass reads a pose value from before its guard*). A consumer
+/// reading an unguarded value and placing geometry with it would walk around
+/// [I2](../../../docs/invariants.md), which binds **every** failure path.
+///
+/// Until this type existed that rule was carried by a doc comment on
+/// [`Pose::composed_transform`] and nothing else. The render stage is the first
+/// consumer that could break it, so the rule is structural here instead: the
+/// stage is handed one of these and never a [`Pose`], and the unguarded
+/// accessors are not reachable through it. `DRAW-8`'s script half reads as a
+/// check that the stage names this type and not [`Pose`].
+///
+/// **Opacity and blend mode are on it too**, and both are safe: a non-finite
+/// opacity factor has a knowable fallback and is guarded where it is composed
+/// (`OPA-8`), and nothing evaluates a blend mode at all. Stage 7 needs both and
+/// must not reach back into the puppet for them (`docs/evaluation.md`,
+/// *7. Render*).
+///
+/// Borrowed from the pose it narrows, and so from the [`crate::Runtime`] that
+/// produced it: valid until the next [`crate::Runtime::advance`].
+#[derive(Clone, Copy)]
+pub struct PosedTree<'pose> {
+    // Read by every accessor below once they are implemented; today each is an
+    // `unimplemented!()` and nothing touches it. The allow goes with the last
+    // of them (task 4 of `docs/wip/s5-render-stage.md`).
+    #[allow(dead_code)]
+    pose: &'pose Pose,
+}
+
+impl<'pose> PosedTree<'pose> {
+    /// Which frame this pose is, as [`Pose::frame`] reports it.
+    pub fn frame(&self) -> u64 {
+        unimplemented!()
+    }
+
+    /// A node's final transform, as [`Pose::transform`] gives it: stage 5's
+    /// affine matrix, finite on every path.
+    pub fn transform(&self, _node: NodeHandle) -> AccumulatedTransform {
+        unimplemented!()
+    }
+
+    /// A node's evaluated geometry in puppet space, as [`Pose::vertices`] gives
+    /// it. Empty for a node with no mesh.
+    ///
+    /// **Evaluated, not rest.** What a mask restricts by is this
+    /// (`DRAW-6`), and the two agree at the neutral keypoint and nowhere else.
+    pub fn vertices(&self, _node: NodeHandle) -> &'pose [[f32; 2]] {
+        unimplemented!()
+    }
+
+    /// A node's composed opacity, as [`Pose::opacity`] gives it. Always inside
+    /// `[0, 1]`, and `1` for a kind that carries none.
+    pub fn opacity(&self, _node: NodeHandle) -> f32 {
+        unimplemented!()
+    }
+
+    /// A node's blend mode, as [`Pose::blend_mode`] gives it. Never
+    /// [`rigel_format::BlendMode::Unfamiliar`] — a token this build has never
+    /// heard of resolved to `normal` at install (`DRAW-14`).
+    pub fn blend_mode(&self, _node: NodeHandle) -> &'pose BlendMode {
+        unimplemented!()
+    }
 }
 
 /// A node with nothing applied to it: the identity every buffer is sized with

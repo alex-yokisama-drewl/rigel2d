@@ -17,7 +17,7 @@ draws a loaded puppet in a window.
 
 ## Status
 
-**Current task:** 2 — the render surface is declared
+**Current task:** 3 — the acceptance tests, written apart and committed failing
 **Blocked on:** nothing.
 
 ---
@@ -142,7 +142,7 @@ target's area; what a *puppet load step* is. Then strike the rows they answer fr
 hand-derived from, and no criterion still defers to a gap that is closed. No user gate — these are
 technical decisions, announced rather than submitted.
 
-### 2. The render surface is declared — `todo`
+### 2. The render surface is declared — `done`
 Types, signatures and doc comments for the command stream, the counters read from it, and the
 backend boundary. **Bodies are `unimplemented!()`; no behaviour.** The declared surface is the
 precedent `tests/acceptance/main.rs` records for S4.
@@ -155,6 +155,14 @@ all**, so somebody has to name one before a test can call it. The split keeps wh
 surface is the implementer's, the **behaviour** under test is not.
 **Done when:** the workspace compiles, every public item the criteria need is reachable, and no
 body does anything. No user gate.
+
+**Done.** `crates/rigel-runtime/src/render/` — `stream`, `state`, `surface`, `counters`,
+`backend` — with [`PosedTree`](../../crates/rigel-runtime/src/pose.rs) and `TextureHandle` added
+beside the pose and the handles they belong with. `render/shapes.rs` is a `#[cfg(test)]` module
+of **non-`#[test]`** functions, one per criterion, which the compiler checks the call shape of:
+a function that ran would only panic at an `unimplemented!()`, so what a declared surface can
+honestly be verified by is that each criterion is *writable* against it. It is deleted or
+absorbed when task 3's suite lands.
 
 ### 3. The acceptance tests, written apart and committed failing — `todo`
 Commission the tests from an agent that has not seen an implementation, against task 2's declared
@@ -210,12 +218,120 @@ than deleting it.
 
 **Built:**
 
+*Task 2 — the declared render surface.* `crates/rigel-runtime/src/render/`, every body
+`unimplemented!()`:
+
+| Module | Carries |
+|---|---|
+| `render/mod.rs` | `PreparedPuppet` — what one puppet's load derived: the prepared set, the draw order, the distinct textures. `RenderStage` — records frames, one per surface and not one per puppet |
+| `render/stream.rs` | `Frame`, `Command` (`Open` / `Draw` / `Compose`), `Pass`, `Draw`, `Compose`, `Target`, `MaskEntry`, `Restriction`, `Span`, `Bounds`, `PuppetHandle` |
+| `render/state.rs` | `RenderState`, `RenderStateHandle`, `TargetKind` — compiled render state, with **no opacity field** |
+| `render/surface.rs` | `Framing`, `SurfaceTransform`, `Extent`, `SurfaceRequirements` and its refusal |
+| `render/counters.rs` | `FrameCounters` (read from the stream, no device), `DeviceCounters` (the backend's), `StageCounters` (lookup iterations) |
+| `render/backend.rs` | `Backend`, `BackendRefused` — configure, prepare, release, submit, present, counters |
+| `render/shapes.rs` | `#[cfg(test)]`, no `#[test]`: one function per criterion, compiled rather than run |
+
+Beside them: `Pose::posed_tree` and `PosedTree` in `pose.rs`, `TextureHandle` in `handle.rs`.
+
 **Decisions made:**
+
+- **The render stage is handed a `PosedTree` and never a `Pose`.** The unguarded quantities —
+  a node's composed transform and its raw deformation offsets — are not reachable from the
+  stage at all, rather than reachable and declined. `DRAW-8`'s script half becomes *the stage
+  names `PosedTree`*, which is a grep rather than a judgement.
+- **A frame holds several puppets; a `PreparedPuppet` holds one.** `SURF-4` asserts that the
+  additional puppet's draws are *additional rather than substituted*, which is a claim only one
+  frame carrying both can make. So `RenderStage` is per surface and `record` is called once per
+  puppet, in the order the application wants them drawn — the runtime neither keeps that order
+  nor decides it.
+- **Commands carry spans into the frame's buffers, not borrowed slices.** `SURF-3` compares two
+  frames command for command across a window in which the stage was borrowed mutably again, so
+  a capture has to outlive the frame it came from. Spans keep `Command` `Copy` and `PartialEq`,
+  and a test captures with `commands().to_vec()` and `all_geometry().to_vec()` — no second,
+  owned mirror of the command types.
+- **A draw's geometry is placed, in target pixels.** The stage already has to touch every vertex
+  to produce the bounding box *estimated shaded pixels* is defined over, so storing the placed
+  value costs the same traversal and makes `CONV-8` a direct assertion rather than one the test
+  derives itself. Handed an identity transform the values are puppet space, which is the space
+  `CONV-3` asserts its axis relation in.
+- **A blend mode reaches a draw through its `RenderStateHandle`, not as a field.** `RenderState`
+  is the prepared thing, so `DRAW-14`'s *the same emitted state as a sibling carrying no
+  `blend_mode` at all* is a handle equality, and `WARM-6`'s *an opacity creates no render state*
+  is a property of the type rather than of a loop somebody remembered to write.
+- **`RenderStage::reserve_for` is a separate, load-path call.** `CNT-5` counts allocations from
+  the **first** presented frame, so a buffer grown by the first `record` of a puppet is a
+  failure rather than a warm-up. Sizing it beside `Backend::prepare` is the only place left.
+- **`Framing` has no `Default`, and neither does anything in `render/surface.rs`.** `CONV-9`'s
+  negative, made structural: `begin_frame` takes one by value and there is no other way to start
+  a frame.
+- **`Backend::prepare` takes the `Puppet` as a second argument.** Texture payload bytes live in
+  the loaded file and nowhere else. It is the one widening of the backend boundary and it is
+  still only loaded puppet content, so `SURF-2` is unaffected.
+- **`PuppetHandle` lives in `render/stream.rs`, not `handle.rs`.** Every handle in that module
+  is what a stored identifier resolves to at install; this resolves nothing — it is a position
+  in the frame's record order.
+- **Heap allocations are in none of the counter structs.** A `#[global_allocator]` is a property
+  of a binary and `rigel-runtime` must not know one exists; see *Contradicts docs*.
 
 **Contradicts docs:**
 
+- **`docs/requirements/platform.md`, *How this is verified*, lists heap allocations among the
+  counters "the runtime exposes per-frame, headlessly".** The runtime structurally cannot: a
+  `#[global_allocator]` is a property of a **binary**, and
+  `crates/rigel-runtime/tests/acceptance/main.rs` already says `rigel-runtime` does not know one
+  exists and must not, because a library depending on one would impose it on both applications.
+  The quantity *is* counted exactly, by the allocator each test binary registers — the document
+  attributes it to the wrong component. `CNT-1` is table-driven over that table, so a test
+  enumerating it will look for a counter the runtime does not have.
+- **`CNT-2` asks for the frame to be compared with "counting enabled and disabled".** On this
+  surface there is no enable: `FrameCounters::of` reads a stream that is the same stream whether
+  anything reads it. The criterion is still writable and passes trivially, which is the right
+  outcome — but it reads as though an instrumentation toggle were expected, and a later reader
+  may add one to satisfy it.
+- **`CNT-1` says the per-frame quantities are reported "with no graphics device present", and
+  two of them cannot be.** GPU resource creations and bytes uploaded are the backend's, not the
+  stream's. *No real GPU* and *no backend in the process* are different conditions, and the
+  criterion's own wording slides between them; the noop device is what closes the gap
+  (`docs/runtime.md`, *What the stack settled*), so the test needs a backend, just not a GPU.
+- **`docs/runtime.md`'s state-change definition does not say whether a composition back from an
+  offscreen pass counts as a draw.** It defines the counter over "a frame's **draws**", and a
+  composition is a draw of the offscreen target. `CNT-7` hand-derives `one-part`, which has no
+  offscreen pass, so nothing in the criteria disambiguates it — and the same gap applies to the
+  draw-call counter. Task 4 cannot derive `grouped`'s expected counters by hand until it is
+  settled. The surface does not depend on the answer: `Command` distinguishes the two.
+- **`docs/requirements/platform-acceptance.md`'s *Criteria not written* already records that
+  `docs/runtime.md`'s *What the stack settled* describes a failure its own rules now foreclose.**
+  Confirmed while reading it for this task; still unrepaired.
+
 **Traps:**
+
+- **A `Frame` that borrows both the stage and the pose cannot be captured.** The first shape
+  tried had `Draw` holding `&[[f32; 2]]` from the pose and `BlendMode` from the pose's buffer,
+  which makes the stage's own command buffer self-referential and makes every cross-frame
+  comparison criterion — `SURF-3`, `CNT-2`, `CONV-4` — unwritable. Spans into the stage's
+  buffers are what make the stream plain data.
+- **`#[derive(Clone)]` does not count as a read for dead-code analysis**, so a view type whose
+  accessors are all `unimplemented!()` warns on its one private field. Each such field carries an
+  `#[allow(dead_code)]` with the task that removes it named in the comment beside it.
 
 **Assumptions:**
 
+- **A composition back from an offscreen pass is a draw call and contributes a state change**,
+  since it binds a pipeline, a texture and a target like any other. Recorded as an assumption
+  because no document says so — see *Contradicts docs*.
+- **`Restriction::admits` answers a coverage question yes or no**, which is what the hard-edged
+  fixtures ask. A soft-edged mask's partial alpha is a claim about values, which this project
+  gates rather than asserts (`DRAW-12`).
+- **One framing transform places every target in a frame**, offscreen buffers included. No
+  criterion needs a per-target transform and `Pass` carries its own extent, so a later divergence
+  is additive.
+
 **Deferred:**
+
+- **The wgpu implementation of `Backend`, and the noop device**, which are task 6. Nothing in
+  this crate names a graphics library yet.
+- **`tests/counters/`**, which `platform-acceptance.md` says does not exist yet. Task 3's, with
+  the rest of the suite.
+- **A headless `Backend` for tests.** `render/shapes.rs` shows one is implementable from outside
+  the crate, which is the property that matters; shipping one is task 6's call once the noop
+  device is in.
