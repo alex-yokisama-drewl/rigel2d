@@ -154,6 +154,23 @@ rules rather than merely numbers:
 
 - **Name resolutions must be zero.** Identifiers resolve to handles once, at install and at source
   connection. A non-zero count is a defect, not a regression.
+**Three of the counted quantities need a definition before any figure means anything**, and they
+are here rather than in [platform.md](requirements/platform.md) because what a quantity *is*
+follows from how the stream is built. Each is written so a fixture's expected count can be derived
+**by hand**, which is what stops a ceiling from enshrining whatever the first build happened to
+count.
+
+| Quantity | Counts |
+|---|---|
+| **State changes** | Taking a frame's draws in stream order, each of the **pipeline**, the **bound texture** and the **render target** that differs from the preceding draw's; the first draw of a frame counts all three. A run of draws sharing a pipeline and a texture therefore costs nothing, and interleaving two textures costs one per draw — which is what makes *one bind per distinct texture* a measurable claim rather than a hope |
+| **Estimated shaded pixels** | Per draw, the area in target pixels of the axis-aligned bounding box of the geometry it submits, after the transform that places it — **plus the area of an offscreen target's used region, once, when that pass is composited back**. It is an estimate and says so: an exact per-triangle area would cost more to compute than the draw it describes, and the figure's job is to move with the work rather than to be true |
+| **Puppet load steps** | One unit of work on the path from file to puppet: an archive entry read, a payload decoded, or an entity constructed — a node, texture, parameter, binding, animation, track or mask. **Install derivations are not load steps**; install is bounded separately, by `Basis::Work`. The list is exhaustive, and work added to the load path without a line here is the defect this definition exists to make visible |
+
+**Why an offscreen pass contributes its target's area.** Offscreen passes are the dominant cost on
+the reference machine's integrated graphics. An estimate counting only the draws inside a pass
+would understate precisely what the budget exists to bound, and would *fall* as a rig moved work
+into composites.
+
 - **GPU resource creations must be zero from the first presented frame onward.** This is
   [I5](invariants.md), and it is asserted as *no first-use work*: every render state any puppet
   can reach is prepared during load.
@@ -175,6 +192,17 @@ invisible in the file, and the file format does not depend on the answer — so 
 by measurement costs nothing.
 
 ## The render surface boundary **[proposed]**
+
+**Puppet space reaches the surface through a transform the application supplies**, together with
+the extent it is drawing into. The runtime owns no camera: it does not decide where the origin
+sits, what part of the puppet is visible, or how a pan or a zoom works. Settled 2026-12-05.
+
+**Because framing is a product decision, and the runtime is embedded in two applications that
+frame differently.** [scene.md](scene.md) already makes *where each puppet sits* Live's, and
+Studio's viewport is its own; a camera inside the library would put one answer inside both. It
+also makes the mapping **data rather than convention**, which is what lets a test assert that a
+known puppet point lands on a known surface point — without it, every structural assertion about
+a frame passes unchanged if the puppet renders upside down.
 
 The runtime draws puppet content and nothing else, into a surface it is handed. It has no
 capability to draw anything else — that is the runtime's half of making [I2](invariants.md)
