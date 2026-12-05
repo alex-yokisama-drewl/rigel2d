@@ -43,3 +43,28 @@ wgpu = { version = "30.0.2", default-features = false, features = [
     "metal",
 ] }
 
+# **The throwaway viewer's window, and nothing else's.** A dev-dependency
+# because the viewer is scaffolding that Studio and Live delete
+# (`docs/wip/s5-render-stage.md`, task 10): nothing this crate ships names a
+# windowing library, and the runtime is handed a surface rather than owning one
+# (`docs/runtime.md`, *The render surface boundary*).
+#
+# Default features off, and the two that are dropped are dropped on purpose:
+# `wayland-csd-adwaita` draws client-side decorations, which a decoration-free
+# window has none of and which would put a toolkit's font rasteriser in the
+# graph `scripts/locked-graph.sh` reads.
+winit = { version = "0.30.13", default-features = false, features = [
+    "rwh_06",
+    "x11",
+    "wayland",
+    "wayland-dlopen",
+] }
+
+# The viewer carries unit tests over the two things it decides for itself —
+# what it asks the window system for, and the framing it supplies — and over
+# its resize path, which is what keeps a frame from being refused. `test = true`
+# is what makes `cargo test --workspace` run them; without it they would
+# compile and never be checked, which reads exactly like a passing suite.
+[[example]]
+name = "viewer"
+test = true

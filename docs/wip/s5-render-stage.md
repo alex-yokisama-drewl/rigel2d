@@ -17,11 +17,16 @@ draws a loaded puppet in a window.
 
 ## Status
 
-**Current task:** 10 — the throwaway viewer, which carries this feature's only gate.
-**Blocked on:** nothing. Task 9 is done: a frame of `reference` and of `stress` submits with zero
-resource creations and zero pipeline preparations from the first presented frame onward, and a
-real adapter draws and restricts. **The surface did move**: see *Contradicts docs*, where the
-declared backend boundary turned out not to be implementable as declared.
+**Current task:** 10 — the throwaway viewer, **built and `awaiting approval`**. The gate is open
+and nothing else is outstanding in this feature.
+**Blocked on:** the owner looking at the frames and answering the gate. What to look at, and
+where the captures are, is in task 10 below.
+
+**What the viewer found is for the owner to read before answering**, because some of it is
+about gates other than this one and some of it changes which fixture a gate can be answered on:
+`render-variety` cannot be looked at at all, `masked:composite` and `masked:members` render byte
+for byte identically, and `rigged`'s `multiply` part composites over nothing. Each is in
+*Contradicts docs* with what it means.
 
 ---
 
@@ -122,6 +127,19 @@ there immediately. This list is everything else, and it survives every task clea
 
 ## Tried and rejected
 
+- **Moving the viewer's fit and its resize bookkeeping into `rigel-wgpu` so a test file could
+  reach them.** A test target cannot see a cargo example's internals, which is a real obstacle and
+  the wrong thing to solve this way: the fit **is** a camera, and the resize policy is a window
+  policy, and the whole point of the boundary is that neither lives in the library. `test = true`
+  on the example target solves the same problem and leaves the boundary alone.
+- **`f32::MIN_POSITIVE` as the floor on a degenerate content box.** It keeps the *scale* finite in
+  the sense that it is a number, and the scale is then about `1e40`, which overflows the
+  translation and makes `begin_frame` refuse every frame. Caught by the one test written for the
+  case rather than by looking at a window with nothing in it. The floor is a size, not an epsilon.
+- **Capturing the gate's screenshots with `scrot`.** It photographs the desktop, so a transparent
+  window arrives blended over whatever happened to be behind it — which confounds the one judgment
+  the gate is for, and sweeps up whatever the person was doing. `xwd` on the window id returns the
+  buffer the backend presented, with its alpha.
 - **Putting the wgpu backend inside `rigel-runtime`, in `render/backend.rs`.** It is the one file
   `scripts/no-backend-in-the-runtime.sh` exempts, so it would have passed gate 5 — and the gate's
   own header says what it is for: *the runtime holds no field, no parameter, no `dyn Backend` and
@@ -441,9 +459,55 @@ host that has one and asserts coverage — `masked` and `masked:inverted` land a
 which is the assertion worth having, since a mask that admits everything and a backend with no
 masking at all look identical. On a host with no adapter it asserts nothing and says so.
 
-### 10. The throwaway viewer — `todo`
+### 10. The throwaway viewer — `awaiting approval`
 An example binary opening a decoration-free winit window that loads a puppet and draws it, the
 runtime handed the surface rather than owning it.
+
+**Built.** `crates/rigel-wgpu/examples/viewer.rs`, with winit a **dev**-dependency of that crate,
+so nothing the workspace ships names a windowing library. It makes the window, makes the surface
+from `rigel_wgpu::instance` so the pinned backend set is preserved, hands it to
+`WgpuBackend::presenting`, and decides the framing itself — the runtime still owns no camera. A
+`Resized` event is the only thing that calls `size_for`, which is what keeps a frame from being
+refused at an extent nothing sized for.
+
+```text
+cargo run -p rigel-wgpu --example viewer -- [<puppet file>]
+```
+
+With no argument it opens `rigged`. Escape closes it. A refusal — a framing the stage will not
+accept, a surface the device lost — goes to stderr and the last frame stays on screen; nothing
+but what the backend submits reaches the surface ([I2](../invariants.md)).
+
+**What was asserted, and why those and not others.** `scripts/ui-assertions.md` is written for a
+DOM and computed styles, and a winit window has neither; what transfers is the principle, which
+is to assert on structure and never on pixels. What turns out to be structural is in the table
+below, as `#[test]`s in the example itself — `test = true` on its `[[example]]` target is what
+makes `cargo test --workspace` run them rather than merely compile them:
+
+| Asserted | Which wrong build it catches |
+|---|---|
+| The window is asked for with no decoration, carrying alpha, and no blur | A title bar or a compositor effect over the thing the stream shows |
+| The fit centres the content, scales both axes alike, introduces **no flip or mirror**, and survives a puppet that draws a single point | A viewer with an opinion — every other assertion here passes unchanged against one that renders the puppet upside down |
+| A frame still submits after a resize, with the control beside it: the same frame at an extent nothing sized for **is** refused | A `Resized` that reaches the framing and not the backend, which is this file's one real hazard |
+
+**Left to the gate deliberately:** whether the frame is *right*. Draw order, a restriction, a
+group blending as a group and a blend mode's arithmetic are claims about values; a screenshot
+parsed by a model is what this project refuses, and the captures below exist for a person.
+
+**The captures.** `target/gate-s5/<fixture>.png`, one per fixture, each the window's **own
+buffer** read with `xwd` — alpha preserved, converted by nothing, which is the frame exactly as
+Live would emit it. Opened in a viewer that shows transparency as white, a half-transparent black
+reads as grey; that is the alpha, not the colour. `target/` is not committed and `cargo clean`
+removes it, so regenerate rather than rely on them.
+
+| Capture | What it answers |
+|---|---|
+| `rigged.png` | Draw order, and the root composite's group. Its `multiply` part is the finding below |
+| `grouped.png`, `grouped.flat.png` | The group blending as a group: the overlap reads alike in the first and visibly denser in the second, which is [DRAW-5](../requirements/platform-acceptance.md)'s own gate |
+| `masked.inverted.png` | A restriction, and the inverted entry's complement. Its L-shaped hole is correct — the fixture carries a second, non-inverted entry, and the hole is the union of the two |
+| `masked.png` | Nothing visible: the fixture's unmasked `control` part covers the masked one exactly, so the restriction cannot be seen on it |
+| `masked.composite.png`, `masked.members.png` | [DRAW-12](../requirements/platform-acceptance.md)'s gate pair — **byte for byte identical**, which that row names as wrong. See *Contradicts docs* |
+| `render-variety.png` | One part, filling the window. See *Contradicts docs* |
 
 **The window will look dark, and that is correct.** The frame is linear light with premultiplied
 alpha and an X11 compositor reads encoded values; [runtime.md](../runtime.md) *The frame has one
@@ -462,10 +526,17 @@ rather than after it misfired.
 **Done when:** the owner has looked at a puppet drawn in the window and said it is right.
 **This is the gate.** What to look at:
 
-- parts in the tree's order, with nothing drawn over something it should sit behind;
-- the masked part restricted to its mask, and the inverted one showing the complement;
-- the composite's group blending as a group rather than per-part;
-- a `multiply` part darkening what is beneath it rather than sitting on it as a smear;
+- parts in the tree's order, with nothing drawn over something it should sit behind — `rigged`,
+  `grouped`;
+- the masked part restricted to its mask, and the inverted one showing the complement —
+  `masked:composite` for the restriction and `masked:inverted` for the complement. **Not
+  `masked`**, whose unmasked `control` part covers the masked one exactly, so its picture is the
+  same either way;
+- the composite's group blending as a group rather than per-part — `grouped` against
+  `grouped:flat`, where the overlap is the whole of the difference;
+- a `multiply` part darkening what is beneath it rather than sitting on it as a smear — **no
+  fixture puts one over anything**, so this bullet cannot be answered as written; see
+  *Contradicts docs*;
 - nothing on the surface that is not puppet content ([I2](../invariants.md)).
 
 Wrong is any of those.
@@ -484,6 +555,13 @@ Filled as work proceeds; routed to the project documentation at finish. Leave a 
 than deleting it.
 
 **Built:**
+
+*Task 10 — the throwaway viewer.* `crates/rigel-wgpu/examples/viewer.rs`, winit added as a
+**dev**-dependency of that crate, and a `[[example]]` target carrying `test = true` so its
+assertions run with the suite. What the file holds: the window attributes, the fit from a
+puppet-space content box to a framing, a `Viewer` that holds no window — so its resize and its
+frame are drivable on the noop device with no display — and the `ApplicationHandler` around it.
+Everything else is in task 10.
 
 *Task 9 — the wgpu backend.* `crates/rigel-wgpu`, a crate of its own and the first in this
 workspace to name a graphics library:
@@ -541,6 +619,40 @@ cover the refusal component by component, the survival of the recorded frame, an
 refused framing reaches the counters.
 
 **Decisions made:**
+
+*Task 10.*
+
+- **The viewer is a cargo example of `rigel-wgpu`, and winit is a dev-dependency.** The viewer is
+  scaffolding Studio and Live delete, so putting it anywhere that ships would put a windowing
+  library in the product graph for a file whose whole purpose is to be thrown away. As an example
+  it is still built by `--all-targets` and still run by the suite, so it cannot rot unnoticed.
+- **Default features off on winit, dropping `wayland-csd-adwaita`.** Client-side decorations are
+  what a decoration-free window has none of, and the feature drags a font rasteriser into the
+  graph `scripts/locked-graph.sh` reads. Nothing denied arrives either way — the gate is clean,
+  and what winit adds is windowing, X11, Wayland and each platform's own bindings.
+- **The viewer's assertions live in the example, behind `test = true`.** A test file cannot see an
+  example's internals, and the alternative — moving the fit and the resize into the library — puts
+  a camera and a window policy into the crate that must hold neither. The flag is load-bearing:
+  without it the assertions compile and never run, which reads exactly like a passing suite.
+- **The framing is fitted to a content box taken once, at rest, from what the puppet draws.** Not
+  per frame, which would be a zoom breathing with the animation; and not a fixed scale, which
+  shows one fixture and clips the next. The fit is uniform on both axes and introduces no flip —
+  puppet space has `+y` downward and so do a surface's pixels, so the viewer adds nothing that
+  `CONV-3` and `CONV-8` would have to subtract.
+- **A degenerate content box is floored, and nothing beyond that is invented.** A puppet drawing a
+  point would otherwise divide by zero into an infinite scale. The floor keeps an ordinary
+  puppet's fit finite; a puppet extreme enough to overflow it anyway produces a framing
+  `begin_frame` refuses, which the viewer reports and the surface ignores. Substituting one would
+  be the viewer deciding what the runtime deliberately will not.
+- **A window with no area is not sized for and not drawn.** Minimising gives a zero extent, and
+  configuring a surface at zero is a validation failure rather than an empty frame. The viewer
+  holds no extent until one arrives and again whenever there is none.
+- **The viewer does not call `Backend::configure`.** It has no route to: the offered requirements
+  come from `Surface::get_capabilities`, which needs the adapter, and the backend owns that
+  privately. `size_for` configures the surface with the pinned values, so nothing is unpinned —
+  but `CONV-5`'s refusal is unreachable from the presenting path. Recorded in *Outstanding*.
+- **The default fixture is `rigged`, not `render-variety`.** See *Contradicts docs*: the latter
+  cannot be looked at.
 
 *Task 9.*
 
@@ -732,9 +844,45 @@ it is right now*.
 | **Task 10's gate text contradicted `runtime.md`'s settled convention**, and would have failed a correct build. It asked for *colours matching the source artwork rather than washed out or over-dark*; the frame is linear light, an X11 compositor reads encoded values, and *The frame has one convention* says outright that the compositor row cannot be converted away — white at half alpha reaches the desktop as 128 against the capture route's 188 | **Routed and fixed, before the gate ran rather than after it misfired.** Task 10 now asks only about structure, says the dark window is correct and why, and names what it does **not** settle — colour fidelity and alpha-edge cleanliness, both measured on the capture routes by the transparency spike and both confounded here by the very mismatch the gate would have been judging. A gate that needs a warning to interpret is a defective gate, so the warning was replaced rather than added to |
 | **`PreparedPuppet::of` did not read a part's texture coordinates at all**, so nothing in the runtime knew that a stored uv is in the texture's *authored* pixel space while the payload is the **crop** of it (`TEX-4`), nor that a texture flip has to be folded in somewhere | Both are now derived at install, in `PreparedPuppet::derive_sampling`, which is where they cost one pass over the mesh instead of a branch per vertex per frame |
 | `runtime.md`'s *peak of two puppets resident*, which `WARM-5` cites, is reachable by no assertion — resident bytes is a budget in `platform.md` and not one of its counted quantities, so it is observable only in the soak | Stated inside the `WARM-5` row rather than left to be rediscovered. The decision of whether to count it is S6's |
+| **`DRAW-12`'s gate half cannot pass against this build, and its *what counts as wrong* is what this build does.** `masked:composite` and `masked:members` render **byte for byte identically** — measured, at 720 pixels square, with the capture in `target/gate-s5/`. The row expects a seam in the second where the mask's **partial alpha** is applied twice; a restriction here is hard-edged coverage, `coverage_fragment` writes `1` and never samples the mask part's artwork, so applying it once and applying it twice are the same multiplication by one. The row rests on a soft-edged mask and no fixture carries one | **Not routed and not fixed** — whether a mask restricts by its artwork's alpha is a design question, not an implementer's. The viewer is what made it visible, which is the only thing task 10 claims. Task 9 recorded *a mask part's own texture is uploaded, because a soft-edged mask restricts by its artwork's alpha* as an assumption; the shader does not sample it, so the upload is currently for nothing |
+| **Task 10's gate asks for a `multiply` part darkening what is beneath it, and no fixture puts one over anything.** `rigged`'s face part is the corpus's only `multiply` part and it is the **first** draw into its composite's buffer, which is cleared transparent — so under task 9's opaque-backdrop assumption it composites to colour zero and reads as a black square at its own alpha. `render-variety`'s `multiply` is on a composite, and that fixture cannot be looked at (below) | **Not routed.** The bullet is marked unanswerable in task 10 rather than answered against a picture that would read as a fault. What it wants is a fixture with a `multiply` part over opaque content, which is a corpus addition and nobody's to make while the gate is open |
+| **`render-variety` cannot be looked at.** Nothing is culled, and its overflowed part is **2.4e31** units across once the three nested scales have composed — the tree stage's fallback keeps every coordinate finite, which is correct, and finite is not small. That part therefore covers the surface under every framing there is and everything else is sub-pixel beneath it | **Not a defect and not routed as one.** The fixture is being exactly what it was built to be. Recorded because *the fixture that carries every hard case at once* reads like the obvious one to show a person, and it is the one fixture that can show them nothing. The viewer's default is `rigged` for this reason |
+| **The fixture `masked` cannot show a restriction**, although it is the fixture named for one: its unmasked `control` part has the same geometry and the same texture as the masked one and draws after it, so the picture is identical whether the mask restricts or not. The structural assertions read the command stream and are unaffected | Stated in task 10's gate list, which now names `masked:composite` and `masked:inverted` for the two halves a person can see |
 
 **Outstanding, and what a fresh session should route:**
 
+- **[puppet.md](../requirements/puppet.md)'s mask section contradicts itself, and the section is
+  `[decided]`.** Its heading and its binding clause say a mask restricts *by another part's
+  **evaluated geometry***, which is what this build does — `coverage_fragment` writes a constant
+  and never samples the mask part's artwork. Two clauses later the same section reasons about
+  *where the mask has **soft edges*** and the members' overlap applying *the mask's **partial
+  alpha** twice*, and says the two forms agree *only for a hard-edged mask*. **Partial alpha
+  cannot come from geometry**; it can only come from the mask part's artwork. So the section
+  describes two different features and `DRAW-12`'s gate was written against the second one.
+  **This is the owner's**: whether a mask is a hard-edged region or a soft-edged alpha stencil
+  changes what the software is and how masking feels to a rigger, and it is not an implementer's
+  to settle. Until it is settled, `DRAW-12`'s gate half cannot be answered, `masked:composite`
+  and `masked:members` are byte-identical, and the mask artwork `PreparedPuppet::textures`
+  uploads is dead weight.
+
+- **`Backend::configure` is unreachable from the presenting path**, so `CONV-5`'s refusal is
+  asserted and never exercised. The offered `SurfaceRequirements` can only be built from
+  `Surface::get_capabilities`, which needs the adapter, and `WgpuBackend` owns that privately —
+  the viewer had nothing to hand it and so does not call it. `size_for` configures the surface
+  with the pinned values either way, so nothing is unpinned; what is missing is the host's route
+  to *discover a surface it must refuse*. Closing it is an accessor on the backend, and it is
+  Live's question rather than the viewer's.
+- **The wgpu restriction agrees with `Restriction::admits` texel for texel, and nothing asserts
+  it.** Found by reading `masked:inverted`'s L-shaped hole off a capture and then reading the
+  same shape out of the command stream — the second mask entry explains it exactly.
+  `tests/adapter.rs` asserts only that the inverted pair lands at opposite ends, which is much
+  weaker and is what it says of itself. The stronger assertion is cheap and belongs with the
+  adapter test; it was left out as scope.
+- **`docs/stack.md`'s *Workspace* table does not list `rigel-wgpu`.** The crate has existed since
+  task 9 and the table that says what each crate owns stops before it; a reader taking that table
+  as the index would conclude the backend is inside `rigel-runtime`, which is the one place the
+  gate forbids. The viewer's own run command — `cargo run -p rigel-wgpu --example viewer` — has
+  no home in *Running locally* either.
 - **`record` is private, not absent.** `SURF-7` binds callers *outside* `rigel-runtime` — both
   applications and the whole acceptance suite — and nothing stops the crate's own later code from
   recording without beginning a frame. Stated in the row rather than left implied. Closing it is
@@ -768,6 +916,26 @@ it is right now*.
   without adding one.
 
 **Traps:**
+
+*Task 10.*
+
+- **An L-shaped hole in `masked:inverted` looks exactly like a backend bug and is not one.** The
+  fixture carries a **second** mask entry, not inverted, whose square overlaps the first — so the
+  union excludes the veil minus that overlap. Most of an hour went into the wgpu path, the
+  shader's fullscreen fold triangle and the index base before the command stream was read, where
+  `Restriction::masks()` shows both entries at once. **Read the stream before the shader.** The
+  stream is what the GPU is being asked to draw, and it is three lines to print.
+- **`pkill -f 'examples/viewer'` kills the shell that launched it**, because the pattern matches
+  that shell's own command line. A capture loop dies after its first fixture with no output and
+  an exit status that reads as the viewer crashing. Kill by recorded pid.
+- **`xwd -id <window>` keeps the alpha channel and `scrot` does not.** `scrot` captures the
+  desktop *composite*, so a transparent window arrives blended over whatever is behind it — which
+  for a gate about structure is noise, and which also puts whatever the person was doing into the
+  capture. `xwd` on the window id gives the buffer the backend presented, converted by nothing.
+- **A fit over *everything the puppet draws* is dominated by one absurd node.** It is the obvious
+  framing to write and it is correct; it is also how `render-variety` turned into one checkerboard
+  filling the window with no hint that anything else existed. The diagnosis was a three-line dump
+  of each drawn node's own box, which named the culprit immediately.
 
 *Task 9.*
 
@@ -818,6 +986,23 @@ it is right now*.
   a correct build, which is `CONV-2`'s warning arriving from a direction it did not name.
 
 **Assumptions:**
+
+*Task 10.*
+
+- **A fit to what the puppet draws is the framing a person wants**, rather than a fixed scale or
+  one the window's shape stretches. No document says what a viewer should frame to, because
+  framing is deliberately outside what the runtime owns and no application exists yet to own it.
+  What the fit must not do is settled — no flip, no origin the runtime decided — and that half is
+  asserted.
+- **A window of 720 pixels square is big enough for a person to judge structure on.** Arbitrary,
+  and the window resizes.
+- **The capture is honest about what it is.** `xwd` returns the buffer with alpha; an image viewer
+  showing transparency as white renders a half-transparent black as grey. Nobody has checked that
+  the owner's viewer does that rather than compositing over a checkerboard, and the two read
+  differently.
+- **Wall-clock elapsed time is the right timestep for a viewer**, clamped to a tenth of a second
+  so that a dragged window or a breakpoint does not hand the evaluation pass an interval no rig
+  was authored against. Nothing in the documents rules on a host's pacing.
 
 *Task 9.*
 
@@ -885,6 +1070,21 @@ it is right now*.
   soft-edged mask restricts by its artwork's alpha. No criterion asserts either way.
 
 **Deferred:**
+
+*Task 10.*
+
+- **Everything the viewer could be and is not.** No fixture picker, no pan or zoom, no pause, no
+  parameter or animation control, no scene. It opens one puppet and performs it. Studio and Live
+  delete it, so every one of those is work thrown away twice.
+- **Recovering a lost surface.** `BackendRefused::SurfaceLost` is reported to stderr and the
+  viewer carries on; nothing reconfigures or re-acquires. That is task 9's deferral unchanged and
+  the viewer did not make it urgent.
+- **`pre_present_notify`.** winit wants it immediately before presenting, and presenting is inside
+  `Backend::present` where the viewer has no window. It is a pacing hint and nothing here measures
+  pacing.
+- **A capture script in the repository.** The screenshots were taken with a throwaway shell script
+  that launches the viewer, finds the window and runs `xwd`. Committing it would be committing a
+  tool for a gate that runs once, on a binary that is deleted.
 
 *Task 9.*
 
