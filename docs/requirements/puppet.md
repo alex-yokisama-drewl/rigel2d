@@ -107,6 +107,17 @@ and what a rigger reaches for. More may arrive later under the rule that a build
 does not understand, stays fully editable, warns on open naming what is missing, and writes that
 data back untouched ([decisions.md](../decisions.md)).
 
+**A build that meets a mode it does not recognise draws the part as `normal`, and warns on open
+naming the part.** Settled 2026-12-05.
+
+**Because that is the rule this project already applies to everything it does not understand** —
+open, stay editable, preserve the data untouched, warn naming what is missing — and a special
+case here would need a justification of its own. Of the alternatives, **not drawing the part**
+protects the person from a wrong picture by losing their art instead, and a hole in a character
+found mid-stream is the worse failure; **drawing it silently** was rejected for the reason this
+section exists at all, that a shadow drawn in a mode we do not have becomes an opaque smear,
+which reads as a plausible picture rather than a fault and tells the rigger nothing.
+
 **Opacity is not a blend mode, and the distinction binds the runtime.** An opacity is a value
 handed to a shader that is already compiled; a blend mode is compiled state. Every blend mode a
 puppet can reach must therefore exist before the first frame is presented
