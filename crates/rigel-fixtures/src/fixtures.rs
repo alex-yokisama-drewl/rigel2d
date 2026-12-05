@@ -5547,6 +5547,37 @@ fn drawing(c: &mut Catalogue) {
         },
     );
 
+    // **The fourth field of the three**, which keeps them reporting alike: a
+    // mask restricts where something draws, so it is as meaningless on a cage
+    // as an opacity is, and leaving it to the unmarked-data rule would make one
+    // of the three name a different rule from its siblings (`OPA-4`).
+    c.variant(
+        "rigged:masks-on-a-cage",
+        Expect::Rejected,
+        "masks on a cage, which draws nothing for them to restrict",
+        |doc| {
+            doc.node(N_BODY)
+                .insert("masks".into(), json!([{"source": N_FACE_MASK}]));
+        },
+    );
+
+    // The same material at a **later declared version**, which licenses it.
+    // The rule above fires at the current version only: a 3.3 that gives a cage
+    // an opacity must not have its files refused here, and the field is
+    // preserved and written back untouched instead. The pair is `VAL-20`'s
+    // differential shape on the rule 3.2 added.
+    c.variant_at(
+        "rigged:future-minor-opacity-on-a-cage",
+        Expect::Accepted,
+        "an opacity on a cage in a later-version file, where it is preserved rather \
+         than refused",
+        VERSION_MAJOR,
+        VERSION_MINOR + 1,
+        |doc| {
+            doc.node(N_BODY).insert("opacity".into(), json!(0.5));
+        },
+    );
+
     // ------------------------------------------------------- what may mask
 
     c.variant(
@@ -5623,6 +5654,31 @@ fn drawing(c: &mut Catalogue) {
         },
     );
 
+    // **A stored factor out of range**, which is a defect in the file and not
+    // the overshoot composition clamps: that one is an artefact of the
+    // separable extension completing a position nobody stored, and this is a
+    // number the file states. The committed schema bounds both ends, so a
+    // reader accepting either would make the schema a liar.
+    c.variant(
+        "rigged:opacity-binding-value-above-one",
+        Expect::Rejected,
+        "an opacity binding storing a factor above one",
+        |doc| {
+            doc.binding(B_HIGHLIGHT_OPACITY)
+                .insert("values".into(), json!([1.0, 5.0]));
+        },
+    );
+
+    c.variant(
+        "rigged:opacity-binding-value-below-zero",
+        Expect::Rejected,
+        "an opacity binding storing a factor below zero",
+        |doc| {
+            doc.binding(B_HIGHLIGHT_OPACITY)
+                .insert("values".into(), json!([1.0, -2.0]));
+        },
+    );
+
     // ------------------------------------------------------- the load limit
 
     // One mask more than the per-node limit, on a single node, each naming a
@@ -5647,6 +5703,44 @@ fn drawing(c: &mut Catalogue) {
             }
             doc.node(N_HAIR)
                 .insert("masks".into(), Value::Array(entries));
+        },
+    );
+
+    // **One mask over the aggregate with every node inside the per-node
+    // figure**, which is the shape the aggregate exists for: a per-node limit
+    // multiplied by a node count permits a quantity no per-node limit
+    // describes.
+    //
+    // It is **cheaper than the fixture above**, which is the thing worth
+    // noticing. Sources must be distinct *per node* and not across the puppet,
+    // so two masked nodes sharing one pool of sources reach one over the
+    // aggregate with little more than half the parts — and the aggregate is
+    // charged as a running total across the node walk, so the second node is
+    // where it bites.
+    c.variant(
+        "rigged:masks-over-aggregate",
+        Expect::Rejected,
+        "one mask more than the aggregate limit, split across two nodes that are each \
+         inside the per-node figure",
+        |doc| {
+            let first = PROVISIONAL_MASKS_PER_NODE / 2 + 1;
+            let second = PROVISIONAL_MASKS_PER_NODE + 1 - first;
+            let sources: Vec<u64> = (0..first).map(|step| SPARE + step as u64).collect();
+            for id in &sources {
+                doc.push_node(puppet::leaf_node(*id, "part", "mask_source", N_ROOT));
+            }
+            let entries = |take: usize| -> Value {
+                Value::Array(
+                    sources
+                        .iter()
+                        .take(take)
+                        .map(|id| json!({"source": id}))
+                        .collect(),
+                )
+            };
+            doc.node(N_HAIR).insert("masks".into(), entries(first));
+            doc.node(N_HAIR_BACK)
+                .insert("masks".into(), entries(second));
         },
     );
 }

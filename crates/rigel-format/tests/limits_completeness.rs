@@ -92,6 +92,12 @@ const JUST_OVER: &[(LimitKind, &str)] = &[
     // dangling reference can be what refuses it, and the aggregate beside it
     // is not reached because the per-node check runs first (`LIM-10`).
     (LimitKind::MaskCountPerNode, "rigged:masks-over-node-limit"),
+    // And the aggregate, which is **cheaper** than its per-node sibling rather
+    // than the generated artifact it was first recorded as owing: sources must
+    // be distinct per node and not across the puppet, so two masked nodes
+    // sharing one pool of sources reach one over the aggregate with little more
+    // than half the parts, each node inside the per-node figure.
+    (LimitKind::TotalMaskCount, "rigged:masks-over-aggregate"),
 ];
 
 /// A kind whose just-over fixture does not exist yet, and what stands between
@@ -170,13 +176,6 @@ const OWED: &[(LimitKind, &str)] = &[
         LimitKind::ExtensionDataBytes,
         "buildable by hand and not built yet; `LIM-7` also wants one inside a \
          later-version file's preserved region",
-    ),
-    (
-        LimitKind::TotalMaskCount,
-        "needs a generated puppet: one mask over the aggregate, spread so that no \
-         node is over the per-node figure, is hundreds of masks across hundreds of \
-         parts. `LIM-10` names it as a generated artifact and licenses this row \
-         meanwhile; the per-node fixture beside it is hand-authored and is not owed",
     ),
 ];
 

@@ -21,13 +21,20 @@
 //! papered over here. Every assertion below is the criterion's own words turned
 //! into code, and where a criterion could not be satisfied as written the
 //! comment says so instead of the test quietly asserting something weaker.
+//!
+//! **An independent review has since read this file against section T**, which
+//! is weaker than having written it apart and is not a substitute for it. What
+//! it found is in the feature document and in this file: assertions that passed
+//! against a build with the values swapped, a warning asserted over the whole
+//! report rather than over one line, a missing one-rule guard, and a rule the
+//! committed schema stated that the reader did not enforce.
 
 use rigel_format::{
     BindingKind, BindingValues, BlendMode, Id, LimitKind, Mask, NodeBody, Rejection, Rule,
     declared_limit, load, save, validate,
 };
 
-use crate::support::{assert_rejected_naming, bytes, fixture, json_node, puppet_json, scratch};
+use crate::support::{bytes, fixture, json_node, puppet_json, scratch};
 
 /// The nodes `rigged` carries that this module names.
 ///
@@ -41,8 +48,45 @@ const HAIR: u64 = 13;
 const HAIR_BACK: u64 = 16;
 const FACE_MASK: u64 = 17;
 const HIGHLIGHT: u64 = 18;
+const BODY: u64 = 11;
 const MOUTH_OPEN: u64 = 31;
 const OPACITY_BINDING: u64 = 57;
+
+/// The pair `rigged` authors on its face part, and the pair on its root
+/// composite.
+///
+/// The catalogue row commits these: *an opacity below one on one part and a
+/// **different** one on the root composite*. Asserted as literals rather than
+/// as *below one and not equal*, because that weaker form passes against a
+/// build that swapped the two nodes' values or applied a transform to every
+/// opacity it read.
+const FACE_OPACITY: f64 = 0.6;
+const ROOT_OPACITY: f64 = 0.85;
+
+/// The rule one defect fixture is refused by, asserted to be **the only** rule
+/// it names.
+///
+/// A corpus of one-defect fixtures is only worth having if a rejection can be
+/// attributed, and a fixture refused by its own rule *and* a neighbour's is a
+/// fixture that would still pass if the neighbour were the only one firing.
+/// The shape `deformation.rs` uses, which six other modules in this suite make
+/// and which this one was missing.
+fn refused_naming_only(name: &str, rule: Rule) -> Vec<rigel_format::Violation> {
+    let rejection = load(&fixture(name))
+        .err()
+        .unwrap_or_else(|| panic!("{name} carries a defect and must be refused"));
+    let named: Vec<Rule> = rejection.violations().iter().map(|v| v.rule).collect();
+    assert_eq!(
+        named,
+        vec![rule],
+        "{name} carries one defect and must be refused naming one rule"
+    );
+    assert!(
+        !rejection.offenders().is_empty(),
+        "{name}'s rejection names at least one offending identifier (VAL-12)"
+    );
+    rejection.violations().to_vec()
+}
 
 fn puppet(name: &str) -> rigel_format::Puppet {
     load(&fixture(name))
@@ -99,13 +143,28 @@ fn opa_1_an_opacity_and_a_blend_mode_are_stored_per_node() {
             "the other opacity sits on the root composite"
         );
 
-        let (part_opacity, composite_opacity) = (
-            part.body.opacity().expect("a part carries an opacity"),
-            composite
-                .body
-                .opacity()
-                .expect("a composite carries an opacity"),
+        // **Equal to what was authored**, which is the criterion's own word and
+        // is what separates this from *below one and different*: a reader that
+        // swapped the two nodes' values, or scaled every opacity it read,
+        // satisfies the weaker form and fails here.
+        assert_eq!(
+            part.body.opacity(),
+            Some(FACE_OPACITY),
+            "the part's opacity equals what the fixture authored"
         );
+        assert_eq!(
+            composite.body.opacity(),
+            Some(ROOT_OPACITY),
+            "the composite's opacity equals what the fixture authored"
+        );
+        // Read off the loaded puppet rather than off the constants above, so
+        // that these say something about the build as well as about the
+        // fixture.
+        let part_opacity = part.body.opacity().expect("a part carries an opacity");
+        let composite_opacity = composite
+            .body
+            .opacity()
+            .expect("a composite carries an opacity");
         assert!(part_opacity < 1.0, "the part's opacity is below one");
         assert_ne!(
             part_opacity, composite_opacity,
@@ -200,32 +259,81 @@ fn opa_3_the_writer_omits_a_default_and_the_reader_accepts_one() {
     );
 }
 
-/// OPA-4 — neither field sits on a kind that draws nothing of its own.
+/// OPA-4 — **none of the three fields** sits on a kind that draws nothing of
+/// its own, and each rejection names **the field and the kind**.
 ///
-/// **Which rule fires is deliberately not asserted**: `docs/format.md` states
-/// the restriction in prose and the criterion says the catalogue's
-/// *rejected-by-a-different-rule* check has nothing to check against. What is
-/// asserted is the criterion's own words — a rejection naming a rule and an
-/// identifier.
+/// `masks` is in the list: a mask restricts where something draws, so it is as
+/// meaningless on a cage as an opacity is, and the fourth fixture is what keeps
+/// the three reporting alike. Naming the field and the kind is what having a
+/// rule of its own buys — a fixture refused as unexpected unmarked data names
+/// a member and not the pair.
 #[test]
-fn opa_4_neither_field_sits_on_a_kind_that_draws_nothing() {
-    for name in [
-        "rigged:opacity-on-a-cage",
-        "rigged:blend-mode-on-a-chain-deformer",
-        "rigged:opacity-on-a-physics-node",
+fn opa_4_none_of_the_three_fields_sits_on_a_kind_that_draws_nothing() {
+    for (name, field, kind, node) in [
+        ("rigged:opacity-on-a-cage", "opacity", "cage", BODY),
+        (
+            "rigged:blend-mode-on-a-chain-deformer",
+            "blend_mode",
+            "chain_deformer",
+            80,
+        ),
+        ("rigged:opacity-on-a-physics-node", "opacity", "physics", 14),
+        ("rigged:masks-on-a-cage", "masks", "cage", BODY),
     ] {
-        let rejection = load(&fixture(name))
-            .err()
-            .unwrap_or_else(|| panic!("{name} carries a defect and must be refused"));
-        assert!(
-            !rejection.rule_name().is_empty(),
-            "{name}'s rejection names a rule"
+        let violations = refused_naming_only(name, Rule::FieldOnAKindThatDrawsNothing);
+        let broken = &violations[0];
+        assert_eq!(
+            broken.field.as_deref(),
+            Some(field),
+            "{name}'s rejection names the field"
         );
         assert!(
-            !rejection.offenders().is_empty(),
-            "{name}'s rejection names an offending identifier"
+            broken.detail.contains(kind),
+            "{name}'s rejection names the kind: {}",
+            broken.detail
+        );
+        assert!(
+            broken.offenders.contains(&Id(node)),
+            "{name}'s rejection names the node carrying it"
         );
     }
+}
+
+/// The version gate on the rule above, which is `docs/format.md`'s and has no
+/// criterion of its own.
+///
+/// **Written from the specification rather than from a criterion**, and marked
+/// so that nobody mistakes it for one: *Validation* says the rule fires at the
+/// current declared version only, because a 3.3 that gives a cage an opacity
+/// must not have its files refused here. The same material either side of the
+/// gate, which is `VAL-20`'s differential shape.
+///
+/// The second half is the one worth having. *Preserved* is not *ignored*: the
+/// node has no slot for the field, so a build that merely stopped refusing it
+/// would drop it on the next save.
+#[test]
+fn the_draws_nothing_rule_fires_at_the_current_version_only() {
+    let refused = json_node(&puppet_json(&fixture("rigged:opacity-on-a-cage")), BODY);
+    let accepted = json_node(
+        &puppet_json(&fixture("rigged:future-minor-opacity-on-a-cage")),
+        BODY,
+    );
+    assert_eq!(
+        refused["opacity"], accepted["opacity"],
+        "the same material either side of the gate, so what differs is the \
+         declared version and nothing else"
+    );
+
+    let name = "rigged:future-minor-opacity-on-a-cage";
+    let subject = puppet(name);
+    let dir = scratch("draws-nothing-gate");
+    let written = dir.join("round-trip.rigel2d");
+    save(&subject, &written).expect("it saves");
+    assert_eq!(
+        json_node(&puppet_json(&written), BODY)["opacity"],
+        accepted["opacity"],
+        "a later version's field is written back untouched rather than dropped"
+    );
 }
 
 /// OPA-5 — an `opacity` binding targets a node that draws, and carries one
@@ -269,11 +377,14 @@ fn opa_5_an_opacity_binding_targets_a_node_that_draws() {
         "its target is a node that draws"
     );
 
-    assert_rejected_naming(
+    refused_naming_only(
         "rigged:opacity-binding-on-a-cage",
         Rule::BindingTargetKindAdmits,
     );
-    assert_rejected_naming(
+    // **Carrying no stale mark**, which is load-bearing: the same count
+    // mismatch marked stale is the valid case `VAL-9` asserts, and a fixture
+    // carrying the mark would assert the opposite of this row.
+    refused_naming_only(
         "rigged:opacity-binding-values-too-many",
         Rule::BindingValueCountAgreesWithStaleMark,
     );
@@ -397,6 +508,12 @@ fn mask_3_the_array_sorts_by_source() {
         sources, ascending,
         "the bytes carry the entries in source order"
     );
+
+    // **The row's last clause is not asserted here**: *evaluated geometry and
+    // draw order are identical between them* needs something that evaluates,
+    // and nothing in `rigel-format` does. Load, save and reload are what this
+    // crate can say, and the two fixtures agree on all three. The evaluated
+    // half belongs to the runtime's suite.
 }
 
 /// MASK-4 — what may mask is narrower than what may be masked.
@@ -442,7 +559,7 @@ fn mask_4_what_may_mask_is_narrower_than_what_may_be_masked() {
         "rigged:mask-source-is-self",
         "rigged:mask-source-missing",
     ] {
-        assert_rejected_naming(name, Rule::MaskSourceIsAPart);
+        refused_naming_only(name, Rule::MaskSourceIsAPart);
     }
 }
 
@@ -457,7 +574,7 @@ fn mask_5_a_nodes_masks_name_distinct_sources() {
         "rigged:mask-duplicate-source",
         "rigged:mask-duplicate-source-differing-invert",
     ] {
-        assert_rejected_naming(name, Rule::MaskSourcesDistinct);
+        refused_naming_only(name, Rule::MaskSourcesDistinct);
     }
 }
 
@@ -494,8 +611,10 @@ fn mask_6_an_earlier_minors_single_mask_reads_as_a_one_entry_array() {
 
     let reloaded = load(&written).expect("what we wrote loads").puppet;
     assert_eq!(
-        reloaded.nodes, subject.nodes,
-        "loading the saved file gives the same state"
+        reloaded, subject,
+        "loading the saved file gives the same state — the whole puppet, since \
+         an upgrade from an earlier minor changes the file's declared version \
+         and nothing the puppet carries"
     );
 }
 
@@ -568,14 +687,32 @@ fn unf_2_an_unfamiliar_blend_mode_loads_and_is_inert() {
 fn msg_3_an_unfamiliar_blend_mode_is_reported_naming_the_part() {
     let name = "rigged:future-minor-blend-unfamiliar";
     let loaded = load(&fixture(name)).expect("it opens");
-    let said = loaded.report.warnings.join("\n");
-    assert!(
-        said.contains(&FACE.to_string()),
-        "the report names the part carrying the token: {said:?}"
+    // **The one warning about the token**, not the whole report joined
+    // together. A version-gap line sits beside it and says the file is newer;
+    // asserting over both at once would let that line supply the identifier —
+    // which it would, the day the version reaches 3.12.
+    let said: Vec<&String> = loaded
+        .report
+        .warnings
+        .iter()
+        .filter(|line| line.contains("overlay"))
+        .collect();
+    assert_eq!(
+        said.len(),
+        1,
+        "exactly one warning is about the unfamiliar token: {:?}",
+        loaded.report.warnings
     );
     assert!(
-        said.contains("overlay"),
-        "and the token itself, so neither is a bare count: {said:?}"
+        said[0].contains(&FACE.to_string()),
+        "that warning names the part carrying the token: {:?}",
+        said[0]
+    );
+    // And it reads as a warning rather than as an error: the load **succeeded**
+    // and the line is in `warnings`, which is the only place a report puts one.
+    assert!(
+        validate(&loaded.puppet).is_ok(),
+        "the file that produced the warning is valid"
     );
 }
 
@@ -586,9 +723,9 @@ fn msg_3_an_unfamiliar_blend_mode_is_reported_naming_the_part() {
 /// defects, and a rejection names one.
 #[test]
 fn val_34_an_opacity_is_finite_and_within_zero_and_one() {
-    assert_rejected_naming("rigged:opacity-nonfinite", Rule::NumbersFinite);
+    refused_naming_only("rigged:opacity-nonfinite", Rule::NumbersFinite);
     for name in ["rigged:opacity-above-one", "rigged:opacity-below-zero"] {
-        assert_rejected_naming(name, Rule::OpacityWithinRange);
+        refused_naming_only(name, Rule::OpacityWithinRange);
         let subject = load(&fixture(name));
         assert!(
             subject.is_err(),
@@ -605,7 +742,7 @@ fn val_34_an_opacity_is_finite_and_within_zero_and_one() {
 /// the same token.
 #[test]
 fn val_35_a_blend_mode_is_known_at_the_current_version() {
-    assert_rejected_naming("rigged:blend-mode-unfamiliar", Rule::EnumeratedValueKnown);
+    refused_naming_only("rigged:blend-mode-unfamiliar", Rule::EnumeratedValueKnown);
 
     let refused = json_node(&puppet_json(&fixture("rigged:blend-mode-unfamiliar")), FACE);
     let accepted = json_node(
@@ -629,7 +766,7 @@ fn val_36_a_masks_source_is_a_part_and_not_the_node_carrying_it() {
         "rigged:mask-source-is-self",
         "rigged:mask-source-missing",
     ] {
-        assert_rejected_naming(name, Rule::MaskSourceIsAPart);
+        refused_naming_only(name, Rule::MaskSourceIsAPart);
     }
 }
 
@@ -640,7 +777,7 @@ fn val_37_a_nodes_masks_name_distinct_sources() {
         "rigged:mask-duplicate-source",
         "rigged:mask-duplicate-source-differing-invert",
     ] {
-        assert_rejected_naming(name, Rule::MaskSourcesDistinct);
+        refused_naming_only(name, Rule::MaskSourcesDistinct);
     }
 }
 
@@ -686,12 +823,69 @@ fn lim_10_masks_are_bounded_per_node_and_in_aggregate() {
         other => panic!("{name} was refused as {other:?} rather than as a limit"),
     }
 
-    // The aggregate exists and bounds what the per-node figure does not: a
-    // per-node figure multiplied by a node count permits a quantity no per-node
-    // limit describes.
+    // And the aggregate, on a puppet **inside the per-node figure on every
+    // node** and one over the total. That is the quantity no per-node limit
+    // describes, and the fixture turns out to be cheaper than the one above:
+    // sources must be distinct per node and not across the puppet, so two
+    // masked nodes share one pool.
+    let name = "rigged:masks-over-aggregate";
+    let rejection = load(&fixture(name))
+        .err()
+        .unwrap_or_else(|| panic!("{name} sits over the aggregate and must be refused"));
+    match &rejection {
+        Rejection::LimitExceeded {
+            limit, declared, ..
+        } => {
+            assert_eq!(
+                *limit,
+                LimitKind::TotalMaskCount,
+                "refused naming the aggregate rule and not the per-node one"
+            );
+            assert_eq!(
+                *declared, aggregate,
+                "the figure reported is the one declared"
+            );
+        }
+        other => panic!("{name} was refused as {other:?} rather than as a limit"),
+    }
+
+    // The aggregate bounds what the per-node figure does not: a per-node figure
+    // multiplied by a node count permits a quantity no per-node limit
+    // describes.
     let nodes = declared_limit(LimitKind::NodeCount).expect("a declared figure");
     assert!(
         aggregate < per_node.saturating_mul(nodes),
         "the aggregate binds tighter than the product the per-node figure permits"
     );
+
+    // **And `stress` loads** — the row's last clause, which both figures being
+    // a multiple of that workload's mask dimension is what buys. It is
+    // asserted by `TOOL-1` in `workload.rs`, over the same artifact and in this
+    // same binary; generating three hundred megabytes a second time to assert
+    // it again would buy nothing.
+}
+
+/// An `opacity` binding's stored values are within `[0, 1]`.
+///
+/// **Written from a review finding, not from the criteria** — no row in
+/// `puppet-acceptance.md` names it, and it is marked so that nobody mistakes it
+/// for one. What the review found: the committed schema bounds these values and
+/// the reader did not, so a file **our own reader accepted failed our own
+/// published schema** — the artifact a third-party writer is told to run.
+///
+/// The rule is its own, beside the node's. A stored factor outside the range is
+/// a defect in the file; the clamp the composition applies belongs to a factor
+/// the separable extension *completed*, which no file states (`OPA-8`).
+#[test]
+fn an_opacity_bindings_stored_values_are_within_range() {
+    for name in [
+        "rigged:opacity-binding-value-above-one",
+        "rigged:opacity-binding-value-below-zero",
+    ] {
+        let violations = refused_naming_only(name, Rule::OpacityBindingValueWithinRange);
+        assert!(
+            violations[0].offenders.contains(&Id(OPACITY_BINDING)),
+            "{name}'s rejection names the binding"
+        );
+    }
 }

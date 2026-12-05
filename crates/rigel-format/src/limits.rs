@@ -791,8 +791,13 @@ pub const FIGURES: &[Figure] = &[
                deliberately generous: a node may carry as many masks as four \
                stress puppets hold between them. A tighter figure derived from \
                one mask per part, which is how the stress corpus is shaped, \
-               would be an authoring limit wearing a load limit's clothes. It \
-               must match PROVISIONAL_MASKS_PER_NODE in crates/rigel-fixtures, \
+               would be an authoring limit wearing a load limit's clothes. **It \
+               equals the aggregate below on purpose**: this figure is a naming \
+               device rather than a tighter bound, so that too many masks on one \
+               node is refused with that node's identifier rather than with a \
+               whole-puppet total, and a node past it is past the aggregate as \
+               well. Do not close the equality as though it were an oversight. \
+               It must match PROVISIONAL_MASKS_PER_NODE in crates/rigel-fixtures, \
                or rigged:masks-over-node-limit is just over nothing",
     },
     Figure {

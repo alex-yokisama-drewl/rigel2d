@@ -828,17 +828,17 @@ impl Decoder {
             "physics" => (NodeBody::Physics(self.physics(id, fields)?), PHYSICS_KEYS),
             other => return Err(malformed(format!("{other:?} is not a node kind"))),
         };
-        self.draw_fields_only_where_a_kind_draws(id, &body, fields);
+        // **What the rule claims is known on a kind that draws nothing**, so
+        // that a cage carrying one of the three is refused by the rule naming
+        // the field and the kind rather than reported as an unexpected member.
+        // Empty at a later declared version, where the field is preserved
+        // instead and the sweep is what keeps it (`docs/format.md`,
+        // *Validation*; `OPA-4`).
+        let claimed = self.draw_fields_only_where_a_kind_draws(id, &body, fields);
 
         let mut known: Vec<&str> = NODE_KEYS.to_vec();
         known.extend_from_slice(kind_keys);
-        // **The two drawing members are known on every kind**, so that a cage
-        // carrying one is refused by the rule that names the field and the kind
-        // rather than reported as an unexpected member. The rule above is what
-        // refuses it; without this line the sweep would get there first and
-        // name `unmarked-data`, which says nothing about why an opacity on a
-        // cage has no reading (`docs/format.md`, *Validation*; `OPA-4`).
-        known.extend_from_slice(&["opacity", "blend_mode"]);
+        known.extend_from_slice(claimed);
         self.sweep(id, &[], fields, &known);
 
         Ok(Node {
@@ -980,14 +980,24 @@ impl Decoder {
             // The earlier spelling, or nothing at all. `Id::NONE` is the
             // reserved zero and means no reference, so it is no mask.
             let source = self.identifier_or_none(fields, "mask")?;
-            return Ok(if source == Id::NONE {
-                Vec::new()
-            } else {
-                vec![Mask {
-                    source,
-                    invert: false,
-                }]
-            });
+            if source == Id::NONE {
+                return Ok(Vec::new());
+            }
+            // **Charged against the aggregate like any other entry.** One
+            // entry cannot reach the per-node figure, but a puppet spelling
+            // every mask the older way would otherwise reach the aggregate
+            // without being counted — a limit evadable by choosing a spelling
+            // the reader still accepts is not a limit.
+            self.masks_seen = self.masks_seen.saturating_add(1);
+            crate::archive::within(
+                LimitKind::TotalMaskCount,
+                self.masks_seen,
+                "masks over the whole puppet",
+            )?;
+            return Ok(vec![Mask {
+                source,
+                invert: false,
+            }]);
         };
         if single.is_some() {
             self.violate(
@@ -1055,8 +1065,17 @@ impl Decoder {
         Ok(out)
     }
 
-    /// Neither an `opacity` nor a `blend_mode` on a kind that draws nothing of
-    /// its own (`docs/format.md`, *Validation*).
+    /// The members only a kind that **draws** may carry, in the order
+    /// `docs/format.md` lists them.
+    ///
+    /// All three, not only the two this minor adds to a drawing node: a mask
+    /// restricts where something draws, so it is as meaningless on a cage as an
+    /// opacity is, and leaving one of them to the unmarked-data rule would make
+    /// it report differently from its siblings (`OPA-4`).
+    const DRAW_FIELDS: &'static [&'static str] = &["opacity", "blend_mode", "masks"];
+
+    /// None of [`Self::DRAW_FIELDS`] on a kind that draws nothing of its own
+    /// (`docs/format.md`, *Validation*), and the members that answer for.
     ///
     /// **A rule of its own rather than the unmarked-data rule**, so that a
     /// rejection names the field and the kind instead of reporting an
@@ -1066,16 +1085,36 @@ impl Decoder {
     /// Read from [`crate::draws`], which is the declaration in the containment
     /// table rather than a list of kinds spelled out here: a kind added later
     /// arrives with a stated answer instead of inheriting one nobody chose.
+    ///
+    /// # The version gate, and why the returned list is what carries it
+    ///
+    /// **The rule fires at the current declared version only.** At a later
+    /// declared version the field is preserved and inert, like any other thing
+    /// this build has no code for: a 3.3 that gives a cage an opacity must not
+    /// have its files refused here. The rule sat beside a sweep that was
+    /// already gated this way, and one of the two was wrong about files from
+    /// the future.
+    ///
+    /// Returning the members the caller should treat as **known** is how the
+    /// two halves stay one decision. At the current version they are known, so
+    /// the sweep leaves them to this rule; at a later version they are not, so
+    /// the sweep preserves them verbatim and a save writes them back. Marking
+    /// them known in both cases would drop a 3.3 file's material on the floor
+    /// — the node has no slot for it and nothing would have kept it.
     fn draw_fields_only_where_a_kind_draws(
         &mut self,
         id: Id,
         body: &NodeBody,
         fields: &[(String, Json)],
-    ) {
+    ) -> &'static [&'static str] {
         if crate::draws(body.kind()) == Some(true) {
-            return;
+            // The kind draws: the members are its own and were read as such.
+            return &[];
         }
-        for field in ["opacity", "blend_mode"] {
+        if self.licensed {
+            return &[];
+        }
+        for field in Self::DRAW_FIELDS {
             if self.optional(fields, field).is_none() {
                 continue;
             }
@@ -1090,6 +1129,7 @@ impl Decoder {
                 ),
             );
         }
+        Self::DRAW_FIELDS
     }
 
     fn part(&mut self, id: Id, fields: &[(String, Json)]) -> Result<Part, Rejection> {

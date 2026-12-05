@@ -1172,6 +1172,18 @@
     },
     {
       "expect": "rejected",
+      "file": "rigged.masks-on-a-cage.rigel2d",
+      "name": "rigged:masks-on-a-cage",
+      "note": "masks on a cage, which draws nothing for them to restrict"
+    },
+    {
+      "expect": "accepted",
+      "file": "rigged.future-minor-opacity-on-a-cage.rigel2d",
+      "name": "rigged:future-minor-opacity-on-a-cage",
+      "note": "an opacity on a cage in a later-version file, where it is preserved rather than refused"
+    },
+    {
+      "expect": "rejected",
       "file": "rigged.mask-source-is-a-composite.rigel2d",
       "name": "rigged:mask-source-is-a-composite",
       "note": "a mask naming a composite, whose geometry is its children's"
@@ -1220,9 +1232,27 @@
     },
     {
       "expect": "rejected",
+      "file": "rigged.opacity-binding-value-above-one.rigel2d",
+      "name": "rigged:opacity-binding-value-above-one",
+      "note": "an opacity binding storing a factor above one"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.opacity-binding-value-below-zero.rigel2d",
+      "name": "rigged:opacity-binding-value-below-zero",
+      "note": "an opacity binding storing a factor below zero"
+    },
+    {
+      "expect": "rejected",
       "file": "rigged.masks-over-node-limit.rigel2d",
       "name": "rigged:masks-over-node-limit",
       "note": "one mask more than the per-node limit on a single node, each naming a distinct part the puppet carries"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.masks-over-aggregate.rigel2d",
+      "name": "rigged:masks-over-aggregate",
+      "note": "one mask more than the aggregate limit, split across two nodes that are each inside the per-node figure"
     },
     {
       "expect": "rejected",

@@ -318,8 +318,7 @@ than deleting it.
 - **Everything in `rigel-runtime`**, which is task 4: the opacity binding composes nothing, the
   posed tree carries no opacity or blend mode, and a node's masks resolve to the first entry
   only.
-- **The aggregate mask limit's just-over fixture**, which `LIM-10` licenses as owed; it sits in
-  `tests/limits_completeness.rs`'s `OWED` table with the reason.
+- ~~The aggregate mask limit's just-over fixture~~ — **paid off in the review round**, below.
 - **`rigel-workload` still writes `mask` and declares 3.1.** Both are legal for a reader at 3.2.
   Moving the generator to `masks` is a digest regeneration and buys nothing until something
   needs a 3.2 workload.
@@ -328,3 +327,70 @@ than deleting it.
 - **Comparing `rigged:masked-pair` before and after a round trip with the masks left in authored
   order**, which `ID-8` fails on, since the writer sorts. The first fix normalised inside the
   test; the second, kept, sorts in the reader, where the reason belongs — a union has no order.
+
+---
+
+### The review round
+
+What the independent review of the format crate found, and what answering it changed. Everything
+above stands unless a line here says otherwise.
+
+**Built:**
+- **The draws-nothing rule covers `masks` and is gated on the declared version.** The clause in
+  `format.md` widened to cover `masks` after the first commit and the code had not followed,
+  so `masks` on a cage fell to `unmarked-data` — and at a later declared version the sweep
+  *licensed* it, so the same file was accepted while an `opacity` beside it was refused. The
+  rule now returns the members it claims as known, which is what carries the gate: at the
+  current version they are known and the rule refuses them; at a later version they are not and
+  the sweep preserves them verbatim. Marking them known in both cases would have dropped a 3.3
+  file's material on the next save. `rigged:masks-on-a-cage` and
+  `rigged:future-minor-opacity-on-a-cage` are the pair.
+- **`opacity-binding-value-within-range`**, a validator rule of its own with
+  `rigged:opacity-binding-value-above-one` and `…-below-zero`. The committed schema bounded an
+  `opacity` binding's values and the reader did not, so a file **our own reader accepted failed
+  our own published schema** — the artifact a third-party writer is told to run.
+- **`rigged:masks-over-aggregate`**, and `TotalMaskCount` moved from `OWED` to `JUST_OVER`.
+- **The legacy `mask` spelling charges the aggregate.** The fallback path returned before both
+  `within` calls, so the aggregate was evadable by choosing the older spelling.
+
+**Decisions made:**
+- **The binding-value range is its own rule rather than `opacity-within-range` widened.** The
+  two sites send a rigger to different places — a node's rest value and a binding's factor — and
+  the house pattern is a rule per site, as `joint-length-positive` is not `cage-extent-positive`.
+- **`MaskCountPerNode` stays equal to `TotalMaskCount`**, and the `FIGURES` note now says the
+  per-node figure is a **naming device** rather than a tighter bound, so that nobody later closes
+  the equality as an oversight.
+- **`LIM-10`'s *and `stress` loads* is carried by `TOOL-1`** rather than asserted a second time.
+  It is the same artifact in the same test binary, and generating three hundred megabytes again
+  would buy nothing.
+
+**Contradicts docs:**
+- **Nothing in the criteria names the opacity-binding range.** `VAL-34` is explicitly about a
+  **stored rest value** and its three fixtures are node fields; `OPA-8` says in passing that a
+  stored value out of range is refused at load, which is the only sentence reaching a binding's
+  values. `format.md`'s *Validation* list has no bullet for it either, though the committed
+  schema has bounded it since 3.2 landed. **Both documents want a line**, and the two fixtures
+  want a row — routed, not written: `docs/` outside this file is not this task's to edit.
+- **`rigged:masks-over-aggregate` and `rigged:future-minor-opacity-on-a-cage` are in the builder
+  and the catalogue and not in `puppet-acceptance.md`'s fixture table**, like
+  `rigged:masked-pair-sorted` before them. The first is `LIM-10`'s aggregate half, which that
+  row expected to be a generated artifact; the second is the version gate `format.md` states and
+  no criterion covers.
+- **`LIM-10`'s debt row was false and is retired.** It said an aggregate fixture "needs a
+  generated puppet … hundreds of masks across hundreds of parts". Sources must be distinct **per
+  node**, not across the puppet, so two masked nodes sharing one pool reach one over the
+  aggregate with little more than half the parts — *cheaper* than the per-node fixture beside it.
+  `LIM-10`'s *may sit in `LIM-1`'s `OWED` table meanwhile* is now spent and the row could say so.
+
+**Traps:**
+- **Marking a field *known* and *refused* is one decision, and splitting it breaks the version
+  gate silently.** The first fix added the three fields to the sweep's known set unconditionally;
+  that is correct at the current version and wrong at a later one, where it would have made the
+  rule stop refusing *and* the sweep stop preserving — a 3.3 file would have loaded, lost the
+  field and saved without it, with every test green.
+
+**Assumptions:**
+- **An out-of-range value on an `opacity` binding is refused rather than clamped**, by the
+  argument `VAL-34` makes for the node's own field: the file states a value nobody can mean. The
+  clamp `OPA-8` specifies bounds a factor the separable extension *completed*, which no file
+  states.

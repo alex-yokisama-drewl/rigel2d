@@ -321,6 +321,28 @@ pub enum Rule {
     /// Refused rather than clamped — a build that clamps on load makes the file
     /// and the loaded puppet disagree.
     OpacityWithinRange,
+    /// Every value an **`opacity` binding** stores is at or above zero and at
+    /// or below one.
+    ///
+    /// **A rule of its own, beside [`Rule::OpacityWithinRange`]**, because the
+    /// two are different sites with different readings: that one is the node's
+    /// stored rest value, this one is a factor the composition multiplies, and
+    /// a rejection that named the node's rule for a binding's value would send
+    /// a rigger to the wrong place. The committed schema already bounds both,
+    /// and a file this reader accepted while the schema refused it would make
+    /// the schema — the artifact a third-party writer is told to run — a liar.
+    ///
+    /// **A stored factor, not a composed one.** Composition clamps each factor
+    /// as it enters the product, because a *completed* grid position is not
+    /// bounded by the stored ones and an overshoot there is an artefact of the
+    /// separable extension rather than an authored intent (`OPA-8`,
+    /// `docs/evaluation.md` stage 4). What this refuses is a value the file
+    /// states, which is the same argument [`Rule::OpacityWithinRange`] makes:
+    /// a stored value nobody can mean is not a pose that got away.
+    ///
+    /// Its *finite* half is [`Rule::NumbersFinite`]'s, as both of its
+    /// neighbours' are.
+    OpacityBindingValueWithinRange,
     /// Every mask's `source` resolves to a node that is a **part**, and never
     /// to the node carrying it (`VAL-36`).
     ///
@@ -404,6 +426,7 @@ impl Rule {
             Rule::JointLengthNotOnALastJoint => "joint-length-not-on-a-last-joint",
             Rule::FieldOnAKindThatDrawsNothing => "field-on-a-kind-that-draws-nothing",
             Rule::OpacityWithinRange => "opacity-within-range",
+            Rule::OpacityBindingValueWithinRange => "opacity-binding-value-within-range",
             Rule::MaskSourceIsAPart => "mask-source-is-a-part",
             Rule::MaskSourcesDistinct => "mask-sources-distinct",
             Rule::NeverBothMaskAndMasks => "never-both-mask-and-masks",
@@ -635,6 +658,16 @@ pub(crate) fn verdict(opened: &crate::load::Opened) -> Result<(), Rejection> {
 /// the file was parsed at, so that two tools reading one file cannot disagree
 /// about whether it is valid. A value finite as a double and infinite as a
 /// single is the case the rule exists for.
+/// Whether an opacity is one the file may state: finite, and within `[0, 1]`.
+///
+/// **A non-finite value answers `true`**, deliberately: that is
+/// [`Rule::NumbersFinite`]'s defect and the range rules are written to measure
+/// only a finite value, so one defect names one rule. The same shape a cage
+/// extent's positivity check has.
+fn in_range(opacity: f64) -> bool {
+    !finite(opacity) || (0.0..=1.0).contains(&opacity)
+}
+
 fn finite(value: f64) -> bool {
     value.is_finite() && (value as f32).is_finite()
 }
@@ -1106,11 +1139,16 @@ impl<'a> Checks<'a> {
     }
 
     /// Every stored `opacity` is at or above zero and at or below one
-    /// (`VAL-34`).
+    /// (`VAL-34`) — the node's own, and every value an `opacity` binding
+    /// stores.
+    ///
+    /// **Two rules over the two sites**, because a rejection sends a rigger to
+    /// the node or to the binding and never to both; see
+    /// [`Rule::OpacityBindingValueWithinRange`].
     ///
     /// **Finiteness is not here**, as it is not in [`Checks::cages`]: a
     /// non-finite opacity is [`Rule::NumbersFinite`]'s, reached by the walk
-    /// over every stored number. The comparison below is written to measure
+    /// over every stored number. The comparisons below are written to measure
     /// only a finite value, so one defect names one rule.
     fn opacities(&mut self) {
         let puppet = self.puppet;
@@ -1118,7 +1156,7 @@ impl<'a> Checks<'a> {
             let Some(opacity) = node.body.opacity() else {
                 continue;
             };
-            if !finite(opacity) || (0.0..=1.0).contains(&opacity) {
+            if in_range(opacity) {
                 continue;
             }
             self.violate(
@@ -1130,6 +1168,28 @@ impl<'a> Checks<'a> {
                      stored rest value nobody can mean is refused rather than clamped"
                 ),
             );
+        }
+
+        for binding in &puppet.bindings {
+            let BindingValues::Opacity(values) = &binding.values else {
+                continue;
+            };
+            for held in values {
+                if in_range(*held) {
+                    continue;
+                }
+                self.violate(
+                    Rule::OpacityBindingValueWithinRange,
+                    vec![binding.id, binding.target],
+                    Some("values"),
+                    format!(
+                        "{held} is not at or above zero and at or below one; the \
+                         composition clamps a factor the separable extension \
+                         completed, never one the file states"
+                    ),
+                );
+                break;
+            }
         }
     }
 
@@ -4950,6 +5010,7 @@ mod tests {
         Rule::JointLengthNotOnALastJoint,
         Rule::FieldOnAKindThatDrawsNothing,
         Rule::OpacityWithinRange,
+        Rule::OpacityBindingValueWithinRange,
         Rule::MaskSourceIsAPart,
         Rule::MaskSourcesDistinct,
         Rule::NeverBothMaskAndMasks,
@@ -5007,6 +5068,7 @@ mod tests {
                 Rule::JointLengthNotOnALastJoint => "",
                 Rule::FieldOnAKindThatDrawsNothing => "",
                 Rule::OpacityWithinRange => "",
+                Rule::OpacityBindingValueWithinRange => "",
                 Rule::MaskSourceIsAPart => "",
                 Rule::MaskSourcesDistinct => "",
                 Rule::NeverBothMaskAndMasks => "",
