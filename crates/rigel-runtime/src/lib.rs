@@ -81,7 +81,7 @@
 //! stage evaluates in 32-bit floating point.
 
 pub mod clamp;
-mod composing;
+pub mod composing;
 pub mod counters;
 mod deforming;
 mod driving;
@@ -95,6 +95,7 @@ pub mod runtime;
 mod tree;
 
 pub use clamp::{ClampPrediction, ClampReport, ClampState, predicted_clamps};
+pub use composing::{compose_opacity, opacity_factor};
 pub use counters::Counters;
 pub use handle::{AnimationHandle, ChannelHandle, NodeHandle, ParameterHandle};
 pub use input::{InputRefused, SceneEvent, Timestep};

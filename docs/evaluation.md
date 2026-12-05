@@ -430,7 +430,8 @@ contribution is derived by subtracting the neutral keypoint.
 ## 4. Composition is additive, and the order of every sum is fixed **[proposed]**
 
 Several bindings routinely touch one node — head roll, pitch and yaw at once is ordinary rigging
-rather than an edge case. They combine by **summation**:
+rather than an edge case. They combine by **summation, with two components carved out that
+multiply** — a transform's scale, and an opacity:
 
 - **Deformations** are per-vertex offsets from the [rest pose](vocabulary.md). Offsets add.
 - **Transforms accumulate componentwise** — each of translation, rotation angle and scale on its
@@ -443,6 +444,24 @@ rather than an edge case. They combine by **summation**:
   reason for refusing matrix composition is order-dependence, and multiplying scalars per
   component is commutative and associative exactly as summing them is. What it costs is this
   carve-out and nothing else.
+- **Opacity multiplies, and the node's stored opacity is one of the factors.** A contribution that
+  changes nothing is therefore `1`, as it is for scale, and the carve-out is the same one for the
+  same reason. Summing was considered and lost: with a sum, *no change* is `0` and an author
+  fading a part out has to keyframe `-1`, which is not how anyone thinks about opacity, and two
+  bindings each halving a part would cancel to nothing instead of quartering it.
+- **Each factor is clamped to `[0, 1]` as it enters the product, and the product therefore cannot
+  leave it.** Clamping the factors rather than the result is deliberate. A **stored** opacity and
+  a **stored** keypoint are both refused outside the range by the validator, but a *completed*
+  one is not bounded by them: an unstored grid position is the separable extension of the stored
+  ones, so corners of `1`, `1` and `0` complete to `2` and corners of `0`, `0` and `1` complete
+  to `−1`, from a file nothing should refuse. An overshoot is therefore an artefact of the
+  extension and not an authored intent — and if it multiplied, a factor of `2` would cancel a
+  `0.5` the rigger did author. Clamping last would let the artefact eat the intent.
+- **A non-finite factor resolves to `1`**, of the two ends the one that keeps art on screen. The
+  completion is finite arithmetic over values the validator has already bounded, so **no lawful
+  file is known to reach this** — it is a guard at a stage boundary rather than a case a fixture
+  can exhibit, and a criterion for it is an injection test permanently rather than one owing a
+  fixture.
 
 **Transforms are never composed by multiplying matrices at this stage.** Matrix multiplication
 is order-dependent, so two bindings rotating one node would give a different result depending on
@@ -732,6 +751,13 @@ mid-frame, and [I4](invariants.md) binds the load rather than the pose.
 
 Draw order is the tree's order. A composite renders its children to an offscreen buffer so that
 blending and masking apply to the group, and a mask restricts where a node draws.
+
+**The posed tree carries each node's opacity and its blend mode, and the two arrive there
+differently.** An opacity is *evaluated* — stage 4 composes it, so the buffer holding it is reset
+to each node's stored value every frame and the contributions multiply through. A blend mode is
+*not*: no stage evaluates one, so it is resolved once at install — an unfamiliar token to
+`normal` there, which keeps a string comparison out of the frame loop — and never written again.
+It is in the pose because this stage reads the pose and must not reach back into the puppet.
 
 **What a mask may restrict, what several of them do, whether one may be inverted, and whether the
 masking part is itself drawn are in

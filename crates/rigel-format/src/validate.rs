@@ -299,6 +299,76 @@ pub enum Rule {
     /// effect with nothing saying why. The *angle* on a last joint is ordinary
     /// and is untouched by this rule.
     JointLengthNotOnALastJoint,
+    /// Neither an `opacity` nor a `blend_mode` on a kind that **draws nothing
+    /// of its own** — a cage, a chain deformer, a physics node, or a kind this
+    /// build has never heard of (`OPA-4`, `docs/format.md`, *Validation*).
+    ///
+    /// **A rule of its own rather than [`Rule::UnmarkedData`]'s**, so that a
+    /// rejection names the field and the kind instead of reporting an
+    /// unexpected member — and so a defect fixture has a rule to be refused
+    /// *for*. Raised by the reader, which is where a member that is simply
+    /// present or absent is seen.
+    FieldOnAKindThatDrawsNothing,
+    /// A node's stored `opacity` is **finite, at or above zero and at or below
+    /// one** (`VAL-34`).
+    ///
+    /// Its *finite* half is [`Rule::NumbersFinite`]'s, as a cage extent's is,
+    /// so that one fixture carries one defect.
+    ///
+    /// **A rule about a stored rest value**, and deliberately distinct from
+    /// whatever the runtime does with a value a *binding* composes to: the file
+    /// states a value nobody can mean, which is not a pose that got away.
+    /// Refused rather than clamped — a build that clamps on load makes the file
+    /// and the loaded puppet disagree.
+    OpacityWithinRange,
+    /// Every value an **`opacity` binding** stores is at or above zero and at
+    /// or below one.
+    ///
+    /// **A rule of its own, beside [`Rule::OpacityWithinRange`]**, because the
+    /// two are different sites with different readings: that one is the node's
+    /// stored rest value, this one is a factor the composition multiplies, and
+    /// a rejection that named the node's rule for a binding's value would send
+    /// a rigger to the wrong place. The committed schema already bounds both,
+    /// and a file this reader accepted while the schema refused it would make
+    /// the schema — the artifact a third-party writer is told to run — a liar.
+    ///
+    /// **A stored factor, not a composed one.** Composition clamps each factor
+    /// as it enters the product, because a *completed* grid position is not
+    /// bounded by the stored ones and an overshoot there is an artefact of the
+    /// separable extension rather than an authored intent (`OPA-8`,
+    /// `docs/evaluation.md` stage 4). What this refuses is a value the file
+    /// states, which is the same argument [`Rule::OpacityWithinRange`] makes:
+    /// a stored value nobody can mean is not a pose that got away.
+    ///
+    /// Its *finite* half is [`Rule::NumbersFinite`]'s, as both of its
+    /// neighbours' are.
+    OpacityBindingValueWithinRange,
+    /// Every mask's `source` resolves to a node that is a **part**, and never
+    /// to the node carrying it (`VAL-36`).
+    ///
+    /// **What may be masked is wider than what may mask**: a composite may be
+    /// masked and may not mask, because a composite's geometry is its
+    /// children's and there is nothing to restrict by. A node masking itself is
+    /// circular and has no reading. An absent `source` is the same rule read at
+    /// the reader, because a mask that names nothing resolves to nothing.
+    MaskSourceIsAPart,
+    /// No two of a node's masks name the same `source` (`VAL-37`).
+    ///
+    /// A union with itself is the first entry, so a duplicate is at best
+    /// redundant — and two entries differing only in `invert` state a
+    /// contradiction the file has no way to resolve. Judged on `source` and not
+    /// on the whole entry: a build deduplicating on the entry accepts the
+    /// contradicting pair and then picks a winner by read order.
+    MaskSourcesDistinct,
+    /// A node carries `mask` or `masks`, never both.
+    ///
+    /// The reader accepts either — `mask` is how a 3.1 file spells a single
+    /// entry — and a file carrying both is a half-finished migration or a
+    /// confused writer. Union, prefer-one and refuse are all defensible and are
+    /// different files; refusing is the only one that cannot silently pick the
+    /// wrong reading of someone's rig (`docs/format.md`, *Validation*). Raised
+    /// by the reader, which is the only place that sees the spelling.
+    NeverBothMaskAndMasks,
 }
 
 impl Rule {
@@ -354,6 +424,12 @@ impl Rule {
             Rule::BindingTargetKindAdmits => "binding-target-kind-admits",
             Rule::JointLengthPositive => "joint-length-positive",
             Rule::JointLengthNotOnALastJoint => "joint-length-not-on-a-last-joint",
+            Rule::FieldOnAKindThatDrawsNothing => "field-on-a-kind-that-draws-nothing",
+            Rule::OpacityWithinRange => "opacity-within-range",
+            Rule::OpacityBindingValueWithinRange => "opacity-binding-value-within-range",
+            Rule::MaskSourceIsAPart => "mask-source-is-a-part",
+            Rule::MaskSourcesDistinct => "mask-sources-distinct",
+            Rule::NeverBothMaskAndMasks => "never-both-mask-and-masks",
         }
     }
 }
@@ -528,6 +604,8 @@ pub fn validate(puppet: &Puppet) -> Result<(), Vec<Violation>> {
     checks.identifiers();
     checks.tree();
     checks.references();
+    checks.masks();
+    checks.opacities();
     checks.parameters();
     checks.bindings();
     checks.animations();
@@ -580,6 +658,16 @@ pub(crate) fn verdict(opened: &crate::load::Opened) -> Result<(), Rejection> {
 /// the file was parsed at, so that two tools reading one file cannot disagree
 /// about whether it is valid. A value finite as a double and infinite as a
 /// single is the case the rule exists for.
+/// Whether an opacity is one the file may state: finite, and within `[0, 1]`.
+///
+/// **A non-finite value answers `true`**, deliberately: that is
+/// [`Rule::NumbersFinite`]'s defect and the range rules are written to measure
+/// only a finite value, so one defect names one rule. The same shape a cage
+/// extent's positivity check has.
+fn in_range(opacity: f64) -> bool {
+    !finite(opacity) || (0.0..=1.0).contains(&opacity)
+}
+
 fn finite(value: f64) -> bool {
     value.is_finite() && (value as f32).is_finite()
 }
@@ -983,6 +1071,128 @@ impl<'a> Checks<'a> {
         }
     }
 
+    // --------------------------------------------------------- masks
+
+    /// Every mask's `source` names a **part** that is not the node carrying it,
+    /// and no two of a node's masks name the same one (`VAL-36`, `VAL-37`).
+    ///
+    /// **What may be masked is wider than what may mask.** The target is the
+    /// node carrying the array — a part or a composite — and the source is
+    /// always a part: a composite's geometry is its children's, so there is
+    /// nothing to restrict by, and a deformer draws nothing at all.
+    ///
+    /// A source naming **nothing** is skipped, because that is
+    /// [`Rule::ReferenceResolves`]'s and a rejection names one rule per defect.
+    /// A source naming a node of a kind this build has never heard of is
+    /// skipped too, for the reason [`Checks::binding_targets`] gives: every
+    /// answer about that kind would be a guess about a later version.
+    fn masks(&mut self) {
+        let puppet = self.puppet;
+        for node in &puppet.nodes {
+            let mut seen: BTreeSet<Id> = BTreeSet::new();
+            for mask in node.body.masks() {
+                if !seen.insert(mask.source) {
+                    let names = mask.source.0;
+                    self.violate(
+                        Rule::MaskSourcesDistinct,
+                        vec![node.id, mask.source],
+                        Some("masks"),
+                        format!(
+                            "two of this node's masks name {names}, and a union with \
+                             itself is the first entry"
+                        ),
+                    );
+                }
+                if mask.source == node.id {
+                    self.violate(
+                        Rule::MaskSourceIsAPart,
+                        vec![node.id],
+                        Some("masks"),
+                        String::from("a node masking itself is circular and has no reading"),
+                    );
+                    continue;
+                }
+                if self.targets_an_unfamiliar_kind(mask.source) {
+                    continue;
+                }
+                let Some(source) = self.nodes.get(&mask.source) else {
+                    // Naming nothing at all is `references`'s.
+                    continue;
+                };
+                if matches!(source.body, NodeBody::Part(_)) {
+                    continue;
+                }
+                let names = mask.source.0;
+                let found_kind = source.body.kind();
+                self.violate(
+                    Rule::MaskSourceIsAPart,
+                    vec![node.id, mask.source],
+                    Some("masks"),
+                    format!(
+                        "names {names}, which is a {}; only a part's evaluated \
+                         geometry can restrict",
+                        found_kind.as_str()
+                    ),
+                );
+            }
+        }
+    }
+
+    /// Every stored `opacity` is at or above zero and at or below one
+    /// (`VAL-34`) — the node's own, and every value an `opacity` binding
+    /// stores.
+    ///
+    /// **Two rules over the two sites**, because a rejection sends a rigger to
+    /// the node or to the binding and never to both; see
+    /// [`Rule::OpacityBindingValueWithinRange`].
+    ///
+    /// **Finiteness is not here**, as it is not in [`Checks::cages`]: a
+    /// non-finite opacity is [`Rule::NumbersFinite`]'s, reached by the walk
+    /// over every stored number. The comparisons below are written to measure
+    /// only a finite value, so one defect names one rule.
+    fn opacities(&mut self) {
+        let puppet = self.puppet;
+        for node in &puppet.nodes {
+            let Some(opacity) = node.body.opacity() else {
+                continue;
+            };
+            if in_range(opacity) {
+                continue;
+            }
+            self.violate(
+                Rule::OpacityWithinRange,
+                vec![node.id],
+                Some("opacity"),
+                format!(
+                    "{opacity} is not at or above zero and at or below one, and a \
+                     stored rest value nobody can mean is refused rather than clamped"
+                ),
+            );
+        }
+
+        for binding in &puppet.bindings {
+            let BindingValues::Opacity(values) = &binding.values else {
+                continue;
+            };
+            for held in values {
+                if in_range(*held) {
+                    continue;
+                }
+                self.violate(
+                    Rule::OpacityBindingValueWithinRange,
+                    vec![binding.id, binding.target],
+                    Some("values"),
+                    format!(
+                        "{held} is not at or above zero and at or below one; the \
+                         composition clamps a factor the separable extension \
+                         completed, never one the file states"
+                    ),
+                );
+                break;
+            }
+        }
+    }
+
     /// Whether this identifier names a stored entry whose `kind` this build has
     /// never heard of.
     ///
@@ -1026,21 +1236,6 @@ impl<'a> Checks<'a> {
                             format!("names texture {names}, which the puppet does not carry"),
                         );
                     }
-                    // Against the whole stored tree, for the reason the parent
-                    // above it is: a mask naming a node of a kind this build
-                    // has never heard of names something the puppet carries
-                    // and round-trips (`UNK-1`), and refusing it would make
-                    // the file unopenable over material the format says to
-                    // preserve.
-                    if part.mask != Id::NONE && !self.tree.contains_key(&part.mask) {
-                        let names = part.mask.0;
-                        self.violate(
-                            Rule::ReferenceResolves,
-                            vec![node.id],
-                            Some("mask"),
-                            format!("names node {names}, which the puppet does not carry"),
-                        );
-                    }
                 }
                 NodeBody::Physics(physics) => {
                     if physics.output != Id::NONE && !self.parameters.contains_key(&physics.output)
@@ -1054,9 +1249,32 @@ impl<'a> Checks<'a> {
                         );
                     }
                 }
-                // A cage, a chain deformer and a composite reference
-                // nothing of their own; a joint names nothing either.
-                NodeBody::Cage(_) | NodeBody::ChainDeformer(_) | NodeBody::Composite => {}
+                // A cage and a chain deformer reference nothing of their own;
+                // a joint names nothing either. A composite's references are
+                // its masks, which every kind that carries them is checked for
+                // below.
+                NodeBody::Cage(_) | NodeBody::ChainDeformer(_) | NodeBody::Composite(_) => {}
+            }
+
+            // Against the whole stored tree, for the reason the parent above
+            // it is: a mask naming a node of a kind this build has never heard
+            // of names something the puppet carries and round-trips (`UNK-1`),
+            // and refusing it would make the file unopenable over material the
+            // format says to preserve.
+            //
+            // Read through [`NodeBody::masks`] rather than per kind, so that a
+            // part and a composite are checked by one walk — and a kind given
+            // masks later is checked without a branch being added here.
+            for mask in node.body.masks() {
+                if mask.source != Id::NONE && !self.tree.contains_key(&mask.source) {
+                    let names = mask.source.0;
+                    self.violate(
+                        Rule::ReferenceResolves,
+                        vec![node.id],
+                        Some("masks"),
+                        format!("names node {names}, which the puppet does not carry"),
+                    );
+                }
             }
         }
 
@@ -1343,6 +1561,15 @@ impl<'a> Checks<'a> {
                 BindingKind::Deformation => {
                     (node.and_then(points_of).is_some(), "a part or a cage")
                 }
+                // **A node that draws**, read from the containment table's
+                // `draws` column rather than from a list of kinds here, for the
+                // reason `points_of` is the one place that says which kinds own
+                // points: the rule and the stored form cannot disagree about
+                // which kinds carry an opacity at all.
+                BindingKind::Opacity => (
+                    node.is_some_and(|node| crate::draws(node.body.kind()) == Some(true)),
+                    "a part or a composite",
+                ),
                 BindingKind::Joint => (joint.is_some(), "a joint of a chain deformer"),
             };
             if admits || (node.is_none() && joint.is_none()) {
@@ -2057,6 +2284,12 @@ impl<'a> Checks<'a> {
 
         for node in &puppet.nodes {
             self.transform(node.id, "transform", &node.transform);
+            // Every stored number, which a node's own opacity is. Its *range*
+            // is [`Rule::OpacityWithinRange`]'s and this is the finite half,
+            // kept apart so that one defect names one rule.
+            if let Some(opacity) = node.body.opacity() {
+                self.number(node.id, "opacity", opacity);
+            }
             match &node.body {
                 NodeBody::Part(part) => self.mesh(node.id, &part.mesh),
                 NodeBody::Cage(cage) => self.pair(node.id, "extent", cage.extent),
@@ -2065,7 +2298,7 @@ impl<'a> Checks<'a> {
                         self.pair(joint.id, "position", joint.position);
                     }
                 }
-                NodeBody::Composite => {}
+                NodeBody::Composite(_) => {}
                 NodeBody::Physics(physics) => {
                     for constant in PhysicsConstant::ALL {
                         let held = match constant {
@@ -2112,6 +2345,11 @@ impl<'a> Checks<'a> {
                 // Both numbers a joint binding stores, and the length only
                 // where one is driven: the walk covers every stored number,
                 // and an absent length is not one.
+                BindingValues::Opacity(values) => {
+                    for held in values {
+                        self.number(binding.id, "values", *held);
+                    }
+                }
                 BindingValues::Joint(values) => {
                     for drive in values {
                         self.number(binding.id, "angle", drive.angle);
@@ -2252,7 +2490,7 @@ fn points_of(node: &Node) -> Option<usize> {
     match &node.body {
         NodeBody::Part(part) => Some(part.mesh.vertices.len()),
         NodeBody::Cage(cage) => Some(cage.points() as usize),
-        NodeBody::ChainDeformer(_) | NodeBody::Composite | NodeBody::Physics(_) => None,
+        NodeBody::ChainDeformer(_) | NodeBody::Composite(_) | NodeBody::Physics(_) => None,
     }
 }
 
@@ -2293,7 +2531,7 @@ fn cage_of(node: &Node) -> Option<&crate::puppet::Cage> {
 mod tests {
     use super::*;
     use crate::containment::may_contain;
-    use crate::puppet::OpaqueNode;
+    use crate::puppet::{Composite, OpaqueNode};
 
     /// Every constant the format defines has a stated range, which is the half
     /// of `VAL-25` that holds before a file is read.
@@ -2431,7 +2669,9 @@ mod tests {
             mesh: mesh(3),
             texture: Id(10),
             texture_flip: TextureFlip::default(),
-            mask: Id::NONE,
+            opacity: crate::puppet::DEFAULT_OPACITY,
+            blend_mode: crate::puppet::BlendMode::Normal,
+            masks: Vec::new(),
             provenance: None,
         }
     }
@@ -2451,7 +2691,7 @@ mod tests {
             composition_mode: CompositionMode::Sum,
             declared_version: None,
             nodes: vec![
-                node(2, 0, NodeBody::Composite),
+                node(2, 0, NodeBody::Composite(Composite::default())),
                 node(3, 2, NodeBody::Part(part())),
                 node(4, 2, NodeBody::Physics(physics())),
             ],
@@ -3105,6 +3345,10 @@ mod tests {
         let admitted: &[(BindingKind, &[u64])] = &[
             (BindingKind::Transform, &[2, 3, 4]),
             (BindingKind::Deformation, &[]),
+            // Node 2 is the composite, which is the only kind in this subject
+            // that draws — a chain deformer and a physics node draw nothing of
+            // their own, so neither has an opacity to drive.
+            (BindingKind::Opacity, &[2]),
             (BindingKind::Joint, &[80, 81, 82]),
         ];
         assert_eq!(admitted.len(), BindingKind::ALL.len());
@@ -3121,6 +3365,7 @@ mod tests {
                     BindingKind::Deformation => {
                         BindingValues::Deformation(vec![vec![[0.0, 0.0]; 3]; 3])
                     }
+                    BindingKind::Opacity => BindingValues::Opacity(vec![1.0, 1.0, 1.0]),
                     BindingKind::Joint => puppet.bindings[0].values.clone(),
                 };
                 let named = rules(&puppet);
@@ -3181,7 +3426,7 @@ mod tests {
 
         let mut empty_reference = subject();
         if let NodeBody::Part(part) = &mut empty_reference.nodes[1].body {
-            part.mask = Id::NONE;
+            part.masks.clear();
         }
         assert_eq!(rules(&empty_reference), Vec::new());
     }
@@ -3241,8 +3486,12 @@ mod tests {
     #[test]
     fn a_cycle_is_rejected_and_the_walk_terminates() {
         let mut broken = subject();
-        broken.nodes.push(node(5, 6, NodeBody::Composite));
-        broken.nodes.push(node(6, 5, NodeBody::Composite));
+        broken
+            .nodes
+            .push(node(5, 6, NodeBody::Composite(Composite::default())));
+        broken
+            .nodes
+            .push(node(6, 5, NodeBody::Composite(Composite::default())));
         assert_names(&broken, Rule::TreeAcyclic);
     }
 
@@ -3273,7 +3522,7 @@ mod tests {
             NodeKind::Part => NodeBody::Part(part()),
             NodeKind::Cage => NodeBody::Cage(cage()),
             NodeKind::ChainDeformer => NodeBody::ChainDeformer(chain()),
-            NodeKind::Composite => NodeBody::Composite,
+            NodeKind::Composite => NodeBody::Composite(Composite::default()),
             NodeKind::Physics => NodeBody::Physics(physics()),
         };
 
@@ -3282,7 +3531,7 @@ mod tests {
                 let mut puppet = subject();
                 puppet.bindings.clear();
                 puppet.nodes = vec![
-                    node(2, 0, NodeBody::Composite),
+                    node(2, 0, NodeBody::Composite(Composite::default())),
                     node(3, 2, body(*parent)),
                     node(4, 3, body(*child)),
                 ];
@@ -3322,7 +3571,7 @@ mod tests {
         let mut held = subject();
         held.bindings.clear();
         held.nodes = vec![
-            node(2, 0, NodeBody::Composite),
+            node(2, 0, NodeBody::Composite(Composite::default())),
             node(4, 3, NodeBody::Part(part())),
         ];
         held.preserved.opaque_nodes = vec![opaque(3, 2)];
@@ -3337,7 +3586,7 @@ mod tests {
         let mut inside_physics = subject();
         inside_physics.bindings.clear();
         inside_physics.nodes = vec![
-            node(2, 0, NodeBody::Composite),
+            node(2, 0, NodeBody::Composite(Composite::default())),
             node(3, 2, NodeBody::Physics(physics())),
         ];
         inside_physics.preserved.opaque_nodes = vec![opaque(5, 3)];
@@ -3398,7 +3647,10 @@ mod tests {
         let NodeBody::Part(held) = &mut masked.nodes[1].body else {
             panic!("node 3 is a part")
         };
-        held.mask = Id(9);
+        held.masks = vec![crate::puppet::Mask {
+            source: Id(9),
+            invert: false,
+        }];
         assert_eq!(rules(&masked), Vec::new());
 
         // And the converse still holds: a target naming nothing at all is
@@ -3424,7 +3676,10 @@ mod tests {
 
         let mut mask = subject();
         if let NodeBody::Part(part) = &mut mask.nodes[1].body {
-            part.mask = missing;
+            part.masks = vec![crate::puppet::Mask {
+                source: missing,
+                invert: false,
+            }];
         }
         assert_names(&mask, Rule::ReferenceResolves);
 
@@ -3458,7 +3713,7 @@ mod tests {
     fn a_physics_node_driving_its_own_ancestors_binding_is_valid() {
         let mut puppet = subject();
         puppet.nodes = vec![
-            node(2, 0, NodeBody::Composite),
+            node(2, 0, NodeBody::Composite(Composite::default())),
             node(3, 2, NodeBody::Cage(cage())),
             node(4, 3, NodeBody::Physics(physics())),
         ];
@@ -4617,7 +4872,7 @@ mod tests {
     /// conditionals — and each branch must carry that kind's key set.
     #[test]
     fn the_schemas_node_branches_match_the_kinds_the_reader_knows() {
-        use crate::decode::{CAGE_KEYS, PART_KEYS, PHYSICS_KEYS};
+        use crate::decode::{CAGE_KEYS, COMPOSITE_KEYS, PART_KEYS, PHYSICS_KEYS};
 
         let schema = schema();
         let node = schema
@@ -4656,7 +4911,7 @@ mod tests {
         for (kind, keys) in [
             ("part", PART_KEYS),
             ("cage", CAGE_KEYS),
-            ("composite", &[] as &[&str]),
+            ("composite", COMPOSITE_KEYS),
             ("physics", PHYSICS_KEYS),
         ] {
             let branch = branches
@@ -4753,6 +5008,12 @@ mod tests {
         Rule::BindingTargetKindAdmits,
         Rule::JointLengthPositive,
         Rule::JointLengthNotOnALastJoint,
+        Rule::FieldOnAKindThatDrawsNothing,
+        Rule::OpacityWithinRange,
+        Rule::OpacityBindingValueWithinRange,
+        Rule::MaskSourceIsAPart,
+        Rule::MaskSourcesDistinct,
+        Rule::NeverBothMaskAndMasks,
     ];
 
     /// [`EVERY_RULE`] really is every rule: the `match` is exhaustive, so a
@@ -4805,6 +5066,12 @@ mod tests {
                 Rule::BindingTargetKindAdmits => "",
                 Rule::JointLengthPositive => "",
                 Rule::JointLengthNotOnALastJoint => "",
+                Rule::FieldOnAKindThatDrawsNothing => "",
+                Rule::OpacityWithinRange => "",
+                Rule::OpacityBindingValueWithinRange => "",
+                Rule::MaskSourceIsAPart => "",
+                Rule::MaskSourcesDistinct => "",
+                Rule::NeverBothMaskAndMasks => "",
             };
         }
         let mut names: Vec<&str> = EVERY_RULE.iter().map(|rule| rule.as_str()).collect();

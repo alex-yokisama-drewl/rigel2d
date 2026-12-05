@@ -131,6 +131,16 @@ impl StoredKind {
 pub struct Declaration {
     /// The inhabitant this row declares.
     pub kind: StoredKind,
+    /// Whether a node of this kind **draws** — the *Draws* column of
+    /// `docs/format.md`'s node table.
+    ///
+    /// A part draws its mesh and a composite draws its children to an offscreen
+    /// buffer; a cage, a chain deformer, a physics node and a kind this build
+    /// has never heard of draw **nothing of their own**. This is what decides
+    /// whether a node may carry an `opacity` and a `blend_mode`: on a kind that
+    /// draws nothing those could only mean *everything beneath it*, which is
+    /// the composite's job and is a different thing (`OPA-4`).
+    pub draws: bool,
     /// Whether a node of this kind may be the puppet's root.
     pub may_be_root: bool,
     /// The kinds a node of this kind may contain directly.
@@ -174,31 +184,37 @@ const ANY_KIND: &[StoredKind] = StoredKind::INHABITANTS;
 pub const DECLARATIONS: &[Declaration] = &[
     Declaration {
         kind: StoredKind::Known(NodeKind::Part),
+        draws: true,
         may_be_root: false,
         may_contain: &[],
     },
     Declaration {
         kind: StoredKind::Known(NodeKind::Cage),
+        draws: false,
         may_be_root: true,
         may_contain: ANY_KIND,
     },
     Declaration {
         kind: StoredKind::Known(NodeKind::ChainDeformer),
+        draws: false,
         may_be_root: false,
         may_contain: ANY_KIND,
     },
     Declaration {
         kind: StoredKind::Known(NodeKind::Composite),
+        draws: true,
         may_be_root: true,
         may_contain: ANY_KIND,
     },
     Declaration {
         kind: StoredKind::Known(NodeKind::Physics),
+        draws: false,
         may_be_root: false,
         may_contain: &[StoredKind::Known(NodeKind::Physics)],
     },
     Declaration {
         kind: StoredKind::Unfamiliar,
+        draws: false,
         may_be_root: false,
         may_contain: ANY_KIND,
     },
@@ -257,6 +273,23 @@ pub fn may_be_root(kind: NodeKind) -> Option<bool> {
 /// [`may_be_root`] over every inhabitant of the stored field.
 pub fn may_be_root_stored(kind: StoredKind) -> Option<bool> {
     Some(declaration(kind)?.may_be_root)
+}
+
+/// Whether a node of this kind draws, read from the declaration.
+///
+/// `None` means nobody has stated an answer, which **fails the check** rather
+/// than meaning *no* — [`may_contain`]'s rule, for the same reason: a kind
+/// added later must arrive with a stated answer. What the answer decides is
+/// whether the kind may carry an `opacity` and a `blend_mode`
+/// (`docs/format.md`, *Opacity and blend mode*).
+pub fn draws(kind: NodeKind) -> Option<bool> {
+    draws_stored(StoredKind::Known(kind))
+}
+
+/// [`draws`] over every inhabitant of the stored field. The unfamiliar one
+/// draws nothing of its own, which is the row `UNK-5` asks to be declared.
+pub fn draws_stored(kind: StoredKind) -> Option<bool> {
+    Some(declaration(kind)?.draws)
 }
 
 #[cfg(test)]

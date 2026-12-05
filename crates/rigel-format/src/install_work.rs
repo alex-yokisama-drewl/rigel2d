@@ -127,7 +127,7 @@ pub(crate) fn points_owned(node: &Node) -> u64 {
     match &node.body {
         NodeBody::Part(part) => part.mesh.vertices.len() as u64,
         NodeBody::Cage(cage) => cage.points(),
-        NodeBody::ChainDeformer(_) | NodeBody::Composite | NodeBody::Physics(_) => 0,
+        NodeBody::ChainDeformer(_) | NodeBody::Composite(_) | NodeBody::Physics(_) => 0,
     }
 }
 
@@ -179,7 +179,7 @@ fn per_point_cost(node: &Node) -> u64 {
     match &node.body {
         NodeBody::Cage(_) => 1,
         NodeBody::ChainDeformer(chain) => chain.joints.len().max(1) as u64,
-        NodeBody::Part(_) | NodeBody::Composite | NodeBody::Physics(_) => 0,
+        NodeBody::Part(_) | NodeBody::Composite(_) | NodeBody::Physics(_) => 0,
     }
 }
 
@@ -275,7 +275,7 @@ impl Tree {
 pub(crate) fn is_deformer(node: &Node) -> bool {
     match &node.body {
         NodeBody::Cage(_) | NodeBody::ChainDeformer(_) => true,
-        NodeBody::Part(_) | NodeBody::Composite | NodeBody::Physics(_) => false,
+        NodeBody::Part(_) | NodeBody::Composite(_) | NodeBody::Physics(_) => false,
     }
 }
 
@@ -331,6 +331,8 @@ fn components_of(binding: &Binding) -> u64 {
             .max()
             .unwrap_or(0)
             .saturating_mul(2),
+        // One opacity.
+        BindingValues::Opacity(_) => 1,
         // An angle, and a length scale where one is driven.
         BindingValues::Joint(_) => 2,
     }
@@ -376,7 +378,7 @@ fn grid_span(parameter: &Parameter) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::puppet::{Axis, AxisPolarity, Cage, Keypoint, Mesh, Part, Transform};
+    use crate::puppet::{Axis, AxisPolarity, Cage, Composite, Keypoint, Mesh, Part, Transform};
 
     fn node(id: u64, parent: u64, body: NodeBody) -> Node {
         Node {
@@ -402,7 +404,9 @@ mod tests {
             },
             texture: Id(1),
             texture_flip: Default::default(),
-            mask: Id::NONE,
+            opacity: crate::puppet::DEFAULT_OPACITY,
+            blend_mode: crate::puppet::BlendMode::Normal,
+            masks: Vec::new(),
             provenance: None,
         })
     }
@@ -445,7 +449,7 @@ mod tests {
     #[test]
     fn a_point_is_charged_once_per_enclosing_deformer() {
         let nodes = vec![
-            node(1, 0, NodeBody::Composite),
+            node(1, 0, NodeBody::Composite(Composite::default())),
             node(2, 1, cage(2, 2)),
             node(3, 2, cage(2, 2)),
             node(4, 3, part(10)),
@@ -467,7 +471,7 @@ mod tests {
     fn a_node_owning_no_points_is_charged_for_its_origin() {
         let bare = vec![node(1, 0, cage(2, 2))];
         for empty in [
-            NodeBody::Composite,
+            NodeBody::Composite(Composite::default()),
             NodeBody::ChainDeformer(crate::puppet::ChainDeformer { joints: Vec::new() }),
         ] {
             let mut nodes = bare.clone();

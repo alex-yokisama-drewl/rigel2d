@@ -404,20 +404,68 @@ pub enum NodeBody {
     /// exception in each (`DEF-1`).
     ChainDeformer(ChainDeformer),
     /// Renders its children to a buffer so blending and masking apply to the
-    /// group. Carries nothing of its own.
-    Composite,
+    /// group.
+    ///
+    /// **It carries the same three drawing fields a part does** — an opacity, a
+    /// blend mode and any masks — because a composite is the other kind that
+    /// draws (`docs/format.md`, *Opacity and blend mode*). A composite's
+    /// opacity applies to the composed group, which is what makes fading a
+    /// group different from fading each of its members.
+    Composite(Composite),
     /// Simulated motion anchored in the tree. Contains only physics.
     Physics(PhysicsNode),
 }
 
 impl NodeBody {
+    /// This node's opacity, or `None` for a kind that draws nothing of its own.
+    ///
+    /// `None` is *the question does not apply to this kind* and never *fully
+    /// opaque*: a cage, a chain deformer and a physics node carry no opacity at
+    /// all, and a file putting one on them is refused
+    /// (`docs/format.md`, *Opacity and blend mode*).
+    pub fn opacity(&self) -> Option<f64> {
+        match self {
+            NodeBody::Part(part) => Some(part.opacity),
+            NodeBody::Composite(composite) => Some(composite.opacity),
+            _ => None,
+        }
+    }
+
+    /// This node's blend mode, under [`NodeBody::opacity`]'s rule for `None`.
+    pub fn blend_mode(&self) -> Option<&BlendMode> {
+        match self {
+            NodeBody::Part(part) => Some(&part.blend_mode),
+            NodeBody::Composite(composite) => Some(&composite.blend_mode),
+            _ => None,
+        }
+    }
+
+    /// The masks restricting this node. Empty for a kind that carries none, so
+    /// a walk over every node's masks needs no match of its own.
+    pub fn masks(&self) -> &[Mask] {
+        match self {
+            NodeBody::Part(part) => &part.masks,
+            NodeBody::Composite(composite) => &composite.masks,
+            _ => &[],
+        }
+    }
+
+    /// The masks restricting this node, to edit.
+    pub fn masks_mut(&mut self) -> Option<&mut Vec<Mask>> {
+        match self {
+            NodeBody::Part(part) => Some(&mut part.masks),
+            NodeBody::Composite(composite) => Some(&mut composite.masks),
+            _ => None,
+        }
+    }
+
     /// Which kind this is, for the containment table ([`crate::may_contain`]).
     pub fn kind(&self) -> NodeKind {
         match self {
             NodeBody::Part(_) => NodeKind::Part,
             NodeBody::Cage(_) => NodeKind::Cage,
             NodeBody::ChainDeformer(_) => NodeKind::ChainDeformer,
-            NodeBody::Composite => NodeKind::Composite,
+            NodeBody::Composite(_) => NodeKind::Composite,
             NodeBody::Physics(_) => NodeKind::Physics,
         }
     }
@@ -438,11 +486,128 @@ pub struct Part {
     /// Stored on this part's reference to that texture, per axis, so two parts
     /// may share one drawing with one of them reversed (`FLIP-1`, `FLIP-2`).
     pub texture_flip: TextureFlip,
-    /// The part that restricts where this one draws, or [`Id::NONE`].
-    pub mask: Id,
+    /// How transparent this part is. [`DEFAULT_OPACITY`] when the file carries
+    /// none, which is the whole stored form of the default (`OPA-2`).
+    pub opacity: f64,
+    /// How this part combines with what is drawn beneath it.
+    pub blend_mode: BlendMode,
+    /// The parts whose evaluated geometry restrict where this one draws.
+    ///
+    /// **An array since minor 3.2**, replacing the single `mask` field: several
+    /// masks on one node **union**, so their order cannot matter and the
+    /// canonical writer sorts them by [`Mask::source`] (`MASK-1`, `MASK-3`).
+    /// Empty is unmasked, and is the absent form.
+    pub masks: Vec<Mask>,
     /// Where this part's artwork came from. Never a path, a username or a
     /// machine name, and never resolved (`FILE-5`, `CANON-2`, `EXEC-1`).
     pub provenance: Option<Provenance>,
+}
+
+/// A node that renders its children to a buffer so blending and masking apply
+/// to the group.
+///
+/// It owns no geometry, so the three fields below are the whole of it. They are
+/// spelled out here rather than shared with [`Part`] through a type of their
+/// own because `docs/vocabulary.md` sanctions no term for *the drawing state a
+/// node carries*, and a term invented by an implementer does not propagate — it
+/// collides. [`NodeBody::opacity`], [`NodeBody::blend_mode`] and
+/// [`NodeBody::masks`] are how the two are read together.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Composite {
+    /// How transparent the **composed group** is — not each child separately,
+    /// which is what makes a composite's opacity a different thing from an
+    /// opacity on each of its members.
+    pub opacity: f64,
+    /// How the composed group combines with what is drawn beneath it.
+    pub blend_mode: BlendMode,
+    /// The parts whose evaluated geometry restrict where the group draws.
+    ///
+    /// **What may be masked is wider than what may mask**: the target is the
+    /// node carrying the array, which is a part or a composite, and a
+    /// [`Mask::source`] is always a part (`MASK-4`).
+    pub masks: Vec<Mask>,
+}
+
+impl Default for Composite {
+    /// Fully opaque, `normal`, unmasked — **the absent form of all three**,
+    /// which is why this is written out rather than derived: a derived
+    /// `Default` would make an opacity of zero the default and invert what
+    /// absence means.
+    fn default() -> Self {
+        Composite {
+            opacity: DEFAULT_OPACITY,
+            blend_mode: BlendMode::Normal,
+            masks: Vec::new(),
+        }
+    }
+}
+
+/// The opacity a node carries when the file states none: fully opaque.
+///
+/// `docs/format.md`, *Opacity and blend mode*: **absence is the stored form of
+/// the default and no flag sits beside it**, so this is the value the reader
+/// supplies and the value the writer omits. One constant, so the two cannot
+/// disagree about what *absent* meant.
+pub const DEFAULT_OPACITY: f64 = 1.0;
+
+/// The arithmetic by which a part or a composite combines with what is already
+/// drawn beneath it.
+///
+/// **Open**, per *An unfamiliar value in a field this build knows* — see
+/// [`AxisPolarity::Unfamiliar`] for what that variant means and when it is
+/// legal. A mode this build has never heard of is **inert**, which here means
+/// the node is drawn as though the field were absent and the user is warned
+/// naming the part; the token is written back verbatim (`UNF-2`, `MSG-3`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub enum BlendMode {
+    /// Source over destination. The default, and the absent form.
+    #[default]
+    Normal,
+    Multiply,
+    Screen,
+    /// A mode this build has never heard of, carrying its token verbatim.
+    Unfamiliar(String),
+}
+
+impl BlendMode {
+    /// Every mode the format defines, in the order `docs/format.md` lists them.
+    ///
+    /// **The modes the format defines, not every inhabitant of the stored
+    /// field**: the unfamiliar one carries a token and cannot be a member of a
+    /// list of constants. [`crate::NodeKind::ALL`]'s shape, for the same
+    /// reason.
+    pub const ALL: &'static [BlendMode] =
+        &[BlendMode::Normal, BlendMode::Multiply, BlendMode::Screen];
+
+    /// The stored token, which is **part of the wire contract**
+    /// (`docs/format.md`): a third-party writer spells these exactly. The
+    /// unfamiliar inhabitant answers with the token it arrived carrying, which
+    /// is what makes writing it back verbatim the same code path as writing any
+    /// other.
+    pub fn as_str(&self) -> &str {
+        match self {
+            BlendMode::Normal => "normal",
+            BlendMode::Multiply => "multiply",
+            BlendMode::Screen => "screen",
+            BlendMode::Unfamiliar(token) => token,
+        }
+    }
+}
+
+/// One entry of a node's `masks`: the part whose evaluated geometry restricts
+/// where that node draws, and whether the restriction is inverted.
+///
+/// A mask is a **reference**, never a node kind (`docs/vocabulary.md`), and the
+/// reference is held by the node that is masked — so deleting the masking part
+/// leaves the masked node unmasked rather than the other way round.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Mask {
+    /// The identifier of the **part** that restricts. Never a composite and
+    /// never a deformer, and never the node carrying this entry (`MASK-4`).
+    pub source: Id,
+    /// Whether the restriction is inverted. **Written only when true**, so *not
+    /// inverted* has exactly one stored form (`MASK-2`).
+    pub invert: bool,
 }
 
 /// A node that bends everything beneath it with a regular grid of points.
@@ -743,6 +908,15 @@ pub enum BindingKind {
     Transform,
     /// Per-vertex offsets on a mesh.
     Deformation,
+    /// Drives a node's **opacity**, which is a node that draws — a part or a
+    /// composite.
+    ///
+    /// One opacity per keypoint, and the contributions **multiply** rather than
+    /// summing: *no change* is then `1`, which is how every rigger thinks about
+    /// opacity, and the result stays in range for free because every factor is
+    /// already within `[0, 1]`. The carve-out scale already has
+    /// (`docs/evaluation.md`, stage 4).
+    Opacity,
     /// Drives **one joint** of a chain deformer, by angle and optionally by a
     /// scale on the length of the link leaving it.
     ///
@@ -761,6 +935,7 @@ impl BindingKind {
     pub const ALL: &'static [BindingKind] = &[
         BindingKind::Transform,
         BindingKind::Deformation,
+        BindingKind::Opacity,
         BindingKind::Joint,
     ];
 
@@ -770,6 +945,7 @@ impl BindingKind {
         match self {
             BindingKind::Transform => "transform",
             BindingKind::Deformation => "deformation",
+            BindingKind::Opacity => "opacity",
             BindingKind::Joint => "joint",
         }
     }
@@ -782,6 +958,8 @@ pub enum BindingValues {
     Transform(Vec<Transform>),
     /// Per keypoint, one offset per vertex of the target's mesh.
     Deformation(Vec<Vec<[f64; 2]>>),
+    /// One opacity per keypoint, each a factor the composition multiplies.
+    Opacity(Vec<f64>),
     /// Per keypoint, what the parameter does to the joint at that keypoint.
     Joint(Vec<JointDrive>),
 }
@@ -816,6 +994,7 @@ impl BindingValues {
         match self {
             BindingValues::Transform(values) => values.len(),
             BindingValues::Deformation(values) => values.len(),
+            BindingValues::Opacity(values) => values.len(),
             BindingValues::Joint(values) => values.len(),
         }
     }
@@ -1101,6 +1280,44 @@ pub struct ExtensionEntry {
 mod tests {
     use super::*;
 
+    /// [`BlendMode::ALL`] really is every mode the format defines.
+    ///
+    /// The `match` is the point and the value is not: it is exhaustive, so a
+    /// mode added to the enum stops this compiling until somebody comes here
+    /// — and the list beside it is what the **reader** derives its accepted
+    /// tokens from, so the new mode is accepted from a file the moment it is
+    /// listed. `Rule`'s `EVERY_RULE` is the same mechanism for the same
+    /// reason.
+    ///
+    /// **The unfamiliar inhabitant is deliberately not in the list.** It
+    /// carries a token rather than being a constant, and what it means is
+    /// *not one of these* — a list containing it could match anything.
+    #[test]
+    fn every_blend_mode_the_format_defines_is_listed() {
+        let mut listed = Vec::new();
+        for mode in BlendMode::ALL {
+            let token = match mode {
+                BlendMode::Normal => "normal",
+                BlendMode::Multiply => "multiply",
+                BlendMode::Screen => "screen",
+                BlendMode::Unfamiliar(_) => {
+                    panic!("the unfamiliar inhabitant is not a mode the format defines")
+                }
+            };
+            assert_eq!(
+                mode.as_str(),
+                token,
+                "the stored token is the wire contract"
+            );
+            listed.push(token);
+        }
+        assert_eq!(
+            listed,
+            vec!["normal", "multiply", "screen"],
+            "every mode is listed once, in the order docs/format.md lists them"
+        );
+    }
+
     fn transform() -> Transform {
         Transform {
             translation: [0.0, 0.0],
@@ -1135,7 +1352,7 @@ mod tests {
                     parent: Id::NONE,
                     name: "root".to_owned(),
                     transform: transform(),
-                    body: NodeBody::Composite,
+                    body: NodeBody::Composite(Composite::default()),
                     extensions: Extensions::default(),
                 },
                 Node {
@@ -1175,7 +1392,9 @@ mod tests {
                         mesh: mesh(),
                         texture: Id(7),
                         texture_flip: TextureFlip::default(),
-                        mask: Id::NONE,
+                        opacity: DEFAULT_OPACITY,
+                        blend_mode: BlendMode::Normal,
+                        masks: Vec::new(),
                         provenance: None,
                     }),
                     extensions: Extensions::default(),

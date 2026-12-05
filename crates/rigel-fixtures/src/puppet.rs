@@ -12,13 +12,33 @@ use crate::json::Doc;
 
 /// The format version this build knows.
 ///
-/// The minor is 1 rather than 0 because `rigged:old-version` has to declare "an
-/// earlier version this build upgrades" (VER-4), and an earlier *minor* only
-/// exists if the current one is not the first. README.md carries the note. That
-/// held at 1.1 and at 2.1 and it holds again at 3.1: a major bump does not
-/// retire VER-4, so the first *usable* minor of a major is 1.
+/// **3.2** carries an opacity and a blend mode on a part and a composite, and a
+/// node's masks as a bounded array rather than one reference. It has never been
+/// `x.0`, because `rigged:old-version` has to declare "an earlier version this
+/// build upgrades" (VER-4) and an earlier *minor* only exists if the current one
+/// is not the first. README.md carries the note. That held at 1.1 and at 2.1 and
+/// it holds again here: a major bump does not retire VER-4, so the first
+/// *usable* minor of a major is 1.
 pub const VERSION_MAJOR: u64 = 3;
-pub const VERSION_MINOR: u64 = 1;
+pub const VERSION_MINOR: u64 = 2;
+
+/// The opacity `rigged`'s **face part** carries, and the blend mode beside it.
+///
+/// Below one and **different from the composite's**, with a different mode, so
+/// that no two nodes in the fixture carry the same pair: a build holding one
+/// opacity or one blend mode per puppet has nowhere to put what the file
+/// carries (`OPA-1`).
+pub const FACE_OPACITY: f64 = 0.6;
+/// The opacity `rigged`'s **root composite** carries. See [`FACE_OPACITY`].
+pub const ROOT_OPACITY: f64 = 0.85;
+
+/// The provisional limit on **one node's `masks`**.
+///
+/// `masks` is a new stored collection at 3.2, sized from the file, so
+/// `LIM-8` requires a figure and `LIM-10` requires a fixture just over it.
+/// **The figure in `crates/rigel-format/src/limits.rs` must match this one**,
+/// or `rigged:masks-over-node-limit` stops being just over anything.
+pub const PROVISIONAL_MASKS_PER_NODE: usize = 320;
 
 /// The major the deformation model broke away from, and the one
 /// `superseded-part-deformer` declares.
@@ -108,6 +128,13 @@ pub const B_JOINT_ANGLE: u64 = 55;
 /// chain's last**, which has no link leaving it for a scale to apply to
 /// (`JNT-9`).
 pub const B_JOINT_LENGTH: u64 = 56;
+/// An **`opacity` binding** on the strand's highlight, reading the one
+/// parameter no transform and no deformation binding reads.
+///
+/// A third part, so that a build attaching an opacity binding to whichever node
+/// already carries one is visible. Its target draws, which is what the binding
+/// table admits for the kind (`OPA-5`).
+pub const B_HIGHLIGHT_OPACITY: u64 = 57;
 
 pub const A_IDLE: u64 = 60;
 pub const TR_HEAD: u64 = 61;
@@ -676,8 +703,15 @@ pub fn leaf_node(id: u64, kind: &str, name: &str, parent: u64) -> Value {
 }
 
 fn nodes() -> Vec<Value> {
-    // The root is a composite, which is a kind that contains.
-    let root = node(N_ROOT, "composite", "root", 0, identity());
+    // The root is a composite, which is a kind that contains — and, since 3.2,
+    // a kind that draws: it carries an opacity and a blend mode of its own,
+    // which apply to the composed group rather than to each child.
+    let mut root = node(N_ROOT, "composite", "root", 0, identity());
+    {
+        let object = root.as_object_mut().unwrap();
+        object.insert("opacity".into(), json!(ROOT_OPACITY));
+        object.insert("blend_mode".into(), json!("screen"));
+    }
 
     // A cage with two part children, and the physics subtree under it. Its
     // rest points are not stored: they are regular by construction, evenly
@@ -704,6 +738,10 @@ fn nodes() -> Vec<Value> {
         let object = face.as_object_mut().unwrap();
         object.insert("texture".into(), json!(T_FACE));
         object.insert("mesh".into(), quad(64.0, 64.0));
+        // An opacity below one and a blend mode, neither of them the pair the
+        // root composite carries.
+        object.insert("opacity".into(), json!(FACE_OPACITY));
+        object.insert("blend_mode".into(), json!("multiply"));
         object.insert(
             "provenance".into(),
             provenance(
@@ -745,7 +783,9 @@ fn nodes() -> Vec<Value> {
         object.insert("mesh".into(), quad(48.0, 16.0));
         // One part acting as a mask for another: the reference is held by the
         // part that is masked, so deleting the mask leaves this one unmasked.
-        object.insert("mask".into(), json!(N_FACE_MASK));
+        // Stored as a **one-entry array** — the shape 3.2 widened the single
+        // `mask` field to — and with no `invert`, which is absent when false.
+        object.insert("masks".into(), json!([{"source": N_FACE_MASK}]));
         object.insert(
             "provenance".into(),
             provenance(
@@ -1101,6 +1141,22 @@ fn bindings() -> Vec<Value> {
                 {"angle": -0.1, "length": 1.2},
                 {"angle": -0.12, "length": 1.25},
             ],
+        }),
+        // **An `opacity` binding**, reading `mouth_open` — the one parameter
+        // the transform and deformation bindings above do not read — against a
+        // part that draws. One opacity per keypoint, and that parameter
+        // declares two. Last, because `bindings` is in identifier order and
+        // this one's is the highest.
+        //
+        // The values are factors the composition **multiplies**, so the one
+        // that changes nothing is `1` rather than `0`; this one fades the
+        // highlight as the mouth opens.
+        json!({
+            "id": B_HIGHLIGHT_OPACITY,
+            "kind": "opacity",
+            "parameter": P_MOUTH_OPEN,
+            "target": N_HAIR_HIGHLIGHT,
+            "values": [1.0, 0.4],
         }),
     ]
 }

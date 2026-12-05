@@ -399,6 +399,7 @@ pub fn all() -> Vec<Fixture> {
     chains(&mut c);
     joint_bindings(&mut c);
     install_work(&mut c);
+    drawing(&mut c);
     containers(&mut c);
     c.0
 }
@@ -714,6 +715,11 @@ fn chains(c: &mut Catalogue) {
         |doc| {
             let root = doc.node(N_ROOT);
             root.insert("kind".into(), json!("chain_deformer"));
+            // The members that belonged to it **as a composite**: a chain
+            // deformer draws nothing of its own, so carrying either would be a
+            // second defect and the rejection would name two rules.
+            root.remove("opacity");
+            root.remove("blend_mode");
             root.insert(
                 "joints".into(),
                 json!([
@@ -1692,7 +1698,8 @@ fn tree(c: &mut Catalogue) {
         Expect::Rejected,
         "a mask naming a node that is not there",
         |doc| {
-            doc.node(N_HAIR).insert("mask".into(), json!(9999));
+            doc.node(N_HAIR)
+                .insert("masks".into(), json!([{"source": 9999}]));
         },
     );
 
@@ -4692,6 +4699,372 @@ fn sparse_grid_transform_authored(doc: &mut Doc) {
         .push(transform_delta(-6.0, 24.0, 1.0, 2.0, 4.0));
 }
 
+// --------------------------------------- opacity composition (OPA-6 … OPA-8)
+
+// Identifiers for the opacity-composition fixtures, in a block of their own as
+// every fixture added after `rigged` takes. Keypoint identifiers run from a
+// base rather than being named one by one: no criterion names a keypoint of
+// these grids, and twenty-four constants nothing reads is twenty-four things
+// to keep in step.
+const PO_FADE_A: u64 = 1500;
+const PO_FADE_B: u64 = 1501;
+const BO_FADE_A: u64 = 1502;
+const BO_FADE_B: u64 = 1503;
+const KO_FADE_A_NONE: u64 = 1504;
+const KO_FADE_A_HALF: u64 = 1505;
+const KO_FADE_B_NONE: u64 = 1506;
+const KO_FADE_B_HALF: u64 = 1507;
+
+const PO_OVER: u64 = 1510;
+const BO_OVER: u64 = 1511;
+const KO_OVER_BASE: u64 = 1520;
+
+const PO_UNDER_A: u64 = 1560;
+const BO_UNDER_A: u64 = 1561;
+const KO_UNDER_A_BASE: u64 = 1570;
+const PO_UNDER_B: u64 = 1600;
+const BO_UNDER_B: u64 = 1601;
+const KO_UNDER_B_BASE: u64 = 1610;
+
+/// The stored opacity the opacity-composition fixtures give the hair part.
+///
+/// **Below one on purpose.** A build that ignores a node's own stored opacity
+/// and multiplies the bindings alone agrees with the rule wherever that value
+/// is `1` — which is every other node in this corpus — so the factor that
+/// catches it has to be one this fixture states.
+const HAIR_OPACITY: f64 = 0.5;
+
+/// `rigged:opacity-multi`: one part, a stored opacity below one, and two
+/// `opacity` bindings on two different parameters.
+///
+/// `rigged`'s own opacity binding cannot fail `OPA-6`: it is a single binding
+/// on a node whose stored opacity is absent and therefore `1`, so the product,
+/// the product over the bindings alone, and a build that keeps only the last
+/// contribution all agree there.
+///
+/// The part is the **hair**, which carries no other binding, so what a test
+/// reads on it is these two bindings and the stored value and nothing else.
+///
+/// # The numbers, and why these
+///
+/// Stored opacity `0.5`; each binding stores `1` at its neutral keypoint and
+/// `0.5` at its other one. At the far keypoints the three readings are:
+///
+/// ```text
+/// the product        0.5 × 0.5 × 0.5 = 0.125   ← the rule
+/// the bindings alone       0.5 × 0.5 = 0.25    ← the stored value ignored
+/// a sum              0.5 + 0.5 + 0.5 = 1.5     ← opacity read as additive
+/// ```
+///
+/// Three different numbers, so each wrong build lands where the others do not,
+/// and every one is exactly representable in `f32` — so the criteria are
+/// equalities rather than tolerances.
+///
+/// At the neutral keypoints both contributions are `1` and the result is the
+/// stored `0.5` exactly, which is `OPA-7`. Under the additive reading it would
+/// be `2.5` there, and the part a rigger left alone would be the brightest
+/// thing on screen.
+fn opacity_multi(doc: &mut Doc) {
+    doc.node(N_HAIR)
+        .insert("opacity".into(), json!(HAIR_OPACITY));
+
+    for (parameter, name, neutral, far) in [
+        (PO_FADE_A, "fade_a", KO_FADE_A_NONE, KO_FADE_A_HALF),
+        (PO_FADE_B, "fade_b", KO_FADE_B_NONE, KO_FADE_B_HALF),
+    ] {
+        push_parameter(
+            doc,
+            json!({
+                "axes": [{"polarity": "unipolar", "range": [0.0, 1.0]}],
+                "id": parameter,
+                "keypoints": [
+                    {"id": neutral, "neutral": true, "position": [0.0]},
+                    {"id": far, "position": [1.0]},
+                ],
+                "name": name,
+            }),
+        );
+    }
+
+    for (binding, parameter) in [(BO_FADE_A, PO_FADE_A), (BO_FADE_B, PO_FADE_B)] {
+        push_binding(
+            doc,
+            json!({
+                "id": binding,
+                "kind": "opacity",
+                "parameter": parameter,
+                "target": N_HAIR,
+                "values": [1.0, 0.5],
+            }),
+        );
+    }
+
+    expect_evaluation(
+        doc,
+        json!({
+            "node": N_HAIR,
+            "parameters": [PO_FADE_A, PO_FADE_B],
+            "stored_opacity": HAIR_OPACITY,
+            "cases": [
+                {
+                    "name": "both_contributions_change_nothing",
+                    "at": [0.0, 0.0],
+                    "expected": HAIR_OPACITY,
+                    "summed": 2.5,
+                },
+                {
+                    "name": "both_contributions_halve",
+                    "at": [1.0, 1.0],
+                    "expected": 0.125,
+                    "bindings_alone": 0.25,
+                    "summed": 1.5,
+                },
+                {
+                    "name": "one_contribution_halves",
+                    "at": [1.0, 0.0],
+                    "expected": 0.25,
+                    "bindings_alone": 0.5,
+                    "summed": 2.0,
+                },
+            ],
+        }),
+    );
+}
+
+/// The eight stored factors of `rigged:opacity-sparse-overshoot`, by `[u][v]`,
+/// with `(2, 2)` unstored and carrying no entry.
+///
+/// Every one is within `[0, 1]`, so the file is lawful and `VAL-39` has
+/// nothing to refuse: **the out-of-range factor this fixture is for is one
+/// nothing stores.**
+const OVERSHOOT_STORED: [[f64; 3]; 3] = [
+    [0.0, 0.0, 1.0],
+    [0.0, 1.0, 1.0],
+    [1.0, 0.75, f64::NAN], // the unstored position; never written
+];
+
+/// What the separable extension completes `(2, 2)` to. Derived by hand on
+/// [`opacity_sparse_overshoot`].
+const OVERSHOOT_FIT: f64 = 1.625;
+
+/// What completing `(2, 2)` from the three corners of its own cell gives
+/// instead — `GRID-4`'s wrong build, which this fixture separates too.
+const OVERSHOOT_LOCAL: f64 = 0.75;
+
+/// Appends a 3×3 grid with its far corner unstored, and an `opacity` binding
+/// on the hair part reading it.
+///
+/// **Three coordinates on each axis, so the grid is two cells wide and two
+/// cells tall.** `OPA-8`'s fixture row insists on it: the whole-parameter fit
+/// and the holding cell's shortcut agree on any grid small enough to hold one
+/// cell, so a one-cell fixture would exhibit the overshoot and fail to tell a
+/// per-cell build from a correct one.
+fn push_overshoot_grid(
+    doc: &mut Doc,
+    parameter: u64,
+    binding: u64,
+    keypoint_base: u64,
+    name: &str,
+    stored: &[[f64; 3]; 3],
+) {
+    let mut keypoints = Vec::new();
+    let mut values = Vec::new();
+    let mut next = keypoint_base;
+    for (u, row) in stored.iter().enumerate() {
+        for (v, value) in row.iter().enumerate() {
+            if u == 2 && v == 2 {
+                continue; // the position nobody authored
+            }
+            let mut keypoint = json!({"id": next, "position": [u as f64, v as f64]});
+            if u == 0 && v == 0 {
+                keypoint
+                    .as_object_mut()
+                    .expect("a keypoint is an object")
+                    .insert("neutral".into(), json!(true));
+            }
+            keypoints.push(keypoint);
+            values.push(json!(value));
+            next += 1;
+        }
+    }
+
+    push_parameter(
+        doc,
+        json!({
+            "axes": [
+                {"polarity": "unipolar", "range": [0.0, 2.0]},
+                {"polarity": "unipolar", "range": [0.0, 2.0]},
+            ],
+            "id": parameter,
+            "keypoints": keypoints,
+            "name": name,
+        }),
+    );
+    push_binding(
+        doc,
+        json!({
+            "id": binding,
+            "kind": "opacity",
+            "parameter": parameter,
+            "target": N_HAIR,
+            "values": values,
+        }),
+    );
+}
+
+/// `rigged:opacity-sparse-overshoot`: a lawful file whose **completed**
+/// opacity factor leaves `[0, 1]`.
+///
+/// The fixture `OPA-8` turns on, and the reason the clamp in
+/// `docs/evaluation.md` stage 4 sits on each factor **as it enters the
+/// product** rather than on the product afterwards.
+///
+/// # The grid
+///
+/// A 3×3 parameter with `(2, 2)` unstored, read by an `opacity` binding on the
+/// hair part, whose own stored opacity is [`HAIR_OPACITY`].
+///
+/// | | `v = 0` | `v = 1` | `v = 2` |
+/// |---|---|---|---|
+/// | `u = 0` | 0 | 0 | 1 |
+/// | `u = 1` | 0 | 1 | 1 |
+/// | `u = 2` | 1 | 0.75 | **nothing is stored** |
+///
+/// # The fit, by hand
+///
+/// Minimising `Σ (y − a(u) − b(v))²` over the eight stored positions under the
+/// gauge `b(0) = 0`. Writing `S(u)` for a row's stored sum and `T(v)` for a
+/// column's, `S = (1, 2, 1.75)` and `T = (1, 1.75, 2)`:
+///
+/// ```text
+/// b(1) = (T(1) − T(0)) / 3                  = 0.75 / 3 = 0.25
+/// a(2) = (S(2) − b(1)) / 2                  = 1.5 / 2  = 0.75
+/// a(0) = (S(0) − b(1) − b(2)) / 3
+/// a(1) = (S(1) − b(1) − b(2)) / 3
+/// a(0) + a(1) + a(2) = T(0) = 1
+///   ⇒ (2.5 − 2·b(2)) / 3 = 0.25             ⇒ b(2)     = 0.875
+/// a(0) = −1/24      a(1) = 7/24      a(2) = 18/24
+/// ```
+///
+/// All six normal equations check — every row's and every column's residuals
+/// sum to zero. **The unstored position takes `a(2) + b(2) = 1.625`**, above
+/// one, out of a file in which every stored number is inside `[0, 1]`. The
+/// fitted `a(0)` is itself negative, which costs nothing: a stored position
+/// evaluates to its stored value and never to the fit (`GRID-1`).
+///
+/// Completing the corner from its own cell gives
+/// `y(2,1) + y(1,2) − y(1,1) = 0.75 + 1 − 1 = 0.75` instead — in range, so it
+/// clamps to nothing and the per-cell build lands on a third number.
+///
+/// # The three readings, at `(2, 2)`
+///
+/// ```text
+/// each factor clamped   clamp(1.625) × 0.5 = 1 × 0.5 = 0.5      ← the rule
+/// the product clamped         1.625 × 0.5            = 0.8125   ← in range already
+/// completed per cell           0.75 × 0.5            = 0.375    ← GRID-4's build
+/// ```
+///
+/// **The result-clamping build is not caught by its own clamp**, which is the
+/// point: its product is inside `[0, 1]`, so nothing it does looks wrong from
+/// the inside. The part the rigger faded to half comes back at four fifths.
+fn opacity_sparse_overshoot(doc: &mut Doc) {
+    doc.node(N_HAIR)
+        .insert("opacity".into(), json!(HAIR_OPACITY));
+    push_overshoot_grid(
+        doc,
+        PO_OVER,
+        BO_OVER,
+        KO_OVER_BASE,
+        "fade_over",
+        &OVERSHOOT_STORED,
+    );
+
+    expect_evaluation(
+        doc,
+        json!({
+            "node": N_HAIR,
+            "parameters": [PO_OVER],
+            "stored_opacity": HAIR_OPACITY,
+            "at": [2.0, 2.0],
+            "completed_factor": OVERSHOOT_FIT,
+            "local_factor": OVERSHOOT_LOCAL,
+            "expected": 0.5,
+            "result_clamped": 0.8125,
+            "completed_per_cell": 0.375,
+        }),
+    );
+}
+
+/// `rigged:opacity-sparse-undershoot`: **two** completed factors, each below
+/// zero.
+///
+/// The sign case, and the reason it needs two bindings rather than one. With a
+/// single negative factor the two clamping points agree — clamping it gives
+/// `0 × 0.5 = 0` and clamping the product gives `−0.3125`, which clamps to `0`
+/// as well, so nothing separates them. **Two negatives multiply to a
+/// positive**, and the result-clamping build then brings back a part the
+/// rigger hid rather than merely brightening a faded one.
+///
+/// Each grid is [`opacity_sparse_overshoot`]'s with every stored value
+/// replaced by `1 − y`. A least-squares fit is affine-equivariant, so the
+/// fitted surface is `1 − f` and the completed corner is
+/// `1 − 1.625 = −0.625` — no second derivation, and the first one is checked
+/// by the symmetry. The per-cell completion is `1 − 0.75 = 0.25`.
+///
+/// # The three readings, at `(2, 2)` on both parameters
+///
+/// ```text
+/// each factor clamped   clamp(−0.625)² × 0.5 = 0 × 0 × 0.5 = 0           ← the rule
+/// the product clamped        (−0.625)² × 0.5 = 0.390625 × 0.5 = 0.1953125
+/// completed per cell            0.25² × 0.5                  = 0.03125
+/// ```
+fn opacity_sparse_undershoot(doc: &mut Doc) {
+    doc.node(N_HAIR)
+        .insert("opacity".into(), json!(HAIR_OPACITY));
+    let mirrored = {
+        let mut out = OVERSHOOT_STORED;
+        for (u, row) in out.iter_mut().enumerate() {
+            for (v, value) in row.iter_mut().enumerate() {
+                if !(u == 2 && v == 2) {
+                    *value = 1.0 - *value;
+                }
+            }
+        }
+        out
+    };
+    push_overshoot_grid(
+        doc,
+        PO_UNDER_A,
+        BO_UNDER_A,
+        KO_UNDER_A_BASE,
+        "fade_under_a",
+        &mirrored,
+    );
+    push_overshoot_grid(
+        doc,
+        PO_UNDER_B,
+        BO_UNDER_B,
+        KO_UNDER_B_BASE,
+        "fade_under_b",
+        &mirrored,
+    );
+
+    expect_evaluation(
+        doc,
+        json!({
+            "node": N_HAIR,
+            "parameters": [PO_UNDER_A, PO_UNDER_B],
+            "stored_opacity": HAIR_OPACITY,
+            "at": [2.0, 2.0],
+            "completed_factor": -0.625,
+            "local_factor": 0.25,
+            "expected": 0.0,
+            "result_clamped": 0.1953125,
+            "completed_per_cell": 0.03125,
+        }),
+    );
+}
+
 /// `rigged:off-centre-curve`: a response curve that maps a channel value of
 /// zero to something other than the parameter's neutral keypoint.
 ///
@@ -4745,6 +5118,12 @@ fn layered(doc: &mut Doc) {
             {"id": K_MOUTH_OPEN, "position": [1.0]},
         ]),
     );
+    // A third keypoint on `mouth_open` is a third value for everything bound
+    // to it, the opacity binding `rigged` carries included — a count that no
+    // longer matches its parameter is a stale binding, and this fixture is
+    // accepted.
+    doc.binding(B_HIGHLIGHT_OPACITY)
+        .insert("values".into(), json!([1.0, 0.7, 0.4]));
     // Every channel value a committed case feeds is a **point of the curve**,
     // deliberately: nothing in the documents states how a response curve
     // behaves between its stored points, so a case landing between two of
@@ -5333,5 +5712,454 @@ fn evaluation(c: &mut Catalogue) {
         "`rigged:sparse-grid-transform` with its unstored position authored at the separable \
          value, and nothing else changed",
         sparse_grid_transform_authored,
+    );
+    c.variant(
+        "rigged:opacity-multi",
+        Expect::Accepted,
+        "a part with a stored opacity below one and two opacity bindings on two parameters, \
+         with the product committed beside the sum and beside the bindings alone",
+        opacity_multi,
+    );
+    c.variant(
+        "rigged:opacity-sparse-overshoot",
+        Expect::Accepted,
+        "a lawful file whose completed opacity factor is above one, with the factor-clamped \
+         reading committed beside the result-clamped and the per-cell ones",
+        opacity_sparse_overshoot,
+    );
+    c.variant(
+        "rigged:opacity-sparse-undershoot",
+        Expect::Accepted,
+        "two completed opacity factors each below zero, which multiply to a positive unless \
+         each is clamped as it enters the product",
+        opacity_sparse_undershoot,
+    );
+}
+
+// ------------------------------------------------- opacity, blend mode, masks
+
+/// Set a node's `masks` to literal entries.
+fn masks_on(node: u64, entries: Value) -> impl FnOnce(&mut Doc) {
+    move |doc: &mut Doc| {
+        doc.node(node).insert("masks".into(), entries);
+    }
+}
+
+/// The three members a node that draws carries, and the one collection 3.2
+/// added.
+///
+/// **One defect per defect fixture**, as everywhere here: each rejected row
+/// below changes exactly one thing against `rigged`, which already carries an
+/// opacity and a blend mode on two nodes and a one-entry `masks` array on a
+/// third.
+fn drawing(c: &mut Catalogue) {
+    // ------------------------------------------------- the accepted fixtures
+
+    c.push(
+        "rigged:masked-pair",
+        Expect::Accepted,
+        "a node carrying two masks naming two different parts, one of them inverted, \
+         in an authored order that is not their source order",
+        {
+            let mut doc = puppet::rigged();
+            masked_pair_authored(&mut doc);
+            archive_of(
+                &doc,
+                VERSION_MAJOR,
+                VERSION_MINOR,
+                &puppet::texture_payloads(),
+            )
+        },
+    );
+
+    // The same puppet with its two entries in the **other** order, which is
+    // `source` order and is what the canonical writer emits.
+    //
+    // `MASK-3` asks for the pair "hand-authored in each of the two orders";
+    // this corpus is files rather than a builder a test can call, so the
+    // second order is a second file. Both load to one puppet and both save to
+    // one set of bytes, which is the whole assertion.
+    c.push(
+        "rigged:masked-pair-sorted",
+        Expect::Accepted,
+        "`rigged:masked-pair`'s two masks in source order, which is the order the canonical \
+         writer puts them in",
+        {
+            let mut doc = puppet::rigged();
+            masked_pair_sorted(&mut doc);
+            archive_of(
+                &doc,
+                VERSION_MAJOR,
+                VERSION_MINOR,
+                &puppet::texture_payloads(),
+            )
+        },
+    );
+
+    // **Hand-authored necessarily**: a file our own writer produced could not
+    // carry a default written out, so a round trip through our code could not
+    // reach this case at all (`OPA-2`, `OPA-3`, `MASK-2`).
+    //
+    // It is `rigged` with the three defaults spelled out and nothing else, so
+    // the puppet it loads to **is** `rigged`'s — which is what lets `OPA-3`
+    // assert the two save to the same bytes.
+    c.variant(
+        "rigged:defaults-written-out",
+        Expect::Accepted,
+        "opacity 1, blend_mode normal and invert false spelled out where the canonical \
+         writer omits all three",
+        |doc| {
+            let back = doc.node(N_HAIR_BACK);
+            back.insert("opacity".into(), json!(1.0));
+            back.insert("blend_mode".into(), json!("normal"));
+            doc.node(N_HAIR).insert(
+                "masks".into(),
+                json!([{"invert": false, "source": N_FACE_MASK}]),
+            );
+        },
+    );
+
+    // A **valid earlier-minor file**, not a defect fixture: the single `mask`
+    // field the array replaced, in a file declaring the minor that was current
+    // when that was the only spelling. The three members 3.2 added are taken
+    // out, because a 3.1 writer had none of them (`MASK-6`).
+    c.variant_at(
+        "rigged:single-mask-3.1",
+        Expect::Accepted,
+        "the single mask field the array replaced, in a file at the minor that spelled it \
+         that way",
+        VERSION_MAJOR,
+        VERSION_MINOR - 1,
+        |doc| {
+            let hair = doc.node(N_HAIR);
+            hair.remove("masks");
+            hair.insert("mask".into(), json!(N_FACE_MASK));
+            for node in [N_ROOT, N_FACE] {
+                let object = doc.node(node);
+                object.remove("opacity");
+                object.remove("blend_mode");
+            }
+            let bindings = doc
+                .obj()
+                .get_mut("bindings")
+                .and_then(Value::as_array_mut)
+                .expect("bindings is an array");
+            bindings.retain(|binding| binding["kind"] != "opacity");
+        },
+    );
+
+    // The unfamiliar inhabitant of the one enumerated field 3.2 added, in a
+    // file declaring a **later** minor, which is what licenses it. The part is
+    // named here so a message can be checked against it (`UNF-2`, `MSG-3`).
+    c.variant_at(
+        "rigged:future-minor-blend-unfamiliar",
+        Expect::Accepted,
+        "a blend mode token this build does not recognise, on the face part, in a \
+         later-version file",
+        VERSION_MAJOR,
+        VERSION_MINOR + 1,
+        |doc| {
+            doc.node(N_FACE)
+                .insert("blend_mode".into(), json!("overlay"));
+        },
+    );
+
+    // ------------------------------------------------------- opacity's range
+
+    c.variant(
+        "rigged:opacity-nonfinite",
+        Expect::Rejected,
+        "an opacity that overflows to infinity once parsed",
+        |doc| {
+            let placeholder = doc.raws.add("1e400");
+            doc.node(N_FACE).insert("opacity".into(), placeholder);
+        },
+    );
+
+    c.variant(
+        "rigged:opacity-above-one",
+        Expect::Rejected,
+        "an opacity above one, which is refused rather than clamped",
+        |doc| {
+            doc.node(N_FACE).insert("opacity".into(), json!(1.5));
+        },
+    );
+
+    c.variant(
+        "rigged:opacity-below-zero",
+        Expect::Rejected,
+        "an opacity below zero, which is refused rather than clamped",
+        |doc| {
+            doc.node(N_FACE).insert("opacity".into(), json!(-0.25));
+        },
+    );
+
+    c.variant(
+        "rigged:blend-mode-unfamiliar",
+        Expect::Rejected,
+        "a blend mode token the format does not define, at the current version",
+        |doc| {
+            doc.node(N_FACE)
+                .insert("blend_mode".into(), json!("overlay"));
+        },
+    );
+
+    // ---------------------------------- neither field on a kind that draws nothing
+
+    c.variant(
+        "rigged:opacity-on-a-cage",
+        Expect::Rejected,
+        "an opacity on a cage, which draws nothing of its own",
+        |doc| {
+            doc.node(N_BODY).insert("opacity".into(), json!(0.5));
+        },
+    );
+
+    c.variant(
+        "rigged:blend-mode-on-a-chain-deformer",
+        Expect::Rejected,
+        "a blend mode on a chain deformer, which draws nothing of its own",
+        |doc| {
+            doc.node(N_CHAIN)
+                .insert("blend_mode".into(), json!("multiply"));
+        },
+    );
+
+    c.variant(
+        "rigged:opacity-on-a-physics-node",
+        Expect::Rejected,
+        "an opacity on a physics node, which draws nothing of its own",
+        |doc| {
+            doc.node(N_PHYSICS).insert("opacity".into(), json!(0.5));
+        },
+    );
+
+    // **The fourth field of the three**, which keeps them reporting alike: a
+    // mask restricts where something draws, so it is as meaningless on a cage
+    // as an opacity is, and leaving it to the unmarked-data rule would make one
+    // of the three name a different rule from its siblings (`OPA-4`).
+    c.variant(
+        "rigged:masks-on-a-cage",
+        Expect::Rejected,
+        "masks on a cage, which draws nothing for them to restrict",
+        |doc| {
+            doc.node(N_BODY)
+                .insert("masks".into(), json!([{"source": N_FACE_MASK}]));
+        },
+    );
+
+    // The same material at a **later declared version**, which licenses it.
+    // The rule above fires at the current version only: a 3.3 that gives a cage
+    // an opacity must not have its files refused here, and the field is
+    // preserved and written back untouched instead. The pair is `VAL-20`'s
+    // differential shape on the rule 3.2 added.
+    c.variant_at(
+        "rigged:future-minor-opacity-on-a-cage",
+        Expect::Accepted,
+        "an opacity on a cage in a later-version file, where it is preserved rather \
+         than refused",
+        VERSION_MAJOR,
+        VERSION_MINOR + 1,
+        |doc| {
+            doc.node(N_BODY).insert("opacity".into(), json!(0.5));
+        },
+    );
+
+    // ------------------------------------------------------- what may mask
+
+    c.variant(
+        "rigged:mask-source-is-a-composite",
+        Expect::Rejected,
+        "a mask naming a composite, whose geometry is its children's",
+        masks_on(N_HAIR, json!([{"source": N_ROOT}])),
+    );
+
+    c.variant(
+        "rigged:mask-source-is-a-cage",
+        Expect::Rejected,
+        "a mask naming a cage, which draws nothing to restrict by",
+        masks_on(N_HAIR, json!([{"source": N_BODY}])),
+    );
+
+    c.variant(
+        "rigged:mask-source-is-self",
+        Expect::Rejected,
+        "a node masking itself, which is circular and has no reading",
+        masks_on(N_HAIR, json!([{"source": N_HAIR}])),
+    );
+
+    c.variant(
+        "rigged:mask-source-missing",
+        Expect::Rejected,
+        "a mask entry carrying no source, which is a defect rather than a default",
+        masks_on(N_HAIR, json!([{}])),
+    );
+
+    c.variant(
+        "rigged:mask-duplicate-source",
+        Expect::Rejected,
+        "two of one node's masks naming the same source",
+        masks_on(
+            N_HAIR,
+            json!([{"source": N_FACE_MASK}, {"source": N_FACE_MASK}]),
+        ),
+    );
+
+    // The one worth having: the two entries differ **only** in `invert`, which
+    // is a contradiction the file cannot resolve — and a build deduplicating
+    // on the whole entry accepts it and picks a winner by read order
+    // (`MASK-5`).
+    c.variant(
+        "rigged:mask-duplicate-source-differing-invert",
+        Expect::Rejected,
+        "two of one node's masks naming the same source and disagreeing about invert",
+        masks_on(
+            N_HAIR,
+            json!([{"source": N_FACE_MASK}, {"invert": true, "source": N_FACE_MASK}]),
+        ),
+    );
+
+    // ------------------------------------------------- the opacity binding
+
+    c.variant(
+        "rigged:opacity-binding-on-a-cage",
+        Expect::Rejected,
+        "an opacity binding on a cage, which has no opacity to drive",
+        |doc| {
+            doc.binding(B_HIGHLIGHT_OPACITY)
+                .insert("target".into(), json!(N_BODY));
+        },
+    );
+
+    c.variant(
+        "rigged:opacity-binding-values-too-many",
+        Expect::Rejected,
+        "an opacity binding storing more values than its parameter has keypoints",
+        |doc| {
+            doc.binding(B_HIGHLIGHT_OPACITY)
+                .insert("values".into(), json!([1.0, 0.4, 0.2]));
+        },
+    );
+
+    // **A stored factor out of range**, which is a defect in the file and not
+    // the overshoot composition clamps: that one is an artefact of the
+    // separable extension completing a position nobody stored, and this is a
+    // number the file states. The committed schema bounds both ends, so a
+    // reader accepting either would make the schema a liar.
+    c.variant(
+        "rigged:opacity-binding-value-above-one",
+        Expect::Rejected,
+        "an opacity binding storing a factor above one",
+        |doc| {
+            doc.binding(B_HIGHLIGHT_OPACITY)
+                .insert("values".into(), json!([1.0, 5.0]));
+        },
+    );
+
+    c.variant(
+        "rigged:opacity-binding-value-below-zero",
+        Expect::Rejected,
+        "an opacity binding storing a factor below zero",
+        |doc| {
+            doc.binding(B_HIGHLIGHT_OPACITY)
+                .insert("values".into(), json!([1.0, -2.0]));
+        },
+    );
+
+    // ------------------------------------------------------- the load limit
+
+    // One mask more than the per-node limit, on a single node, each naming a
+    // **distinct part that the puppet carries** — so the file's only defect is
+    // the count, and the rejection is the per-node limit's rather than the
+    // duplicate rule's or a dangling reference's (`LIM-10`).
+    //
+    // The aggregate limit stands beside it and is not what refuses this: the
+    // per-node check runs before this node's entries are added to the running
+    // total, which is the order a cage's grid points are charged in.
+    c.variant(
+        "rigged:masks-over-node-limit",
+        Expect::Rejected,
+        "one mask more than the per-node limit on a single node, each naming a distinct \
+         part the puppet carries",
+        |doc| {
+            let mut entries = Vec::with_capacity(PROVISIONAL_MASKS_PER_NODE + 1);
+            for step in 0..=PROVISIONAL_MASKS_PER_NODE {
+                let id = SPARE + step as u64;
+                doc.push_node(puppet::leaf_node(id, "part", "mask_source", N_ROOT));
+                entries.push(json!({"source": id}));
+            }
+            doc.node(N_HAIR)
+                .insert("masks".into(), Value::Array(entries));
+        },
+    );
+
+    // **One mask over the aggregate with every node inside the per-node
+    // figure**, which is the shape the aggregate exists for: a per-node limit
+    // multiplied by a node count permits a quantity no per-node limit
+    // describes.
+    //
+    // It is **cheaper than the fixture above**, which is the thing worth
+    // noticing. Sources must be distinct *per node* and not across the puppet,
+    // so two masked nodes sharing one pool of sources reach one over the
+    // aggregate with little more than half the parts — and the aggregate is
+    // charged as a running total across the node walk, so the second node is
+    // where it bites.
+    c.variant(
+        "rigged:masks-over-aggregate",
+        Expect::Rejected,
+        "one mask more than the aggregate limit, split across two nodes that are each \
+         inside the per-node figure",
+        |doc| {
+            let first = PROVISIONAL_MASKS_PER_NODE / 2 + 1;
+            let second = PROVISIONAL_MASKS_PER_NODE + 1 - first;
+            let sources: Vec<u64> = (0..first).map(|step| SPARE + step as u64).collect();
+            for id in &sources {
+                doc.push_node(puppet::leaf_node(*id, "part", "mask_source", N_ROOT));
+            }
+            let entries = |take: usize| -> Value {
+                Value::Array(
+                    sources
+                        .iter()
+                        .take(take)
+                        .map(|id| json!({"source": id}))
+                        .collect(),
+                )
+            };
+            doc.node(N_HAIR).insert("masks".into(), entries(first));
+            doc.node(N_HAIR_BACK)
+                .insert("masks".into(), entries(second));
+        },
+    );
+}
+
+/// `rigged:masked-pair`'s two masks, in an authored order that is **not** their
+/// `source` order.
+///
+/// The authored order is what `MASK-3` reads: the canonical writer sorts by
+/// `source`, so a build preserving what it read produces different bytes from
+/// one that sorts, and the two files are the same puppet.
+fn masked_pair_authored(doc: &mut Doc) {
+    doc.node(N_HAIR).insert(
+        "masks".into(),
+        json!([
+            {"source": N_FACE_MASK},
+            {"invert": true, "source": N_HAIR_BACK},
+        ]),
+    );
+}
+
+/// `rigged:masked-pair`'s two masks in `source` order, which is the order the
+/// canonical writer puts them in.
+///
+/// `MASK-3` hand-authors the pair in **each** of the two orders and asserts
+/// both save to the same bytes; a test reaches a fixture as a file, so the
+/// second order is `rigged:masked-pair-sorted` rather than a second call here.
+fn masked_pair_sorted(doc: &mut Doc) {
+    doc.node(N_HAIR).insert(
+        "masks".into(),
+        json!([
+            {"invert": true, "source": N_HAIR_BACK},
+            {"source": N_FACE_MASK},
+        ]),
     );
 }

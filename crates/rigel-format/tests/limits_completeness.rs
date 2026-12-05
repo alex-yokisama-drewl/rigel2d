@@ -87,6 +87,17 @@ const JUST_OVER: &[(LimitKind, &str)] = &[
         LimitKind::TotalCageGridPointCount,
         "cage-grid-points-over-aggregate",
     ),
+    // One mask more than the per-node figure, on one node, every entry naming
+    // a distinct part the puppet carries — so neither the duplicate rule nor a
+    // dangling reference can be what refuses it, and the aggregate beside it
+    // is not reached because the per-node check runs first (`LIM-10`).
+    (LimitKind::MaskCountPerNode, "rigged:masks-over-node-limit"),
+    // And the aggregate, which is **cheaper** than its per-node sibling rather
+    // than the generated artifact it was first recorded as owing: sources must
+    // be distinct per node and not across the puppet, so two masked nodes
+    // sharing one pool of sources reach one over the aggregate with little more
+    // than half the parts, each node inside the per-node figure.
+    (LimitKind::TotalMaskCount, "rigged:masks-over-aggregate"),
 ];
 
 /// A kind whose just-over fixture does not exist yet, and what stands between
@@ -343,6 +354,13 @@ fn a_declared_aggregate_binds_tighter_than_its_per_item_limits() {
         (
             LimitKind::TotalCageGridPointCount,
             &[LimitKind::NodeCount, LimitKind::CageGridPointCount],
+        ),
+        // The third, added at 3.2: a node's masks are bounded per node, and a
+        // per-node figure multiplied by the node limit permits a quantity no
+        // per-node limit describes.
+        (
+            LimitKind::TotalMaskCount,
+            &[LimitKind::NodeCount, LimitKind::MaskCountPerNode],
         ),
     ];
 

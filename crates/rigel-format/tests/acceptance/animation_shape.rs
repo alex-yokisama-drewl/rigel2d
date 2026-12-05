@@ -142,12 +142,16 @@ fn references(subject: &Puppet) -> BTreeSet<(&'static str, u64, u64)> {
         match &node.body {
             NodeBody::Part(part) => {
                 out.insert(("part.texture", node.id.0, part.texture.0));
-                out.insert(("part.mask", node.id.0, part.mask.0));
             }
             NodeBody::Physics(physics) => {
                 out.insert(("physics.output", node.id.0, physics.output.0));
             }
             _ => {}
+        }
+        // A node's masks, which are references and which a composite carries
+        // as well as a part since format 3.2.
+        for mask in node.body.masks() {
+            out.insert(("node.mask", node.id.0, mask.source.0));
         }
     }
     for binding in &subject.bindings {

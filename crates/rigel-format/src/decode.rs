@@ -35,11 +35,12 @@ use crate::json::Json;
 use crate::limits::LimitKind;
 use crate::load::{ExtensionNotice, Rejection};
 use crate::puppet::{
-    Animation, Axis, AxisPolarity, Binding, BindingKind, BindingValues, Cage, ChainDeformer,
-    ChannelMapping, CompositionMode, ControlPoint, EndBehaviour, ExtensionEntry, Extensions, Id,
-    Interpolation, Joint, JointDrive, Keyframe, Keypoint, Mesh, Node, NodeBody, OpaqueBinding,
-    OpaqueNode, OutputSource, Parameter, Part, Preserved, PreservedMembers, Provenance, Puppet,
-    ResponseCurve, TextureFlip, TextureRecord, Track, Transform, Trigger,
+    Animation, Axis, AxisPolarity, Binding, BindingKind, BindingValues, BlendMode, Cage,
+    ChainDeformer, ChannelMapping, Composite, CompositionMode, ControlPoint, DEFAULT_OPACITY,
+    EndBehaviour, ExtensionEntry, Extensions, Id, Interpolation, Joint, JointDrive, Keyframe,
+    Keypoint, Mask, Mesh, Node, NodeBody, OpaqueBinding, OpaqueNode, OutputSource, Parameter, Part,
+    Preserved, PreservedMembers, Provenance, Puppet, ResponseCurve, TextureFlip, TextureRecord,
+    Track, Transform, Trigger,
 };
 use crate::validate::{Rule, Violation};
 
@@ -78,6 +79,7 @@ pub(crate) fn decode(
         violations: Vec::new(),
         keyframes_seen: 0,
         cage_points_seen: 0,
+        masks_seen: 0,
         preserved: Preserved::default(),
         stale_bindings: Vec::new(),
         notices: Vec::new(),
@@ -127,6 +129,12 @@ struct Decoder {
     /// from its `rows` and `columns`, so the cheapest file that reaches the
     /// figure is a few kilobytes.
     cage_points_seen: u64,
+    /// Mask entries met so far, across every node in the puppet.
+    ///
+    /// [`LimitKind::TotalMaskCount`] bounds the **whole puppet**, and it is a
+    /// running total for the reason [`Self::cage_points_seen`] is: a check over
+    /// a finished collection has already been paid for.
+    masks_seen: u64,
     preserved: Preserved,
     stale_bindings: Vec<Id>,
     notices: Vec<ExtensionNotice>,
@@ -158,7 +166,27 @@ pub(crate) const PUPPET_KEYS: &[&str] = &[
 ];
 /// What every node carries, whatever its kind.
 pub(crate) const NODE_KEYS: &[&str] = &["id", "parent", "name", "transform", "kind"];
-pub(crate) const PART_KEYS: &[&str] = &["mesh", "texture", "texture_flip", "mask", "provenance"];
+pub(crate) const PART_KEYS: &[&str] = &[
+    "mesh",
+    "texture",
+    "texture_flip",
+    "provenance",
+    "opacity",
+    "blend_mode",
+    "masks",
+    "mask",
+];
+/// What a **composite** carries: the three drawing members and nothing else.
+///
+/// `mask` is here for the same reason it is on a part — the reader accepts the
+/// spelling a 3.1 file used, and the writer emits only `masks`. A 3.1 composite
+/// could not be masked at all, so this is the reader being wider than any file
+/// that version could hold, which is the asymmetry `docs/format.md` licenses
+/// rather than a second stored form.
+pub(crate) const COMPOSITE_KEYS: &[&str] = &["opacity", "blend_mode", "masks", "mask"];
+/// What one entry of a node's `masks` carries. `invert` is the conditional one:
+/// absent is **not inverted**, which is that state's one stored form (`MASK-2`).
+pub(crate) const MASK_KEYS: &[&str] = &["source", "invert"];
 pub(crate) const CAGE_KEYS: &[&str] = &["rows", "columns", "extent"];
 pub(crate) const PHYSICS_KEYS: &[&str] = &[
     "length",
@@ -625,8 +653,31 @@ impl Decoder {
     where
         T: Clone,
     {
-        if let Some((_, value)) = known.iter().find(|(name, _)| *name == token) {
-            return value.clone();
+        let found = known
+            .iter()
+            .find(|(name, _)| *name == token)
+            .map(|(_, value)| value.clone());
+        self.or_unfamiliar(owner, field, token, found, unfamiliar)
+    }
+
+    /// The **version gate** alone, for a field whose inhabitants carry their
+    /// own tokens and so need no list of literals to be matched against.
+    ///
+    /// [`Self::enumerated`] is this with a slice in front of it. The two are
+    /// split so that a caller deriving its accepted set from the enum — which
+    /// is the only way the compiler can be made to notice a value added later
+    /// — does not have to restate the gate, and so there is still exactly one
+    /// place that decides what a declared version licenses.
+    fn or_unfamiliar<T>(
+        &mut self,
+        owner: Id,
+        field: &str,
+        token: &str,
+        found: Option<T>,
+        unfamiliar: impl FnOnce(String) -> T,
+    ) -> T {
+        if let Some(value) = found {
+            return value;
         }
         if !self.licensed {
             self.violate(
@@ -786,16 +837,31 @@ impl Decoder {
         let extensions = self.extensions(id, &[], fields)?;
 
         let (body, kind_keys): (NodeBody, &[&str]) = match kind {
-            "composite" => (NodeBody::Composite, &[]),
+            "composite" => (
+                NodeBody::Composite(Composite {
+                    opacity: self.opacity(fields)?,
+                    blend_mode: self.blend_mode(id, fields)?,
+                    masks: self.masks(id, fields)?,
+                }),
+                COMPOSITE_KEYS,
+            ),
             "cage" => (NodeBody::Cage(self.cage(fields)?), CAGE_KEYS),
             "chain_deformer" => (NodeBody::ChainDeformer(self.chain(fields)?), CHAIN_KEYS),
             "part" => (NodeBody::Part(self.part(id, fields)?), PART_KEYS),
             "physics" => (NodeBody::Physics(self.physics(id, fields)?), PHYSICS_KEYS),
             other => return Err(malformed(format!("{other:?} is not a node kind"))),
         };
+        // **What the rule claims is known on a kind that draws nothing**, so
+        // that a cage carrying one of the three is refused by the rule naming
+        // the field and the kind rather than reported as an unexpected member.
+        // Empty at a later declared version, where the field is preserved
+        // instead and the sweep is what keeps it (`docs/format.md`,
+        // *Validation*; `OPA-4`).
+        let claimed = self.draw_fields_only_where_a_kind_draws(id, &body, fields);
 
         let mut known: Vec<&str> = NODE_KEYS.to_vec();
         known.extend_from_slice(kind_keys);
+        known.extend_from_slice(claimed);
         self.sweep(id, &[], fields, &known);
 
         Ok(Node {
@@ -871,13 +937,234 @@ impl Decoder {
         })
     }
 
+    /// A node's `opacity`, or [`DEFAULT_OPACITY`] where the file states none.
+    ///
+    /// **Absence is the stored form of the default and no flag sits beside
+    /// it**, so there is nothing here to record that the field was missing: the
+    /// two files are one puppet, and the writer emits neither (`OPA-2`,
+    /// `OPA-3`). Whether the value is in range is the validator's — the file
+    /// stating a rest value nobody can mean is a defect rather than a pose that
+    /// got away (`VAL-34`).
+    fn opacity(&mut self, fields: &[(String, Json)]) -> Result<f64, Rejection> {
+        self.number_or(fields, "opacity", DEFAULT_OPACITY)
+    }
+
+    /// A node's `blend_mode`, with the unfamiliar inhabitant every enumerated
+    /// field the format defines carries.
+    ///
+    /// At the current version an unfamiliar token is invalid, because a writer
+    /// at this version had the whole list (`VAL-35`); at a later declared
+    /// version it loads, is inert and is written back verbatim (`UNF-2`).
+    fn blend_mode(&mut self, id: Id, fields: &[(String, Json)]) -> Result<BlendMode, Rejection> {
+        let Some(value) = self.optional(fields, "blend_mode") else {
+            return Ok(BlendMode::Normal);
+        };
+        let token = self.text(value, "a blend mode")?;
+        // **The accepted set is the enum's**, read through
+        // [`BlendMode::ALL`] and [`BlendMode::as_str`] rather than restated
+        // here as literals. A mode added to the format breaks `as_str`, whose
+        // match is exhaustive, and the test beside `ALL` is what sends the
+        // author to the list — after which this reader accepts the new token
+        // without being edited. A slice of literals here would compile and
+        // stay green while refusing a value the format defines.
+        let found = BlendMode::ALL
+            .iter()
+            .find(|mode| mode.as_str() == token)
+            .cloned();
+        Ok(self.or_unfamiliar(id, "blend_mode", &token, found, BlendMode::Unfamiliar))
+    }
+
+    /// A node's `masks`, bounded **before the array is allocated** and in two
+    /// figures: this node's entries, and the running total over the puppet.
+    ///
+    /// The per-node check runs first, so a single node past that figure is
+    /// refused by the limit that names the node rather than by the aggregate —
+    /// the order a cage's grid points are charged in, for the same reason
+    /// (`LIM-10`).
+    ///
+    /// # A 3.1 file's single `mask`
+    ///
+    /// Read as a **one-entry uninverted array**, which is what keeps the array
+    /// a minor rather than a break: no file this build could read becomes
+    /// unreadable, and the canonical writer emits only `masks` (`MASK-6`).
+    /// Carrying **both** spellings is refused outright — union, prefer-one and
+    /// refuse are all defensible and are different files, and refusing is the
+    /// only one that cannot silently pick the wrong reading of someone's rig.
+    ///
+    /// # Why an entry's preserved members are keyed by `source`
+    ///
+    /// Every other indexed collection keys them by position. The canonical
+    /// writer **sorts** masks by `source`, so a position would move between
+    /// read and write and a later version's unknown member would reappear
+    /// against a different entry. A `source` cannot move: it is required, and
+    /// two entries naming one are refused (`VAL-36`, `VAL-37`).
+    fn masks(&mut self, owner: Id, fields: &[(String, Json)]) -> Result<Vec<Mask>, Rejection> {
+        let single = self.optional(fields, "mask");
+        let Some(value) = self.optional(fields, "masks") else {
+            // The earlier spelling, or nothing at all. `Id::NONE` is the
+            // reserved zero and means no reference, so it is no mask.
+            let source = self.identifier_or_none(fields, "mask")?;
+            if source == Id::NONE {
+                return Ok(Vec::new());
+            }
+            // **Charged against the aggregate like any other entry.** One
+            // entry cannot reach the per-node figure, but a puppet spelling
+            // every mask the older way would otherwise reach the aggregate
+            // without being counted — a limit evadable by choosing a spelling
+            // the reader still accepts is not a limit.
+            self.masks_seen = self.masks_seen.saturating_add(1);
+            crate::archive::within(
+                LimitKind::TotalMaskCount,
+                self.masks_seen,
+                "masks over the whole puppet",
+            )?;
+            return Ok(vec![Mask {
+                source,
+                invert: false,
+            }]);
+        };
+        if single.is_some() {
+            self.violate(
+                Rule::NeverBothMaskAndMasks,
+                vec![owner],
+                Some("mask"),
+                String::from(
+                    "carries both mask and masks, which is a half-finished migration \
+                     and has no single reading",
+                ),
+            );
+        }
+
+        let items = self.array(value, "a node's masks")?;
+        // **The refusal names the node**, which is the whole reason this limit
+        // stands beside the aggregate: *too many masks* is not something a
+        // rigger can act on, and an identifier is (`LIM-10`).
+        let named = format!("node {}'s masks", owner.0);
+        crate::archive::within(LimitKind::MaskCountPerNode, items.len() as u64, &named)?;
+        // The aggregate, over the whole puppet rather than over this node, and
+        // after it: a single node past the per-node figure is refused by that
+        // one rather than by this.
+        self.masks_seen = self.masks_seen.saturating_add(items.len() as u64);
+        crate::archive::within(
+            LimitKind::TotalMaskCount,
+            self.masks_seen,
+            "masks over the whole puppet",
+        )?;
+
+        let mut out = Vec::with_capacity(items.len());
+        for item in items {
+            let entry = self.object(item, "a mask")?;
+            let source = match self.optional(entry, "source") {
+                Some(value) => self.identifier(value, "a mask's source")?,
+                None => {
+                    self.violate(
+                        Rule::MaskSourceIsAPart,
+                        vec![owner],
+                        Some("source"),
+                        String::from(
+                            "a mask carries no source, and an absent source is a defect \
+                             rather than a default",
+                        ),
+                    );
+                    Id::NONE
+                }
+            };
+            let key = source.0.to_string();
+            let path = ["masks", key.as_str()];
+            self.extensions_preserved(owner, &path, entry)?;
+            self.sweep(owner, &path, entry, MASK_KEYS);
+            out.push(Mask {
+                source,
+                invert: self.flag_or(entry, "invert", false)?,
+            });
+        }
+        // **Read into `source` order**, which the canonical writer would put
+        // them in anyway. The entries union, so the authored order is not part
+        // of the state, and two files differing only in that order load to one
+        // puppet rather than to two that save identically (`MASK-3`). Stable,
+        // so two entries naming one source keep the order they arrived in —
+        // that pair is invalid and [`Rule::MaskSourcesDistinct`] is what says
+        // so.
+        out.sort_by_key(|mask| mask.source);
+        Ok(out)
+    }
+
+    /// The members only a kind that **draws** may carry, in the order
+    /// `docs/format.md` lists them.
+    ///
+    /// All three, not only the two this minor adds to a drawing node: a mask
+    /// restricts where something draws, so it is as meaningless on a cage as an
+    /// opacity is, and leaving one of them to the unmarked-data rule would make
+    /// it report differently from its siblings (`OPA-4`).
+    const DRAW_FIELDS: &'static [&'static str] = &["opacity", "blend_mode", "masks"];
+
+    /// None of [`Self::DRAW_FIELDS`] on a kind that draws nothing of its own
+    /// (`docs/format.md`, *Validation*), and the members that answer for.
+    ///
+    /// **A rule of its own rather than the unmarked-data rule**, so that a
+    /// rejection names the field and the kind instead of reporting an
+    /// unexpected member, and so a defect fixture has a rule to be refused
+    /// *for* (`OPA-4`).
+    ///
+    /// Read from [`crate::draws`], which is the declaration in the containment
+    /// table rather than a list of kinds spelled out here: a kind added later
+    /// arrives with a stated answer instead of inheriting one nobody chose.
+    ///
+    /// # The version gate, and why the returned list is what carries it
+    ///
+    /// **The rule fires at the current declared version only.** At a later
+    /// declared version the field is preserved and inert, like any other thing
+    /// this build has no code for: a 3.3 that gives a cage an opacity must not
+    /// have its files refused here. The rule sat beside a sweep that was
+    /// already gated this way, and one of the two was wrong about files from
+    /// the future.
+    ///
+    /// Returning the members the caller should treat as **known** is how the
+    /// two halves stay one decision. At the current version they are known, so
+    /// the sweep leaves them to this rule; at a later version they are not, so
+    /// the sweep preserves them verbatim and a save writes them back. Marking
+    /// them known in both cases would drop a 3.3 file's material on the floor
+    /// — the node has no slot for it and nothing would have kept it.
+    fn draw_fields_only_where_a_kind_draws(
+        &mut self,
+        id: Id,
+        body: &NodeBody,
+        fields: &[(String, Json)],
+    ) -> &'static [&'static str] {
+        if crate::draws(body.kind()) == Some(true) {
+            // The kind draws: the members are its own and were read as such.
+            return &[];
+        }
+        if self.licensed {
+            return &[];
+        }
+        for field in Self::DRAW_FIELDS {
+            if self.optional(fields, field).is_none() {
+                continue;
+            }
+            self.violate(
+                Rule::FieldOnAKindThatDrawsNothing,
+                vec![id],
+                Some(field),
+                format!(
+                    "a {} carries {field}, and a kind that draws nothing of its own \
+                     has nothing for it to apply to",
+                    body.kind().as_str()
+                ),
+            );
+        }
+        Self::DRAW_FIELDS
+    }
+
     fn part(&mut self, id: Id, fields: &[(String, Json)]) -> Result<Part, Rejection> {
         let mesh = self.mesh(id, fields)?;
         let texture = self.identifier(
             self.required(fields, "texture", "a part")?,
             "a part's texture",
         )?;
-        let mask = self.identifier_or_none(fields, "mask")?;
+        let opacity = self.opacity(fields)?;
+        let blend_mode = self.blend_mode(id, fields)?;
+        let masks = self.masks(id, fields)?;
 
         let texture_flip = match self.optional(fields, "texture_flip") {
             Some(value) => {
@@ -915,7 +1202,9 @@ impl Decoder {
             mesh,
             texture,
             texture_flip,
-            mask,
+            opacity,
+            blend_mode,
+            masks,
             provenance,
         })
     }
@@ -1382,6 +1671,7 @@ impl Decoder {
             let Some(kind) = (match token.as_str() {
                 "transform" => Some(BindingKind::Transform),
                 "deformation" => Some(BindingKind::Deformation),
+                "opacity" => Some(BindingKind::Opacity),
                 "joint" => Some(BindingKind::Joint),
                 _ => None,
             }) else {
@@ -1521,6 +1811,16 @@ impl Decoder {
                     out.push(row);
                 }
                 Ok(BindingValues::Deformation(out))
+            }
+            // One opacity per keypoint, each a factor the composition
+            // multiplies rather than a value it sums. Whether each is in range
+            // is the validator's, as the node's own rest opacity is.
+            BindingKind::Opacity => {
+                let mut out = Vec::with_capacity(items.len());
+                for item in items {
+                    out.push(self.number(item, "an opacity binding's value")?);
+                }
+                Ok(BindingValues::Opacity(out))
             }
             // An angle, and a `length` scale **when the author drives one**.
             // The absence is the whole stored form of *not driven*, so it is

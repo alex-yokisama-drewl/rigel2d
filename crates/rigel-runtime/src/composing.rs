@@ -95,6 +95,59 @@ pub(crate) fn composing(puppet: &Puppet, resolved: &Resolved, pose: &mut Pose) {
 /// Nothing may read it as settled.
 const COMPOSED_LENGTH: [f32; 2] = [1.0 / 64.0, 64.0];
 
+/// One factor of a node's opacity, **as it enters the product**.
+///
+/// `docs/evaluation.md` stage 4: each factor is clamped to `[0, 1]` here and
+/// the product therefore cannot leave it, so **nothing clamps the result**.
+/// Clamping the factors rather than the result is deliberate and the two are
+/// different pictures from one file: a *completed* grid position is the
+/// separable extension of the stored ones and is not bounded by them, so a
+/// lawful file reaches a factor of `1.625` — and if that multiplied, it would
+/// cancel a `0.5` the rigger did author. The artefact would eat the intent
+/// (`OPA-8`).
+///
+/// **A non-finite factor is `1`**, which is the contribution that changes
+/// nothing and, of the two ends, the one that keeps art on screen: resolving
+/// to `0` makes a part vanish on stream and come back, which reads as a
+/// rendering fault and is unreproducible (`OPA-9`). Note that this is not
+/// `clamp`'s answer — `clamp` would send a negative infinity to `0` — so the
+/// test comes first.
+///
+/// **This is the one place the rule is written.** The pass multiplies through
+/// it in place and [`compose_opacity`] folds it, so the two cannot disagree.
+pub fn opacity_factor(value: f32) -> f32 {
+    if value.is_finite() {
+        value.clamp(0.0, 1.0)
+    } else {
+        1.0
+    }
+}
+
+/// A node's opacity: its **stored** value and every contribution its bindings
+/// made, composed.
+///
+/// `docs/evaluation.md` stage 4: **opacity multiplies, and the node's stored
+/// opacity is one of the factors**. A contribution that changes nothing is
+/// therefore `1`, as it is for scale and for a joint's length scale, and for
+/// the same reason — with a sum, *no change* would be `0`, an author fading a
+/// part out would have to keyframe `-1`, and two bindings each halving a part
+/// would cancel to nothing instead of quartering it.
+///
+/// **The pass does not call this**, because it has no slice to call it with:
+/// it multiplies each contribution into the pose as it evaluates it, through
+/// [`opacity_factor`], which is this function's own arithmetic read one factor
+/// at a time. What calls this is `OPA-9`, the one criterion no file can reach
+/// — the completion is finite arithmetic over values the validator has already
+/// bounded, so a non-finite factor is a guard at a stage boundary rather than
+/// a case a fixture can exhibit, and the criterion injects one here.
+pub fn compose_opacity(stored: f32, factors: &[f32]) -> f32 {
+    let mut composed = opacity_factor(stored);
+    for factor in factors {
+        composed *= opacity_factor(*factor);
+    }
+    composed
+}
+
 /// One joint's composed length scale, brought inside [`COMPOSED_LENGTH`].
 ///
 /// A product that is not a number clamps to nothing — it becomes `1`, the
@@ -221,6 +274,16 @@ fn compose_node(
                     offset[0] += x;
                     offset[1] += y;
                 }
+            }
+            // **Opacity multiplies**, onto the node's stored value the
+            // frame's reset put in the buffer — which is one of the factors
+            // rather than a starting point this replaces. Each factor is
+            // clamped as it enters the product, inside
+            // [`Pose::multiply_opacity`], so the product cannot leave
+            // `[0, 1]` and nothing clamps it afterwards.
+            BindingValues::Opacity(values) => {
+                let contribution = opacity_at(values, grid, &corners, binding.fill.as_ref());
+                pose.multiply_opacity(handle, contribution);
             }
             // **A `joint` binding drives a joint, and a joint is not a node.**
             // Its target never resolves to a node handle, so no node's
@@ -415,6 +478,34 @@ fn joint_at(
     }
 }
 
+/// An opacity binding's contribution at a point on the grid.
+///
+/// A grid position with no stored keypoint takes the **separable extension**
+/// of the stored ones, as every other kind's does — and this is the one kind
+/// where that matters to a criterion, because the extension is not bounded by
+/// the values it was fitted to: corners of `1`, `1` and `0` complete to `2`
+/// from a file nothing refuses (`OPA-8`). **Nothing is clamped here.** The
+/// clamp belongs where the factor enters the product, and clamping the fit
+/// would make it disagree with itself at a stored position.
+///
+/// Where there is **no fill** — a binding storing no values at all — the
+/// corner contributes `1`, the identity for a quantity that multiplies, for
+/// the reason [`transform_at`] gives about its scale slot. The weights sum to
+/// one, so adding the weight is adding one.
+fn opacity_at(values: &[f64], grid: &Grid, corners: &Corners, fill: Option<&Fill>) -> f32 {
+    let mut opacity = 0.0f64;
+    for (cell, weight) in &corners.cells[..corners.used] {
+        match stored(grid, *cell).and_then(|keypoint| values.get(keypoint)) {
+            Some(value) => opacity += weight * value,
+            None => match fill.and_then(|fill| fill.opacity(grid.position(*cell))) {
+                Some(value) => opacity += weight * value,
+                None => opacity += weight,
+            },
+        }
+    }
+    opacity as f32
+}
+
 /// A deformation binding's offset for one vertex, at a point on the grid.
 ///
 /// A grid position with no stored keypoint takes the separable extension, as a
@@ -508,7 +599,9 @@ mod tests {
                     },
                     texture: Id::NONE,
                     texture_flip: TextureFlip::default(),
-                    mask: Id::NONE,
+                    opacity: rigel_format::DEFAULT_OPACITY,
+                    blend_mode: rigel_format::BlendMode::Normal,
+                    masks: Vec::new(),
                     provenance: None,
                 }),
                 extensions: Extensions::default(),
@@ -626,6 +719,106 @@ mod tests {
             .0
             .node(Id(NODE))
             .expect("the node resolves")
+    }
+
+    /// What the **pose** carries for a node that no opacity binding touches:
+    /// its stored opacity, and its blend mode.
+    ///
+    /// The accessors stage 7 reads, asserted here because nothing in this
+    /// crate reads them yet — `DRAW-13` and `DRAW-14` are the render stage's
+    /// and are written against a frame this crate does not produce. Without
+    /// this, *the mode reaches the posed tree* would be a claim with nothing
+    /// behind it until S5.
+    ///
+    /// **Over a part and over a composite**, which is the whole of what
+    /// carries either field. A composite's own opacity is the one a build is
+    /// most likely to drop: it owns no geometry, so nothing else about it
+    /// reaches a buffer, and a range assertion over the corpus passes on a
+    /// build that posed every composite at `1`.
+    #[test]
+    fn the_pose_carries_a_nodes_stored_opacity_and_its_blend_mode() {
+        for carried in [
+            NodeBody::Part(Part {
+                mesh: Mesh {
+                    vertices: vec![[0.0, 0.0], [1.0, 0.0]],
+                    uvs: vec![[0.0, 0.0], [1.0, 0.0]],
+                    triangles: Vec::new(),
+                },
+                texture: Id::NONE,
+                texture_flip: TextureFlip::default(),
+                opacity: 0.25,
+                blend_mode: rigel_format::BlendMode::Multiply,
+                masks: Vec::new(),
+                provenance: None,
+            }),
+            NodeBody::Composite(rigel_format::Composite {
+                opacity: 0.25,
+                blend_mode: rigel_format::BlendMode::Multiply,
+                masks: Vec::new(),
+            }),
+        ] {
+            let kind = carried.kind();
+            let mut puppet = subject();
+            puppet.nodes[0].body = carried;
+
+            let node = node_of(&puppet);
+            let pose = evaluate(&puppet, &[]);
+            assert_eq!(
+                pose.opacity(node),
+                0.25,
+                "a {kind:?} no binding touches poses at its stored opacity"
+            );
+            assert_eq!(
+                pose.blend_mode(node),
+                &rigel_format::BlendMode::Multiply,
+                "the mode a {kind:?} declares reaches the pose"
+            );
+        }
+    }
+
+    /// [`opacity_factor`] is the one place the clamp and the non-finite
+    /// fallback are written, so its own behaviour is worth pinning apart from
+    /// the pass that calls it.
+    ///
+    /// **A non-finite factor is `1` and not `0`**, which `clamp` alone would
+    /// get wrong in one direction: `clamp(-inf, 0.0, 1.0)` is `0`, and `0`
+    /// hides the art.
+    #[test]
+    fn a_factor_is_clamped_and_a_non_finite_one_changes_nothing() {
+        assert_eq!(opacity_factor(0.25), 0.25, "a factor in range is itself");
+        assert_eq!(opacity_factor(1.625), 1.0, "an overshoot clamps to one");
+        assert_eq!(opacity_factor(-0.625), 0.0, "an undershoot clamps to zero");
+        for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert_eq!(
+                opacity_factor(value),
+                1.0,
+                "{value} contributes nothing rather than hiding the node"
+            );
+        }
+    }
+
+    /// The product is over the stored value **and** every factor, and each
+    /// factor is clamped as it enters it — so two completed factors of `-0.625`
+    /// give zero rather than multiplying back to a positive.
+    #[test]
+    fn opacity_multiplies_over_the_stored_value_with_each_factor_clamped() {
+        assert_eq!(compose_opacity(0.5, &[]), 0.5, "the stored value alone");
+        assert_eq!(compose_opacity(0.5, &[0.5, 0.5]), 0.125);
+        assert_eq!(
+            compose_opacity(0.5, &[1.0, 1.0]),
+            0.5,
+            "a contribution that changes nothing is one"
+        );
+        assert_eq!(
+            compose_opacity(0.5, &[1.625]),
+            0.5,
+            "the factor is clamped before it multiplies, not the product after"
+        );
+        assert_eq!(
+            compose_opacity(0.5, &[-0.625, -0.625]),
+            0.0,
+            "two negatives clamp to zero each rather than multiplying to a positive"
+        );
     }
 
     #[test]
@@ -1078,7 +1271,7 @@ mod tests {
     #[test]
     fn a_deformation_on_a_node_with_no_mesh_writes_nothing() {
         let mut puppet = subject();
-        puppet.nodes[0].body = NodeBody::Composite;
+        puppet.nodes[0].body = NodeBody::Composite(rigel_format::Composite::default());
         puppet.bindings.push(deformation_binding(
             300,
             ONE_AXIS,

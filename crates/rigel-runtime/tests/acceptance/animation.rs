@@ -148,6 +148,9 @@ fn moves_a_physics_anchor(puppet: &Puppet, parameter: Id) -> bool {
             BindingKind::Deformation => physics
                 .iter()
                 .any(|node| is_above(puppet, binding.target, *node)),
+            // An `opacity` binding moves no anchor: it changes how a node is
+            // drawn and never where it is.
+            BindingKind::Opacity => false,
             // A `joint` binding names a joint, which is not a node and never
             // appears in the tree as an entry of its own
             // (`docs/vocabulary.md`). What bends is the chain that owns it.

@@ -49,10 +49,15 @@ fn references(puppet: &Puppet) -> Vec<(&'static str, Id, Id)> {
         match &node.body {
             NodeBody::Part(part) => {
                 out.push(("part.texture", node.id, part.texture));
-                out.push(("part.mask", node.id, part.mask));
             }
             NodeBody::Physics(physics) => out.push(("physics.output", node.id, physics.output)),
-            NodeBody::Cage(_) | NodeBody::ChainDeformer(_) | NodeBody::Composite => {}
+            NodeBody::Cage(_) | NodeBody::ChainDeformer(_) | NodeBody::Composite(_) => {}
+        }
+        // A mask is a reference like any other, and a node carries **an array**
+        // of them since format 3.2 — read through `NodeBody::masks` so that a
+        // composite's are enumerated here as well as a part's.
+        for mask in node.body.masks() {
+            out.push(("node.mask", node.id, mask.source));
         }
     }
     for binding in &puppet.bindings {
@@ -153,8 +158,10 @@ fn id_3_reordering_moves_no_identifier_and_only_draw_order_follows() {
             match &mut binding.values {
                 BindingValues::Transform(values) => values.reverse(),
                 BindingValues::Deformation(values) => values.reverse(),
-                // Mechanical: the arm exists so the match stays exhaustive as
-                // binding kinds are added, and asserts nothing of its own.
+                // Mechanical: the arms below exist so the match stays
+                // exhaustive as binding kinds are added, and assert nothing of
+                // their own.
+                BindingValues::Opacity(values) => values.reverse(),
                 BindingValues::Joint(values) => values.reverse(),
             }
         }
@@ -255,13 +262,18 @@ fn id_4_a_deleted_identifier_is_never_reissued() {
         }
         for node in &mut subject.nodes {
             match &mut node.body {
-                NodeBody::Part(part) if part.mask == doomed_part => part.mask = Id::NONE,
                 NodeBody::Physics(physics) if physics.output == doomed_parameter => {
                     physics.output = Id::NONE;
                     physics.output_source.clear();
                     physics.output_scale.clear();
                 }
                 _ => {}
+            }
+            // The deleted part may have been masking something. A mask is a
+            // reference held by the node that is masked, so the entry goes and
+            // the masked node is left unmasked.
+            if let Some(masks) = node.body.masks_mut() {
+                masks.retain(|mask| mask.source != doomed_part);
             }
         }
 
@@ -302,7 +314,9 @@ fn id_4_a_deleted_identifier_is_never_reissued() {
                 },
                 texture,
                 texture_flip: Default::default(),
-                mask: Id::NONE,
+                opacity: rigel_format::DEFAULT_OPACITY,
+                blend_mode: rigel_format::BlendMode::Normal,
+                masks: Vec::new(),
                 provenance: None,
             }),
             extensions: Default::default(),
@@ -420,20 +434,33 @@ fn id_9_a_copy_keeps_the_identifier_and_a_save_as_issues_a_new_one() {
 /// ID-8 — the catch-all that fails when a kind is forgotten entirely.
 ///
 /// Every piece *What a puppet is* lists is present after a round trip and equal
-/// to what arrived: masks, chain deformers and their joints, channel mappings,
-/// the tracks each animation is composed of, and the puppet's gravity as much as
-/// the node tree, textures, parameters, bindings and animations. **Physics is a
-/// kind of node**, so it is asserted as part of the tree and with its place in
-/// it. A mask is a reference rather than a free-standing entity, so it is
-/// asserted as a reference that still resolves.
+/// to what arrived: **masks**, each node's **opacity** and **blend mode**,
+/// chain deformers and their joints, channel mappings, the tracks each
+/// animation is composed of, and the puppet's gravity as much as the node tree,
+/// textures, parameters, bindings and animations. **Physics is a kind of
+/// node**, so it is asserted as part of the tree and with its place in it. A
+/// mask is a reference rather than a free-standing entity, so it is asserted as
+/// a reference that still resolves — **as an array**, on `rigged:masked-pair`
+/// as well as on `rigged`, because a node carrying one mask reads back
+/// correctly from a build that stores one and the array is the thing 3.2 added.
+///
+/// The build this exists to fail carries every entity the first version had and
+/// drops a field a later minor added, which no other criterion in the document
+/// is shaped to notice.
 ///
 /// `ID-7` is the other half of this section and is `judgment`: no fixture can
 /// carry a reference the format does not define, so there is nothing to assert
 /// against — it is read at review against the specification.
 #[test]
 fn id_8_every_piece_of_a_puppet_survives_a_round_trip() {
-    let before = puppet("rigged");
-    let dir = scratch("id-8");
+    for name in ["rigged", "rigged:masked-pair"] {
+        id_8_over(name);
+    }
+}
+
+fn id_8_over(name: &str) {
+    let before = puppet(name);
+    let dir = scratch(&format!("id-8-{}", name.replace(':', ".")));
     let after = reload(&save_to(&before, &dir, "pieces.rigel2d"));
 
     // Each piece is carried by the base fixture, so an empty one here is a
@@ -456,10 +483,22 @@ fn id_8_every_piece_of_a_puppet_survives_a_round_trip() {
         "a chain deformer and its joints"
     );
     assert!(
-        before.nodes.iter().any(|n| matches!(
-            &n.body, NodeBody::Part(part) if part.mask != Id::NONE
-        )),
+        before.nodes.iter().any(|n| !n.body.masks().is_empty()),
         "a mask, which is a reference rather than an entity"
+    );
+    assert!(
+        before
+            .nodes
+            .iter()
+            .any(|n| n.body.opacity().is_some_and(|held| held != 1.0)),
+        "an opacity, which a part and a composite each carry"
+    );
+    assert!(
+        before.nodes.iter().any(|n| n
+            .body
+            .blend_mode()
+            .is_some_and(|mode| mode != &rigel_format::BlendMode::Normal)),
+        "a blend mode, which a part and a composite each carry"
     );
     assert!(
         before
@@ -474,15 +513,14 @@ fn id_8_every_piece_of_a_puppet_survives_a_round_trip() {
         "every piece is present and equal after load, save, load"
     );
 
-    // A mask is asserted as a reference that still resolves.
+    // A mask is asserted as a reference that still resolves — every entry of
+    // the array, on whichever kind carries it.
     let live: BTreeSet<Id> = after.nodes.iter().map(|n| n.id).collect();
     for node in &after.nodes {
-        if let NodeBody::Part(part) = &node.body
-            && part.mask != Id::NONE
-        {
+        for mask in node.body.masks() {
             assert!(
-                live.contains(&part.mask),
-                "the mask on {:?} still resolves after the round trip",
+                live.contains(&mask.source),
+                "a mask on {:?} still resolves after the round trip",
                 node.id
             );
         }

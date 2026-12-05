@@ -47,7 +47,8 @@ pub mod validate;
 pub mod version;
 
 pub use containment::{
-    NodeKind, StoredKind, may_be_root, may_be_root_stored, may_contain, may_contain_stored,
+    NodeKind, StoredKind, draws, draws_stored, may_be_root, may_be_root_stored, may_contain,
+    may_contain_stored,
 };
 pub use limits::{
     Basis, CAGE_GRID_POINT_RESIDENT_BYTES, DERIVED_INFLUENCE_ENTRY_BYTES,
@@ -57,11 +58,12 @@ pub use load::{
     ArchiveFault, ExtensionNotice, LoadReport, Loaded, Rejection, VersionGap, load, read_version,
 };
 pub use puppet::{
-    Animation, Axis, AxisPolarity, Binding, BindingKind, BindingValues, Cage, ChainDeformer,
-    ChannelMapping, CompositionMode, ControlPoint, EndBehaviour, ExtensionEntry, Extensions, Id,
-    Interpolation, Joint, JointDrive, Keyframe, Keypoint, Mesh, Node, NodeBody, OpaqueNode,
-    OutputSource, Parameter, Part, PhysicsNode, Preserved, PreservedMembers, Provenance, Puppet,
-    ResponseCurve, TextureFlip, TextureRecord, Track, Transform, Trigger,
+    Animation, Axis, AxisPolarity, Binding, BindingKind, BindingValues, BlendMode, Cage,
+    ChainDeformer, ChannelMapping, Composite, CompositionMode, ControlPoint, DEFAULT_OPACITY,
+    EndBehaviour, ExtensionEntry, Extensions, Id, Interpolation, Joint, JointDrive, Keyframe,
+    Keypoint, Mask, Mesh, Node, NodeBody, OpaqueNode, OutputSource, Parameter, Part, PhysicsNode,
+    Preserved, PreservedMembers, Provenance, Puppet, ResponseCurve, TextureFlip, TextureRecord,
+    Track, Transform, Trigger,
 };
 pub use save::{SaveError, SaveOutcome, SaveStep, save, save_as, save_with_injected_failure};
 pub use validate::{

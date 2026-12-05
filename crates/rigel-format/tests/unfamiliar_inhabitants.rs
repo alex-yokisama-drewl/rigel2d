@@ -85,8 +85,21 @@ const FIELDS: &[Field] = &[
                 guessing the nearest known kind silently moves geometry by a rule \
                 the file never asked for",
         fixture: "rigged:future-minor-binding-kind",
-        kinds: Some(&["transform", "deformation", "joint"]),
+        kinds: Some(&["transform", "deformation", "opacity", "joint"]),
         named_in_the_warning: true,
+    },
+    Field {
+        name: "a node's blend mode",
+        inert: "the node is drawn as though the field were absent, and the user is \
+                warned naming it — which is not the guess the rule forbids, because \
+                it reads the unknown token as nothing rather than as normal",
+        fixture: "rigged:future-minor-blend-unfamiliar",
+        kinds: None,
+        // The flag above is *does the warning name the unfamiliar **kind***,
+        // which is `UNK-2`'s question about the two kind fields. This field's
+        // warning names the **node**, which is `MSG-3`'s question and is
+        // asserted in the acceptance suite where that criterion lives.
+        named_in_the_warning: false,
     },
     Field {
         name: "a parameter axis's polarity",

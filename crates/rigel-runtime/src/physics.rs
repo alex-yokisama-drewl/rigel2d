@@ -764,7 +764,7 @@ mod tests {
                     parent: Id::NONE,
                     name: String::from("root"),
                     transform: transform(0.0),
-                    body: NodeBody::Composite,
+                    body: NodeBody::Composite(rigel_format::Composite::default()),
                     extensions: Extensions::default(),
                 },
                 Node {

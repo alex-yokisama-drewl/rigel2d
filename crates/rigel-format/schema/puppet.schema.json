@@ -1,11 +1,11 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "rigel2d-puppet 3.1 \u2014 puppet.json",
-  "description": "The structure entry of a .rigel2d archive, at format version 3.1. This schema is half of what docs/format.md's Validation section asks for: the rules a schema can express. The other half \u2014 the relations between values \u2014 is in README.md beside this file, and in crates/rigel-format/src/validate.rs. A file this schema accepts is not yet a valid puppet.",
+  "title": "rigel2d-puppet 3.2 — puppet.json",
+  "description": "The structure entry of a .rigel2d archive, at format version 3.2. This schema is half of what docs/format.md's Validation section asks for: the rules a schema can express. The other half — the relations between values — is in README.md beside this file, and in crates/rigel-format/src/validate.rs. A file this schema accepts is not yet a valid puppet.",
   "$ref": "#/$defs/puppet",
   "$defs": {
     "finite": {
-      "description": "A number this build interprets. Bounded at the single-precision limits because finiteness is judged at the precision the runtime evaluates in, not at the precision the file was parsed in (VAL-18) \u2014 a value finite as a double and infinite as a single is the case that rule exists for. A JSON number out of range for a double, such as 1e400, fails here for the same reason.",
+      "description": "A number this build interprets. Bounded at the single-precision limits because finiteness is judged at the precision the runtime evaluates in, not at the precision the file was parsed in (VAL-18) — a value finite as a double and infinite as a single is the case that rule exists for. A JSON number out of range for a double, such as 1e400, fails here for the same reason.",
       "type": "number",
       "minimum": -3.4028234663852886e+38,
       "maximum": 3.4028234663852886e+38
@@ -42,7 +42,7 @@
       ]
     },
     "cage_resolution": {
-      "description": "Rows or columns of a cage's grid. At least two \u2014 one cell \u2014 or the cell size the install derivation divides by is zero (Rule::CageResolutionAtLeastTwo).",
+      "description": "Rows or columns of a cage's grid. At least two — one cell — or the cell size the install derivation divides by is zero (Rule::CageResolutionAtLeastTwo).",
       "type": "integer",
       "minimum": 2
     },
@@ -78,7 +78,7 @@
       "minimum": 1
     },
     "extensions": {
-      "description": "The reserved `x` key: namespaced values the core format does not define, keyed by the extension's own identifier. `data` is carried untouched and is never executed, resolved or interpreted as a path or URL (I1) \u2014 which is a rule about what this build does with it, not a constraint on its shape, so it is left unconstrained here.",
+      "description": "The reserved `x` key: namespaced values the core format does not define, keyed by the extension's own identifier. `data` is carried untouched and is never executed, resolved or interpreted as a path or URL (I1) — which is a rule about what this build does with it, not a constraint on its shape, so it is left unconstrained here.",
       "type": "object",
       "additionalProperties": {
         "type": "object",
@@ -170,6 +170,55 @@
       },
       "additionalProperties": false
     },
+    "opacity": {
+      "description": "How transparent a part or a composite is. Absent means fully opaque, which is the whole stored form of the default: the writer omits a field at its default and the reader accepts it written out (Rule::OpacityWithinRange).",
+      "allOf": [
+        {
+          "$ref": "#/$defs/finite"
+        },
+        {
+          "minimum": 0
+        },
+        {
+          "maximum": 1
+        }
+      ]
+    },
+    "blend_mode": {
+      "description": "The arithmetic by which a part or a composite combines with what is drawn beneath it. Absent means normal. At a later declared version this field may carry a token this list does not hold, which loads and is inert; a schema pinned to one version cannot express that gate.",
+      "enum": [
+        "normal",
+        "multiply",
+        "screen"
+      ]
+    },
+    "mask": {
+      "description": "One entry of a node's masks: the part whose evaluated geometry restricts where that node draws. `source` must name a part and never the node carrying the entry, which this schema cannot follow (Rule::MaskSourceIsAPart); nor can it say that no two entries name one source (Rule::MaskSourcesDistinct).",
+      "type": "object",
+      "required": [
+        "source"
+      ],
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/identifier"
+        },
+        "invert": {
+          "description": "Written only when true. Absent is not inverted, which is that state's one stored form.",
+          "type": "boolean"
+        },
+        "x": {
+          "$ref": "#/$defs/extensions"
+        }
+      },
+      "additionalProperties": false
+    },
+    "masks": {
+      "description": "The parts restricting where this node draws. Several union, so their order does not matter to the result and the canonical writer sorts them by `source`. Replaces the single `mask` field at 3.2; a reader still accepts `mask`, and a node carrying both is refused (Rule::NeverBothMaskAndMasks).",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/mask"
+      }
+    },
     "provenance": {
       "type": "object",
       "required": [
@@ -209,7 +258,7 @@
       "additionalProperties": false
     },
     "joint_drive": {
-      "description": "One entry of a `joint` binding's `values`: the bend at that joint, and a scale on the length of the link leaving it when the author drives one. `length` is absent when it is not driven, which is that state's only stored form \u2014 there is no flag beside it. Whether a `length` belongs here at all also depends on the joint being any but its chain's last, which this schema cannot follow.",
+      "description": "One entry of a `joint` binding's `values`: the bend at that joint, and a scale on the length of the link leaving it when the author drives one. `length` is absent when it is not driven, which is that state's only stored form — there is no flag beside it. Whether a `length` belongs here at all also depends on the joint being any but its chain's last, which this schema cannot follow.",
       "type": "object",
       "required": [
         "angle"
@@ -228,14 +277,14 @@
       "additionalProperties": false
     },
     "chain_deformer": {
-      "description": "A chain deformer's joints, in authored order. The array is never sorted: the order is the polyline, so a canonical sort by identifier would rewire the chain into a different shape with every value in the file unchanged. The deformer carries no identifier of its own \u2014 it is a node, and the node's identifier is the chain's.",
+      "description": "A chain deformer's joints, in authored order. The array is never sorted: the order is the polyline, so a canonical sort by identifier would rewire the chain into a different shape with every value in the file unchanged. The deformer carries no identifier of its own — it is a node, and the node's identifier is the chain's.",
       "type": "object",
       "required": [
         "joints"
       ],
       "properties": {
         "joints": {
-          "description": "At least two \u2014 one link. Below that there is no polyline to parameterise by arc length and nothing for a point beneath to sit between (chain-at-least-two-joints).",
+          "description": "At least two — one link. Below that there is no polyline to parameterise by arc length and nothing for a point beneath to sit between (chain-at-least-two-joints).",
           "type": "array",
           "minItems": 2,
           "items": {
@@ -270,7 +319,7 @@
           "$ref": "#/$defs/transform"
         },
         "kind": {
-          "description": "At this version these five are the whole list. A file declaring a later minor version may carry a kind this build has never heard of, which it preserves opaquely \u2014 see README.md.",
+          "description": "At this version these five are the whole list. A file declaring a later minor version may carry a kind this build has never heard of, which it preserves opaquely — see README.md.",
           "enum": [
             "part",
             "cage",
@@ -309,11 +358,21 @@
               "texture_flip": {
                 "$ref": "#/$defs/texture_flip"
               },
-              "mask": {
-                "$ref": "#/$defs/identifier"
-              },
               "provenance": {
                 "$ref": "#/$defs/provenance"
+              },
+              "opacity": {
+                "$ref": "#/$defs/opacity"
+              },
+              "blend_mode": {
+                "$ref": "#/$defs/blend_mode"
+              },
+              "masks": {
+                "$ref": "#/$defs/masks"
+              },
+              "mask": {
+                "description": "The spelling a 3.1 file used for a single mask, read as a one-entry uninverted array. The canonical writer never emits it.",
+                "$ref": "#/$defs/identifier"
               }
             }
           }
@@ -384,7 +443,22 @@
             ]
           },
           "then": {
-            "properties": {}
+            "properties": {
+              "opacity": {
+                "$ref": "#/$defs/opacity"
+              },
+              "blend_mode": {
+                "$ref": "#/$defs/blend_mode"
+              },
+              "masks": {
+                "$ref": "#/$defs/masks"
+              },
+              "mask": {
+                "description": "The spelling a 3.1 file used for a single mask, read as a one-entry uninverted array. The canonical writer never emits it.",
+                "$ref": "#/$defs/identifier"
+              }
+            },
+            "description": "A composite draws its children to an offscreen buffer, so it carries the three drawing members a part does and nothing else of its own."
           }
         },
         {
@@ -452,7 +526,7 @@
           "$ref": "#/$defs/point"
         },
         "polarity": {
-          "description": "Declared per axis. An absence is not the value `unknown`, which is a decision the rigger declined to make and must be written (VAL-17, VAL-21) \u2014 which is why this member is required.",
+          "description": "Declared per axis. An absence is not the value `unknown`, which is a decision the rigger declined to make and must be written (VAL-17, VAL-21) — which is why this member is required.",
           "enum": [
             "bilateral",
             "unipolar",
@@ -524,7 +598,7 @@
           "type": "integer"
         },
         "mappable": {
-          "description": "Whether Live offers this parameter as a mapping target. Absent when true, so absent means offered \u2014 the direction that fails safely. Never a validation rule (MAP-1).",
+          "description": "Whether Live offers this parameter as a mapping target. Absent when true, so absent means offered — the direction that fails safely. Never a validation rule (MAP-1).",
           "type": "boolean"
         },
         "x": {
@@ -551,6 +625,7 @@
           "enum": [
             "transform",
             "deformation",
+            "opacity",
             "joint"
           ]
         },
@@ -561,7 +636,7 @@
           "$ref": "#/$defs/identifier"
         },
         "stale": {
-          "description": "Written only when set. A binding kept although what it applies to no longer matches it \u2014 a state, never a failure.",
+          "description": "Written only when set. A binding kept although what it applies to no longer matches it — a state, never a failure.",
           "type": "boolean"
         },
         "grid": {
@@ -623,6 +698,28 @@
                   "items": {
                     "$ref": "#/$defs/point"
                   }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "opacity"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "values": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/opacity"
                 }
               }
             }
@@ -748,7 +845,7 @@
           }
         },
         "end_behaviour": {
-          "description": "What the animation does at its last keyframe. Always written, because docs/format.md states no default for it \u2014 which is why this member is required.",
+          "description": "What the animation does at its last keyframe. Always written, because docs/format.md states no default for it — which is why this member is required.",
           "enum": [
             "loop",
             "hold",
@@ -756,7 +853,7 @@
           ]
         },
         "triggers": {
-          "description": "The scene events this animation waits for, ordered by event name. Absent when empty. Its load limit is LimitKind::TriggersPerAnimation and is deliberately not repeated here \u2014 see README.md, *The load limits are not here either*. That one animation names one event once is a uniqueness rule over array elements and stays in the validator (trigger-events-unique).",
+          "description": "The scene events this animation waits for, ordered by event name. Absent when empty. Its load limit is LimitKind::TriggersPerAnimation and is deliberately not repeated here — see README.md, *The load limits are not here either*. That one animation names one event once is a uniqueness rule over array elements and stays in the validator (trigger-events-unique).",
           "type": "array",
           "items": {
             "$ref": "#/$defs/trigger"
@@ -942,7 +1039,7 @@
       "additionalProperties": false
     },
     "trigger": {
-      "description": "One scene event an animation waits for. It carries one thing \u2014 the name of the event \u2014 and a member beside it is unmarked data, which is the shape that keeps a trigger from growing a condition, a target or a delay (I1, LOST-4). It has no identifier, deliberately: nothing refers to a trigger.",
+      "description": "One scene event an animation waits for. It carries one thing — the name of the event — and a member beside it is unmarked data, which is the shape that keeps a trigger from growing a condition, a target or a delay (I1, LOST-4). It has no identifier, deliberately: nothing refers to a trigger.",
       "type": "object",
       "required": [
         "event"

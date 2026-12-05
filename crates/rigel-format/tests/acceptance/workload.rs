@@ -265,7 +265,7 @@ fn compare(declared: &Dimensions, loaded: &Puppet) {
         "mask references",
         declared_mask_references,
         &count_nodes(loaded, |body| match body {
-            NodeBody::Part(part) => part.mask != Id::NONE,
+            NodeBody::Part(part) => !part.masks.is_empty(),
             _ => false,
         }),
     );
@@ -583,7 +583,7 @@ fn kind_counts(loaded: &Puppet) -> BTreeMap<&'static str, i128> {
             NodeBody::Part(_) => "part",
             NodeBody::Cage(_) => "cage",
             NodeBody::ChainDeformer(_) => "chain_deformer",
-            NodeBody::Composite => "composite",
+            NodeBody::Composite(_) => "composite",
             NodeBody::Physics(_) => "physics",
         };
         *counts.entry(kind).or_insert(0) += 1;
