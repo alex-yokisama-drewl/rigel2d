@@ -1,0 +1,1382 @@
+//! The render stage — `DRAW-`, `CNT-`, `WARM-`, `LOOP-`, `SURF-` and `CONV-`
+//! in `docs/requirements/platform-acceptance.md`.
+//!
+//! Written from those criteria and from `docs/evaluation.md` *7. Render*,
+//! `docs/runtime.md` and `docs/requirements/platform.md`, **without sight of
+//! an implementation**: every body in `crates/rigel-runtime/src/render` is
+//! `unimplemented!()`, so every test here fails, and that is what confirms
+//! them. A criterion is confirmed by a test that is written and fails for the
+//! stated reason (`.claude/rules/testing.md`).
+//!
+//! **An acceptance test that seems wrong is a finding, not an obstacle**
+//! (`docs/testing.md`), and the implementer is the one person who must not be
+//! the one to change it.
+//!
+//! # What this module does not carry
+//!
+//! **Gates.** `DRAW-5` (grouping changes the picture), `DRAW-12`'s seam half
+//! and `CONV-6` (premultiplied alpha, measured at an output boundary) are for
+//! a person to look at. They are named here so that reading this module tells
+//! you what it does **not** assert.
+//!
+//! **Criteria whose fixtures do not exist.** `platform-acceptance.md` names a
+//! fixture corpus for this stage — `grouped`, `grouped:flat`, `masked` and its
+//! variants, `blend-modes`, `late-blend`, `opacity-driven`, `textures-many`,
+//! `textures-few`, `transform-chain`, `y-pair`, `render-variety`,
+//! `rigged:inert-bulk` — and none of it is built. Each criterion resting on
+//! one is listed at the end of this comment rather than written against a
+//! fixture that would panic in the catalogue lookup, which would be a failure
+//! for the wrong reason:
+//!
+//! - `DRAW-5`, `DRAW-12` — `grouped`, `grouped:flat`, `masked:composite`,
+//!   `masked:members`;
+//! - `DRAW-6`, `DRAW-7`, `DRAW-10`'s sample-point half, `DRAW-11` —
+//!   `masked` and the committed sample points its row specifies;
+//! - `CONV-1` — `transform-chain`;
+//! - `CONV-3` — `y-pair`;
+//! - `LOOP-2`, `LOOP-3` — `textures-many`/`textures-few`, and the
+//!   many-parts variant of `masked`;
+//! - `LOOP-1`'s whole-variety form — `render-variety`. The narrower form over
+//!   `rigged` is written here, as `concerns.rs` writes the per-stage ones.
+//!
+//! # Two things every test here depends on
+//!
+//! **The expectation comes from the puppet, never from the stage.** The drawn
+//! order is derived by walking `rigel_format`'s own tree in this module, not
+//! read from `PreparedPuppet::draw_order`, because an expectation taken from
+//! the thing under test establishes only that the build agrees with itself
+//! (`DET-4`'s reason).
+//!
+//! **A frame is borrowed from the stage that recorded it.** `record` borrows
+//! mutably and `frame()` immutably, so the shape throughout is record, then
+//! copy out of the frame what the assertion needs.
+
+use std::collections::HashMap;
+
+use rigel_format::{BlendMode, Id, Puppet};
+use rigel_runtime::render::{
+    AlphaMode, Backend, BackendRefused, ColourSpace, Command, DeviceCounters, Extent,
+    FrameCounters, Framing, PreparedPuppet, RenderStage, SurfaceFormat, SurfaceRefused,
+    SurfaceRequirements, SurfaceTransform, Target,
+};
+use rigel_runtime::{NodeHandle, Runtime};
+
+use crate::support;
+
+// ------------------------------------------------------------- scaffolding
+
+/// A framing with no flip, no pan and no zoom, for the criteria that are not
+/// about the mapping.
+///
+/// **Written out rather than defaulted.** There is no `Default` on `Framing`
+/// and there must not be (`CONV-9`): a default transform used when the
+/// application supplies none is a camera with the question begged. Every test
+/// here supplies one, which is the point.
+fn plain_framing() -> Framing {
+    Framing {
+        to_surface: SurfaceTransform {
+            linear: [[1.0, 0.0], [0.0, 1.0]],
+            translation: [0.0, 0.0],
+        },
+        extent: Extent {
+            width: 1920,
+            height: 1080,
+        },
+    }
+}
+
+/// A second framing, committed here: a two-times zoom, a pan, and a different
+/// extent. `CONV-8` compares the emitted positions under this against the
+/// hand-derived images of the same points.
+fn second_framing() -> Framing {
+    Framing {
+        to_surface: SurfaceTransform {
+            linear: [[2.0, 0.0], [0.0, 2.0]],
+            translation: [100.0, -40.0],
+        },
+        extent: Extent {
+            width: 1280,
+            height: 720,
+        },
+    }
+}
+
+/// A runtime, its prepared puppet and a stage, for one fixture.
+struct Rendering {
+    runtime: Runtime,
+    prepared: PreparedPuppet,
+    stage: RenderStage,
+}
+
+fn rendering(name: &str) -> Rendering {
+    let runtime = support::installed(name);
+    let prepared = PreparedPuppet::of(&runtime);
+    let mut stage = RenderStage::new();
+    stage.reserve_for(&prepared);
+    Rendering {
+        runtime,
+        prepared,
+        stage,
+    }
+}
+
+impl Rendering {
+    /// One frame at a stated framing, with the pass advanced first.
+    fn frame_at(&mut self, framing: Framing) {
+        self.runtime.advance(support::frame());
+        self.stage.begin_frame(framing);
+        self.stage
+            .record(&self.prepared, self.runtime.pose().posed_tree());
+    }
+
+    /// The commands of the frame just recorded, copied out.
+    fn commands(&self) -> Vec<Command> {
+        self.stage.frame().commands().to_vec()
+    }
+
+    /// The nodes drawn, in stream order.
+    fn drawn(&self) -> Vec<NodeHandle> {
+        self.stage
+            .frame()
+            .commands()
+            .iter()
+            .filter_map(Command::as_draw)
+            .map(|draw| draw.node)
+            .collect()
+    }
+
+    /// The identifiers of the nodes drawn, in stream order.
+    fn drawn_ids(&self) -> Vec<Id> {
+        self.drawn()
+            .into_iter()
+            .map(|node| self.runtime.node_id(node))
+            .collect()
+    }
+}
+
+/// A generated workload, loaded and installed.
+///
+/// `reference` and `stress` are generated rather than committed — three
+/// hundred megabytes is why a generator is committed instead — so a criterion
+/// naming one reaches it this way, as `animation.rs` reaches
+/// `long-animation`. The generator shares no code with this crate, which is
+/// what makes the file one from outside rather than one of ours.
+fn workload(declared: rigel_workload::Dimensions, label: &str) -> (Runtime, support::Scratch) {
+    let built = rigel_workload::build(&declared).expect("the declaration builds");
+    let scratch = support::Scratch::new(label);
+    let path = built
+        .write_into(scratch.path())
+        .expect("the workload is written");
+    let puppet = match rigel_format::load(&path) {
+        Ok(loaded) => loaded.puppet,
+        Err(rejection) => panic!("{label} does not load: {rejection}"),
+    };
+    (Runtime::install(puppet), scratch)
+}
+
+/// The same, as a [`Rendering`].
+fn workload_rendering(
+    declared: rigel_workload::Dimensions,
+    label: &str,
+) -> (Rendering, support::Scratch) {
+    let (runtime, scratch) = workload(declared, label);
+    let prepared = PreparedPuppet::of(&runtime);
+    let mut stage = RenderStage::new();
+    stage.reserve_for(&prepared);
+    (
+        Rendering {
+            runtime,
+            prepared,
+            stage,
+        },
+        scratch,
+    )
+}
+
+/// The tree's preorder walk, **derived from the stored puppet** — children in
+/// their stored order, under the root the file names.
+///
+/// Not from `PreparedPuppet::draw_order`, which is the thing under test.
+fn preorder(puppet: &Puppet) -> Vec<Id> {
+    let mut children: HashMap<Id, Vec<Id>> = HashMap::new();
+    for node in &puppet.nodes {
+        children.entry(node.parent).or_default().push(node.id);
+    }
+    let mut out = Vec::new();
+    let mut stack = vec![puppet.root];
+    while let Some(id) = stack.pop() {
+        out.push(id);
+        if let Some(kids) = children.get(&id) {
+            for kid in kids.iter().rev() {
+                stack.push(*kid);
+            }
+        }
+    }
+    out
+}
+
+/// Every node named as some node's mask source — the parts a frame must not
+/// draw (`DRAW-9`).
+fn mask_sources(puppet: &Puppet) -> Vec<Id> {
+    puppet
+        .nodes
+        .iter()
+        .flat_map(|node| node.body.masks().iter().map(|mask| mask.source))
+        .collect()
+}
+
+/// Every node that draws: a part, by the format's own per-kind declaration.
+fn drawing_nodes(puppet: &Puppet) -> Vec<Id> {
+    puppet
+        .nodes
+        .iter()
+        .filter(|node| matches!(node.body, rigel_format::NodeBody::Part(_)))
+        .map(|node| node.id)
+        .collect()
+}
+
+/// What `DRAW-1`'s expectation is: the preorder walk, keeping the parts, minus
+/// the parts a mask names.
+fn expected_drawn(puppet: &Puppet) -> Vec<Id> {
+    let draws = drawing_nodes(puppet);
+    let masks = mask_sources(puppet);
+    preorder(puppet)
+        .into_iter()
+        .filter(|id| draws.contains(id) && !masks.contains(id))
+        .collect()
+}
+
+/// A backend that records what it was asked to do and does nothing.
+///
+/// **Implemented here, outside the crate**, which is the point of `Backend`
+/// being a trait: an assertion about what a submission does is then not an
+/// assertion about `rigel-runtime`'s own stub. It needs no device, which is
+/// the condition *GPU resource creations* and *bytes uploaded* can meet and
+/// *no backend at all* is not (`CNT-1`).
+#[derive(Default)]
+struct Recording {
+    counters: DeviceCounters,
+    submissions: u64,
+}
+
+impl Backend for Recording {
+    fn configure(&mut self, offered: &SurfaceRequirements) -> Result<(), SurfaceRefused> {
+        SurfaceRequirements::accept(offered)
+    }
+
+    fn prepare(
+        &mut self,
+        prepared: &PreparedPuppet,
+        _puppet: &Puppet,
+    ) -> Result<(), BackendRefused> {
+        self.counters.pipelines_prepared += prepared.prepared().len() as u64;
+        self.counters.resource_creations += prepared.prepared().len() as u64;
+        Ok(())
+    }
+
+    fn release(&mut self, _prepared: &PreparedPuppet) {}
+
+    fn submit(&mut self, _frame: &rigel_runtime::render::Frame<'_>) -> Result<(), BackendRefused> {
+        self.submissions += 1;
+        Ok(())
+    }
+
+    fn present(&mut self) -> Result<(), BackendRefused> {
+        Ok(())
+    }
+
+    fn counters(&self) -> DeviceCounters {
+        self.counters
+    }
+}
+
+// ------------------------------------------- A. what reaches the frame
+
+/// `DRAW-1`: draw order is the tree's preorder walk, with the mask parts
+/// removed.
+///
+/// The expectation is walked out of the stored puppet here, so a build that
+/// sorted the drawn parts by identifier or grouped them by texture to save
+/// binds fails — both invisible on a puppet whose parts do not overlap and
+/// wrong on every puppet that does, which is every real one. `rigged` carries
+/// a part acting as a mask, so the walk taken whole is the **wrong**
+/// expectation and this row needs the subtraction.
+#[test]
+fn draw_1_draw_order_is_the_trees_walk_without_the_mask_parts() {
+    let mut rendering = rendering("rigged");
+    rendering.frame_at(plain_framing());
+    let expected = expected_drawn(rendering.runtime.puppet());
+    assert_eq!(
+        rendering.drawn_ids(),
+        expected,
+        "the drawn sequence is the preorder walk minus the parts a mask names"
+    );
+    assert!(
+        !expected.is_empty(),
+        "the fixture draws something, or this row asserts nothing"
+    );
+}
+
+/// `DRAW-1`, second half: reversing sibling order reverses the drawn order.
+#[test]
+fn draw_1_reversing_siblings_reverses_the_drawn_order() {
+    let puppet = support::puppet("rigged");
+    let mut reversed = puppet.clone();
+    reversed.nodes.reverse();
+
+    let mut first = rendering("rigged");
+    first.frame_at(plain_framing());
+    let before = first.drawn_ids();
+
+    let runtime = Runtime::install(reversed.clone());
+    let prepared = PreparedPuppet::of(&runtime);
+    let mut stage = RenderStage::new();
+    stage.reserve_for(&prepared);
+    stage.begin_frame(plain_framing());
+    stage.record(&prepared, runtime.pose().posed_tree());
+    let after: Vec<Id> = stage
+        .frame()
+        .commands()
+        .iter()
+        .filter_map(Command::as_draw)
+        .map(|draw| runtime.node_id(draw.node))
+        .collect();
+
+    assert_eq!(
+        after,
+        expected_drawn(&reversed),
+        "the drawn order follows the tree's new order"
+    );
+    assert_ne!(
+        before, after,
+        "the fixture's order is not its own reverse, or this row asserts nothing"
+    );
+}
+
+/// `DRAW-2`: the drawn sequence **equals** the walk at every frame, whatever
+/// is driving the puppet — because nothing is culled.
+///
+/// Equality and not a subsequence: a part outside the visible extent, a part
+/// entirely covered by another and a part at **zero opacity** are all drawn
+/// (`docs/evaluation.md`, *Nothing is culled*). The window drives every
+/// parameter to both ends of its declared range, which takes the opacity
+/// binding `rigged` carries through zero.
+///
+/// **Wrong build:** skips a part at zero opacity — the tempting case and the
+/// worst of the three, since a fade passes *through* zero on every rig that
+/// has one, so the draw-call counter would flicker frame to frame and its
+/// ceiling would be a ceiling over whichever pose the baseline captured.
+#[test]
+fn draw_2_the_drawn_sequence_does_not_depend_on_the_pose() {
+    let mut rendering = rendering("rigged");
+    let expected = expected_drawn(rendering.runtime.puppet());
+    let parameters: Vec<Id> = rendering
+        .runtime
+        .puppet()
+        .parameters
+        .iter()
+        .map(|p| p.id)
+        .collect();
+
+    for end in [0.0f64, 1.0] {
+        for parameter in &parameters {
+            let puppet = rendering.runtime.puppet();
+            let axes = puppet
+                .parameters
+                .iter()
+                .find(|p| p.id == *parameter)
+                .expect("the parameter is the puppet's")
+                .axes
+                .len();
+            let Some(handle) = rendering.runtime.parameter(*parameter) else {
+                continue;
+            };
+            let at: Vec<f64> = (0..axes).map(|_| end).collect();
+            // A parameter with another base driver refuses, which is not this
+            // row's subject: what it needs is that *some* parameter moves.
+            let _ = rendering.runtime.drive_parameter(handle, &at);
+        }
+        rendering.frame_at(plain_framing());
+        assert_eq!(
+            rendering.drawn_ids(),
+            expected,
+            "nothing is culled: the drawn sequence is the same at every pose"
+        );
+    }
+}
+
+/// `DRAW-9`: a part serving as a mask is not itself drawn, at any frame.
+#[test]
+fn draw_9_a_mask_part_is_never_drawn() {
+    let mut rendering = rendering("rigged");
+    rendering.frame_at(plain_framing());
+    let sources = mask_sources(rendering.runtime.puppet());
+    assert!(
+        !sources.is_empty(),
+        "the fixture carries a mask, or this row asserts nothing"
+    );
+    for source in sources {
+        assert!(
+            !rendering.drawn_ids().contains(&source),
+            "a part serving as a mask defines a region and does not draw: {source:?}"
+        );
+    }
+}
+
+/// `DRAW-4`: a composite's children target something other than the surface,
+/// and exactly one composition of that target follows them.
+///
+/// `rigged`'s root composite carries an opacity below one, so it is not
+/// flattened (`DRAW-16`) and the frame must open a pass for it.
+///
+/// **Wrong build:** draws the children straight to the surface, which is
+/// indistinguishable from the requirement on any puppet whose parts do not
+/// overlap.
+#[test]
+fn draw_4_a_composite_opens_a_pass_and_composites_it_back_once() {
+    let mut rendering = rendering("rigged");
+    rendering.frame_at(plain_framing());
+    let commands = rendering.commands();
+
+    let opened: Vec<_> = commands.iter().filter_map(Command::as_pass).collect();
+    assert!(
+        !opened.is_empty(),
+        "`rigged`'s root composite carries an opacity below one, so it is not flattened"
+    );
+    for pass in opened {
+        assert!(
+            !pass.target.is_surface(),
+            "a pass opens a buffer, never the surface"
+        );
+        assert!(
+            commands
+                .iter()
+                .filter_map(Command::as_draw)
+                .any(|draw| draw.target == pass.target),
+            "the children draw into the buffer the pass opened"
+        );
+        let back = commands
+            .iter()
+            .filter_map(Command::as_compose)
+            .filter(|compose| compose.source == pass.target && compose.target == pass.into)
+            .count();
+        assert_eq!(
+            back, 1,
+            "exactly one composition back, at the composite's own position"
+        );
+    }
+}
+
+/// `DRAW-16`: a composite is flattened at install, or never — and never per
+/// frame.
+///
+/// `one-part`'s root composite can reach no mask, no blend mode but `normal`
+/// and no opacity but fully opaque, so it has nothing for an offscreen pass to
+/// do. `rigged`'s carries an opacity below one, so it does.
+///
+/// **The clause that matters is the third.** Driving `rigged`'s composite
+/// opacity to exactly one must leave the pass in place: deciding per frame
+/// makes the offscreen-pass counter pose-dependent, which is culling arriving
+/// by a second route and past every criterion written against the first.
+#[test]
+fn draw_16_a_composite_is_flattened_at_install_or_never() {
+    let mut flat = rendering("one-part");
+    flat.frame_at(plain_framing());
+    assert_eq!(
+        FrameCounters::of(&flat.stage.frame()).offscreen_passes,
+        0,
+        "a composite that can reach nothing is flattened at install"
+    );
+
+    let mut rendering = rendering("rigged");
+    rendering.frame_at(plain_framing());
+    let with_pass = FrameCounters::of(&rendering.stage.frame()).offscreen_passes;
+    assert!(
+        with_pass > 0,
+        "a composite carrying an opacity below one is not flattened"
+    );
+
+    // Drive every parameter to both ends. Whatever that does to the
+    // composite's composed opacity — including landing it at exactly one —
+    // the pass stays.
+    let parameters: Vec<Id> = rendering
+        .runtime
+        .puppet()
+        .parameters
+        .iter()
+        .map(|p| p.id)
+        .collect();
+    for end in [0.0f64, 1.0] {
+        for parameter in &parameters {
+            if let Some(handle) = rendering.runtime.parameter(*parameter) {
+                let _ = rendering.runtime.drive_parameter(handle, &[end]);
+            }
+        }
+        rendering.frame_at(plain_framing());
+        assert_eq!(
+            FrameCounters::of(&rendering.stage.frame()).offscreen_passes,
+            with_pass,
+            "flattening is decided from what the puppet can reach, never from what a frame holds"
+        );
+    }
+}
+
+/// `DRAW-13`: opacity and blend mode reach the frame from the node that
+/// carries them, and a node carrying neither is opaque and `normal`.
+///
+/// `rigged` gives its root composite `screen` at an opacity below one and its
+/// face part `multiply` at a different one, so no two nodes carry the same
+/// pair and a build holding one of either per puppet has nowhere to put what
+/// the file carries.
+#[test]
+fn draw_13_opacity_and_blend_mode_come_from_the_node_that_carries_them() {
+    let mut rendering = rendering("rigged");
+    rendering.frame_at(plain_framing());
+    let commands = rendering.commands();
+
+    for draw in commands.iter().filter_map(Command::as_draw) {
+        let id = rendering.runtime.node_id(draw.node);
+        let node = rendering
+            .runtime
+            .puppet()
+            .nodes
+            .iter()
+            .find(|n| n.id == id)
+            .expect("the drawn node is the puppet's");
+        let stored = node.body.opacity().unwrap_or(rigel_format::DEFAULT_OPACITY);
+        assert_eq!(
+            draw.opacity, stored as f32,
+            "the draw carries this node's own opacity; a node carrying none is fully opaque"
+        );
+        let state = rendering.prepared.render_state(draw.state);
+        assert_eq!(
+            &state.blend,
+            node.body.blend_mode().unwrap_or(&BlendMode::Normal),
+            "the draw is drawn with this node's own blend mode; absent is `normal`"
+        );
+    }
+}
+
+/// `DRAW-14`: an unfamiliar blend mode is drawn as `normal`.
+///
+/// Asserted as the **same prepared render state** as a part carrying no
+/// `blend_mode` at all, which is what makes *as though the field were absent*
+/// checkable rather than asserted. Not the guess the unfamiliar-value rule
+/// forbids: it is behaving as though the field were absent, which is what
+/// inert means for this field.
+///
+/// **Wrong build:** refuses the file, or drops the part — either of which
+/// loses art on a stream where a shaded cheek drawn plainly would have done.
+#[test]
+fn draw_14_an_unfamiliar_blend_mode_is_drawn_as_normal() {
+    let mut rendering = rendering("rigged:future-minor-blend-unfamiliar");
+    rendering.frame_at(plain_framing());
+    let commands = rendering.commands();
+
+    let plain = commands
+        .iter()
+        .filter_map(Command::as_draw)
+        .find(|draw| {
+            let id = rendering.runtime.node_id(draw.node);
+            rendering
+                .runtime
+                .puppet()
+                .nodes
+                .iter()
+                .find(|n| n.id == id)
+                .is_some_and(|n| n.body.blend_mode().is_none())
+        })
+        .expect("a part carrying no blend mode at all");
+
+    for draw in commands.iter().filter_map(Command::as_draw) {
+        let state = rendering.prepared.render_state(draw.state);
+        assert_eq!(
+            state.blend,
+            BlendMode::Normal,
+            "every mode in this fixture resolves to `normal` — the recognised ones are and the \
+             unfamiliar one is drawn as though the field were absent"
+        );
+        assert_eq!(
+            draw.state, plain.state,
+            "the unfamiliar mode's prepared state is the one a part carrying no mode uses"
+        );
+    }
+}
+
+/// `DRAW-8`: the stage places geometry from the guarded quantities only, and
+/// every coordinate it emits is finite.
+///
+/// The narrowed pose is the structural half — `PosedTree` offers the
+/// accumulated transform and the evaluated vertices and offers neither the
+/// composed transform nor the raw deformation offsets, so a consumer cannot
+/// read a pose value from before its guard. That half is checked by the
+/// compiler in `render/shapes.rs`; this is the behavioural half.
+#[test]
+fn draw_8_every_emitted_coordinate_is_finite() {
+    for name in ["rigged", "one-part", "rigged:opacity-multi"] {
+        let mut rendering = rendering(name);
+        rendering.frame_at(plain_framing());
+        for vertex in rendering.stage.frame().all_geometry() {
+            assert!(
+                vertex[0].is_finite() && vertex[1].is_finite(),
+                "{name}: every placed vertex is finite, on every path and for every file"
+            );
+        }
+    }
+}
+
+/// `DRAW-10`, structural half: a node's masks reach the frame as entries, each
+/// carrying its own source and its own inversion.
+///
+/// `rigged:masked-pair` carries two masks naming two different parts with one
+/// inverted. **The sample-point half of `DRAW-10` and `DRAW-11` is not here**
+/// — it needs the committed points `platform-acceptance.md`'s `masked:two` and
+/// `masked:inverted` rows specify, and those fixtures are not built.
+#[test]
+fn draw_10_a_nodes_masks_reach_the_frame_as_entries_with_their_own_inversion() {
+    let mut rendering = rendering("rigged:masked-pair");
+    rendering.frame_at(plain_framing());
+    let commands = rendering.commands();
+
+    let masked = rendering
+        .runtime
+        .puppet()
+        .nodes
+        .iter()
+        .find(|node| node.body.masks().len() > 1)
+        .expect("the fixture carries a node with more than one mask");
+    let draw = commands
+        .iter()
+        .filter_map(Command::as_draw)
+        .find(|draw| rendering.runtime.node_id(draw.node) == masked.id)
+        .expect("the masked node draws");
+
+    let frame = rendering.stage.frame();
+    let restriction = frame.restriction(draw.masks);
+    let got: Vec<(Id, bool)> = restriction
+        .masks()
+        .iter()
+        .map(|entry| (rendering.runtime.node_id(entry.source), entry.invert))
+        .collect();
+    let want: Vec<(Id, bool)> = masked
+        .body
+        .masks()
+        .iter()
+        .map(|mask| (mask.source, mask.invert))
+        .collect();
+    assert_eq!(
+        got, want,
+        "each entry carries its own source and its own inversion — inverting one inverts only that one"
+    );
+}
+
+// ---------------------------------------------- B. the counters
+
+/// `CNT-1`: every per-frame quantity is reported, each under the condition it
+/// can actually meet — and the two conditions are not the same claim.
+///
+/// The stream-derived group meets the stronger one: **no backend in the
+/// process at all**, since counting is reading the stream. This test
+/// constructs none.
+///
+/// **Wrong build:** a stream-derived counter populated only once a backend has
+/// run, so hosted CI reads zeros, every ceiling holds forever and the gate
+/// that carries the entire budget asserts nothing.
+#[test]
+fn cnt_1_the_stream_derived_quantities_need_no_backend_at_all() {
+    let (mut rendering, _scratch) =
+        workload_rendering(rigel_workload::Dimensions::reference(), "cnt-1-reference");
+    rendering.frame_at(plain_framing());
+    let counters = FrameCounters::of(&rendering.stage.frame());
+
+    assert!(counters.draw_calls > 0, "draw calls are reported");
+    assert!(
+        counters.state_changes > 0,
+        "state changes are reported — the first draw of a frame counts all three"
+    );
+    assert!(
+        counters.estimated_shaded_pixels > 0,
+        "estimated shaded pixels are reported, and do not read zero merely because nothing \
+         was submitted"
+    );
+    // Offscreen passes may legitimately be zero if every composite in the
+    // workload is flattened, so the assertion is that the quantity is a
+    // function of the stream rather than that it is non-zero.
+    let recounted = FrameCounters::of(&rendering.stage.frame());
+    assert_eq!(
+        counters, recounted,
+        "reading the stream twice gives the same answer; nothing is consumed by counting"
+    );
+}
+
+/// `CNT-1`, the backend's half: *GPU resource creations* and *bytes uploaded*
+/// are the backend's, so they are asserted against a backend with no real GPU
+/// rather than against no backend at all.
+///
+/// **Wrong test:** reading *no GPU* as *no backend* for these two, which sends
+/// an implementer to put a counter where the design says one must not be.
+#[test]
+fn cnt_1_the_backends_quantities_need_a_backend_but_never_a_device() {
+    let runtime = support::installed("rigged");
+    let prepared = PreparedPuppet::of(&runtime);
+    let mut backend = Recording::default();
+    backend
+        .configure(&SurfaceRequirements::REQUIRED)
+        .expect("the required surface is accepted");
+    backend
+        .prepare(&prepared, runtime.puppet())
+        .expect("preparing needs no device");
+    let counters = backend.counters();
+    assert!(
+        counters.pipelines_prepared > 0,
+        "the prepared set rises during load, with no real GPU anywhere"
+    );
+    assert_eq!(
+        counters.bytes_uploaded, 0,
+        "bytes uploaded is reported by the backend, and is zero before anything is uploaded"
+    );
+}
+
+/// `CNT-2`: counting is exact, repeatable across runs and processes, and
+/// cannot perturb what it counts — because there is nothing to turn on.
+///
+/// **There is deliberately no counting toggle.** The stream is the same stream
+/// whether anything reads it, so *perturbs nothing* is a property of the
+/// design rather than a comparison a test can make.
+///
+/// **Wrong test:** adding a toggle so that an enabled-versus-disabled
+/// comparison has something to compare.
+#[test]
+fn cnt_2_counting_is_exact_and_repeatable() {
+    let (mut first, _first_scratch) =
+        workload_rendering(rigel_workload::Dimensions::reference(), "cnt-2-first");
+    first.frame_at(plain_framing());
+    let commands = first.commands();
+    let geometry = first.stage.frame().all_geometry().to_vec();
+    let counters = FrameCounters::of(&first.stage.frame());
+
+    let (mut second, _second_scratch) =
+        workload_rendering(rigel_workload::Dimensions::reference(), "cnt-2-second");
+    second.frame_at(plain_framing());
+    assert_eq!(
+        second.commands(),
+        commands,
+        "the same puppet and the same framing give the same frame, command for command"
+    );
+    assert_eq!(
+        second.stage.frame().all_geometry().to_vec(),
+        geometry,
+        "and the same placed geometry"
+    );
+    assert_eq!(
+        FrameCounters::of(&second.stage.frame()),
+        counters,
+        "and the same counters, exactly"
+    );
+}
+
+/// `CNT-3`: each counter moves with its own quantity and with nothing else.
+///
+/// The row this one exists for: a counter wired to what the **file** contains
+/// rather than to what the **frame** did. Offscreen passes counted as
+/// composites in the tree would make a build that renders a composite straight
+/// to the surface report a pass it never performed.
+///
+/// **This is the criterion a ceiling cannot replace**, and nothing else in the
+/// project checks it.
+#[test]
+fn cnt_3_each_counter_moves_with_its_own_quantity() {
+    let mut small = rendering("one-part");
+    small.frame_at(plain_framing());
+    let small_counters = FrameCounters::of(&small.stage.frame());
+
+    let (mut large, _scratch) =
+        workload_rendering(rigel_workload::Dimensions::reference(), "cnt-3-reference");
+    large.frame_at(plain_framing());
+    let large_counters = FrameCounters::of(&large.stage.frame());
+
+    assert!(
+        large_counters.draw_calls > small_counters.draw_calls,
+        "draw calls move with the parts drawn"
+    );
+
+    // Offscreen passes follow the composites and masks the puppet *uses*, and
+    // every pass in the stream is a draw targeting something other than its
+    // enclosing target — so the counter is a function of the stream and never
+    // of what the file contains.
+    let passes_in_stream = large.commands().iter().filter_map(Command::as_pass).count() as u64;
+    assert_eq!(
+        large_counters.offscreen_passes, passes_in_stream,
+        "the offscreen-pass counter counts passes the frame performed, not composites the file holds"
+    );
+
+    // Draw calls move with them too: compositing a pass back is a draw.
+    let composes = large
+        .commands()
+        .iter()
+        .filter_map(Command::as_compose)
+        .count() as u64;
+    let draws = large.commands().iter().filter_map(Command::as_draw).count() as u64;
+    assert_eq!(
+        large_counters.draw_calls,
+        draws + composes,
+        "compositing an offscreen pass back is a draw; a counter omitting it would fall as a \
+         rig moved work into composites"
+    );
+}
+
+/// `CNT-7`: every counted quantity has a definition, and `one-part` pins each
+/// by hand.
+///
+/// Derived from the definitions in `docs/runtime.md`, not recorded from a run:
+/// `one-part` is one part, one texture and a root composite that can reach
+/// nothing, so it is flattened at install.
+///
+/// - offscreen passes: **zero**;
+/// - draw calls: **one**;
+/// - state changes: **three** — the first draw of a frame counts its pipeline,
+///   its bound texture and its target;
+/// - estimated shaded pixels: that one draw's bounding-box area after the
+///   placing transform.
+#[test]
+fn cnt_7_one_part_pins_every_per_frame_counter_by_hand() {
+    let mut rendering = rendering("one-part");
+    rendering.frame_at(plain_framing());
+    let counters = FrameCounters::of(&rendering.stage.frame());
+
+    assert_eq!(
+        counters.offscreen_passes, 0,
+        "its root composite is flattened at install"
+    );
+    assert_eq!(counters.draw_calls, 1, "one part, drawn once");
+    assert_eq!(
+        counters.state_changes, 3,
+        "the first draw of a frame counts its pipeline, its texture and its target"
+    );
+
+    let commands = rendering.commands();
+    let draw = commands
+        .iter()
+        .filter_map(Command::as_draw)
+        .next()
+        .expect("the one draw");
+    assert_eq!(
+        counters.estimated_shaded_pixels,
+        draw.bounds.area() as u64,
+        "shaded pixels is the bounding-box area after the placing transform"
+    );
+}
+
+/// `CNT-5`, `LOOP-1`: recording a frame allocates nothing.
+///
+/// The narrower form, over `rigged` rather than over `render-variety`, which
+/// is not built. The buffers are sized at install and written over each frame,
+/// so no frame grows a collection.
+#[test]
+fn loop_1_recording_a_frame_allocates_nothing() {
+    let mut rendering = rendering("rigged");
+    rendering.frame_at(plain_framing());
+
+    let allocated = crate::counting::peak_bytes(|| {
+        for _ in 0..200 {
+            rendering.runtime.advance(support::frame());
+            rendering.stage.begin_frame(plain_framing());
+            rendering
+                .stage
+                .record(&rendering.prepared, rendering.runtime.pose().posed_tree());
+        }
+    });
+    assert_eq!(
+        allocated, 0,
+        "no frame allocates, from the first presented frame onward"
+    );
+}
+
+/// `LOOP-5`, `SURF-5`: a frame is produced when there is nothing to draw, and
+/// the frame count still advances.
+///
+/// **Wrong build:** an early return on the nothing-to-draw path, which stops
+/// the stream rather than showing an empty one — and which `SURF-1` would
+/// otherwise read as compliant.
+#[test]
+fn loop_5_a_frame_with_nothing_to_draw_is_still_a_frame() {
+    let mut stage = RenderStage::new();
+    stage.begin_frame(plain_framing());
+    let first = stage.frame().number();
+    assert_eq!(
+        stage.frame().commands().len(),
+        0,
+        "no puppet was recorded, so the stream is empty"
+    );
+
+    stage.begin_frame(plain_framing());
+    assert_eq!(
+        stage.frame().number(),
+        first + 1,
+        "the frame count advances for a frame carrying no commands at all"
+    );
+}
+
+// --------------------------------- C. everything a frame can need
+
+/// `WARM-1`: no resource is created and no pipeline prepared from the first
+/// presented frame onward — including the first.
+///
+/// I5 as stated and as asserted. The window drives every parameter to both
+/// ends of its declared range, opacity-driving ones included.
+///
+/// **Wrong build:** creates a render pass or a framebuffer on the first frame
+/// that reaches a given configuration — cheap metadata rather than a shader
+/// compile, and still a non-zero counter, and still the hitch.
+#[test]
+fn warm_1_nothing_is_created_from_the_first_presented_frame_onward() {
+    let (runtime, _scratch) = workload(rigel_workload::Dimensions::reference(), "warm-1");
+    let prepared = PreparedPuppet::of(&runtime);
+    let mut backend = Recording::default();
+    backend
+        .prepare(&prepared, runtime.puppet())
+        .expect("preparing is load-path work");
+    let after_load = backend.counters();
+
+    let mut runtime = runtime;
+    let mut stage = RenderStage::new();
+    stage.reserve_for(&prepared);
+    let parameters: Vec<Id> = runtime.puppet().parameters.iter().map(|p| p.id).collect();
+    for end in [0.0f64, 1.0] {
+        for parameter in &parameters {
+            if let Some(handle) = runtime.parameter(*parameter) {
+                let _ = runtime.drive_parameter(handle, &[end]);
+            }
+        }
+        for _ in 0..4 {
+            runtime.advance(support::frame());
+            stage.begin_frame(plain_framing());
+            stage.record(&prepared, runtime.pose().posed_tree());
+            backend.submit(&stage.frame()).expect("submitting");
+            backend.present().expect("presenting");
+            let now = backend.counters();
+            assert_eq!(
+                now.resource_creations, after_load.resource_creations,
+                "no GPU resource is created from the first presented frame onward"
+            );
+            assert_eq!(
+                now.pipelines_prepared, after_load.pipelines_prepared,
+                "no render state is prepared from the first presented frame onward"
+            );
+        }
+    }
+}
+
+/// `WARM-2`: the prepared set is enumerated from the puppet's own data at
+/// load, not discovered as frames reach it.
+///
+/// Read **after the load and before the first frame is presented**, which is
+/// the one thing no frame-by-frame assertion can see.
+#[test]
+fn warm_2_the_prepared_set_is_enumerated_before_the_first_frame() {
+    let runtime = support::installed("rigged");
+    let prepared = PreparedPuppet::of(&runtime);
+    let at_load = prepared.prepared().to_vec();
+    assert!(
+        !at_load.is_empty(),
+        "a puppet that draws has render states, enumerated before any frame"
+    );
+
+    let mut runtime = runtime;
+    let mut stage = RenderStage::new();
+    stage.reserve_for(&prepared);
+    for _ in 0..8 {
+        runtime.advance(support::frame());
+        stage.begin_frame(plain_framing());
+        stage.record(&prepared, runtime.pose().posed_tree());
+        assert_eq!(
+            prepared.prepared(),
+            at_load.as_slice(),
+            "the prepared set is a function of the puppet and of nothing about the frames"
+        );
+    }
+}
+
+/// `WARM-3`: the prepared set is bounded by the puppet, not by the format.
+///
+/// **Wrong build:** prepares every combination the format admits, which
+/// satisfies `WARM-1` completely, blows the puppet-load budget, and is
+/// invisible to every other criterion in this section — this is the one that
+/// sees it.
+#[test]
+fn warm_3_the_prepared_set_is_bounded_by_the_puppet_not_the_format() {
+    let small = PreparedPuppet::of(&support::installed("one-part"));
+    let (stress, _scratch) = workload(rigel_workload::Dimensions::stress(), "warm-3-stress");
+    let large = PreparedPuppet::of(&stress);
+    assert!(
+        small.prepared().len() < large.prepared().len(),
+        "a puppet using one configuration prepares fewer than one using many"
+    );
+
+    let unfamiliar =
+        PreparedPuppet::of(&support::installed("rigged:future-minor-blend-unfamiliar"));
+    let familiar = PreparedPuppet::of(&support::installed("rigged"));
+    assert_eq!(
+        unfamiliar.prepared().len(),
+        familiar.prepared().len(),
+        "nothing extra is prepared for a mode this build does not recognise"
+    );
+}
+
+/// `WARM-6`: an opacity creates no render state, anywhere in its range.
+///
+/// An opacity is handed to a shader already compiled; a blend mode is compiled
+/// state, and `docs/requirements/puppet.md` draws that line explicitly because
+/// this is where it binds.
+///
+/// **Wrong build:** treats fully transparent or fully opaque as a distinct
+/// pipeline — a plausible optimisation which turns every fade, the most
+/// ordinary thing a rigger does, into a sequence of first-use stalls.
+#[test]
+fn warm_6_an_opacity_creates_no_render_state() {
+    let mut runtime = support::installed("rigged:opacity-multi");
+    let prepared = PreparedPuppet::of(&runtime);
+    let at_load = prepared.prepared().to_vec();
+    let mut stage = RenderStage::new();
+    stage.reserve_for(&prepared);
+
+    let parameters: Vec<Id> = runtime.puppet().parameters.iter().map(|p| p.id).collect();
+    for step in 0..=10 {
+        let at = f64::from(step) / 10.0;
+        for parameter in &parameters {
+            if let Some(handle) = runtime.parameter(*parameter) {
+                let _ = runtime.drive_parameter(handle, &[at]);
+            }
+        }
+        runtime.advance(support::frame());
+        stage.begin_frame(plain_framing());
+        stage.record(&prepared, runtime.pose().posed_tree());
+        assert_eq!(
+            prepared.prepared(),
+            at_load.as_slice(),
+            "driving an opacity across its whole range, both ends included, prepares nothing"
+        );
+    }
+}
+
+// --------------------------------------------- E. the render surface
+
+/// `SURF-1`, `SURF-2`: in every state, the frame carries puppet draws and
+/// nothing else.
+///
+/// The structural half is that there is **no command** for anything that is
+/// not loaded puppet content — no placeholder, no error texture, no outline,
+/// no text, no checkerboard, no tint. `SURF-1` observes the states somebody
+/// thought of; the absence of a command binds the states nobody did.
+///
+/// **Wrong build:** the magenta missing-texture fill that is the industry
+/// habit, which an audience sees and which is worse than whatever caused it.
+#[test]
+fn surf_1_the_frame_carries_puppet_content_and_nothing_else() {
+    // No puppet loaded.
+    let mut stage = RenderStage::new();
+    stage.begin_frame(plain_framing());
+    assert!(
+        stage.frame().commands().is_empty(),
+        "with no puppet recorded there is nothing to draw, and nothing stands in for it"
+    );
+
+    // A puppet whose every node draws, and a load that failed beside it.
+    let mut rendering = rendering("rigged");
+    rendering.frame_at(plain_framing());
+    let recorded: Vec<Id> = rendering
+        .runtime
+        .puppet()
+        .nodes
+        .iter()
+        .map(|n| n.id)
+        .collect();
+    for command in rendering.commands() {
+        let node = match command {
+            Command::Draw(draw) => draw.node,
+            Command::Open(pass) => pass.node,
+            Command::Compose(compose) => compose.node,
+        };
+        assert!(
+            recorded.contains(&rendering.runtime.node_id(node)),
+            "every command names a node of a loaded puppet"
+        );
+    }
+}
+
+/// `SURF-3`: a failed load leaves the frame identical, command for command.
+///
+/// Asserted on the emitted frame rather than on a rendered buffer, because no
+/// test in this project requires a GPU — which is what I4's *Checked by* line
+/// now says, and command for command is the stronger comparison of the two.
+///
+/// **Wrong build:** clears the surface, or swaps in a partially built puppet,
+/// before the new one is complete.
+#[test]
+fn surf_3_a_failed_load_leaves_the_frame_identical() {
+    let mut rendering = rendering("rigged");
+    rendering.frame_at(plain_framing());
+    let before = rendering.commands();
+    let geometry_before = rendering.stage.frame().all_geometry().to_vec();
+
+    for hostile in ["rigged:cycle", "rigged:no-root", "rigged:nan"] {
+        let refused = rigel_format::load(&support::fixture(hostile));
+        assert!(
+            refused.is_err(),
+            "{hostile} must be refused for this criterion"
+        );
+
+        rendering.frame_at(plain_framing());
+        assert_eq!(
+            rendering.commands(),
+            before,
+            "{hostile}: the displayed puppet's frame is unchanged, command for command"
+        );
+        assert_eq!(
+            rendering.stage.frame().all_geometry().to_vec(),
+            geometry_before,
+            "{hostile}: and its placed geometry is unchanged"
+        );
+    }
+}
+
+/// `SURF-4`: loading an additional puppet displaces nothing.
+///
+/// Loading an additional puppet is additive and cannot displace anything, so
+/// it is outside I4 entirely — which is exactly why a build can get it wrong
+/// without failing `SURF-3`.
+#[test]
+fn surf_4_an_additional_puppet_is_additive() {
+    let displayed = support::installed("rigged");
+    let displayed_prepared = PreparedPuppet::of(&displayed);
+    let alongside = support::installed("one-part");
+    let alongside_prepared = PreparedPuppet::of(&alongside);
+
+    let mut stage = RenderStage::new();
+    stage.reserve_for(&displayed_prepared);
+    stage.reserve_for(&alongside_prepared);
+
+    stage.begin_frame(plain_framing());
+    stage.record(&displayed_prepared, displayed.pose().posed_tree());
+    let alone: Vec<Command> = stage.frame().commands().to_vec();
+
+    stage.begin_frame(plain_framing());
+    let first = stage.record(&displayed_prepared, displayed.pose().posed_tree());
+    let second = stage.record(&alongside_prepared, alongside.pose().posed_tree());
+    let both: Vec<Command> = stage.frame().commands().to_vec();
+
+    assert_ne!(first, second, "two recordings are two puppets in one frame");
+    let firsts: Vec<Command> = both
+        .iter()
+        .filter(|command| match command {
+            Command::Draw(draw) => draw.puppet == first,
+            Command::Open(pass) => pass.puppet == first,
+            Command::Compose(compose) => compose.puppet == first,
+        })
+        .copied()
+        .collect();
+    assert_eq!(
+        firsts, alone,
+        "the already-displayed puppet's commands are unchanged and still in their order"
+    );
+    assert!(
+        both.len() > alone.len(),
+        "the new puppet's draws are additional rather than substituted"
+    );
+}
+
+// ----------------------------------------- F. the frame has one convention
+
+/// `CONV-8`: a known puppet point lands on a known surface point, under the
+/// transform the application supplied — and under a second one.
+///
+/// The mapping is **data rather than convention**, which is the whole of why
+/// this row can exist: without it every structural assertion in this module
+/// passes unchanged if the puppet renders upside down.
+///
+/// **Wrong build:** applies a flip of its own, or bakes an origin the
+/// application did not give it — a runtime with an opinion about framing,
+/// which puts one answer inside two applications that frame differently.
+#[test]
+fn conv_8_a_known_puppet_point_lands_on_a_known_surface_point() {
+    let mut rendering = rendering("rigged");
+
+    // Under an identity framing the emitted values are puppet space itself.
+    rendering.frame_at(plain_framing());
+    let commands = rendering.commands();
+    let draw = *commands
+        .iter()
+        .filter_map(Command::as_draw)
+        .next()
+        .expect("a part draws");
+    let node = draw.node;
+    let placed_plain = rendering.stage.frame().geometry(draw.geometry).to_vec();
+    let in_puppet_space = rendering
+        .runtime
+        .pose()
+        .posed_tree()
+        .vertices(node)
+        .to_vec();
+    assert_eq!(
+        placed_plain, in_puppet_space,
+        "under an identity transform the emitted values are puppet space"
+    );
+
+    // Under the second framing every point is the hand-derived image of the
+    // same point: `linear[0] * x + linear[1] * y + translation`, column-major,
+    // which is the convention `AccumulatedTransform` already uses.
+    let second = second_framing();
+    rendering.frame_at(second);
+    let commands = rendering.commands();
+    let draw = *commands
+        .iter()
+        .filter_map(Command::as_draw)
+        .find(|draw| draw.node == node)
+        .expect("the same part draws under the second framing");
+    let placed_second = rendering.stage.frame().geometry(draw.geometry).to_vec();
+
+    let t = second.to_surface;
+    let by_hand: Vec<[f32; 2]> = in_puppet_space
+        .iter()
+        .map(|p| {
+            [
+                t.linear[0][0] * p[0] + t.linear[1][0] * p[1] + t.translation[0],
+                t.linear[0][1] * p[0] + t.linear[1][1] * p[1] + t.translation[1],
+            ]
+        })
+        .collect();
+    assert_eq!(
+        placed_second, by_hand,
+        "every emitted point is the image of the same puppet point under the supplied transform"
+    );
+
+    // And the stage's own `place`, which exists so that a hand-derivation and
+    // a placed vertex cannot disagree about the convention.
+    let by_place: Vec<[f32; 2]> = in_puppet_space.iter().map(|p| t.place(*p)).collect();
+    assert_eq!(
+        placed_second, by_place,
+        "and agrees with `SurfaceTransform::place`"
+    );
+
+    // `+y` is downward in puppet space and the stage adds no flip: a point at
+    // greater puppet `y` lands further down the extent under a framing that
+    // does not itself flip.
+    let lowest = in_puppet_space
+        .iter()
+        .enumerate()
+        .min_by(|a, b| a.1[1].total_cmp(&b.1[1]));
+    let highest = in_puppet_space
+        .iter()
+        .enumerate()
+        .max_by(|a, b| a.1[1].total_cmp(&b.1[1]));
+    if let (Some(low), Some(high)) = (lowest, highest)
+        && low.1[1] != high.1[1]
+    {
+        assert!(
+            placed_second[low.0][1] < placed_second[high.0][1],
+            "a greater puppet `y` lands further down; the stage introduces no flip of its own"
+        );
+    }
+}
+
+/// `CONV-9`: the runtime has no camera, and refuses to invent one.
+///
+/// The compiler carries most of this — there is no `Default` on `Framing` or
+/// `SurfaceTransform` and no way to begin a frame without supplying one, which
+/// `render/shapes.rs` checks. What is left is that two different framings give
+/// two different frames: a stage that ignored what it was handed would pass
+/// every other row here.
+#[test]
+fn conv_9_the_framing_is_the_applications_and_the_stage_uses_it() {
+    let mut rendering = rendering("rigged");
+    rendering.frame_at(plain_framing());
+    let under_plain = rendering.stage.frame().all_geometry().to_vec();
+    rendering.frame_at(second_framing());
+    let under_second = rendering.stage.frame().all_geometry().to_vec();
+    assert_ne!(
+        under_plain, under_second,
+        "the frame is placed by the transform the application supplied, not by one the stage chose"
+    );
+    assert_eq!(
+        rendering.stage.frame().framing(),
+        second_framing(),
+        "the frame reports the framing it was given"
+    );
+}
+
+/// `CONV-4`, structural half: one convention, never varied by platform.
+///
+/// One value and no `cfg`. A platform-conditional path here would put the
+/// Studio-versus-Live divergence the shared runtime exists to prevent back
+/// inside the frame loop, and each platform's own tests would pass.
+#[test]
+fn conv_4_the_required_surface_is_one_value_on_every_platform() {
+    assert_eq!(
+        SurfaceRequirements::REQUIRED,
+        SurfaceRequirements {
+            format: SurfaceFormat::Bgra8Unorm,
+            colour_space: ColourSpace::Srgb,
+            alpha: AlphaMode::Premultiplied,
+        },
+        "linear light, premultiplied alpha, a non-sRGB surface with its colour space pinned"
+    );
+}
+
+/// `CONV-5`: the surface the runtime requires is not an sRGB surface, and its
+/// colour space is pinned explicitly.
+///
+/// **A refusal and never a fallback**: a build that accepted an sRGB surface
+/// and compensated would be a second colour convention, which is the thing
+/// *The frame has one convention* forbids.
+///
+/// **Wrong build:** an sRGB surface format — the thing a newcomer "fixes" to.
+#[test]
+fn conv_5_an_srgb_surface_is_refused_and_so_is_an_unpinned_one() {
+    SurfaceRequirements::accept(&SurfaceRequirements::REQUIRED)
+        .expect("the required surface is accepted");
+
+    assert_eq!(
+        SurfaceRequirements::accept(&SurfaceRequirements {
+            format: SurfaceFormat::Bgra8UnormSrgb,
+            ..SurfaceRequirements::REQUIRED
+        }),
+        Err(SurfaceRefused::Format(SurfaceFormat::Bgra8UnormSrgb)),
+        "an sRGB surface applies the transfer function a second time and is refused by name"
+    );
+    assert_eq!(
+        SurfaceRequirements::accept(&SurfaceRequirements {
+            colour_space: ColourSpace::Unspecified,
+            ..SurfaceRequirements::REQUIRED
+        }),
+        Err(SurfaceRefused::ColourSpace(ColourSpace::Unspecified)),
+        "a default is not a pin"
+    );
+    assert_eq!(
+        SurfaceRequirements::accept(&SurfaceRequirements {
+            alpha: AlphaMode::Opaque,
+            ..SurfaceRequirements::REQUIRED
+        }),
+        Err(SurfaceRefused::Alpha(AlphaMode::Opaque)),
+        "the frame is premultiplied, and a refusal names the field that disagreed"
+    );
+}
+
+/// `DRAW-4`'s target half, stated once: nothing but a pass opens a target that
+/// is not the surface.
+#[test]
+fn surf_2_no_command_targets_anything_but_the_surface_or_an_opened_pass() {
+    let mut rendering = rendering("rigged");
+    rendering.frame_at(plain_framing());
+    let commands = rendering.commands();
+    let opened: Vec<Target> = commands
+        .iter()
+        .filter_map(Command::as_pass)
+        .map(|pass| pass.target)
+        .collect();
+    for draw in commands.iter().filter_map(Command::as_draw) {
+        assert!(
+            draw.target.is_surface() || opened.contains(&draw.target),
+            "a draw targets the surface or a buffer some pass opened, and nothing else"
+        );
+    }
+}

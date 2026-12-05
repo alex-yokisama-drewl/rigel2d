@@ -17,7 +17,7 @@ draws a loaded puppet in a window.
 
 ## Status
 
-**Current task:** 3 — the acceptance tests, written apart and committed failing
+**Current task:** 4 — the command stream, and the counters read from it
 **Blocked on:** nothing.
 
 ---
@@ -164,7 +164,7 @@ a function that ran would only panic at an `unimplemented!()`, so what a declare
 honestly be verified by is that each criterion is *writable* against it. It is deleted or
 absorbed when task 3's suite lands.
 
-### 3. The acceptance tests, written apart and committed failing — `todo`
+### 3. The acceptance tests, written apart and committed failing — `done`
 Commission the tests from an agent that has not seen an implementation, against task 2's declared
 surface, and **commit them failing, on their own, before any implementer runs.** This is the
 lesson S4e recorded and could not claim honestly: its separation was real but unverifiable,
@@ -172,6 +172,31 @@ because the tests landed in the same commit as the code.
 **Done when:** the tests exist, the suite is red for exactly those criteria and nothing else,
 each failing at an `unimplemented!()` rather than at compilation, and **the commit carries no
 production code**. No user gate — the commit is the evidence.
+
+**Done.** `crates/rigel-runtime/tests/acceptance/render.rs`, written against task 2's declared
+surface by an agent that had not seen an implementation, committed on its own with no production
+code. Twenty-eight of its twenty-nine tests fail, every one inside a declared body —
+`PreparedPuppet::of`, `RenderStage::begin_frame`, `SurfaceRequirements::accept` — and none at
+compilation, for a missing type or for a missing fixture. The twenty-ninth,
+`conv_4_the_required_surface_is_one_value_on_every_platform`, passes because `CONV-4`'s
+structural half **is** `SurfaceRequirements::REQUIRED`, which task 2 declared; it is not vacuous
+and would fail on a `cfg` or a changed value.
+
+**The suite is red for exactly these and nothing else**: 88 of the acceptance binary's tests
+still pass.
+
+**What task 4 must not do:** edit that file. `docs/testing.md`'s *Who writes what* makes the
+implementer the one person who must not change an acceptance test, and this task exists to make
+that claim checkable rather than asserted. An acceptance test that seems wrong is a finding —
+raise it, and have someone who has not read the implementation make the change.
+
+**Owed, and named in the module comment rather than hidden:** the criteria resting on fixtures
+nobody has built — `grouped`, `grouped:flat`, `masked` and its variants, `blend-modes`,
+`late-blend`, `opacity-driven`, `textures-many`, `textures-few`, `transform-chain`, `y-pair`,
+`render-variety`, `rigged:inert-bulk`. `DRAW-5`, `DRAW-6`, `DRAW-7`, `DRAW-11`, `DRAW-12`,
+`CONV-1`, `CONV-3`, `LOOP-2` and `LOOP-3` wait on them, and `DRAW-10` has its structural half
+only. They are listed rather than written against a fixture that would panic in the catalogue
+lookup, which is a failure for the wrong reason and reads like a real one.
 
 ### 4. The command stream, and the counters read from it — `todo`
 A render stage that turns a posed tree into an explicit command stream: draw order is the tree's
