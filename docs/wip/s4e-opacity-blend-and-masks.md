@@ -492,3 +492,61 @@ instead of resting on a session transcript nobody can read.
   that stage reads.
 - **A node's masks still resolve to the first entry** in `rigel-runtime::resolve`, for the same
   reason.
+
+---
+
+### The S4e review's follow-ups
+
+The review blocked nothing; what follows is what it found beside the verdict, and what answering
+it changed. Everything above stands unless a line here says otherwise.
+
+**Built:**
+- **A blend mode the format gains later carries through to the pose on its own.** The install-time
+  mapping listed the modes it knew and sent everything else to `normal`; it now names only the two
+  things that *mean* `normal` — a node carrying none, and a token this build has never heard of —
+  and clones anything else. [requirements/puppet.md](../requirements/puppet.md) says the mode set
+  grows additively, so the old shape would have compiled, stayed green, and posed every node of a
+  fourth mode as `normal` with no error on any path.
+- **The reader's accepted blend-mode tokens are the enum's**, read through `BlendMode::ALL` and
+  `as_str` rather than restated as literals, and `BlendMode::ALL` is now pinned to the enum by a
+  test whose `match` is exhaustive — `Rule`'s `EVERY_RULE` mechanism. A mode added to the format
+  breaks `as_str`, the test sends the author to the list, and the reader then accepts the token
+  without being edited. `Decoder::enumerated` was split so the **version gate** stayed one
+  function: `or_unfamiliar` is the gate, and `enumerated` is that with a slice in front of it.
+- **A composite's opacity and blend mode are asserted to reach the pose**, beside a part's. The
+  range assertion over the corpus passes on a build that posed every composite at `1`, so half of
+  *every part and every composite carries one* had nothing behind it.
+- **`OPA-8`'s range test enumerates the corpus** instead of naming four fixtures, and drives each
+  opacity binding's parameter to each of its stored keypoint positions — which is what its own
+  comment always claimed. Its assertion is untouched. A parameter another base driver owns cannot
+  be driven through that surface at all and is covered at rest, which the comment now says.
+- **The allocation measurement asserts it carries one binding of every kind**, through a `match`
+  over `BindingValues` with **no wildcard arm**: a kind added later stops the suite compiling
+  rather than quietly escaping the allocator. Both allocation measurements take it, because the
+  combined fixture the checklist entry describes does not exist yet and these two stand in for it.
+
+**Decisions made:**
+- **`compose_opacity` stays `pub` with no production caller.** Removing it would push the `OPA-9`
+  seam into reimplementing the rule, which is the one thing the test author asked against — a
+  second copy could only assert that the two copies agree. The clamp and the fallback are
+  genuinely one function, `opacity_factor`, which the pass multiplies through in place; the fold
+  around it is exercised through the real pass by `OPA-6` … `OPA-8`.
+- **The enumerated range test was made true rather than its sentence made smaller.** It is cheap —
+  the walk filters to the fixtures that carry an opacity binding and runs in under a tenth of a
+  second — and the alternative left the gap the review named: `rigged` carries an opacity binding,
+  so every `rigged:` variant does, and a list of four would have gone on saying *every*.
+
+**Contradicts docs:**
+- **`docs/concerns/performance.md`'s combined-fixture entry has no fixture.** *The frame loop
+  allocates nothing over a fixture exercising every stage at once* describes a file the corpus
+  does not carry; what exists is two narrower measurements. The coverage assertion this round
+  built is on both of them, and it will move with the fixture when it lands — but the entry reads
+  as though the fixture were there. Routed, not written: `docs/concerns/` is not this task's to
+  edit.
+
+**Traps:**
+- **A `match` that lists what it knows and sends the rest to a default is invisible when the enum
+  grows.** Adding a variant breaks every *exhaustive* match — `as_str`, the schema test, the rule
+  lists — and leads an author to each of them; it does not break an arm with a `_`, which keeps
+  compiling and answers wrongly. The two shapes look alike at the call site and only one of them
+  fails loudly.

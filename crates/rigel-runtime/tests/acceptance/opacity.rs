@@ -35,7 +35,7 @@
 //! Criteria tagged `judgment` or `gate` have no test anywhere. Section O has
 //! none among the `OPA-` rows, so this module asserts all four.
 
-use rigel_format::{Id, Puppet};
+use rigel_format::{BindingValues, Id, Puppet};
 
 use crate::support;
 
@@ -291,26 +291,76 @@ fn opa_8_two_completed_factors_below_zero_do_not_multiply_to_a_positive() {
 /// sense that matters here — it ranges over the corpus rather than over
 /// generated numbers, because what the validator admits is what the corpus's
 /// accepted files carry.
+///
+/// **The corpus is enumerated rather than listed.** The first version of this
+/// named four fixtures and said *every*, which was false the moment a fifth
+/// opacity fixture landed — and since `rigged` itself carries an opacity
+/// binding, every `rigged:` variant is one. Found at review, 2026-12-05; the
+/// assertion is unchanged and what it runs over is now what the sentence above
+/// says.
+///
+/// A parameter another **base driver** owns — a channel mapping, a physics
+/// output — cannot be driven through this surface at all, which is
+/// `at-most-one-base-driver` working as specified rather than a gap here. Such
+/// a parameter is covered at its rest position with every other node.
 #[test]
 fn opa_8_the_evaluated_opacity_is_always_within_range() {
-    for name in [
-        "rigged",
-        "rigged:opacity-multi",
-        "rigged:opacity-sparse-overshoot",
-        "rigged:opacity-sparse-undershoot",
-    ] {
+    let mut carried = 0;
+    for fixture in support::catalogue() {
+        if !fixture.accepted {
+            continue;
+        }
+        let name = fixture.name.as_str();
         let puppet = support::puppet(name);
+        let driven: Vec<Id> = puppet
+            .bindings
+            .iter()
+            .filter(|binding| matches!(binding.values, BindingValues::Opacity(_)))
+            .map(|binding| binding.parameter)
+            .collect();
+        if driven.is_empty() {
+            continue;
+        }
+        carried += 1;
+
+        // Every stored keypoint position of every parameter an opacity
+        // binding reads, and the rest position each puppet starts at.
+        let mut positions: Vec<(Id, Vec<f64>)> = Vec::new();
+        for parameter in &driven {
+            for keypoint in &puppet
+                .parameters
+                .iter()
+                .find(|held| held.id == *parameter)
+                .expect("a binding names a parameter of its own puppet")
+                .keypoints
+            {
+                positions.push((*parameter, keypoint.position.clone()));
+            }
+        }
+
         let mut runtime = rigel_runtime::Runtime::install(puppet.clone());
-        runtime.advance(support::frame());
-        let pose = runtime.pose();
-        for &node in runtime.nodes() {
-            let opacity = support::opacity_of(pose, node);
-            assert!(
-                (0.0..=1.0).contains(&opacity),
-                "{name}: every evaluated opacity is within `[0, 1]`, got {opacity}"
-            );
+        for (parameter, at) in positions {
+            let handle = support::parameter_handle(&runtime, parameter);
+            // Refused where another base driver owns the parameter, which is
+            // a fact about the fixture rather than a case to assert around.
+            let _ = runtime.drive_parameter(handle, &at);
+            runtime.advance(support::frame());
+            let pose = runtime.pose();
+            for &node in runtime.nodes() {
+                let opacity = support::opacity_of(pose, node);
+                assert!(
+                    (0.0..=1.0).contains(&opacity),
+                    "{name} at {at:?}: every evaluated opacity is within `[0, 1]`, \
+                     got {opacity}"
+                );
+            }
         }
     }
+    assert!(
+        carried > 1,
+        "the corpus carries opacity bindings on more than one fixture, so a walk \
+         finding one has stopped finding them"
+    );
 }
 
 /// `OPA-9`: a non-finite factor resolves to `1`, not to `0`.

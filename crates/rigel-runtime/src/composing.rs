@@ -729,27 +729,51 @@ mod tests {
     /// and are written against a frame this crate does not produce. Without
     /// this, *the mode reaches the posed tree* would be a claim with nothing
     /// behind it until S5.
+    ///
+    /// **Over a part and over a composite**, which is the whole of what
+    /// carries either field. A composite's own opacity is the one a build is
+    /// most likely to drop: it owns no geometry, so nothing else about it
+    /// reaches a buffer, and a range assertion over the corpus passes on a
+    /// build that posed every composite at `1`.
     #[test]
     fn the_pose_carries_a_nodes_stored_opacity_and_its_blend_mode() {
-        let mut puppet = subject();
-        let NodeBody::Part(part) = &mut puppet.nodes[0].body else {
-            panic!("the subject's one node is a part")
-        };
-        part.opacity = 0.25;
-        part.blend_mode = rigel_format::BlendMode::Multiply;
+        for carried in [
+            NodeBody::Part(Part {
+                mesh: Mesh {
+                    vertices: vec![[0.0, 0.0], [1.0, 0.0]],
+                    uvs: vec![[0.0, 0.0], [1.0, 0.0]],
+                    triangles: Vec::new(),
+                },
+                texture: Id::NONE,
+                texture_flip: TextureFlip::default(),
+                opacity: 0.25,
+                blend_mode: rigel_format::BlendMode::Multiply,
+                masks: Vec::new(),
+                provenance: None,
+            }),
+            NodeBody::Composite(rigel_format::Composite {
+                opacity: 0.25,
+                blend_mode: rigel_format::BlendMode::Multiply,
+                masks: Vec::new(),
+            }),
+        ] {
+            let kind = carried.kind();
+            let mut puppet = subject();
+            puppet.nodes[0].body = carried;
 
-        let node = node_of(&puppet);
-        let pose = evaluate(&puppet, &[]);
-        assert_eq!(
-            pose.opacity(node),
-            0.25,
-            "a node no binding touches poses at its stored opacity"
-        );
-        assert_eq!(
-            pose.blend_mode(node),
-            &rigel_format::BlendMode::Multiply,
-            "the mode the node declares reaches the pose"
-        );
+            let node = node_of(&puppet);
+            let pose = evaluate(&puppet, &[]);
+            assert_eq!(
+                pose.opacity(node),
+                0.25,
+                "a {kind:?} no binding touches poses at its stored opacity"
+            );
+            assert_eq!(
+                pose.blend_mode(node),
+                &rigel_format::BlendMode::Multiply,
+                "the mode a {kind:?} declares reaches the pose"
+            );
+        }
     }
 
     /// [`opacity_factor`] is the one place the clamp and the non-finite

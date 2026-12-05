@@ -20,10 +20,71 @@
 //! S6's; the wrapping itself is asserted in `animation.rs` under `END-1`,
 //! where a playhead ten thousand loops past the end is read back.
 
-use rigel_format::{Id, NodeBody};
+use rigel_format::{BindingValues, Id, NodeBody, Puppet};
 use rigel_runtime::{Runtime, SceneEvent};
 
 use crate::support;
+
+/// Which binding kinds a puppet carries, as a slot per kind.
+///
+/// **The `match` below has no wildcard arm, and that is the whole point.** A
+/// binding kind added to the format stops this compiling, which sends whoever
+/// added it to the allocation fixture — rather than letting the new kind be a
+/// new allocation path that the one fixture meant to combine every path does
+/// not reach (`docs/concerns/performance.md`, *The allocation fixture carries
+/// one binding of every kind, and a new kind breaks the build*).
+///
+/// `opacity` is why the entry exists: it landed at S4e, after the fixture the
+/// frame-loop assertion advances was described, and nothing would have said
+/// that the measured path had a hole in it.
+#[derive(Default)]
+struct KindsCarried {
+    transform: bool,
+    deformation: bool,
+    opacity: bool,
+    joint: bool,
+}
+
+impl KindsCarried {
+    fn of(puppet: &Puppet) -> KindsCarried {
+        let mut carried = KindsCarried::default();
+        for binding in &puppet.bindings {
+            match &binding.values {
+                BindingValues::Transform(_) => carried.transform = true,
+                BindingValues::Deformation(_) => carried.deformation = true,
+                BindingValues::Opacity(_) => carried.opacity = true,
+                BindingValues::Joint(_) => carried.joint = true,
+            }
+        }
+        carried
+    }
+
+    /// The kinds this puppet does **not** carry, by the token a rejection and
+    /// a document both name them with.
+    fn missing(&self) -> Vec<&'static str> {
+        [
+            (self.transform, "transform"),
+            (self.deformation, "deformation"),
+            (self.opacity, "opacity"),
+            (self.joint, "joint"),
+        ]
+        .into_iter()
+        .filter(|(carried, _)| !carried)
+        .map(|(_, name)| name)
+        .collect()
+    }
+}
+
+/// Asserts that the puppet an allocation measurement advances exercises every
+/// binding kind, naming the ones it does not.
+fn assert_every_binding_kind_is_measured(name: &str, puppet: &Puppet) {
+    let missing = KindsCarried::of(puppet).missing();
+    assert!(
+        missing.is_empty(),
+        "{name} carries no {missing:?} binding, so the frame-loop allocation \
+         measurement never runs that kind's path"
+    );
+}
 
 /// performance, *The frame loop* — **nothing in the frame loop resolves by
 /// name**, and the name-resolution counter is zero across a frame.
@@ -107,6 +168,10 @@ fn concern_a_playback_command_and_a_trigger_allocate_nothing() {
 #[test]
 fn concern_the_frame_loop_allocates_nothing_while_a_track_blends_in() {
     let puppet = support::puppet("rigged:blending");
+    // The same coverage the broader measurement asserts: this one stands in
+    // for the combined fixture meanwhile, so a binding kind outside it is
+    // outside both.
+    assert_every_binding_kind_is_measured("rigged:blending", &puppet);
     let longest = puppet
         .animations
         .iter()
@@ -294,9 +359,17 @@ fn concern_a_blend_duration_of_hostile_magnitude_stays_finite() {
 /// A store created lazily on frame one is first-use work. Measured over a
 /// deep chain, because a per-node allocation would be invisible on a single
 /// pendulum.
+///
+/// **And over one binding of every kind**, which is asserted rather than
+/// assumed: the fixture was described before the `opacity` kind existed, and a
+/// kind outside the measured path is a kind whose allocations nothing counts
+/// (`docs/concerns/performance.md`). [`KindsCarried`] is where a kind added
+/// later breaks the build.
 #[test]
 fn concern_the_frame_loop_allocates_nothing() {
-    let mut runtime = Runtime::install(support::puppet("rigged:physics-chain"));
+    let name = "rigged:physics-chain";
+    assert_every_binding_kind_is_measured(name, &support::puppet(name));
+    let mut runtime = Runtime::install(support::puppet(name));
     // The first presented frame, which is where *from the first presented
     // frame onward* starts.
     runtime.advance(support::frame());

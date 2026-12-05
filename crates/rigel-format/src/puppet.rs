@@ -1280,6 +1280,44 @@ pub struct ExtensionEntry {
 mod tests {
     use super::*;
 
+    /// [`BlendMode::ALL`] really is every mode the format defines.
+    ///
+    /// The `match` is the point and the value is not: it is exhaustive, so a
+    /// mode added to the enum stops this compiling until somebody comes here
+    /// — and the list beside it is what the **reader** derives its accepted
+    /// tokens from, so the new mode is accepted from a file the moment it is
+    /// listed. `Rule`'s `EVERY_RULE` is the same mechanism for the same
+    /// reason.
+    ///
+    /// **The unfamiliar inhabitant is deliberately not in the list.** It
+    /// carries a token rather than being a constant, and what it means is
+    /// *not one of these* — a list containing it could match anything.
+    #[test]
+    fn every_blend_mode_the_format_defines_is_listed() {
+        let mut listed = Vec::new();
+        for mode in BlendMode::ALL {
+            let token = match mode {
+                BlendMode::Normal => "normal",
+                BlendMode::Multiply => "multiply",
+                BlendMode::Screen => "screen",
+                BlendMode::Unfamiliar(_) => {
+                    panic!("the unfamiliar inhabitant is not a mode the format defines")
+                }
+            };
+            assert_eq!(
+                mode.as_str(),
+                token,
+                "the stored token is the wire contract"
+            );
+            listed.push(token);
+        }
+        assert_eq!(
+            listed,
+            vec!["normal", "multiply", "screen"],
+            "every mode is listed once, in the order docs/format.md lists them"
+        );
+    }
+
     fn transform() -> Transform {
         Transform {
             translation: [0.0, 0.0],

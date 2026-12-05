@@ -653,8 +653,31 @@ impl Decoder {
     where
         T: Clone,
     {
-        if let Some((_, value)) = known.iter().find(|(name, _)| *name == token) {
-            return value.clone();
+        let found = known
+            .iter()
+            .find(|(name, _)| *name == token)
+            .map(|(_, value)| value.clone());
+        self.or_unfamiliar(owner, field, token, found, unfamiliar)
+    }
+
+    /// The **version gate** alone, for a field whose inhabitants carry their
+    /// own tokens and so need no list of literals to be matched against.
+    ///
+    /// [`Self::enumerated`] is this with a slice in front of it. The two are
+    /// split so that a caller deriving its accepted set from the enum — which
+    /// is the only way the compiler can be made to notice a value added later
+    /// — does not have to restate the gate, and so there is still exactly one
+    /// place that decides what a declared version licenses.
+    fn or_unfamiliar<T>(
+        &mut self,
+        owner: Id,
+        field: &str,
+        token: &str,
+        found: Option<T>,
+        unfamiliar: impl FnOnce(String) -> T,
+    ) -> T {
+        if let Some(value) = found {
+            return value;
         }
         if !self.licensed {
             self.violate(
@@ -937,17 +960,18 @@ impl Decoder {
             return Ok(BlendMode::Normal);
         };
         let token = self.text(value, "a blend mode")?;
-        Ok(self.enumerated(
-            id,
-            "blend_mode",
-            &token,
-            &[
-                ("normal", BlendMode::Normal),
-                ("multiply", BlendMode::Multiply),
-                ("screen", BlendMode::Screen),
-            ],
-            BlendMode::Unfamiliar,
-        ))
+        // **The accepted set is the enum's**, read through
+        // [`BlendMode::ALL`] and [`BlendMode::as_str`] rather than restated
+        // here as literals. A mode added to the format breaks `as_str`, whose
+        // match is exhaustive, and the test beside `ALL` is what sends the
+        // author to the list — after which this reader accepts the new token
+        // without being edited. A slice of literals here would compile and
+        // stay green while refusing a value the format defines.
+        let found = BlendMode::ALL
+            .iter()
+            .find(|mode| mode.as_str() == token)
+            .cloned();
+        Ok(self.or_unfamiliar(id, "blend_mode", &token, found, BlendMode::Unfamiliar))
     }
 
     /// A node's `masks`, bounded **before the array is allocated** and in two

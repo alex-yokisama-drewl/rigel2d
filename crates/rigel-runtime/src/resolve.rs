@@ -908,17 +908,26 @@ impl Resolved {
         let rest_opacity: Vec<f32> = puppet
             .nodes
             .iter()
-            .map(|node| crate::opacity_factor(node.body.opacity().unwrap_or(1.0) as f32))
+            .map(|node| {
+                crate::opacity_factor(
+                    node.body.opacity().unwrap_or(rigel_format::DEFAULT_OPACITY) as f32
+                )
+            })
             .collect();
         let blend_modes: Vec<BlendMode> = puppet
             .nodes
             .iter()
+            // **Only two things land on `normal`**: a node that carries no
+            // mode, and a token this build has never heard of. Every mode the
+            // format defines carries through on its own, so a fourth one —
+            // which `requirements/puppet.md` says is additive work rather than
+            // a hypothesis — arrives posed as itself rather than silently as
+            // `normal`. Listing the known modes here instead would compile,
+            // stay green and pose every node of the new kind wrongly with no
+            // error on any path.
             .map(|node| match node.body.blend_mode() {
-                Some(BlendMode::Multiply) => BlendMode::Multiply,
-                Some(BlendMode::Screen) => BlendMode::Screen,
-                // `normal`, absent, and a token from a later version all land
-                // here, which is the whole of what this mapping decides.
-                _ => BlendMode::Normal,
+                None | Some(BlendMode::Unfamiliar(_)) => BlendMode::Normal,
+                Some(mode) => mode.clone(),
             })
             .collect();
 
