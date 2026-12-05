@@ -751,6 +751,13 @@ mid-frame, and [I4](invariants.md) binds the load rather than the pose.
 Draw order is the tree's order. A composite renders its children to an offscreen buffer so that
 blending and masking apply to the group, and a mask restricts where a node draws.
 
+**The posed tree carries each node's opacity and its blend mode, and the two arrive there
+differently.** An opacity is *evaluated* — stage 4 composes it, so the buffer holding it is reset
+to each node's stored value every frame and the contributions multiply through. A blend mode is
+*not*: no stage evaluates one, so it is resolved once at install — an unfamiliar token to
+`normal` there, which keeps a string comparison out of the frame loop — and never written again.
+It is in the pose because this stage reads the pose and must not reach back into the puppet.
+
 **What a mask may restrict, what several of them do, whether one may be inverted, and whether the
 masking part is itself drawn are in
 [requirements/puppet.md](requirements/puppet.md#a-mask-restricts-a-node-by-another-parts-evaluated-geometry-decided)**,
