@@ -3,7 +3,7 @@
 The current phase: which subsystems get built, in what order where order matters.
 
 **Status:** agreed 2026-11-26. **Everything through S4d is done** — the table below carries the
-date each one landed, and S5 is the first row that is not. `rigel-format` is the
+date each one landed, and S4e is the first row that is not. `rigel-format` is the
 first subsystem with production code: a puppet file can be read, validated and written, the
 animation shape included. `crates/rigel-workload` now generates the workloads every budget in
 [platform.md](../requirements/platform.md) is measured against, so the rest of the phase has
@@ -15,8 +15,23 @@ task 6b was withdrawn**: stage 6 had no deformation model to build against, that
 been agreed, and the work it creates is **S4b and S4c** rather than a task — see below. S4
 closed at stage 5.
 
-**The next subsystem is S5** — the render stage, which consumes what S4c produces. *What S4
-onward inherit* below is what it is handed.
+**The next subsystem is S4e**, which reopens the format once more. Writing S5's acceptance
+criteria found that no document gives a part or a composite an **opacity** or a **blend mode**,
+while [I5](../invariants.md) requires every *blend*, mask and composite combination to be
+prepared before the first frame — an invariant naming a feature the format could not carry. The
+owner settled the gap on 2026-12-05 rather than narrowing the invariant: opacity and a small
+blend-mode set go in, a mask may restrict a **composite** as well as a part, masks union, and a
+mask may be inverted. [requirements/puppet.md](../requirements/puppet.md) carries the rules.
+
+**S5 follows S4e rather than preceding it**, because the counters and the warm-up pass are both
+defined over the configuration space those features create — building them first would build
+them twice. Two pieces of S5's groundwork landed early and are on `master` already: the colour
+convention, and the render acceptance criteria. *What S4 onward inherit* below is what S5 is
+handed when it starts.
+
+**S4d is no longer the last of the format work.** The paragraph below is kept as written because
+its reasoning about S4d still holds; what it got wrong was a forecast, and a forecast is not
+worth rewriting history over.
 
 **S4d is the last of the format work**, and it closed the gap between `evaluation.md`'s claim
 that an author can keep every transition *into and out of* a fallback continuous and a format
@@ -66,7 +81,8 @@ Ordered. `Blocks on` names what genuinely must come first; everything else may m
 | S4b | **The deformation model's stored form** | **Done 2026-11-30** — a puppet carrying a cage, a chain deformer and `joint` bindings reads, validates and writes byte-identically at format **2.1**; a 1.x file is refused by name with no migration path; `joints` survive a canonical save in authored order; an unfamiliar node or binding kind loads, stays inert and round-trips untouched; install work is a declared limit on a new `Basis::Work`, checked at **load**, because install cannot fail. The acceptance tests were commissioned **design-blind in three passes** and two of them re-derived work that already existed — both held. The review found two blocking defects a green suite did not: the link floor measured at the wrong precision, and a binding on an unfamiliar kind making a file unopenable | S4 |
 | S4c | **Deformer evaluation: install derivation and stage 6** | **Done 2026-12-01** — influence is derived at install from rest geometry and never in the frame loop; a cage and a chain each deform what is beneath them, nesting sums displacements taken from rest coordinates outermost-last, and a deformer moves **node origins** as well as vertices, which `DEF-7` required and nothing had built. Stage 6 contains no division. Degenerate geometry reaches a fallback rather than a divisor, every row of the fallback table fires under its own test, and a physics anchor now carries a deformer's displacement of its own origin — assembled either side of stage 6, because composing after it double-applies the parent's. Two `Memory` load limits were added for quantities this stage materialises. The review found a cage with **no deformation binding at all** moving its art, from a guard taken in `f64` before a narrowing that saturates — the third appearance of that class | S4b |
 | S4d | **The blend fields: `blend_in_duration` beside `blend_out_duration`** | **Done 2026-12-03** — a track carries both durations, stored, validated, written and round-tripped at format **3.1**, and the entering one is **honoured**: a track ramps up over its own duration from a clock of its own, and neither a loop wrap nor a seek re-enters it. The plan had scoped this format-only, on the reasoning that a blend-in must stay inert *until the enter-the-sum clock exists* — **which was wrong**: the clock that does not exist is the clearing-event **release** clock, and entry was already recorded by `play` and by a trigger firing. The rename cost a major, so there are now two superseded majors and each keeps its own fixture. The blind tests found a defect unrelated to blending in: a track declaring **no** blend-out took full weight on the frame of its own release, unreachable until a fixture mixed a zero with a non-zero | S4b |
-| S5 | **The render stage: command stream and backend** | Evaluation output produces an explicit command stream countable with no GPU present; the wgpu backend submits it; the warm-up pass begins every configuration the loaded puppet can reach, enumerated from puppet data; GPU resource creations after the first presented frame are zero on both workloads | S3, S4c |
+| S4e | **Opacity, blend modes and the mask reference** | A part and a composite each carry an opacity a parameter may drive, and a blend mode from `normal`, `multiply`, `screen`; a mask may restrict a composite, several masks union, and a mask may be inverted. Stored, validated, written, round-tripped, and evaluated. The format goes to **3.2**, additively | S4d |
+| S5 | **The render stage: command stream and backend** | Evaluation output produces an explicit command stream countable with no GPU present; the wgpu backend submits it; the warm-up pass begins every configuration the loaded puppet can reach, enumerated from puppet data; GPU resource creations after the first presented frame are zero on both workloads | S3, S4c, S4e |
 | S6 | **The counter gate, growth and soak** | Counters have a committed baseline, CI fails above it, growth is asserted per dimension on the stress workload, and the soak shows counters and resident bytes flat | S5 |
 
 ### Why S4 gives up stage 6, and why the deformation work is two subsystems
@@ -222,7 +238,7 @@ different points.
 | Area | When | Why then |
 |---|---|---|
 | [puppet.md](../requirements/puppet.md) | **Done**, and refreshed 2026-11-27 — [puppet-acceptance.md](../requirements/puppet-acceptance.md) | Its `[open]` on the compatibility promise is a signal from the owner and changes no criterion. The refresh was due because the physics, track and authoring-payload decisions moved the requirement under criteria already written |
-| [platform.md](../requirements/platform.md) | With S6 | The counter half can be commissioned now. The soak length is settled at four hours and the deadline-miss figures stand as written, provisional until the calibration sitting |
+| [platform.md](../requirements/platform.md) | **Counter and render half done 2026-12-05** — [platform-acceptance.md](../requirements/platform-acceptance.md), design-blind, before S5 starts. The rest with S6 | The counter half can be commissioned now. The soak length is settled at four hours and the deadline-miss figures stand as written, provisional until the calibration sitting |
 | [performing.md](../requirements/performing.md) | **Due now** | S0 is done and the `[open]` that decides the output path is resolved |
 | [authoring.md](../requirements/authoring.md) | **Partly done** — the operations settled on 2026-11-26 are in [authoring-acceptance.md](../requirements/authoring-acceptance.md); the rest is next cycle | Studio is not in this phase |
 | [deformation.md](../requirements/deformation.md) | **Commissioned 2026-11-29**, design-blind, before S4b starts | A new area with no criteria at all. The commission also restates `CHAIN-1` to `CHAIN-4`, which predate the model — `CHAIN-3` is ambiguous about whether a joint is moved by the author or driven by a parameter, and `CHAIN-4` reads as forbidding the derived influence the model depends on. Its authoring half specifies Studio operations this phase will not build, which is the usual shape: the criteria are durable and the tests wait for a subject |

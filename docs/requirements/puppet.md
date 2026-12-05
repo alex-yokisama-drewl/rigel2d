@@ -59,8 +59,10 @@ Its pieces, named in [vocabulary.md](../vocabulary.md):
   rigger stop every pendulum at once. **A puppet that carries none uses the default rather than
   being invalid**, which is what lets a generator that has never heard of physics write a valid
   file;
-- **masks**, each a reference from one part to another restricting where the first draws, as
-  [vocabulary.md](../vocabulary.md) defines;
+- **masks**, each a reference from a part **or a composite** to a part whose evaluated geometry
+  restricts where the first draws — see *A mask restricts a node* below;
+- **an opacity and a blend mode** on every part and every composite — see *A part carries an
+  opacity and a blend mode* below;
 - **channel mappings**, each feeding one parameter from a named input channel. These are puppet
   data although they are edited in Live rather than Studio, and **Live writes them into the
   puppet file** by saving it, so that a delivered puppet reacts for whoever receives it — see
@@ -73,6 +75,58 @@ Inochi2d's model is the starting point and its vocabulary of pieces is largely r
 project departs from it deliberately in several places recorded below — textures as entities
 in their own right, deterministic composition, a chain deformer that persists — and those
 departures are the point rather than incidental.
+
+## A part carries an opacity and a blend mode **[decided]**
+
+Settled 2026-12-05.
+
+**Every part and every composite carries an opacity**, and **a parameter may drive it**. A node
+that carries none is fully opaque, so a file written by a generator that has never heard of
+opacity is valid.
+
+**Because** fading art in and out is ordinary rigging, and the incumbents treat opacity as a
+driven quantity rather than an authoring constant — one Cubism keyform set carries deformation,
+opacity and draw order together, where inochi2d counts three bindings
+([platform.md](platform.md#the-reference-puppet-and-the-stress-puppet-proposed)). A rig whose
+opacity is fixed when the art is imported cannot fade anything.
+
+**Every part and every composite also carries a blend mode**, which is the arithmetic by which
+its pixels combine with what is already drawn beneath it. The set is **normal**, **multiply** and
+**screen**. A node that carries none is normal.
+
+**Because an artist's PSD is the on-ramp.** Artists shade with multiply as a matter of course: a
+cheek blush, a shadow under a chin, the darkening where hair falls across a forehead are drawn as
+multiply layers, and imported as normal they are opaque smears. `screen` is the same argument in
+the other direction — an eye highlight, a glow, a rim light. [concerns/ux.md](../concerns/ux.md)
+already requires an import to explain itself when it meets a mode it does not support, which is
+the admission that modes arrive whether or not the format stores them.
+
+**The set is deliberately small and grows additively.** These three cover what a PSD import meets
+and what a rigger reaches for. More may arrive later under the rule that an older build opens a
+newer-but-additive puppet read-only ([decisions.md](../decisions.md)).
+
+**Opacity is not a blend mode, and the distinction binds the runtime.** An opacity is a value
+handed to a shader that is already compiled; a blend mode is compiled state. Every blend mode a
+puppet can reach must therefore exist before the first frame is presented
+([I5](../invariants.md)), and an opacity carries no such obligation.
+
+## A mask restricts a node by another part's evaluated geometry **[decided]**
+
+Settled 2026-12-05. [vocabulary.md](../vocabulary.md) defines the term.
+
+- **What may be masked is a part or a composite.** Masking a composite restricts the group once
+  it is composed, which is **not** the same as masking each part in it: where the mask has soft
+  edges and the group's parts overlap, masking the members separately applies the mask's partial
+  alpha twice and leaves a seam at the overlap. The two agree only for a hard-edged mask, and a
+  shortcut that expands one into the other must say so.
+- **What may serve as a mask is a part**, and what restricts is its **evaluated** geometry for
+  the frame rather than its rest geometry — so a mask moves with the rig it is part of.
+- **Several masks on one node union.** The node draws where any of them permits it.
+- **A mask may be inverted**, excluding where it would otherwise include.
+- **A part serving as a mask is not itself drawn.** It defines a region. A rigger who wants that
+  art visible as well duplicates the part. The alternative — drawing it always and relying on an
+  opacity of zero to hide it — is one rule instead of two, and lost because forgetting it puts a
+  silhouette on the stream, where forgetting the duplicate merely leaves the rig as intended.
 
 ## No general skeleton **[decided]**
 

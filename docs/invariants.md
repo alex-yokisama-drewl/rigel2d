@@ -113,8 +113,11 @@ disk, and swapping one in a scene.
 **Why:** creating a texture or compiling a shader mid-frame is a visible hitch, and on some
 drivers a stall of hundreds of milliseconds. Steady state means every resource the puppet can
 need already exists before the first presented frame.
-**Violation looks like:** a non-zero resource-creation or pipeline-preparation counter after
-frame one, for any blend, mask or composite combination the puppet uses.
+**Violation looks like:** a non-zero resource-creation or pipeline-preparation counter on any
+frame **from the first presented frame onward**, for any blend, mask or composite combination the
+puppet uses. Tightened on 2026-12-05 from *after frame one*, which permitted the first frame a
+viewer sees to hitch; preparation happens during load, which is not a frame, so the stricter
+reading costs nothing to honour and catches a build that defers preparation to first use.
 **Checked by:** test — *no first-use work after the first presented frame*,
 `docs/concerns/performance.md`.
 

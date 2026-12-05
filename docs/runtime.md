@@ -223,7 +223,7 @@ invariants are for cliffs.
 and compiles shaders when asked, which is why it satisfies [I5](invariants.md) at all — but it
 creates render passes and framebuffers lazily, on first use, which lands inside the frame loop
 on the first frame that reaches a given configuration. They are cheap metadata objects and not
-shader compiles, and a non-zero resource-creation counter after frame one is still I5 violated
+shader compiles, and a non-zero resource-creation counter from the first presented frame onward is still I5 violated
 as stated. So the load path must begin every attachment-and-load-op configuration the loaded
 puppet can reach, and *every state a puppet can reach* has the sharp edge named above: it is
 enumerated from puppet data, not discovered when a parameter first moves far enough to reveal a
