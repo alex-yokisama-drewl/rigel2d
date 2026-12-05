@@ -721,6 +721,37 @@ mod tests {
             .expect("the node resolves")
     }
 
+    /// What the **pose** carries for a node that no opacity binding touches:
+    /// its stored opacity, and its blend mode.
+    ///
+    /// The accessors stage 7 reads, asserted here because nothing in this
+    /// crate reads them yet — `DRAW-13` and `DRAW-14` are the render stage's
+    /// and are written against a frame this crate does not produce. Without
+    /// this, *the mode reaches the posed tree* would be a claim with nothing
+    /// behind it until S5.
+    #[test]
+    fn the_pose_carries_a_nodes_stored_opacity_and_its_blend_mode() {
+        let mut puppet = subject();
+        let NodeBody::Part(part) = &mut puppet.nodes[0].body else {
+            panic!("the subject's one node is a part")
+        };
+        part.opacity = 0.25;
+        part.blend_mode = rigel_format::BlendMode::Multiply;
+
+        let node = node_of(&puppet);
+        let pose = evaluate(&puppet, &[]);
+        assert_eq!(
+            pose.opacity(node),
+            0.25,
+            "a node no binding touches poses at its stored opacity"
+        );
+        assert_eq!(
+            pose.blend_mode(node),
+            &rigel_format::BlendMode::Multiply,
+            "the mode the node declares reaches the pose"
+        );
+    }
+
     /// [`opacity_factor`] is the one place the clamp and the non-finite
     /// fallback are written, so its own behaviour is worth pinning apart from
     /// the pass that calls it.
