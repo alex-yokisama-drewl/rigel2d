@@ -321,7 +321,14 @@ half and a recorded half. Both halves must carry weight: a split that puts every
 recorded half gates nothing.
 
 **The runtime exposes per-frame counters headlessly**, computable from a frame's command stream
-without a GPU present. This is a requirement on the runtime's design and not an afterthought: it
+without a GPU present.
+
+**Three of the quantities below are not the runtime's and the table should not be read as saying
+they are.** *Heap allocations* are counted by the **global allocator each test binary registers**
+— `#[global_allocator]` is a property of a binary, and the runtime must not know one exists.
+*GPU resource creations* and *bytes uploaded* are the **backend's**, which is why they need a
+backend in the process even though they never need a real GPU; the noop device is what closes
+that gap. Everything else is derived from the command stream and needs neither. This is a requirement on the runtime's design and not an afterthought: it
 is what lets hosted CI, which has no real GPU, assert the things that cause the timing problems.
 
 | Counted per frame | Counted per operation |

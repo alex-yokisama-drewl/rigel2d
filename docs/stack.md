@@ -46,6 +46,16 @@ of it is a set of conditions:
   values still reach the surface unencoded — the colour space only tells the compositor how to
   read them — but anyone carrying over the older two-field mental model will miss it.
 
+  **What it is pinned to: `Bgra8Unorm`, with the colour space stated rather than inherited.** The
+  value is the one the spike ran under; what the pin buys is that it is *stated*, so no wgpu
+  default can move it. **It is not a claim that our values are sRGB-encoded** — they are linear
+  and premultiplied ([decisions.md](decisions.md)), and the colour space only tells the
+  compositor how to read them. **The desktop path's colour correctness is therefore unmeasured**,
+  which is the compositor row that has been Studio's since the spike: a capture route is handed
+  our buffer, while a compositor blends it against a background we never see. Settled 2026-12-05,
+  and the one place to change it is the surface requirements the runtime refuses a surface
+  against.
+
 **What is affected is the editor's preview on Windows**, which cannot be transparent on the
 desktop. That is a platform difference in Studio and it is not yet designed for; it belongs to
 the Studio cycle.
