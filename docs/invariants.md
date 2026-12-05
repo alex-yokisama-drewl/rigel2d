@@ -93,7 +93,8 @@ Both are deliberate and both are specified elsewhere:
 
 A reference to anything in the pieces list of
 [What a puppet is](requirements/puppet.md#what-a-puppet-is-proposed) has no such excuse and is
-covered without exception — a mask, being a part-to-part reference, included.
+covered without exception — a mask, which references a part from a part or a composite,
+included.
 
 ## I4. A load that fails never replaces what is already displayed
 
