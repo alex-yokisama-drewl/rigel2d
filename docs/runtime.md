@@ -176,11 +176,17 @@ into composites.
   can reach is prepared during load.
 
 The last one has a sharp edge worth stating. *Every state a puppet can reach* means every
-combination of blend mode, mask and composite the loaded puppet actually uses — enumerated from
-the puppet during load, not discovered when a parameter first moves far enough to show a part
-that was hidden. A puppet whose rarely-used expression needs a pipeline nobody compiled is
-exactly the hitch I5 exists to prevent, and it appears minutes into a stream rather than at
-load.
+combination of blend mode, mask and composite the loaded puppet actually uses, **enumerated from
+the puppet during load** rather than discovered when something first needs it.
+
+**Two decisions on 2026-12-05 made that obligation easier to keep and easier to catch**, and the
+example this paragraph used to carry is now unreachable. With [nothing
+culled](evaluation.md#7-render-proposed) and a composite flattened at install or never, every
+configuration the puppet can reach **is reached on the first presented frame** — so there is no
+rarely-used expression that first needs a pipeline minutes into a stream. The rule is unchanged
+and the guarantee is stronger: a build that prepares lazily now hitches on frame one, where a
+test sees it, instead of on a frame nobody is measuring. What the warm-up still has to do, and
+what no other rule covers, is prepare the set **before** that frame rather than during it.
 
 ## Textures reach the GPU however the counters say **[proposed]**
 
