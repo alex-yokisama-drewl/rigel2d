@@ -500,6 +500,66 @@ Live would emit it. Opened in a viewer that shows transparency as white, a half-
 reads as grey; that is the alpha, not the colour. `target/` is not committed and `cargo clean`
 removes it, so regenerate rather than rely on them.
 
+**What each picture is supposed to be.** Read off the stored files, not off the render — this is
+the intent the capture is checked against, and a gate that names what to look at without saying
+what correct looks like is a gate nobody can answer. Puppet space has **`+y` downward**, so a
+negative `y` is higher up the picture.
+
+#### `rigged.png` — draw order
+
+The tree, and the order a preorder walk takes it in. `face_mask` **is not drawn** — a part
+serving as a mask defines a region and never appears (`DRAW-9`):
+
+| # | Part | Occupies (puppet space) | Carries |
+|---|---|---|---|
+| 1 | `face` | x `0…64`, y `-8…56` — the big square, lower two-thirds | opacity `0.6`, **`multiply`** |
+| 2 | `hair` | x `0…48`, y `-40…-24` | masked by `face_mask` |
+| 3 | `hair_highlight` | x `0…48`, y `-40…-24` — exactly over `hair` | — |
+| 4 | `hair_back` | x `0…48`, y `-44…-28` — the topmost band | — |
+| — | `face_mask` | x `0…32`, y `-8…16` | **never drawn** |
+
+All four are composed into the root composite's buffer, which is then composed back at opacity
+`0.85` with **`screen`**.
+
+**So the picture is:** a narrow band across the top, and a large square below it. `hair_back` is
+drawn **last of the three bands**, so where it overlaps `hair_highlight` — `y -40…-28` — it sits
+**on top**. That is the draw-order check, and it is the only place in this fixture where order is
+observable.
+
+**`hair` contributes nothing, and that is correct.** Its mask `face_mask` covers `y -8…16`, and
+`hair` sits at `y -40…-24`. The two do not overlap, so the restriction admits none of it. Nothing
+is culled, so the draw is still emitted — it simply paints no texels. **If a third distinct band
+is visible up there, that is wrong.**
+
+#### `grouped.png` versus `grouped.flat.png` — the group
+
+Both hold the same two squares, `under` at `[0,60]²` and `over` at `[30,90]²`, overlapping in the
+`[30,60]²` square at the centre. Both reach **50%**. The only difference is where the 50% is
+applied:
+
+| | What happens | The overlap should look |
+|---|---|---|
+| `grouped.png` | The two compose **first**, opaque, then the group fades to 50% once | **the same as the rest of `over`** — one uniform 50% across the whole shape |
+| `grouped.flat.png` | Each part fades to 50% **separately**, then they composite | **visibly denser** — 50% over 50% is about 75% |
+
+**The whole gate is that centre square.** If the two pictures look alike there, the composite is
+being treated as a plain container and the group is not blending as a group.
+
+#### `masked.inverted.png` — a restriction and an inversion
+
+A `100×100` target, with **two** mask entries that **union**:
+
+- `veil`, covering `[0,40]²`, **inverted** — so it admits everything *outside* that square;
+- `second`, covering `[20,60]²`, not inverted — so it admits everything inside it.
+
+The target is therefore hidden only where the first excludes it **and** the second does not
+admit it: `[0,40]²` minus `[20,40]²`.
+
+**So the picture is:** the full square, with an **L-shaped notch out of the top-left corner** —
+a `40×40` region missing, except its inner `20×20` quadrant, which stays visible as a small
+island tucked into the corner of the L. **Wrong** is the whole `40×40` corner missing (the
+entries' inversion composed instead of applied per entry), or no notch at all.
+
 | Capture | What it answers |
 |---|---|
 | `rigged.png` | Draw order, and the root composite's group. Its `multiply` part is the finding below |
