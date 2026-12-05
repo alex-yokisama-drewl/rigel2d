@@ -231,10 +231,24 @@ generates one.
 **Three rows of `platform-acceptance.md`'s fixture table were wrong and are corrected**, each
 because building the fixture showed it — the detail is in those rows.
 
-**Still owed:** `grouped`, `grouped:flat`, `masked:composite`, `masked:members`, `render-variety`,
-`blend-modes`, `late-blend`, `opacity-driven`, carrying `DRAW-5`'s and `DRAW-12`'s structural
-halves and `LOOP-1`'s whole-variety form. The gate halves of `DRAW-5`, `DRAW-12` and `CONV-6` are
-a person's either way.
+**Finished in a second pass**, because blindness to the render stage is free until task 5 ships
+and is only discipline afterwards — and discipline is what this feature has already failed once.
+`grouped`, `grouped:flat`, `masked:composite`, `masked:members` and `render-variety` are built,
+carrying `DRAW-5`'s and `DRAW-12`'s structural halves, `LOOP-1`'s whole-variety form and
+`DRAW-8` beneath an overflowing transform.
+
+**`grouped` paid for itself in a finding.** `DRAW-16`'s clause that drives a composite's opacity
+to exactly one could not be exercised on `rigged`: that composite carries `screen` **and** an
+opacity below one, so it is non-flattenable for two independent reasons, and nothing in `rigged`
+drives its opacity. The test written before the fixture existed read as though it covered the
+clause and did not. `grouped`'s composite carries `normal`, no mask, and an opacity that is the
+only reason it is not flattened, driven to exactly `1.0`.
+
+**`blend-modes`, `late-blend` and `opacity-driven` are deliberately not built**, and each row in
+[platform-acceptance.md](../requirements/platform-acceptance.md) now says where its criterion is
+asserted instead and in what narrower form — so a later reader neither builds one speculatively
+nor reads the row as fully covered. The gate halves of `DRAW-5`, `DRAW-12` and `CONV-6` are a
+person's either way.
 
 ### 5. The command stream, and the counters read from it — `todo`
 A render stage that turns a posed tree into an explicit command stream: draw order is the tree's

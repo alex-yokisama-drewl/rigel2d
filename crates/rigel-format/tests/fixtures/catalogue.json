@@ -104,6 +104,36 @@
     },
     {
       "expect": "accepted",
+      "file": "grouped.rigel2d",
+      "name": "grouped",
+      "note": "a composite whose opacity is the only reason it is not flattened, driven to exactly one, over two overlapping opaque parts"
+    },
+    {
+      "expect": "accepted",
+      "file": "grouped.flat.rigel2d",
+      "name": "grouped:flat",
+      "note": "the same two parts and the same overlap with no composite, each carrying the group's opacity instead"
+    },
+    {
+      "expect": "accepted",
+      "file": "masked.composite.rigel2d",
+      "name": "masked:composite",
+      "note": "a composite masked by one part, holding two overlapping opaque parts"
+    },
+    {
+      "expect": "accepted",
+      "file": "masked.members.rigel2d",
+      "name": "masked:members",
+      "note": "the same mask applied to each member of the group separately, the composite carrying none"
+    },
+    {
+      "expect": "accepted",
+      "file": "render-variety.rigel2d",
+      "name": "render-variety",
+      "note": "a composite inside a composite, a masked part inside the inner one, every blend mode, a driven opacity, two parts sharing a texture, an inert deformer and a composed transform that overflows"
+    },
+    {
+      "expect": "accepted",
       "file": "masked.two.rigel2d",
       "name": "masked:two",
       "note": "a node carrying two masks whose hard-edged regions overlap partially, with four committed sample points"

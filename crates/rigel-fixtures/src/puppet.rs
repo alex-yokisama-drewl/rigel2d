@@ -2106,6 +2106,289 @@ pub fn masked_two() -> Doc {
     doc
 }
 
+pub const NR_GROUP: u64 = 1710;
+pub const NR_INNER: u64 = 1711;
+pub const NR_SINGULAR: u64 = 1712;
+pub const NR_DEEP_A: u64 = 1713;
+pub const NR_DEEP_B: u64 = 1714;
+pub const NR_DEEP_C: u64 = 1715;
+pub const NR_SHARED: u64 = 1716;
+pub const PR_FADE: u64 = 1730;
+pub const KR_FADE_HALF: u64 = 1731;
+pub const KR_FADE_FULL: u64 = 1732;
+pub const BR_FADE: u64 = 1733;
+
+/// The opacity a group carries at its neutral keypoint.
+pub const GROUP_OPACITY: f64 = 0.5;
+
+/// A parameter with two keypoints: the neutral one, and one at **exactly
+/// one**.
+///
+/// The far keypoint is `1.0` deliberately. `DRAW-16`'s clause that matters is
+/// that driving a composite's opacity **to exactly one** leaves its offscreen
+/// pass in place — flattening is decided from what the puppet *can reach* and
+/// never from what a frame holds — and a parameter that stops short of one
+/// cannot exercise it.
+fn fade_parameter() -> Value {
+    json!({
+        "axes": [{"polarity": "unipolar", "range": [0.0, 1.0]}],
+        "id": PR_FADE,
+        "keypoints": [
+            {"id": KR_FADE_HALF, "neutral": true, "position": [0.0]},
+            {"id": KR_FADE_FULL, "position": [1.0]},
+        ],
+        "name": "fade",
+    })
+}
+
+/// An `opacity` binding taking a node from [`GROUP_OPACITY`] to exactly one.
+fn fade_binding(target: u64) -> Value {
+    json!({
+        "id": BR_FADE,
+        "kind": "opacity",
+        "parameter": PR_FADE,
+        "target": target,
+        "values": [GROUP_OPACITY, 1.0],
+    })
+}
+
+/// `grouped`: a cage root holding a **composite at an opacity below one**,
+/// which holds two fully opaque parts whose meshes overlap.
+///
+/// **Which wrong builds this separates, and why `rigged` cannot.** `rigged`'s
+/// root composite carries `screen` **and** an opacity below one, so it is
+/// non-flattenable for two independent reasons and nothing drives its opacity.
+/// A test that drove every parameter on `rigged` therefore never moves that
+/// composite's opacity at all, and would still see a pass if it did — because
+/// of the blend mode. This composite carries **`normal`, no mask, and an
+/// opacity that is the only reason it is not flattened**, driven to **exactly
+/// one**: the single case in which a build deciding flattening per frame
+/// differs from one deciding it at install.
+///
+/// The group's opacity is also what makes the grouping observable at all:
+/// composed once, the overlap shows the upper part at that opacity; composed
+/// per member, it shows one semi-transparent part through another. That is
+/// `DRAW-5`, whose structural half is the pass and whose picture half is a
+/// gate.
+pub fn grouped() -> Doc {
+    let mut group = node(NR_GROUP, "composite", "group", NR_ROOT, identity());
+    group
+        .as_object_mut()
+        .expect("a node is an object")
+        .insert("opacity".into(), json!(GROUP_OPACITY));
+
+    let nodes = json!([
+        cage_node(NR_ROOT, "root", 0, CAGE_ROWS, CAGE_COLUMNS, CAGE_EXTENT),
+        group,
+        square_part(NR_A, "under", NR_GROUP, [0.0, 0.0], 60.0, T_FACE),
+        square_part(NR_B, "over", NR_GROUP, [30.0, 30.0], 60.0, T_FACE),
+    ]);
+    let mut doc = render_root(
+        "grouped",
+        3106,
+        nodes,
+        json!([whole_texture(T_FACE, "face", 60, 60)]),
+    );
+    doc.obj()
+        .insert("parameters".into(), json!([fade_parameter()]));
+    doc.obj()
+        .insert("bindings".into(), json!([fade_binding(NR_GROUP)]));
+    doc
+}
+
+/// `grouped:flat`: the same cage root, the same two parts, the same overlap,
+/// with **no composite** — the two parts carrying the group's opacity each
+/// instead.
+///
+/// One structural difference from [`grouped`] and no other, chosen so that a
+/// build treating a composite as a plain container produces this file's
+/// picture from that one's.
+pub fn grouped_flat() -> Doc {
+    let mut under = square_part(NR_A, "under", NR_ROOT, [0.0, 0.0], 60.0, T_FACE);
+    let mut over = square_part(NR_B, "over", NR_ROOT, [30.0, 30.0], 60.0, T_FACE);
+    for part in [&mut under, &mut over] {
+        part.as_object_mut()
+            .expect("a node is an object")
+            .insert("opacity".into(), json!(GROUP_OPACITY));
+    }
+    let nodes = json!([
+        cage_node(NR_ROOT, "root", 0, CAGE_ROWS, CAGE_COLUMNS, CAGE_EXTENT),
+        under,
+        over,
+    ]);
+    render_root(
+        "grouped-flat",
+        3107,
+        nodes,
+        json!([whole_texture(T_FACE, "face", 60, 60)]),
+    )
+}
+
+/// `masked:composite`: a **composite** masked by one part, holding two opaque
+/// parts whose meshes overlap.
+///
+/// **Which wrong build this separates:** one that expands a mask on a composite
+/// into a mask on each of its members. The two are not equivalent — where the
+/// mask has soft edges and the group's parts overlap, masking the members
+/// separately applies the mask's partial alpha twice and leaves a seam
+/// (`docs/requirements/puppet.md`). The structural half is assertable and is
+/// what this pair is for: the composite's restriction is carried on the
+/// **composition back**, after its members have composed, and the members'
+/// own draws carry none. The seam itself is a claim about values and is a gate.
+pub fn masked_composite(on_members: bool) -> Doc {
+    let mut group = node(NR_GROUP, "composite", "group", NR_ROOT, identity());
+    group
+        .as_object_mut()
+        .expect("a node is an object")
+        .insert("opacity".into(), json!(GROUP_OPACITY));
+    let mut under = square_part(NR_A, "under", NR_GROUP, [0.0, 0.0], 60.0, T_FACE);
+    let mut over = square_part(NR_B, "over", NR_GROUP, [30.0, 30.0], 60.0, T_FACE);
+
+    let entry = json!([{"source": NR_VEIL}]);
+    if on_members {
+        for part in [&mut under, &mut over] {
+            part.as_object_mut()
+                .expect("a node is an object")
+                .insert("masks".into(), entry.clone());
+        }
+    } else {
+        group
+            .as_object_mut()
+            .expect("a node is an object")
+            .insert("masks".into(), entry);
+    }
+
+    let nodes = json!([
+        cage_node(NR_ROOT, "root", 0, CAGE_ROWS, CAGE_COLUMNS, CAGE_EXTENT),
+        group,
+        under,
+        over,
+        square_part(NR_VEIL, "veil", NR_ROOT, [0.0, 0.0], VEIL_SIDE, T_MASK),
+    ]);
+    let (name, id) = if on_members {
+        ("masked-members", 3109)
+    } else {
+        ("masked-composite", 3108)
+    };
+    render_root(
+        name,
+        id,
+        nodes,
+        json!([
+            whole_texture(T_FACE, "face", 60, 60),
+            whole_texture(T_MASK, "veil", 40, 40),
+        ]),
+    )
+}
+
+/// `render-variety`: one puppet exercising the render stage's whole variety at
+/// once.
+///
+/// **Which wrong build this separates:** one that allocates on a path the
+/// per-stage tests never combine. `concerns/performance.md` carries the entry
+/// this answers to, and it exists precisely because the existing assertions
+/// each cover one path and a release blend, a Bézier segment and a physics node
+/// had never run together. The same argument reaches the render stage: a
+/// composite inside a composite, a masked part inside the inner one, every
+/// blend mode, a driven opacity, two parts sharing a texture, an **inert**
+/// deformer and a node whose composed transform is **not finite** have never
+/// been recorded in one frame.
+///
+/// The non-finite transform is reached by **nesting finite scales that
+/// overflow when they compose** — each stored value is finite and the file is
+/// valid, which a stored infinity would not be (`VAL-6`, `VAL-18`). The inert
+/// deformer is a cage whose own transform has a zero scale on one axis, which
+/// `rigged:cage-singular` already establishes is **valid and inert** rather
+/// than refused (`DEG-2`).
+pub fn render_variety() -> Doc {
+    let mut group = node(NR_GROUP, "composite", "group", NR_ROOT, identity());
+    group
+        .as_object_mut()
+        .expect("a node is an object")
+        .insert("opacity".into(), json!(GROUP_OPACITY));
+
+    let mut inner = node(NR_INNER, "composite", "inner", NR_GROUP, identity());
+    {
+        let object = inner.as_object_mut().expect("a node is an object");
+        object.insert("blend_mode".into(), json!("multiply"));
+        object.insert("opacity".into(), json!(0.75));
+    }
+
+    // A masked part inside the inner composite, and the part that masks it.
+    let mut masked_part = square_part(NR_TARGET, "masked", NR_INNER, [0.0, 0.0], 48.0, T_FACE);
+    masked_part
+        .as_object_mut()
+        .expect("a node is an object")
+        .insert("masks".into(), json!([{"source": NR_VEIL}]));
+
+    // Every blend mode, each used by something: `multiply` on the inner
+    // composite above, `screen` here, `normal` by absence on the rest.
+    let mut screened = square_part(NR_C, "screened", NR_INNER, [12.0, 12.0], 48.0, T_HAIR);
+    screened
+        .as_object_mut()
+        .expect("a node is an object")
+        .insert("blend_mode".into(), json!("screen"));
+
+    // Two parts sharing one texture.
+    let shared = square_part(NR_SHARED, "shared", NR_GROUP, [60.0, 0.0], 48.0, T_HAIR);
+
+    // A cage whose own transform is singular: inert, and valid.
+    let mut singular = cage_node(
+        NR_SINGULAR,
+        "singular",
+        NR_ROOT,
+        CAGE_ROWS,
+        CAGE_COLUMNS,
+        CAGE_EXTENT,
+    );
+    singular
+        .as_object_mut()
+        .expect("a node is an object")
+        .insert("transform".into(), transform(0.0, 0.0, 0.0, 0.0, 1.0));
+    let under_singular = square_part(NR_A, "inert", NR_SINGULAR, [0.0, 0.0], 24.0, T_FACE);
+
+    // Three nested scales, each finite and each representable, whose product
+    // leaves `f32`: the composed transform is not finite and the tree stage's
+    // fallback fires.
+    let huge = transform(0.0, 0.0, 0.0, 1.0e30, 1.0e30);
+    let deep_a = node(NR_DEEP_A, "composite", "deep-a", NR_ROOT, huge.clone());
+    let deep_b = node(NR_DEEP_B, "composite", "deep-b", NR_DEEP_A, huge.clone());
+    let deep_c = node(NR_DEEP_C, "composite", "deep-c", NR_DEEP_B, huge);
+    let overflowed = square_part(NR_B, "overflowed", NR_DEEP_C, [0.0, 0.0], 24.0, T_FACE);
+
+    let nodes = json!([
+        cage_node(NR_ROOT, "root", 0, CAGE_ROWS, CAGE_COLUMNS, CAGE_EXTENT),
+        group,
+        inner,
+        masked_part,
+        screened,
+        shared,
+        square_part(NR_VEIL, "veil", NR_ROOT, [0.0, 0.0], VEIL_SIDE, T_MASK),
+        singular,
+        under_singular,
+        deep_a,
+        deep_b,
+        deep_c,
+        overflowed,
+    ]);
+
+    let mut doc = render_root(
+        "render-variety",
+        3110,
+        nodes,
+        json!([
+            whole_texture(T_FACE, "face", 48, 48),
+            whole_texture(T_HAIR, "hair", 48, 48),
+            whole_texture(T_MASK, "veil", 40, 40),
+        ]),
+    );
+    doc.obj()
+        .insert("parameters".into(), json!([fade_parameter()]));
+    doc.obj()
+        .insert("bindings".into(), json!([fade_binding(NR_TARGET)]));
+    doc
+}
+
 /// A plain part for the fixtures that need bulk: a square of a fixed side,
 /// stepped along x so that no two share a position.
 pub fn spare_part(id: u64, parent: u64, step: u64) -> Value {

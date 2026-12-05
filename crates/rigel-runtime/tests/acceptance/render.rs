@@ -1766,3 +1766,256 @@ fn loop_3_a_mask_costs_no_search() {
         "the iterations spent finding a node's masks do not grow with the puppet's part count"
     );
 }
+
+/// `DRAW-16`, the clause `rigged` cannot reach: driving a composite's opacity
+/// to **exactly one** leaves its offscreen pass in place.
+///
+/// **Why this needs `grouped` and why the test above is not enough.**
+/// `rigged`'s root composite carries `screen` *and* an opacity below one, so it
+/// is non-flattenable for two independent reasons, and nothing in `rigged`
+/// drives that opacity — so driving every parameter there never moves it, and
+/// would still see a pass if it did. `grouped`'s composite carries `normal`,
+/// no mask, and an opacity that is the **only** reason it is not flattened,
+/// driven to exactly one by a parameter whose far keypoint is `1.0`.
+///
+/// **Wrong build:** decides flattening per frame, which makes the
+/// offscreen-pass counter pose-dependent — culling arriving by a second route,
+/// and past every criterion written against the first.
+#[test]
+fn draw_16_a_composite_at_opacity_one_still_has_its_pass() {
+    let mut rendering = rendering("grouped");
+    rendering.frame_at(plain_framing());
+    let at_neutral = FrameCounters::of(&rendering.stage.frame()).offscreen_passes;
+    assert_eq!(
+        at_neutral, 1,
+        "the composite can reach an opacity below one, so it is not flattened"
+    );
+
+    let parameter = rendering.runtime.puppet().parameters[0].id;
+    let handle = support::parameter_handle(&rendering.runtime, parameter);
+    rendering
+        .runtime
+        .drive_parameter(handle, &[1.0])
+        .expect("the fade parameter has no other base driver");
+    rendering.frame_at(plain_framing());
+
+    let group = rendering
+        .runtime
+        .puppet()
+        .nodes
+        .iter()
+        .find(|node| node.body.opacity().is_some() && node.parent != Id(0))
+        .expect("the group");
+    let commands = rendering.commands();
+    let composed = commands
+        .iter()
+        .filter_map(Command::as_compose)
+        .find(|compose| rendering.runtime.node_id(compose.node) == group.id)
+        .expect("the group is still composed back");
+    assert_eq!(
+        composed.opacity, 1.0,
+        "the frame holds an opacity of exactly one, which is the case that tempts a build to \
+         flatten"
+    );
+    assert_eq!(
+        FrameCounters::of(&rendering.stage.frame()).offscreen_passes,
+        at_neutral,
+        "flattening is decided from what the puppet can reach, never from what a frame holds"
+    );
+}
+
+/// `DRAW-5`, structural half: grouping changes what the frame does.
+///
+/// `grouped` and `grouped:flat` carry identical parts, identical geometry and
+/// the same opacity in total — one on the group, one on each member —
+/// differing only in whether a composite encloses the overlapping pair. The
+/// picture half is a gate: whether the overlap reads differently, and whether
+/// the grouped one shows a seam, is a claim about values and this project
+/// asserts on structure.
+#[test]
+fn draw_5_grouping_changes_what_the_frame_does() {
+    let mut grouped = rendering("grouped");
+    grouped.frame_at(plain_framing());
+    let grouped_commands = grouped.commands();
+
+    let mut flat = rendering("grouped:flat");
+    flat.frame_at(plain_framing());
+    let flat_commands = flat.commands();
+
+    // The same two parts draw in both.
+    let drawn = |commands: &[Command]| commands.iter().filter_map(Command::as_draw).count();
+    assert_eq!(
+        drawn(&grouped_commands),
+        drawn(&flat_commands),
+        "the pair draws the same parts; only the grouping differs"
+    );
+
+    // Grouped: the members target a buffer, carry no opacity of their own, and
+    // the group's opacity applies once, on the composition back.
+    let pass = grouped_commands
+        .iter()
+        .filter_map(Command::as_pass)
+        .next()
+        .expect("the composite opens a pass");
+    for draw in grouped_commands.iter().filter_map(Command::as_draw) {
+        assert_eq!(
+            draw.target, pass.target,
+            "the members draw into the group's buffer"
+        );
+        assert_eq!(
+            draw.opacity, 1.0,
+            "the members are opaque; the group is not"
+        );
+    }
+    let composed = grouped_commands
+        .iter()
+        .filter_map(Command::as_compose)
+        .next()
+        .expect("the group is composited back");
+    assert!(
+        composed.opacity < 1.0,
+        "the group's opacity applies once, to the composed group"
+    );
+
+    // Flat: no pass at all, and the opacity is on each member instead — which
+    // is the picture a build treating a composite as a plain container would
+    // produce from `grouped`'s file.
+    assert!(
+        flat_commands
+            .iter()
+            .filter_map(Command::as_pass)
+            .next()
+            .is_none(),
+        "with no composite there is no offscreen pass"
+    );
+    for draw in flat_commands.iter().filter_map(Command::as_draw) {
+        assert!(
+            draw.target.is_surface(),
+            "the parts draw straight to the surface"
+        );
+        assert!(draw.opacity < 1.0, "each member carries the opacity itself");
+    }
+}
+
+/// `DRAW-12`, structural half: masking a composite is not masking each of its
+/// members.
+///
+/// `masked:composite` and `masked:members` carry the same mask part, the same
+/// two overlapping opaque parts and the same geometry. The composite case
+/// restricts the group **once, after its members have composed**; the member
+/// case restricts each member's own draw.
+///
+/// **Wrong build:** expands a mask on a composite into a mask on each member,
+/// which is the shortcut `docs/requirements/puppet.md` says is **not**
+/// equivalent — with a soft-edged mask it applies the partial alpha twice and
+/// leaves a seam at the overlap. The seam is a claim about values and is the
+/// gate half.
+#[test]
+fn draw_12_masking_a_composite_is_not_masking_each_member() {
+    let mut on_group = rendering("masked:composite");
+    on_group.frame_at(plain_framing());
+    let group_commands = on_group.commands();
+
+    let composed = group_commands
+        .iter()
+        .filter_map(Command::as_compose)
+        .next()
+        .expect("the group is composited back");
+    assert!(
+        !composed.masks.is_empty(),
+        "the composite's restriction is carried on the composition back, after its members \
+         have composed"
+    );
+    for draw in group_commands.iter().filter_map(Command::as_draw) {
+        if draw.target.is_surface() {
+            continue; // the mask part itself is not drawn; nothing else is at the surface
+        }
+        assert!(
+            draw.masks.is_empty(),
+            "a member of a masked group carries no restriction of its own"
+        );
+    }
+
+    let mut on_members = rendering("masked:members");
+    on_members.frame_at(plain_framing());
+    let member_commands = on_members.commands();
+
+    let composed = member_commands
+        .iter()
+        .filter_map(Command::as_compose)
+        .next()
+        .expect("the group is still composited back");
+    assert!(
+        composed.masks.is_empty(),
+        "with the mask on the members the composite carries none"
+    );
+    let restricted = member_commands
+        .iter()
+        .filter_map(Command::as_draw)
+        .filter(|draw| !draw.masks.is_empty())
+        .count();
+    assert_eq!(
+        restricted, 2,
+        "each member carries the restriction itself — which is the shortcut that is not \
+         equivalent, not a different file by accident"
+    );
+}
+
+/// `LOOP-1`, the whole-variety form: recording a frame allocates nothing over a
+/// fixture exercising every path at once.
+///
+/// `concerns/performance.md` carries the entry this answers to, and it exists
+/// because the per-stage assertions each cover one path and never combine
+/// them. `render-variety` puts a composite inside a composite, a masked part
+/// inside the inner one, every blend mode, a driven opacity, two parts sharing
+/// a texture, an **inert** deformer and a node whose composed transform
+/// overflows into one frame.
+///
+/// **Wrong build:** allocates on a path the narrow tests do not reach — a
+/// collection per composite, a buffer grown for a mask, a fallback that builds
+/// a vector when a transform is not finite.
+#[test]
+fn loop_1_recording_the_whole_variety_allocates_nothing() {
+    let mut rendering = rendering("render-variety");
+    rendering.frame_at(plain_framing());
+
+    let parameter = rendering.runtime.puppet().parameters[0].id;
+    let allocated = crate::counting::peak_bytes(|| {
+        for step in 0..200 {
+            if let Some(handle) = rendering.runtime.parameter(parameter) {
+                let at = f64::from(step % 11) / 10.0;
+                let _ = rendering.runtime.drive_parameter(handle, &[at]);
+            }
+            rendering.runtime.advance(support::frame());
+            rendering.stage.begin_frame(plain_framing());
+            rendering
+                .stage
+                .record(&rendering.prepared, rendering.runtime.pose().posed_tree());
+        }
+    });
+    assert_eq!(
+        allocated, 0,
+        "no frame allocates, on any path the stage can take"
+    );
+}
+
+/// `DRAW-8`, over the variety: every emitted coordinate is finite even where a
+/// composed transform is not.
+///
+/// `render-variety` nests finite scales that overflow when they compose, so the
+/// tree stage's fallback fires — and the stage places geometry from the
+/// **accumulated** transform and the **evaluated** vertices, which are the two
+/// guarded quantities. A frame carrying a non-finite coordinate is
+/// [I2](../../../../docs/invariants.md) breached on the path that reaches a
+/// stream.
+#[test]
+fn draw_8_a_non_finite_composed_transform_still_emits_finite_geometry() {
+    let mut rendering = rendering("render-variety");
+    rendering.frame_at(plain_framing());
+    for vertex in rendering.stage.frame().all_geometry() {
+        assert!(
+            vertex[0].is_finite() && vertex[1].is_finite(),
+            "every placed vertex is finite, including beneath a transform that overflowed"
+        );
+    }
+}

@@ -1270,6 +1270,58 @@ fn render_corpus(c: &mut Catalogue) {
         archive_of(&many_parts, VERSION_MAJOR, VERSION_MINOR, &mask_payloads),
     );
 
+    let group_payloads = vec![puppet::texture_payloads()[0].clone()];
+    let grouped = puppet::grouped();
+    c.push(
+        "grouped",
+        Expect::Accepted,
+        "a composite whose opacity is the only reason it is not flattened, driven to exactly \
+         one, over two overlapping opaque parts",
+        archive_of(&grouped, VERSION_MAJOR, VERSION_MINOR, &group_payloads),
+    );
+    let grouped_flat = puppet::grouped_flat();
+    c.push(
+        "grouped:flat",
+        Expect::Accepted,
+        "the same two parts and the same overlap with no composite, each carrying the group's \
+         opacity instead",
+        archive_of(&grouped_flat, VERSION_MAJOR, VERSION_MINOR, &group_payloads),
+    );
+
+    for on_members in [false, true] {
+        let doc = puppet::masked_composite(on_members);
+        c.push(
+            if on_members {
+                "masked:members"
+            } else {
+                "masked:composite"
+            },
+            Expect::Accepted,
+            if on_members {
+                "the same mask applied to each member of the group separately, the composite \
+                 carrying none"
+            } else {
+                "a composite masked by one part, holding two overlapping opaque parts"
+            },
+            archive_of(&doc, VERSION_MAJOR, VERSION_MINOR, &mask_payloads),
+        );
+    }
+
+    let variety = puppet::render_variety();
+    c.push(
+        "render-variety",
+        Expect::Accepted,
+        "a composite inside a composite, a masked part inside the inner one, every blend mode, \
+         a driven opacity, two parts sharing a texture, an inert deformer and a composed \
+         transform that overflows",
+        archive_of(
+            &variety,
+            VERSION_MAJOR,
+            VERSION_MINOR,
+            &puppet::texture_payloads(),
+        ),
+    );
+
     let mut masked_two = puppet::masked_two();
     expect_evaluation(
         &mut masked_two,
