@@ -235,7 +235,7 @@ check under a required name.
 | 2 | `cargo test --workspace --locked` — unit and acceptance tests, and the structural UI assertions — run through `scripts/test-record.sh`, then `scripts/tests-ran.sh`, `scripts/fixtures-check.sh` and `scripts/workloads-check.sh` |
 | 3 | The per-frame counters against their committed baseline, on the reference and stress puppets |
 | 4 | `scripts/docs-check.sh` |
-| 5 | `scripts/no-outbound.sh` over our own code, `scripts/locked-graph.sh` over the dependency graph, `scripts/actions-pinned.sh` over the workflow files, `scripts/allocation-bounded.sh` over the decoding path, `scripts/no-backend-in-the-runtime.sh` over the render stage |
+| 5 | `scripts/no-outbound.sh` over our own code, `scripts/locked-graph.sh` over the dependency graph, `scripts/actions-pinned.sh` over the workflow files, `scripts/allocation-bounded.sh` over the decoding path, `scripts/no-backend-in-the-runtime.sh` and `scripts/recording-only-through-begin-frame.sh` over the render stage |
 
 Gate 3 is the one that carries the frame budget, and it runs without a GPU — see
 [runtime.md](runtime.md#counters-are-the-requirement-proposed). **It is not wired**, and the

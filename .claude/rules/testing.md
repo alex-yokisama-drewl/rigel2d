@@ -20,6 +20,18 @@ The ordering, cheapest and most reliable first:
 5. **Agent judgment** — review, for what the above cannot express.
 6. **Human gate** — see below.
 
+**Above all of these, where it is available: make the wrong call impossible to write.** A
+constraint the compiler enforces — a private method, a value only one call can produce, a borrow
+that forbids a second — outranks every rung above, because none of them can bind a call nobody
+made. A test exercises the calls somebody wrote; a reviewer reads the code that exists. Both are
+silent about the shape that was never written down, and that shape is where this project has
+twice found a defect sitting under a document that was never wrong.
+
+**What is then checked is that it stays unconstructible, and that check is a script**, in the
+idiom of `scripts/no-backend-in-the-runtime.sh` — with a self-test, because a gate that cannot
+show itself failing is a gate nobody has tested. Reach for this before reaching for `judgment`:
+the ladder above has no rung for it, which is why it is named here.
+
 ## Visual and UI verification **[decided]**
 
 **Assert on structure, never on pixels.** A screenshot parsed by a model is expensive,

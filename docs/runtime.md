@@ -244,6 +244,17 @@ frame number does not advance, so what was last recorded stays whole and present
 what is already displayed is rendered puppet content, and something that cannot be recorded
 correctly must not replace it.
 
+**And a frame cannot be recorded into except through what beginning it returns**, which is what
+makes the paragraph above true of every caller rather than of a careful one. Stated as behaviour
+alone it was satisfiable by a refusal nobody read, and that is not a hypothetical: while
+recording was a second call on the stage, a discarded refusal followed by an ordinary recording
+**appended to the frame that was supposed to stay whole** — six commands became twelve on the
+reference rig — under a version of this paragraph that was already written and already correct.
+So the rule is structural: beginning a frame yields the only thing that can record into one, and
+it borrows the stage, so it cannot be kept across a later refusal and used again. A build that
+simplifies back to a bare refusal passes every behavioural test in the suite, which is why
+`SURF-7` is a script and why this sentence is here rather than only in the code.
+
 **A frame number frozen by repeated refusals is the application failing, not an error state of
 the runtime's**, so it does not contradict *a frozen stream and a wrong stream are different
 failures*. The framing is a value the application computed and handed in; the runtime holds no

@@ -56,7 +56,10 @@ notification or debug output appearing there is seen by an audience, and it is t
 Live can produce — worse than whatever caused it.
 **Violation looks like:** any element other than the render target in the render surface's
 structure, in any state, including every failure path.
-**Checked by:** test — a structural assertion over the render surface in each error state.
+**Checked by:** test — a structural assertion over the render surface in each error state —
+**and script**, for the route a non-finite framing opens: `SURF-7` asserts that recording into a
+frame cannot be reached except through beginning one, which no test can say because a test
+exercises the calls somebody wrote and is silent about the ones they did not.
 `docs/concerns/ux.md`.
 
 ## I3. Every reference in a stored puppet or scene is by stable identifier

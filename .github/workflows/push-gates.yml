@@ -130,6 +130,15 @@ jobs:
       - name: Gate 5 — the runtime holds no backend
         run: ./scripts/no-backend-in-the-runtime.sh
 
+      # SURF-7. A caller that discarded begin_frame's refusal and recorded anyway
+      # used to append to the frame that was supposed to stay whole — measured, on
+      # `rigged`, six commands becoming twelve. Recording is now reachable only
+      # through what begin_frame returns, which borrows the stage; that is a claim
+      # about what will not compile, so it is checked by compiling the forms a caller
+      # must not be able to write. docs/requirements/platform-acceptance.md.
+      - name: Gate 5 — recording is reachable only through begin_frame
+        run: ./scripts/recording-only-through-begin-frame.sh
+
   # docs/stack.md: the build is additionally exercised on Windows and on a hosted
   # macOS runner, "which can say that it builds and that structural assertions pass
   # and nothing more". The structural UI assertions need a surface to assert against

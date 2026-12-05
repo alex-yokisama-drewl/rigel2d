@@ -17,9 +17,9 @@ draws a loaded puppet in a window.
 
 ## Status
 
-**Current task:** 8 — `record` is reachable only through an accepted framing.
-**Blocked on:** nothing. The stage is built, the `WARM-` criteria and `SURF-6` are closed, and
-the suite is green.
+**Current task:** 9 — the wgpu backend.
+**Blocked on:** nothing. The stage is built, the surface has stopped moving, and the suite is
+green.
 
 ---
 
@@ -355,7 +355,7 @@ worse than stated, because *nothing was shaded* reads as healthy where a NaN wou
 broken. Measured, not reasoned about.
 **Done when:** as above, and the suite recorded. No user gate.
 
-### 8. `record` is reachable only through an accepted framing — `todo`
+### 8. `record` is reachable only through an accepted framing — `done`
 **`begin_frame` refusing is not yet enough, and this is a hole, not a polish.** Nothing says what
 `record` does after a refused framing, and what it does today is **append to the frame that was
 supposed to stay whole**. Measured on `rigged`: a recorded frame of six commands becomes twelve
@@ -369,9 +369,20 @@ route to recording, enforced by the compiler rather than by a counter or a revie
 
 **Before the backend**, for the reason task 7 was: the surface should stop moving before anything
 is written against it.
-**Done when:** `record` cannot be called without an accepted framing, a criterion carries it,
-and the suite is recorded. The criterion is written by someone who has not read the
-implementation. No user gate.
+**Done.** `begin_frame` returns a `FrameRecorder`, `record` lives on it and is private on the
+stage, and **`SURF-7`** carries the claim — checked by
+`scripts/recording-only-through-begin-frame.sh`, a gate-5 step that compiles probes against the
+built library from outside the crate.
+
+**A borrow, not a token.** A token the caller holds could be stashed and used again after a later
+`begin_frame` was refused, which is the hole rather than the fix. Taking the stage is what makes
+a stale one unconstructible: beginning another frame needs the stage back. Confirmed by
+compiling it — `E0499`, *cannot borrow `*stage` as mutable more than once*.
+
+**The gate was verified against the real crate, not only against its own self-test.** Making
+`record` public again on the stage — the likeliest regression, and one the whole suite stays
+green through — turns it red with the shape it was written for.
+**Done when:** as above. No user gate.
 
 ### 9. The wgpu backend submits the stream — `todo`
 
@@ -434,6 +445,10 @@ Beside them: `Pose::posed_tree` and `PosedTree` in `pose.rs`, `TextureHandle` in
 call-logging `Sequenced` backend; `scripts/no-backend-in-the-runtime.sh` and its `--self-test`,
 run in CI as a gate-5 step and named in [stack.md](../stack.md).
 
+*Task 8 — recording behind a recorder.* `FrameRecorder` in `render/mod.rs`, `record` private on
+the stage; `SURF-7`; `scripts/recording-only-through-begin-frame.sh` with its `--self-test`, run
+in CI as a gate-5 step and named in [stack.md](../stack.md).
+
 *Task 7 — the framing refusal.* `Framing::accept` and `FramingRefused` in `render/surface.rs`;
 `RenderStage::begin_frame` returning a `Result` and refusing before any mutation; the rule in
 [runtime.md](../runtime.md) *The render surface boundary*; `SURF-6` and its three tests, which
@@ -441,6 +456,19 @@ cover the refusal component by component, the survival of the recorded frame, an
 refused framing reaches the counters.
 
 **Decisions made:**
+
+*Task 8.*
+
+- **A borrowing recorder, not a token.** A token can be stashed and reused after a later refusal,
+  which is the hole rather than the fix.
+- **`SURF-7` is a `script`, and the ladder in [testing.md](../../.claude/rules/testing.md) gained
+  a rung above all six for it.** Making a wrong call impossible to write outranks asserting that
+  it does not happen, because no rung below can bind a call nobody made — and this project has
+  now twice found a defect sitting under a document that was never wrong. What is then checked is
+  that it stays unconstructible, and that is a script with a self-test.
+- **The gate pins rustc error codes**, deliberately. Accepting any compile failure would read a
+  renamed method as a pass; pinning turns a toolchain bump into a cheap false red instead, and
+  the toolchain is pinned in `rust-toolchain.toml` so that can only fire on a deliberate bump.
 
 *Task 7.*
 
@@ -565,12 +593,24 @@ it is right now*.
 | `platform-acceptance.md`'s `WARM-4` and `WARM-5` carried a `test` half only, and neither is enforceable by a test — each sequences the calls it then asserts over | Both rows now `test`, `script`, each naming the wrong build the script sees and the test cannot |
 | `render.rs`'s module comment said every body was `unimplemented!()` "so every test here fails", and that the fixture corpus was unbuilt. Both false since tasks 4 and 5, and the first tells the next blind author to read a pass as a fault | Corrected in place, and it now names which fixtures `platform-acceptance.md` still marks unbuilt and what stands in for each |
 | **This document contradicted itself about `WARM-4` and `WARM-5`** — task 6 said they could not be written before a real backend, *Deferred* said they already were, and neither was true | Both corrected. Recorded because the shape generalises: a status slot and a deferral slot drifting apart is invisible while nobody reads both in one sitting |
+| **`runtime.md` stated the framing rule as behaviour alone**, which a refusal nobody reads satisfies — and did: a discarded refusal plus an ordinary `record` appended to the frame that was supposed to stay whole. The document was never wrong, which is why nothing caught it | Task 8. `runtime.md` now states the structural rule beside the behavioural one, so a build that simplifies back is a documented regression rather than a silent one |
+| `invariants.md`'s **I2** *Checked by* line said `test` only; the non-finite-framing route to it is checked by a test **and** a script. `I4`'s line was corrected for the same drift earlier this cycle | Corrected. The invariant's own statement is untouched |
 | **`runtime.md`'s own new rule named the wrong mechanism**, written this cycle and caught by the blind pass before it was a day old: *estimated shaded pixels* is an integer, the float-to-integer cast **saturates**, and a NaN therefore reports **zero** rather than a NaN. The conclusion survived; the reason did not, and the NaN turned out to be the dangerous case precisely because zero reads as healthy | Corrected in place, in the criterion row and in the test, with the asymmetry stated. Measured with a three-line program rather than reasoned about |
 | Nothing says what `record` does after a refused `begin_frame`. It **appends to the frame that was supposed to stay whole** — six commands become twelve on `rigged` | Task 8. `SURF-6`'s survival claim holds only for a caller that reads the `Result`, which is the gap that task closes |
 | *frame number*, *frame count* and *frame counter* were three names for one thing, and the last of them sat one word from *per-frame counter*, which is a different thing entirely. **`frame` and `framing` had reached code and a settled design document with no [vocabulary.md](../vocabulary.md) row** | Settled by the owner 2026-12-05: **frame**. `vocabulary.md` now carries *frame*, *frame number* and *framing*, and the renames went through documents, comments and tests in one change, as that document requires |
 | `runtime.md`'s *peak of two puppets resident*, which `WARM-5` cites, is reachable by no assertion — resident bytes is a budget in `platform.md` and not one of its counted quantities, so it is observable only in the soak | Stated inside the `WARM-5` row rather than left to be rediscovered. The decision of whether to count it is S6's |
 
 **Outstanding, and what a fresh session should route:**
+
+- **`record` is private, not absent.** `SURF-7` binds callers *outside* `rigel-runtime` — both
+  applications and the whole acceptance suite — and nothing stops the crate's own later code from
+  recording without beginning a frame. Stated in the row rather than left implied. Closing it is
+  a crate-internal change and is not urgent.
+- **The type `begin_frame` returns is named `FrameRecorder`, and no [vocabulary.md](../vocabulary.md)
+  row covers it.** Built from two sanctioned words and the suite calls the value `recorder`, so
+  nothing collides today — but *guard*, the obvious alternative name, is already in use in this
+  project for the finite-value guards the evaluation pass applies, and must not settle here.
+  **The owner's**, like every term.
 
 - **The non-finite framing transform is ruled on and is now task 7** — `begin_frame` refuses.
   The reasoning, including the counter-poisoning argument that was not visible when this was

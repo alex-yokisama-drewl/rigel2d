@@ -37,11 +37,15 @@
 //! standing in here: `WARM-2` and `WARM-3` on `rigged` and `one-part`,
 //! `WARM-6` on `rigged:opacity-multi`.
 //!
-//! **The structural half of `WARM-4` and `WARM-5` is not here either**, and
-//! cannot be: that the runtime holds no `Backend` at all is a claim about
-//! source text rather than about a run, and it lives in
-//! `scripts/no-backend-in-the-runtime.sh` with the other gate-5 lints. Each
-//! test says in its own comment what it can and cannot see without it.
+//! **The structural halves of `WARM-4`, `WARM-5` and `SURF-7` are not here
+//! either**, and cannot be. That the runtime holds no `Backend` at all, and
+//! that recording is reachable only through what beginning a frame returns,
+//! are claims about what a caller *can write* rather than about what a run
+//! does — and a test exercises the calls somebody wrote and is silent about
+//! the ones they did not. They live in `scripts/no-backend-in-the-runtime.sh`
+//! and `scripts/recording-only-through-begin-frame.sh`, with the other gate-5
+//! lints. Each test says in its own comment what it can and cannot see
+//! without them.
 //!
 //! # Two things every test here depends on
 //!
@@ -128,11 +132,11 @@ impl Rendering {
     /// One frame at a stated framing, with the pass advanced first.
     fn frame_at(&mut self, framing: Framing) {
         self.runtime.advance(support::frame());
-        self.stage
+        let mut recorder = self
+            .stage
             .begin_frame(framing)
             .expect("a finite framing begins a frame");
-        self.stage
-            .record(&self.prepared, self.runtime.pose().posed_tree());
+        recorder.record(&self.prepared, self.runtime.pose().posed_tree());
     }
 
     /// The commands of the frame just recorded, copied out.
@@ -338,10 +342,10 @@ fn draw_1_reversing_siblings_reverses_the_drawn_order() {
     let prepared = PreparedPuppet::of(&runtime);
     let mut stage = RenderStage::new();
     stage.reserve_for(&prepared);
-    stage
+    let mut recorder = stage
         .begin_frame(plain_framing())
         .expect("a finite framing begins a frame");
-    stage.record(&prepared, runtime.pose().posed_tree());
+    recorder.record(&prepared, runtime.pose().posed_tree());
     let after: Vec<Id> = stage
         .frame()
         .commands()
@@ -908,13 +912,11 @@ fn loop_1_recording_a_frame_allocates_nothing() {
     let allocated = crate::counting::peak_bytes(|| {
         for _ in 0..200 {
             rendering.runtime.advance(support::frame());
-            rendering
+            let mut recorder = rendering
                 .stage
                 .begin_frame(plain_framing())
                 .expect("a finite framing begins a frame");
-            rendering
-                .stage
-                .record(&rendering.prepared, rendering.runtime.pose().posed_tree());
+            recorder.record(&rendering.prepared, rendering.runtime.pose().posed_tree());
         }
     });
     assert_eq!(
@@ -985,10 +987,10 @@ fn warm_1_nothing_is_created_from_the_first_presented_frame_onward() {
         }
         for _ in 0..4 {
             runtime.advance(support::frame());
-            stage
+            let mut recorder = stage
                 .begin_frame(plain_framing())
                 .expect("a finite framing begins a frame");
-            stage.record(&prepared, runtime.pose().posed_tree());
+            recorder.record(&prepared, runtime.pose().posed_tree());
             backend.submit(&stage.frame()).expect("submitting");
             backend.present().expect("presenting");
             let now = backend.counters();
@@ -1024,10 +1026,10 @@ fn warm_2_the_prepared_set_is_enumerated_before_the_first_frame() {
     stage.reserve_for(&prepared);
     for _ in 0..8 {
         runtime.advance(support::frame());
-        stage
+        let mut recorder = stage
             .begin_frame(plain_framing())
             .expect("a finite framing begins a frame");
-        stage.record(&prepared, runtime.pose().posed_tree());
+        recorder.record(&prepared, runtime.pose().posed_tree());
         assert_eq!(
             prepared.prepared(),
             at_load.as_slice(),
@@ -1095,10 +1097,10 @@ fn warm_6_an_opacity_creates_no_render_state() {
             }
         }
         runtime.advance(support::frame());
-        stage
+        let mut recorder = stage
             .begin_frame(plain_framing())
             .expect("a finite framing begins a frame");
-        stage.record(&prepared, runtime.pose().posed_tree());
+        recorder.record(&prepared, runtime.pose().posed_tree());
         assert_eq!(
             prepared.prepared(),
             at_load.as_slice(),
@@ -1206,17 +1208,17 @@ fn surf_4_an_additional_puppet_is_additive() {
     stage.reserve_for(&displayed_prepared);
     stage.reserve_for(&alongside_prepared);
 
-    stage
+    let mut recorder = stage
         .begin_frame(plain_framing())
         .expect("a finite framing begins a frame");
-    stage.record(&displayed_prepared, displayed.pose().posed_tree());
+    recorder.record(&displayed_prepared, displayed.pose().posed_tree());
     let alone: Vec<Command> = stage.frame().commands().to_vec();
 
-    stage
+    let mut recorder = stage
         .begin_frame(plain_framing())
         .expect("a finite framing begins a frame");
-    let first = stage.record(&displayed_prepared, displayed.pose().posed_tree());
-    let second = stage.record(&alongside_prepared, alongside.pose().posed_tree());
+    let first = recorder.record(&displayed_prepared, displayed.pose().posed_tree());
+    let second = recorder.record(&alongside_prepared, alongside.pose().posed_tree());
     let both: Vec<Command> = stage.frame().commands().to_vec();
 
     assert_ne!(first, second, "two recordings are two puppets in one frame");
@@ -1320,8 +1322,8 @@ fn surf_6_a_non_finite_framing_is_refused_component_by_component() {
             "{label}: refused, and the refusal names the part that disagreed"
         );
         assert_eq!(
-            stage.begin_frame(framing),
-            Err(expected),
+            stage.begin_frame(framing).err(),
+            Some(expected),
             "{label}: the stage refuses it rather than trusting it or substituting an identity"
         );
     }
@@ -1776,10 +1778,10 @@ fn draw_7_a_part_no_mask_names_is_restricted_by_nothing() {
     let prepared = PreparedPuppet::of(&runtime);
     let mut stage = RenderStage::new();
     stage.reserve_for(&prepared);
-    stage
+    let mut recorder = stage
         .begin_frame(plain_framing())
         .expect("a finite framing begins a frame");
-    stage.record(&prepared, runtime.pose().posed_tree());
+    recorder.record(&prepared, runtime.pose().posed_tree());
     let rendering = Rendering {
         runtime,
         prepared,
@@ -2284,13 +2286,11 @@ fn loop_1_recording_the_whole_variety_allocates_nothing() {
                 let _ = rendering.runtime.drive_parameter(handle, &[at]);
             }
             rendering.runtime.advance(support::frame());
-            rendering
+            let mut recorder = rendering
                 .stage
                 .begin_frame(plain_framing())
                 .expect("a finite framing begins a frame");
-            rendering
-                .stage
-                .record(&rendering.prepared, rendering.runtime.pose().posed_tree());
+            recorder.record(&rendering.prepared, rendering.runtime.pose().posed_tree());
         }
     });
     assert_eq!(
@@ -2413,13 +2413,13 @@ fn present_frame(
     alongside: Option<(&mut Runtime, &PreparedPuppet)>,
 ) -> (Vec<Command>, Vec<Id>) {
     displayed.advance(support::frame());
-    stage
+    let mut recorder = stage
         .begin_frame(plain_framing())
         .expect("a finite framing begins a frame");
-    let recorded = stage.record(displayed_prepared, displayed.pose().posed_tree());
+    let recorded = recorder.record(displayed_prepared, displayed.pose().posed_tree());
     if let Some((second, second_prepared)) = alongside {
         second.advance(support::frame());
-        stage.record(second_prepared, second.pose().posed_tree());
+        recorder.record(second_prepared, second.pose().posed_tree());
     }
     backend
         .submit(&stage.frame())

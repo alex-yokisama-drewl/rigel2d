@@ -639,7 +639,7 @@ impl RenderStage {
     /// [I4](../../../docs/invariants.md), for the same reason: what is already
     /// displayed is rendered puppet content, and a frame that cannot be
     /// recorded correctly must not replace it.
-    pub fn begin_frame(&mut self, framing: Framing) -> Result<(), FramingRefused> {
+    pub fn begin_frame(&mut self, framing: Framing) -> Result<FrameRecorder<'_>, FramingRefused> {
         // Before any mutation. A stream half-cleared by a refused framing
         // would leave `frame()` returning something that is neither the last
         // frame nor this one.
@@ -653,7 +653,7 @@ impl RenderStage {
         self.recorded = 0;
         self.next_target = 1;
         self.frames += 1;
-        Ok(())
+        Ok(FrameRecorder { stage: self })
     }
 
     /// Record one installed puppet's commands into the frame being recorded.
@@ -671,10 +671,10 @@ impl RenderStage {
     /// what reaches a frame, and both originate in a loaded puppet — which is
     /// how [I2](../../../docs/invariants.md) is structural here rather than
     /// observed in the states somebody thought of (`SURF-2`).
-    pub fn record(&mut self, prepared: &PreparedPuppet, posed: PosedTree<'_>) -> PuppetHandle {
+    fn record(&mut self, prepared: &PreparedPuppet, posed: PosedTree<'_>) -> PuppetHandle {
         let framing = self
             .framing
-            .expect("a frame was begun; there is no other way to record into one");
+            .expect("a frame was begun; `FrameRecorder` is the only route here");
         let puppet = PuppetHandle(self.recorded);
         self.recorded += 1;
         // Each puppet's planned buffer numbers are its own, counted from one.
@@ -820,6 +820,54 @@ impl RenderStage {
     /// What recording has cost beyond what the stream shows.
     pub fn counters(&self) -> StageCounters {
         self.counters
+    }
+}
+
+/// A frame that has been begun, and the only route to recording into one.
+///
+/// Returned by a successful [`RenderStage::begin_frame`] and constructible
+/// nowhere else, so **recording without an accepted framing does not compile**
+/// (`SURF-7`). A refused framing yields no recorder, and the borrow is what
+/// makes that binding rather than advisory: beginning another frame needs the
+/// stage back, so a recorder cannot outlive the frame it belongs to and cannot
+/// be kept across a refusal.
+///
+/// **Why a borrow and not a plain token.** A token the caller holds could be
+/// stashed and used again after a later `begin_frame` was refused, which is
+/// the hole this type exists to close rather than to document. Taking the
+/// stage is what makes a stale one unconstructible — the same device as the
+/// script behind `WARM-4`, applied where the compiler can carry it.
+///
+/// It owns no `Drop`, so the borrow ends at this value's last use and
+/// [`RenderStage::frame`] is reachable immediately afterwards.
+pub struct FrameRecorder<'a> {
+    stage: &'a mut RenderStage,
+}
+
+impl FrameRecorder<'_> {
+    /// Record one installed puppet's commands into the frame being recorded.
+    ///
+    /// Reads the [`PosedTree`] for the pose-dependent half — placed geometry
+    /// and composed opacity — and the [`PreparedPuppet`] for everything else.
+    /// The returned handle is what the frame's commands name this puppet by.
+    ///
+    /// Call it once per puppet on screen, in the order they are to be drawn.
+    /// `rigel-runtime` neither keeps that order nor decides it: which puppets
+    /// are on screen and where each sits is the scene's, which is Live's
+    /// (`docs/scene.md`), and Studio's viewport is its own.
+    ///
+    /// **Nothing else can be recorded.** The two arguments are the whole of
+    /// what reaches a frame, and both originate in a loaded puppet — which is
+    /// how [I2](../../../docs/invariants.md) is structural here rather than
+    /// observed in the states somebody thought of (`SURF-2`).
+    pub fn record(&mut self, prepared: &PreparedPuppet, posed: PosedTree<'_>) -> PuppetHandle {
+        self.stage.record(prepared, posed)
+    }
+
+    /// The frame recorded so far, for a caller that wants it before the
+    /// recorder is done with.
+    pub fn frame(&self) -> Frame<'_> {
+        self.stage.frame()
     }
 }
 
