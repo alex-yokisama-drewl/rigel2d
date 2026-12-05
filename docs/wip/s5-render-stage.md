@@ -198,7 +198,21 @@ nobody has built — `grouped`, `grouped:flat`, `masked` and its variants, `blen
 only. They are listed rather than written against a fixture that would panic in the catalogue
 lookup, which is a failure for the wrong reason and reads like a real one.
 
-### 4. The command stream, and the counters read from it — `todo`
+### 4. The render fixture corpus, and the tests it unblocks — `todo`
+Ten criteria could not be written because the fixtures they name do not exist: `grouped`,
+`grouped:flat`, `masked` and its variants, `textures-many`, `textures-few`, `transform-chain`,
+`y-pair`, `render-variety`. Build them in `crates/rigel-fixtures` with hand-derived expectations
+where a row calls for one, then write the tests they unblock — `DRAW-5`, `DRAW-6`, `DRAW-7`,
+`DRAW-10`'s sample-point half, `DRAW-11`, `DRAW-12`, `CONV-1`, `CONV-3`, `LOOP-2`, `LOOP-3`.
+
+**Same separation as task 3**, and it still holds for a reason that will stop holding later: no
+render implementation exists, so the agent building the fixtures is blind to it by circumstance
+rather than by discipline. **This is the last task where that is free.**
+**Done when:** the fixtures reproduce byte for byte under `scripts/fixtures-check.sh`, the new
+tests fail inside a declared body, and they are committed with no production code beside them.
+No user gate.
+
+### 5. The command stream, and the counters read from it — `todo`
 A render stage that turns a posed tree into an explicit command stream: draw order is the tree's
 order, a composite renders its children to an offscreen buffer, a mask restricts where a node
 draws, opacity and blend mode reach the draw. The counters are computed by reading the stream,
@@ -206,14 +220,14 @@ with no device. Reads only the accumulated transform and the evaluated vertices.
 **Done when:** the counters are produced headlessly on `reference` and `stress`, the `DRAW-`,
 `CNT-` and `LOOP-` criteria pass, and `scripts/test-record.sh` records it. No user gate.
 
-### 5. The warm-up pass — `todo`
+### 6. The warm-up pass — `todo`
 Enumerate from puppet data, at load, every blend, mask and composite configuration the loaded
 puppet can reach, and prepare each. **`late-blend` is the fixture that makes this bite** — its
 only `screen` and only mask sit at opacity zero at every neutral keypoint.
 **Done when:** the `WARM-` criteria pass, including that the prepared set is bounded by the puppet
 and not by the format. No user gate.
 
-### 6. The wgpu backend submits the stream — `todo`
+### 7. The wgpu backend submits the stream — `todo`
 Device and queue, the backend pinned on Windows, the noop device used headlessly, `Bgra8Unorm` and
 the colour space pinned explicitly, textures uploaded at load with one bind per distinct texture,
 pipelines compiled during warm-up, the stream submitted to an offscreen target. Presentation
@@ -222,7 +236,7 @@ through `Queue::present`.
 presented frame onward, asserted; the suite passes and is recorded. No user gate — nothing is
 visible yet.
 
-### 7. The throwaway viewer — `todo`
+### 8. The throwaway viewer — `todo`
 An example binary opening a decoration-free winit window that loads a puppet and draws it, the
 runtime handed the surface rather than owning it.
 **Done when:** the owner has looked at a puppet drawn in the window and said it is right.
