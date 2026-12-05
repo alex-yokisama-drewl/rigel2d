@@ -17,10 +17,12 @@ draws a loaded puppet in a window.
 
 ## Status
 
-**Current task:** 10 — the throwaway viewer, **built and `awaiting approval`**. The gate is open
-and nothing else is outstanding in this feature.
-**Blocked on:** the owner looking at the frames and answering the gate. What to look at, and
-where the captures are, is in task 10 below.
+**Current task:** 11 — a fixture a person can read, **built and `awaiting approval`** beside
+task 10, whose gate it exists to make answerable. Nothing else is outstanding in this feature.
+**Blocked on:** the owner looking at the frames and answering task 10's gate. What to look at,
+and where the captures are, is in task 10 below; **start at `legible.png` and
+`legible.flat.png`**, which are task 11's and are the only captures whose parts can be told
+apart without reading the fixture builder.
 
 **What the viewer found is for the owner to read before answering**, because some of it is
 about gates other than this one and some of it changes which fixture a gate can be answered on:
@@ -127,6 +129,21 @@ there immediately. This list is everything else, and it survives every task clea
 
 ## Tried and rejected
 
+Task 11's three were settled by reading the shader and the convention rather than by building
+and measuring, which is why each says what it was settled against.
+
+- **Pre-compensating `legible`'s colours for the window's encoding mismatch.** The transfer is
+  invertible, so a colour could be authored such that the desktop shows the one intended. It
+  would bake one capture route into puppet data: Live converts for its consumer and would then
+  show the wrong colours, and a second viewer would need a second fixture. A palette of
+  saturated primaries and secondaries gets the same result by needing no compensation at all.
+- **Giving `legible`'s mask parts a shaped artwork** — a circle, for a round hole. A restriction
+  is the mask part's **triangles** and the coverage pass samples no texture, so the hole would
+  have been the square mesh and the fixture would have looked like a backend fault. See *Traps*.
+- **Two half-discs for the mask pair**, which was the first layout drafted. The inverted reading
+  and the plain one then differ only in which way the flat edge faces, and a person has to hold both
+  pictures in mind to see that they are complements. A quarter-pie against a disc with a square
+  bite out of it is the same information in two shapes that visibly add up to one.
 - **Moving the viewer's fit and its resize bookkeeping into `rigel-wgpu` so a test file could
   reach them.** A test target cannot see a cargo example's internals, which is a real obstacle and
   the wrong thing to solve this way: the fit **is** a camera, and the resize policy is a window
@@ -560,14 +577,70 @@ a `40×40` region missing, except its inner `20×20` quadrant, which stays visib
 island tucked into the corner of the L. **Wrong** is the whole `40×40` corner missing (the
 entries' inversion composed instead of applied per entry), or no notch at all.
 
+#### `legible.png` and `legible.flat.png` — every question, in colours with names
+
+Added by task 11, after the captures above turned out to be unanswerable by anyone who had not
+read the fixture builder. Every part is one flat colour and one plain shape, and the puppet is
+three clusters with clear space between them. Read left to right, then down.
+
+**Top left — draw order.** Three squares of one size, each stepped right and down from the one
+before it:
+
+| # | Part | Colour | Covers the right-hand edge of |
+|---|---|---|---|
+| 1 | `back` | cyan | — |
+| 2 | `middle` | yellow | `back` |
+| 3 | `front` | magenta | `middle` |
+
+**So the picture is:** a cyan square; a yellow one over its right-hand edge and set a little
+lower; a magenta one in the same relation to the yellow. **Wrong** is either overlap reading the
+other way — cyan over yellow, or yellow over magenta. `back` and `front` do not touch, so there
+is no further overlap to read.
+
+**Top right — a restriction and its complement.** Two discs, each carrying **one** mask over
+its own top-left quarter, the entries differing in nothing but `invert`:
+
+| Part | Colour | Its mask entry | Shows |
+|---|---|---|---|
+| `restricted` | red | not inverted | only the quarter the mask covers |
+| `complement` | blue | **inverted** | everything **but** that quarter |
+
+**So the picture is:** a red quarter-disc — a quarter-pie, its square corner where the disc's
+centre would be — and to its right a blue disc with a square quarter bitten out of its top-left.
+Slid together the two would make one whole disc. **Wrong** is two whole discs (no restriction
+applied), two quarter-pies (the inversion ignored), or two bitten discs (the inversion applied
+to both).
+
+**Bottom — the group, against `legible.flat.png`.** An opaque white backdrop, with a yellow
+square and a blue square overlapping above it. The blue is drawn second, so it covers the
+right-hand end of the yellow one. In `legible` those two are members of a composite at half
+opacity; in `legible:flat` there is no composite and each member carries the half opacity
+itself. Nothing else differs between the two files.
+
+| | The blue square should look |
+|---|---|
+| `legible.png` | **one flat colour all the way across** — composed opaque inside the group, the group faded once |
+| `legible.flat.png` | **two-toned** — the strip of it lying over the yellow square visibly darker and greyer, because there a half-transparent blue sits on a half-transparent yellow |
+
+**The whole gate is that blue square.** If it is uniform in both files, the composite is being
+treated as a plain container. **The white backdrop is deliberate and may be invisible**: both
+squares fade over it rather than over transparency, so the comparison does not depend on what a
+viewer shows for an empty texel — and in a viewer that shows transparency as white, the backdrop
+cannot be told from the surround. That is the viewer, not the puppet.
+
+**Nothing in either file carries a blend mode**, and nothing is driven by a parameter. A gate
+fixture whose picture depends on where a parameter was left is a gate that can fail for a reason
+the person looking cannot see.
+
 | Capture | What it answers |
 |---|---|
 | `rigged.png` | Draw order, and the root composite's group. Its `multiply` part is the finding below |
 | `grouped.png`, `grouped.flat.png` | The group blending as a group: the overlap reads alike in the first and visibly denser in the second, which is [DRAW-5](../requirements/platform-acceptance.md)'s own gate |
 | `masked.inverted.png` | A restriction, and the inverted entry's complement. Its L-shaped hole is correct — the fixture carries a second, non-inverted entry, and the hole is the union of the two |
-| `masked.png` | Nothing visible: the fixture's unmasked `control` part covers the masked one exactly, so the restriction cannot be seen on it |
+| `masked.png` | **A full square with no notch, which is correct and is not a blank picture** — an earlier note here said *nothing visible* and was wrong. The fixture carries an unmasked `control` part of the same size and position as the masked `target`, drawn after it, so the control covers the restriction rather than the picture being empty. The restriction is what cannot be seen here; the puppet very much can |
 | `masked.composite.png`, `masked.members.png` | [DRAW-12](../requirements/platform-acceptance.md)'s gate pair — **byte for byte identical**, which that row names as wrong. See *Contradicts docs* |
 | `render-variety.png` | One part, filling the window. See *Contradicts docs* |
+| `legible.png`, `legible.flat.png` | Draw order, a restriction, an inverted entry's complement, and the group blending as a group — **each on parts that can be told apart by looking**. The captures above are what this pair was built to replace; keep them for what they carry that it does not |
 
 **The window will look dark, and that is correct.** The frame is linear light with premultiplied
 alpha and an X11 compositor reads encoded values; [runtime.md](../runtime.md) *The frame has one
@@ -584,16 +657,23 @@ and which would send whoever answered it to "fix" the one convention
 rather than after it misfired.
 
 **Done when:** the owner has looked at a puppet drawn in the window and said it is right.
-**This is the gate.** What to look at:
+**This is the gate.** **Start at `legible.png` and `legible.flat.png`** — every bullet below but
+the last is answerable on that pair alone, and on nothing else without reading the fixture
+builder first. The older captures stay because each carries something the pair does not; where
+they disagree with a bullet, the bullet says so.
 
-- parts in the tree's order, with nothing drawn over something it should sit behind — `rigged`,
-  `grouped`;
+- parts in the tree's order, with nothing drawn over something it should sit behind —
+  `legible`'s cascade, where each square covers the right-hand edge of the one before it. Also
+  `rigged` and `grouped`, whose parts are harder to tell apart;
 - the masked part restricted to its mask, and the inverted one showing the complement —
-  `masked:composite` for the restriction and `masked:inverted` for the complement. **Not
-  `masked`**, whose unmasked `control` part covers the masked one exactly, so its picture is the
-  same either way;
-- the composite's group blending as a group rather than per-part — `grouped` against
-  `grouped:flat`, where the overlap is the whole of the difference;
+  `legible`'s red quarter-pie beside its blue bitten disc, which are the two readings of one
+  mask shape. Also `masked:composite` for the restriction and `masked:inverted` for the
+  complement. **Not `masked`**, whose unmasked `control` part covers the masked one exactly, so
+  its picture is the same either way;
+- the composite's group blending as a group rather than per-part — `legible` against
+  `legible:flat`, where the blue square is one flat colour in the first and two-toned in the
+  second. Also `grouped` against `grouped:flat`, where the same difference is a density the eye
+  has nothing to compare against;
 - a `multiply` part darkening what is beneath it rather than sitting on it as a smear — **no
   fixture puts one over anything**, so this bullet cannot be answered as written; see
   *Contradicts docs*;
@@ -607,6 +687,41 @@ the transparency spike ([2026-11-27-transparency-spike.md](../research/2026-11-2
 and this window's encoding mismatch darkens the image enough to confound a fringe judged by eye.
 Judging either here would be judging the compositor, not the build.
 
+### 11. A fixture a person can read — `awaiting approval`
+`legible` and `legible:flat`, built because task 10's gate could not be answered — and for a
+reason that is a defect rather than inattention. Every other fixture's artwork is one pattern:
+a four-pixel checkerboard in blue with red and green ramping by position and seed, so two parts
+differ by a colour offset. Worse, `rigged`'s `hair`, `hair_highlight` and `hair_back` — the three
+parts whose stacking the gate turns on — **reference one texture**, drawn at nearly one place.
+Telling them apart by eye is not hard, it is impossible.
+
+**Built.** `puppet::legible(grouped)` in `crates/rigel-fixtures/src/puppet.rs`, registered by
+`fixtures::gate_corpus`, with `image::block_payload` and `image::disc_payload` beside the
+existing `pattern`, which is untouched. One flat colour and one plain shape per part, in three
+clusters: the cascade, the mask pair, the group. The expected picture is above, under *What each
+picture is supposed to be*; the parts, their colours and their shapes are in the doc comment on
+`legible`.
+
+**What was asserted, and what was left to the gate.** The picture is the gate's. What a test can
+say about it is in `crates/rigel-fixtures/src/tests.rs`:
+
+| Asserted | Which wrong build or later edit it catches |
+|---|---|
+| Every payload carries exactly one colour, every channel of it `0` or `255` | The fixture drifting back towards a pattern; a colour the capture route's encoding mismatch would shift |
+| A disc payload is opaque at its centre, absent at its corners, and partly covered somewhere | A shape that is not a shape, and a hard edge that reads as a staircase at the magnification the viewer uses |
+| No two parts of one cluster share a texture, and the one deliberate share is still there | Exactly the defect this task exists to fix |
+| Parts overlap within a cluster and never between clusters | The layout's tension collapsing either way — too separate to read order, too crowded to read a part |
+| The two mask entries differ in `invert` and nothing else, each over a quarter of its own disc | A pair whose pictures differ for a second reason, so the complement stops being the thing on show |
+| `legible:flat` differs from `legible` in the composite alone | A comparison that answers a question nobody asked |
+| Neither file carries a blend mode or a parameter | A picture that depends on arithmetic the person is not being asked about, or on where a parameter was left |
+
+**No criterion reads either file**, and none may: their expectation is a picture, and
+[testing.md](../testing.md) keeps pictures for the gate. The acceptance suite is untouched.
+
+**Done when:** the owner has answered task 10's gate. This task adds no gate of its own — it
+makes the existing one answerable, and it is marked `awaiting approval` so that a session
+arriving mid-gate sees one gate rather than two.
+
 ---
 
 ## Handoff
@@ -615,6 +730,17 @@ Filled as work proceeds; routed to the project documentation at finish. Leave a 
 than deleting it.
 
 **Built:**
+
+*Task 11 — a fixture a person can read.* `legible` and `legible:flat`, in
+`crates/rigel-fixtures`:
+
+| Where | What is new |
+|---|---|
+| `src/image.rs` | `block_payload` and `disc_payload` — a flat colour filling its rectangle, and a flat colour filling the ellipse inscribed in it with analytic coverage at the edge. `encode` behind both and behind `payload`, so one PNG encoder serves the corpus. **`pattern` is untouched**, and so is every byte of every fixture that was there before |
+| `src/puppet.rs` | `legible(grouped)`, its node and texture identifiers, its colours and its layout. `rect_part`, with `square_part` now calling it — a backdrop is not square |
+| `src/fixtures.rs` | `gate_corpus`, separate from `render_corpus` because the two answer to different things: one is read by a criterion, the other by a person |
+| `src/tests.rs` | The assertions in task 11's table |
+| `docs/requirements/platform-acceptance.md` | One catalogue row, so the fixture-catalogue walk in `scripts/docs-check.sh` sees the pair. No criterion was touched |
 
 *Task 10 — the throwaway viewer.* `crates/rigel-wgpu/examples/viewer.rs`, winit added as a
 **dev**-dependency of that crate, and a `[[example]]` target carrying `test = true` so its
@@ -679,6 +805,43 @@ cover the refusal component by component, the survival of the recorded frame, an
 refused framing reaches the counters.
 
 **Decisions made:**
+
+*Task 11.*
+
+- **A new fixture rather than a change to any existing one.** Every fixture reproduces byte for
+  byte under `scripts/fixtures-check.sh` and a great many hand-derived expectations are written
+  against `pattern`'s output, so touching it would churn the whole corpus to improve two
+  pictures. The new payload functions sit beside it; `payload`'s bytes are unchanged, which that
+  script proves rather than this sentence.
+- **A separate `gate_corpus`, and no criterion may read it.** Fixtures for a criterion and
+  fixtures for a person want opposite artwork: one wants a texel whose value names its own
+  provenance, the other wants a colour with a name. Asking one fixture to do both is what left
+  this gate unanswerable, and a function boundary is the cheapest place to keep the two apart.
+- **Every channel of every colour is `0` or `255`.** The viewer presents linear light that an X11
+  compositor reads as encoded, which moves every intermediate value and leaves those two alone —
+  so a saturated primary or secondary is the same colour on the desktop that it is in the file,
+  and the person is naming the puppet rather than the capture route. Asserted, not merely
+  intended.
+- **No distinction is red against green**, and no cluster relies on colour alone where shape
+  could carry it. The two overlaps in the cascade are each one bluish colour against one
+  yellowish one; the mask pair differs in shape before it differs in hue.
+- **Stored opacity, no parameter and no binding.** `grouped` carries a *driven* opacity because
+  `DRAW-16` turns on what a composite can reach. A gate fixture must not: a picture that depends
+  on where a parameter was left is a gate that can fail for a reason the person looking cannot
+  see. `grouped` keeps that job.
+- **An opaque backdrop under the group, outside it.** Both members then fade over one known
+  colour rather than over transparency, so the comparison does not depend on what an image
+  viewer shows for an empty texel — which is a thing task 10 already recorded as unknown.
+- **The mask covers a quarter of its disc, not a half.** Two half-discs differ only in which way
+  they face, and a person asked which is the complement has to work it out. A quarter-pie and a
+  disc with a square bite out of it are different shapes that visibly add up to one disc.
+- **A catalogue row in `platform-acceptance.md`.** That document is one of the three the
+  fixture-catalogue walk reads, and without a row the walk reports the pair as unlisted debt. The
+  row describes the fixture and names it as read by no criterion; **no criterion and no
+  acceptance test was written, edited or read into.**
+- **The capture script stays out of the repository**, which is task 10's deferral unchanged. A
+  copy lives in the session scratchpad; it parses `xwd` and writes a PNG with nothing but the
+  standard library, because this machine has `xwd` and no image converter.
 
 *Task 10.*
 
@@ -907,6 +1070,7 @@ it is right now*.
 | **`DRAW-12`'s gate half cannot pass against this build, and its *what counts as wrong* is what this build does.** `masked:composite` and `masked:members` render **byte for byte identically** — measured, at 720 pixels square, with the capture in `target/gate-s5/`. The row expects a seam in the second where the mask's **partial alpha** is applied twice; a restriction here is hard-edged coverage, `coverage_fragment` writes `1` and never samples the mask part's artwork, so applying it once and applying it twice are the same multiplication by one. The row rests on a soft-edged mask and no fixture carries one | **Not routed and not fixed** — whether a mask restricts by its artwork's alpha is a design question, not an implementer's. The viewer is what made it visible, which is the only thing task 10 claims. Task 9 recorded *a mask part's own texture is uploaded, because a soft-edged mask restricts by its artwork's alpha* as an assumption; the shader does not sample it, so the upload is currently for nothing |
 | **Task 10's gate asks for a `multiply` part darkening what is beneath it, and no fixture puts one over anything.** `rigged`'s face part is the corpus's only `multiply` part and it is the **first** draw into its composite's buffer, which is cleared transparent — so under task 9's opaque-backdrop assumption it composites to colour zero and reads as a black square at its own alpha. `render-variety`'s `multiply` is on a composite, and that fixture cannot be looked at (below) | **Not routed.** The bullet is marked unanswerable in task 10 rather than answered against a picture that would read as a fault. What it wants is a fixture with a `multiply` part over opaque content, which is a corpus addition and nobody's to make while the gate is open |
 | **`render-variety` cannot be looked at.** Nothing is culled, and its overflowed part is **2.4e31** units across once the three nested scales have composed — the tree stage's fallback keeps every coordinate finite, which is correct, and finite is not small. That part therefore covers the surface under every framing there is and everything else is sub-pixel beneath it | **Not a defect and not routed as one.** The fixture is being exactly what it was built to be. Recorded because *the fixture that carries every hard case at once* reads like the obvious one to show a person, and it is the one fixture that can show them nothing. The viewer's default is `rigged` for this reason |
+| **`platform-acceptance.md` says a fixture introduced there "will not be seen by the fixture-catalogue check, which reads `puppet-acceptance.md` and `deformation-acceptance.md` only", and asks for the check to be changed in the same change that first generates one.** Both halves are false: `scripts/docs-check.sh` has read `platform-acceptance.md` since the render corpus landed, and its own comment says so and says why. The paragraph now instructs the next author to make a change that was already made, three lines under a table whose rows it describes as unwatched | **Not routed and not fixed** — it is prose in a requirements document, which is `doc-writer`'s to edit and not an implementer's. Found by adding `legible`'s catalogue row and then checking whether the row was needed at all. It is: the walk does read the file, and without a row the pair is reported as debt |
 | **The fixture `masked` cannot show a restriction**, although it is the fixture named for one: its unmasked `control` part has the same geometry and the same texture as the masked one and draws after it, so the picture is identical whether the mask restricts or not. The structural assertions read the command stream and are unaffected | Stated in task 10's gate list, which now names `masked:composite` and `masked:inverted` for the two halves a person can see |
 
 **Outstanding, and what a fresh session should route:**
@@ -977,6 +1141,24 @@ it is right now*.
 
 **Traps:**
 
+*Task 11.*
+
+- **A mask's shape is its mesh, never its artwork.** `coverage_fragment` in `draw.wgsl` writes
+  `1` for every fragment the mask part's triangles cover and samples no texture, so a mask part
+  whose artwork is a circle on a transparent field restricts by its **square**. The obvious
+  design — a round mask, for a round hole — would have produced a square hole and read as a
+  backend fault. Read the shader before authoring a mask's artwork; it is the same finding
+  `DRAW-12` is stuck on, arriving from the fixture side.
+- **Only `0` and `255` survive the window's encoding mismatch.** The frame is linear light and an
+  X11 compositor reads encoded values, so a colour picked to look right in sRGB arrives darker
+  and differently saturated — `200` becomes about `147`. A palette chosen by eye in a design tool
+  would have to be re-judged on the capture, once per colour; a palette of saturated primaries
+  and secondaries is invariant and needs judging once.
+- **This machine has `xwd` and no image converter** — no `convert`, no `magick`, no `xdotool`.
+  The capture route is `xwininfo -root -tree` to find the window by title, `xwd -id`, and a
+  parser that writes the PNG with nothing but the standard library. Worth knowing before
+  planning a capture around `imagemagick`.
+
 *Task 10.*
 
 - **An L-shaped hole in `masked:inverted` looks exactly like a backend bug and is not one.** The
@@ -1046,6 +1228,26 @@ it is right now*.
   a correct build, which is `CONV-2`'s warning arriving from a direction it did not name.
 
 **Assumptions:**
+
+*Task 11.*
+
+- **Hue plus shape is enough redundancy for the common colour-vision deficiencies.** The palette
+  was chosen so that no overlap is red against green and so that the mask pair differs in shape
+  before it differs in hue, which is the standard advice; it has not been put through a
+  simulator, and nobody with a deficiency has looked at the capture. The owner is the one person
+  who can settle it, by looking.
+- **The owner's image viewer shows an empty texel as white**, which is task 10's assumption
+  unchanged and is why the group's white backdrop may be invisible. Nothing in the picture
+  depends on it: the backdrop exists so that both members fade over a known colour, and seeing
+  it is a bonus rather than the point.
+- **A gate fixture is allowed to carry what no criterion reads.** `docs/testing.md` orders the
+  verification ladder and says pictures are the gate's, but nothing states that the fixture
+  corpus may hold an entry only the gate reads. The alternative — making the pair satisfy a
+  criterion too — is what produced the fixtures that cannot be looked at.
+- **The layout's separation is enough at the viewer's own fit.** The viewer scales a puppet to
+  about nine-tenths of the shorter side, so a cluster's size on screen is the viewer's policy
+  and not the puppet's. At a very different fit the clusters stay separated — the gaps are in
+  puppet space — but a part could become too small to name.
 
 *Task 10.*
 
@@ -1130,6 +1332,22 @@ it is right now*.
   soft-edged mask restricts by its artwork's alpha. No criterion asserts either way.
 
 **Deferred:**
+
+*Task 11.*
+
+- **A fixture with a `multiply` part over opaque content**, which is what task 10's unanswerable
+  gate bullet wants. `legible` carries no blend mode on purpose — the three questions it was
+  built for are hard enough to read without arithmetic over them — so that bullet is still
+  unanswerable. It is a corpus addition and the owner's to ask for.
+- **A soft-edged mask**, which is what `DRAW-12`'s gate half rests on. Whether a mask restricts
+  by its artwork's alpha is the design question in *Outstanding*; building a fixture for one
+  reading would be answering it.
+- **The viewer's default stays `rigged`.** Changing it to `legible` would make the no-argument
+  run show the legible puppet rather than the reference rig, which is a viewer decision sitting
+  inside a gate that is open.
+- **Nothing in `legible` moves.** No parameter, no animation, no physics. A still picture is
+  what a capture is, and a gate about draw order, a restriction and a group needs no motion;
+  `rigged` is the fixture that moves.
 
 *Task 10.*
 

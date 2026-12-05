@@ -99,6 +99,7 @@ fixtures below are what the render stage adds.
 | `transform-chain` | A parent node rotated by a known angle and scaled **non-uniformly**, holding a child translated along one axis and rotated by a second known angle, holding a part whose vertices sit at known positions. Small enough to work by hand, and chosen so that the two matrix multiplication orders and the transposed linear part each give a different answer. **Its angles, scales and translations are committed with it, and its expected vertices are not** — a rotation's sine and cosine are not exact in `f32`, so a committed vertex list would be a committed rounding and a correct build would fail against it. [CONV-1](#f-the-frame-has-one-convention-proposed) composes the committed inputs by the rule `docs/evaluation.md` states, which is the thing under test; only the trigonometry comes from the standard library, which is not |
 | `y-pair` | Two parts with identical meshes, one translated from the other by a positive `y` in puppet space. The fixture for the axis convention reaching the frame unflipped |
 | `one-part` *(reused)* | The counter fixture: the smallest puppet, on which every per-frame counter has a hand-derived expectation committed with it |
+| `legible`, `legible:flat` | **For the human gate, and read by no criterion.** Every part one flat colour and one plain shape, in three clusters a sentence can name: three squares cascading so that each overlap says which is on top; a disc restricted to one mask beside a disc restricted to that same mask's **complement**, so the two shapes together make a whole disc; and two overlapping members of a composite at half opacity over an opaque backdrop. `legible:flat` differs in one structural thing — no composite, each member carrying the opacity instead — which is `grouped`'s distinction made visible. Built because the corpus defeated the gate rather than merely strained it: every other fixture's artwork is one pattern offset by a seed, so two parts are told apart by reading a texel's value, which a person looking at a capture cannot do. Carries no committed sample point and no expectation block, because its expectation is a picture |
 
 **Every fixture above is specifiable from the requirements as they stand.** The one that was
 not — a configuration a puppet reaches only once a parameter has moved — is `late-blend`, and it
@@ -106,10 +107,11 @@ became buildable when a part gained an opacity. Where a criterion is still weake
 requirement, the reason is in [Criteria not written](#criteria-not-written-open) and is never a
 fixture built on a guess.
 
-**A fixture introduced here will not be seen by the fixture-catalogue check**, which reads
-`puppet-acceptance.md` and `deformation-acceptance.md` only. That check needs this document added
-to its list in the same change that first generates one of these fixtures, or the rows above
-stop being kept up by anything.
+**A fixture introduced here is seen by the fixture-catalogue check**, which reads this document
+alongside `puppet-acceptance.md` and `deformation-acceptance.md`. It did not, once: this
+paragraph used to say so and to ask the next author to add it, and stayed that way after the
+change that added it — so it went on asking for work already done, three lines under the table
+it described as unwatched.
 
 ## A. What reaches the frame, and in what order **[proposed]**
 

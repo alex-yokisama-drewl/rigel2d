@@ -146,6 +146,18 @@
     },
     {
       "expect": "accepted",
+      "file": "legible.rigel2d",
+      "name": "legible",
+      "note": "every part a flat colour and a plain shape, in three clusters a person can name: a cascade whose order is visible, a disc restricted to a mask beside one restricted to that mask's complement, and two overlapping members of a composite at half opacity over an opaque backdrop"
+    },
+    {
+      "expect": "accepted",
+      "file": "legible.flat.rigel2d",
+      "name": "legible:flat",
+      "note": "`legible` with the composite gone and its opacity carried by each of the two members instead, which is the one structural difference the group cluster is read for"
+    },
+    {
+      "expect": "accepted",
       "file": "rigged.future-minor.rigel2d",
       "name": "rigged:future-minor",
       "note": "a later minor version, licensing an unmarked core field, an unknown node kind and an unfamiliar enumerated value"

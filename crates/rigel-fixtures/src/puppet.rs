@@ -1791,8 +1791,19 @@ fn whole_texture(id: u64, name: &str, width: u64, height: u64) -> Value {
     })
 }
 
-/// A part at a stated position, with a square mesh of a stated side.
-fn square_part(id: u64, name: &str, parent: u64, at: [f64; 2], side: f64, texture: u64) -> Value {
+/// A part at a stated position, with a rectangular mesh of a stated size.
+///
+/// The mesh's `uvs` span the same rectangle as its vertices, so the texture a
+/// part of this shape references is authored at exactly this size and is drawn
+/// once across it.
+fn rect_part(
+    id: u64,
+    name: &str,
+    parent: u64,
+    at: [f64; 2],
+    size: [f64; 2],
+    texture: u64,
+) -> Value {
     let mut value = node(
         id,
         "part",
@@ -1803,9 +1814,14 @@ fn square_part(id: u64, name: &str, parent: u64, at: [f64; 2], side: f64, textur
     {
         let object = value.as_object_mut().expect("a node is an object");
         object.insert("texture".into(), json!(texture));
-        object.insert("mesh".into(), quad(side, side));
+        object.insert("mesh".into(), quad(size[0], size[1]));
     }
     value
+}
+
+/// A part at a stated position, with a square mesh of a stated side.
+fn square_part(id: u64, name: &str, parent: u64, at: [f64; 2], side: f64, texture: u64) -> Value {
+    rect_part(id, name, parent, at, [side, side], texture)
 }
 
 /// `y-pair`: two parts with identical meshes, one translated from the other by
@@ -2408,4 +2424,286 @@ pub fn render_variety() -> Doc {
 /// stepped along x so that no two share a position.
 pub fn spare_part(id: u64, parent: u64, step: u64) -> Value {
     square_part(id, "spare", parent, [8.0 * step as f64, 120.0], 8.0, T_FACE)
+}
+
+// ----------------------------------------------------- `legible`, for a person
+
+// The gate fixture's own identifiers. A separate block from the render
+// corpus's `NR_`/`PR_` names above because nothing is shared with it: this
+// puppet is read by a person and by no criterion.
+pub const NL_BACK: u64 = 1740;
+pub const NL_MIDDLE: u64 = 1741;
+pub const NL_FRONT: u64 = 1742;
+/// The disc whose mask entry is **not** inverted: it keeps only what the mask
+/// covers.
+pub const NL_RESTRICTED: u64 = 1743;
+pub const NL_RESTRICTED_CORNER: u64 = 1744;
+/// The disc whose mask entry **is** inverted: it keeps everything the mask
+/// does not cover.
+pub const NL_COMPLEMENT: u64 = 1745;
+pub const NL_COMPLEMENT_CORNER: u64 = 1746;
+pub const NL_BACKDROP: u64 = 1747;
+pub const NL_GROUP: u64 = 1748;
+pub const NL_UNDER: u64 = 1749;
+pub const NL_OVER: u64 = 1750;
+
+pub const TL_CYAN: u64 = 1760;
+pub const TL_YELLOW: u64 = 1761;
+pub const TL_MAGENTA: u64 = 1762;
+pub const TL_RED_DISC: u64 = 1763;
+pub const TL_BLUE_DISC: u64 = 1764;
+pub const TL_BLUE: u64 = 1765;
+pub const TL_CORNER: u64 = 1766;
+pub const TL_BACKDROP: u64 = 1767;
+
+/// The side of every square and every disc in `legible`, in puppet space and
+/// in its texture's authored pixels — the two are equal, so a part's artwork
+/// is drawn at its authored scale and a shape's edge is the mesh's edge.
+pub const LEGIBLE_SIDE: u64 = 80;
+/// The side of the square region each mask part covers: **a quarter of a
+/// disc's bounding box**, placed over its top-left quadrant.
+///
+/// A quarter rather than a half because the two readings then produce shapes
+/// that cannot be mistaken for one another — a wedge, and a disc with a square
+/// bite out of it — where two half-discs differ only in which way they face.
+pub const LEGIBLE_CORNER: u64 = LEGIBLE_SIDE / 2;
+/// The backdrop behind the group: wide enough to sit under both members with
+/// a margin, so every texel of the overlap is composed over one known colour.
+pub const LEGIBLE_BACKDROP: [u64; 2] = [220, 110];
+/// The opacity the group reaches, as a composite in `legible` and as a value
+/// on each member in `legible:flat`.
+pub const LEGIBLE_GROUP_OPACITY: f64 = 0.5;
+
+/// Where each of `legible`'s parts sits, in puppet space with **`+y`
+/// downward**.
+///
+/// Three clusters, far enough apart that a part is identified on its own and
+/// overlapped enough inside a cluster that order is observable — which is the
+/// tension this layout exists to resolve.
+const LEGIBLE_BACK: [f64; 2] = [0.0, 0.0];
+const LEGIBLE_MIDDLE: [f64; 2] = [55.0, 10.0];
+const LEGIBLE_FRONT: [f64; 2] = [110.0, 20.0];
+const LEGIBLE_RESTRICTED: [f64; 2] = [240.0, 0.0];
+const LEGIBLE_COMPLEMENT: [f64; 2] = [350.0, 0.0];
+const LEGIBLE_BACKDROP_AT: [f64; 2] = [105.0, 180.0];
+const LEGIBLE_UNDER: [f64; 2] = [125.0, 195.0];
+const LEGIBLE_OVER: [f64; 2] = [175.0, 195.0];
+
+/// The colours `legible`'s parts carry, as straight-alpha sRGB.
+///
+/// **Every channel is `0` or `255`, deliberately.** The viewer presents a
+/// linear-light frame and an X11 compositor reads it as encoded
+/// (`docs/runtime.md`, *The frame has one convention*), which darkens every
+/// intermediate value and leaves those two alone. A colour built from them is
+/// the colour on the desktop that it is in the file, so what a person is asked
+/// to name is the puppet rather than the capture route.
+///
+/// **No distinction here is red against green.** The pairs that actually touch
+/// are blue-ish against yellow-ish, which is the axis the common colour-vision
+/// deficiencies leave intact; where two colours could still be confused, the
+/// parts carrying them do not overlap and their shapes differ.
+pub const CYAN: [u8; 3] = [0, 255, 255];
+pub const YELLOW: [u8; 3] = [255, 255, 0];
+pub const MAGENTA: [u8; 3] = [255, 0, 255];
+pub const RED: [u8; 3] = [255, 0, 0];
+pub const BLUE: [u8; 3] = [0, 0, 255];
+pub const WHITE: [u8; 3] = [255, 255, 255];
+
+/// `legible`: the fixture built to be **looked at**, and the only one that is.
+///
+/// **Why it exists.** S5's gate asks a person to confirm draw order, a
+/// restriction and a group composited as a group from captures, and the corpus
+/// made that impossible rather than merely hard. Every other fixture's texture
+/// is one pattern — a checkerboard whose red and green ramp by position and
+/// seed — so two parts differ by a colour offset; and in `rigged` the three
+/// parts whose stacking the gate turns on reference **one texture**, at nearly
+/// one position. Telling those apart by eye is not difficult, it is
+/// impossible, and no amount of looking fixes it.
+///
+/// So: one flat colour and one plain shape per part, and three clusters a
+/// sentence can name.
+///
+/// | Cluster | Parts | What a person reads off it |
+/// |---|---|---|
+/// | Draw order | `back` cyan square, `middle` yellow square, `front` magenta square, cascading | Each square is over the one before it. Nothing else in the picture is cyan, yellow or magenta |
+/// | The restriction | `restricted` red disc, `complement` blue disc, each with one mask over its **top-left quarter** | The red one keeps that quarter and nothing else; the blue one keeps everything **but** it. Side by side the two shapes make a whole disc |
+/// | The group | `backdrop` white rectangle, with `under` yellow and `over` blue overlapping above it | The right of `over` lies on the backdrop and the left of it lies on `under`. In this file those two read alike; in `legible:flat` they do not |
+///
+/// **The mask parts are not drawn** (`DRAW-9`), so neither appears: what a
+/// person sees of a mask is the shape of what survives it.
+///
+/// `grouped` is **not what this cluster carries**, and the difference matters.
+/// That fixture's opacity is driven by a parameter to exactly one, because
+/// `DRAW-16` turns on what a composite can *reach*. Here the opacity is
+/// stored, reached at rest, and driven by nothing — a gate fixture whose
+/// picture depends on a parameter sitting where the viewer left it is a gate
+/// that can fail for a reason the person looking cannot see.
+pub fn legible(grouped: bool) -> Doc {
+    let side = LEGIBLE_SIDE as f64;
+    let corner = LEGIBLE_CORNER as f64;
+
+    // The draw-order cluster: three squares, each stepped right and down so
+    // that it covers a corner of the one before it. The two overlaps are
+    // cyan-on-yellow and yellow-on-magenta, never one bluish colour on
+    // another.
+    let back = square_part(NL_BACK, "back", NR_ROOT, LEGIBLE_BACK, side, TL_CYAN);
+    let middle = square_part(
+        NL_MIDDLE,
+        "middle",
+        NR_ROOT,
+        LEGIBLE_MIDDLE,
+        side,
+        TL_YELLOW,
+    );
+    let front = square_part(NL_FRONT, "front", NR_ROOT, LEGIBLE_FRONT, side, TL_MAGENTA);
+
+    // The restriction cluster. Each disc carries one mask entry over its own
+    // top-left quadrant; the entries differ in nothing but `invert`, so the
+    // two pictures are each other's complement and a build that applied
+    // neither, or both, is visible at a glance.
+    let mut restricted = square_part(
+        NL_RESTRICTED,
+        "restricted",
+        NR_ROOT,
+        LEGIBLE_RESTRICTED,
+        side,
+        TL_RED_DISC,
+    );
+    restricted
+        .as_object_mut()
+        .expect("a node is an object")
+        .insert("masks".into(), json!([{"source": NL_RESTRICTED_CORNER}]));
+    let restricted_corner = square_part(
+        NL_RESTRICTED_CORNER,
+        "restricted_corner",
+        NR_ROOT,
+        LEGIBLE_RESTRICTED,
+        corner,
+        TL_CORNER,
+    );
+
+    let mut complement = square_part(
+        NL_COMPLEMENT,
+        "complement",
+        NR_ROOT,
+        LEGIBLE_COMPLEMENT,
+        side,
+        TL_BLUE_DISC,
+    );
+    complement
+        .as_object_mut()
+        .expect("a node is an object")
+        .insert(
+            "masks".into(),
+            json!([{"invert": true, "source": NL_COMPLEMENT_CORNER}]),
+        );
+    let complement_corner = square_part(
+        NL_COMPLEMENT_CORNER,
+        "complement_corner",
+        NR_ROOT,
+        LEGIBLE_COMPLEMENT,
+        corner,
+        TL_CORNER,
+    );
+
+    // The group cluster. The backdrop is opaque and is **not** in the group:
+    // what the two members fade over is then one known colour rather than
+    // whatever a viewer shows for transparency, which is the difference
+    // between a comparison a person can make and one they cannot.
+    let backdrop = rect_part(
+        NL_BACKDROP,
+        "backdrop",
+        NR_ROOT,
+        LEGIBLE_BACKDROP_AT,
+        [LEGIBLE_BACKDROP[0] as f64, LEGIBLE_BACKDROP[1] as f64],
+        TL_BACKDROP,
+    );
+
+    let members = if grouped { NL_GROUP } else { NR_ROOT };
+    let mut under = square_part(NL_UNDER, "under", members, LEGIBLE_UNDER, side, TL_YELLOW);
+    let mut over = square_part(NL_OVER, "over", members, LEGIBLE_OVER, side, TL_BLUE);
+
+    let mut nodes = vec![
+        node(NR_ROOT, "composite", "root", 0, identity()),
+        back,
+        middle,
+        front,
+        restricted,
+        restricted_corner,
+        complement,
+        complement_corner,
+        backdrop,
+    ];
+    if grouped {
+        let mut group = node(NL_GROUP, "composite", "group", NR_ROOT, identity());
+        group
+            .as_object_mut()
+            .expect("a node is an object")
+            .insert("opacity".into(), json!(LEGIBLE_GROUP_OPACITY));
+        nodes.push(group);
+    } else {
+        for part in [&mut under, &mut over] {
+            part.as_object_mut()
+                .expect("a node is an object")
+                .insert("opacity".into(), json!(LEGIBLE_GROUP_OPACITY));
+        }
+    }
+    nodes.push(under);
+    nodes.push(over);
+
+    let (name, id) = if grouped {
+        ("legible", 3111)
+    } else {
+        ("legible:flat", 3112)
+    };
+    render_root(
+        name,
+        id,
+        Value::Array(nodes),
+        json!([
+            whole_texture(TL_CYAN, "cyan_block", LEGIBLE_SIDE, LEGIBLE_SIDE),
+            whole_texture(TL_YELLOW, "yellow_block", LEGIBLE_SIDE, LEGIBLE_SIDE),
+            whole_texture(TL_MAGENTA, "magenta_block", LEGIBLE_SIDE, LEGIBLE_SIDE),
+            whole_texture(TL_RED_DISC, "red_disc", LEGIBLE_SIDE, LEGIBLE_SIDE),
+            whole_texture(TL_BLUE_DISC, "blue_disc", LEGIBLE_SIDE, LEGIBLE_SIDE),
+            whole_texture(TL_BLUE, "blue_block", LEGIBLE_SIDE, LEGIBLE_SIDE),
+            whole_texture(TL_CORNER, "corner_block", LEGIBLE_CORNER, LEGIBLE_CORNER),
+            whole_texture(
+                TL_BACKDROP,
+                "backdrop_block",
+                LEGIBLE_BACKDROP[0],
+                LEGIBLE_BACKDROP[1]
+            ),
+        ]),
+    )
+}
+
+/// The payloads `legible` and `legible:flat` both need.
+///
+/// One per texture record and in the same order, each a flat colour: a block
+/// fills its rectangle, a disc fills the ellipse inscribed in it and is
+/// transparent outside.
+pub fn legible_payloads() -> Vec<(u64, Vec<u8>)> {
+    let side = LEGIBLE_SIDE as u32;
+    let corner = LEGIBLE_CORNER as u32;
+    vec![
+        (TL_CYAN, crate::image::block_payload(side, side, CYAN)),
+        (TL_YELLOW, crate::image::block_payload(side, side, YELLOW)),
+        (TL_MAGENTA, crate::image::block_payload(side, side, MAGENTA)),
+        (TL_RED_DISC, crate::image::disc_payload(side, side, RED)),
+        (TL_BLUE_DISC, crate::image::disc_payload(side, side, BLUE)),
+        (TL_BLUE, crate::image::block_payload(side, side, BLUE)),
+        (
+            TL_CORNER,
+            crate::image::block_payload(corner, corner, WHITE),
+        ),
+        (
+            TL_BACKDROP,
+            crate::image::block_payload(
+                LEGIBLE_BACKDROP[0] as u32,
+                LEGIBLE_BACKDROP[1] as u32,
+                WHITE,
+            ),
+        ),
+    ]
 }

@@ -385,6 +385,7 @@ pub fn all() -> Vec<Fixture> {
     let mut c = Catalogue(Vec::new());
     base(&mut c);
     render_corpus(&mut c);
+    gate_corpus(&mut c);
     versions(&mut c);
     extensions(&mut c);
     tree(&mut c);
@@ -1396,6 +1397,44 @@ fn render_corpus(c: &mut Catalogue) {
         "`masked:two` with one of its two masks inverted and nothing else changed",
         archive_of(&inverted, VERSION_MAJOR, VERSION_MINOR, &mask_payloads),
     );
+}
+
+// ------------------------------------------------------- the corpus for a person
+
+/// The fixtures a **human gate** reads, and nothing else does.
+///
+/// Separate from [`render_corpus`] because the two are answerable to different
+/// things. Those fixtures are built so that two candidate implementations
+/// disagree on a committed number; these are built so that a person handed a
+/// capture and one sentence can say whether it is right. The first job wants a
+/// texture whose every texel names its own provenance; the second wants a flat
+/// colour and a shape with a name. Asking one fixture to do both is what left
+/// S5's gate unanswerable — `rigged` draws the three parts whose stacking the
+/// gate turns on from **one texture**, at nearly one position.
+///
+/// **No criterion may read one of these.** They carry no committed sample
+/// points and no expectation block, because the expectation is a picture and
+/// `docs/testing.md` keeps pictures for the gate.
+fn gate_corpus(c: &mut Catalogue) {
+    let legible_payloads = puppet::legible_payloads();
+    for grouped in [true, false] {
+        let doc = puppet::legible(grouped);
+        c.push(
+            if grouped { "legible" } else { "legible:flat" },
+            Expect::Accepted,
+            if grouped {
+                "every part a flat colour and a plain shape, in three clusters a person can \
+                 name: a cascade whose order is visible, a disc restricted to a mask beside one \
+                 restricted to that mask's complement, and two overlapping members of a \
+                 composite at half opacity over an opaque backdrop"
+            } else {
+                "`legible` with the composite gone and its opacity carried by each of the two \
+                 members instead, which is the one structural difference the group cluster is \
+                 read for"
+            },
+            archive_of(&doc, VERSION_MAJOR, VERSION_MINOR, &legible_payloads),
+        );
+    }
 }
 
 // ------------------------------------------------------------------ the base
