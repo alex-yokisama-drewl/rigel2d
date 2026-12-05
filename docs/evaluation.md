@@ -447,11 +447,20 @@ rather than an edge case. They combine by **summation**:
   changes nothing is therefore `1`, as it is for scale, and the carve-out is the same one for the
   same reason. Summing was considered and lost: with a sum, *no change* is `0` and an author
   fading a part out has to keyframe `-1`, which is not how anyone thinks about opacity, and two
-  bindings each halving a part would cancel to nothing instead of quartering it. **Multiplication
-  also keeps the result in range for free** — every factor is within `[0, 1]`, which the validator
-  enforces on the stored value and on every keypoint, so the product cannot leave it. The clamp
-  that follows is a guard against a non-finite factor rather than an arithmetic necessity, and a
-  non-finite opacity resolves to `1`: of the two ends, the one that keeps art on screen.
+  bindings each halving a part would cancel to nothing instead of quartering it.
+- **Each factor is clamped to `[0, 1]` as it enters the product, and the product therefore cannot
+  leave it.** Clamping the factors rather than the result is deliberate. A **stored** opacity and
+  a **stored** keypoint are both refused outside the range by the validator, but a *completed*
+  one is not bounded by them: an unstored grid position is the separable extension of the stored
+  ones, so corners of `1`, `1` and `0` complete to `2` and corners of `0`, `0` and `1` complete
+  to `−1`, from a file nothing should refuse. An overshoot is therefore an artefact of the
+  extension and not an authored intent — and if it multiplied, a factor of `2` would cancel a
+  `0.5` the rigger did author. Clamping last would let the artefact eat the intent.
+- **A non-finite factor resolves to `1`**, of the two ends the one that keeps art on screen. The
+  completion is finite arithmetic over values the validator has already bounded, so **no lawful
+  file is known to reach this** — it is a guard at a stage boundary rather than a case a fixture
+  can exhibit, and a criterion for it is an injection test permanently rather than one owing a
+  fixture.
 
 **Transforms are never composed by multiplying matrices at this stage.** Matrix multiplication
 is order-dependent, so two bindings rotating one node would give a different result depending on
