@@ -915,7 +915,11 @@ rules it cannot:
   an unexpected member, and so a defect fixture has a rule to be refused *for*. **All three
   fields, not only the two this minor adds to a drawing node**: a mask restricts where something
   draws, so it is as meaningless on a cage as an opacity is, and leaving it to the
-  unmarked-data rule would make one of the three report differently from the others;
+  unmarked-data rule would make one of the three report differently from the others. **The rule
+  fires at the current declared version only.** At a later declared version the field is
+  preserved and inert, like any other thing this build has no code for: a 3.3 that gives a cage
+  an opacity must not have its files refused here, and a node that draws nothing is inert in this
+  respect already, so nothing has to be decided about what the value would have meant;
 - **never both `mask` and `masks` on one node.** The reader accepts either — `mask` is how a 3.1
   file spells a single entry — and a file carrying both is a half-finished migration or a
   confused writer. Union, prefer-one and refuse are all defensible, and they are different files;

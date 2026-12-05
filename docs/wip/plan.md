@@ -307,6 +307,7 @@ discovered late.
 
 | Question | Due before | Lives in |
 |---|---|---|
+| **Whether a completed grid position may leave the range its stored values sit in, per component.** An unstored position is the separable extension of the stored ones, which is not bounded by them — settled for an **opacity** on 2026-12-05, where each factor is clamped as it enters the product. The mechanism belongs to the extension and not to opacity, so it reaches every component: a **transform's scale** completed to a negative value flips a node, from a file nothing refuses, and nothing in the project asserts against it. Predates S4e and is not its defect | The subsystem that next touches composition | [evaluation.md](../evaluation.md) — *Composition is additive*, beside the opacity bullet |
 | **What the offscreen-pass dimension actually counts.** [platform.md](../requirements/platform.md)'s dimension table gives *Offscreen passes per frame* the same figure as the masks-and-composites row while its own prose says neither row is evidence about the other, and the table has no dimension for blend modes or opacity at all — so `reference` and `stress` cannot exercise the warm-up claim over the configuration space S4e creates | S6, which commits the ceilings | [platform.md](../requirements/platform.md) — *The reference puppet and the stress puppet* |
 | Whether a texture has a pixel-area limit, and what figure | Not a subsystem — **deferred by the owner on 2026-11-28**, on the principle that the tool works first and is hardened second | [open-questions.md](open-questions.md) |
 
