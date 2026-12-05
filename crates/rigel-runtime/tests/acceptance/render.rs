@@ -3,10 +3,18 @@
 //!
 //! Written from those criteria and from `docs/evaluation.md` *7. Render*,
 //! `docs/runtime.md` and `docs/requirements/platform.md`, **without sight of
-//! an implementation**: every body in `crates/rigel-runtime/src/render` is
-//! `unimplemented!()`, so every test here fails, and that is what confirms
-//! them. A criterion is confirmed by a test that is written and fails for the
+//! an implementation** — the rule, not a circumstance of the day
+//! (`docs/testing.md`, *Who writes what*). When the first of these were
+//! written every body in `crates/rigel-runtime/src/render` was
+//! `unimplemented!()`, so every one of them failed, and that is what confirmed
+//! them: a criterion is confirmed by a test that is written and fails for the
 //! stated reason (`.claude/rules/testing.md`).
+//!
+//! **The stage is built now, and this module is green**, so a failure here is
+//! a finding about the build rather than the expected reading. What does not
+//! change with it is who may write and who may edit: a test added to this
+//! module is still written blind, and an author who has read the stage is the
+//! one person who must not be the one to change one.
 //!
 //! **An acceptance test that seems wrong is a finding, not an obstacle**
 //! (`docs/testing.md`), and the implementer is the one person who must not be
@@ -19,25 +27,21 @@
 //! a person to look at. They are named here so that reading this module tells
 //! you what it does **not** assert.
 //!
-//! **Criteria whose fixtures do not exist.** `platform-acceptance.md` names a
-//! fixture corpus for this stage — `grouped`, `grouped:flat`, `masked` and its
-//! variants, `blend-modes`, `late-blend`, `opacity-driven`, `textures-many`,
-//! `textures-few`, `transform-chain`, `y-pair`, `render-variety`,
-//! `rigged:inert-bulk` — and none of it is built. Each criterion resting on
-//! one is listed at the end of this comment rather than written against a
-//! fixture that would panic in the catalogue lookup, which would be a failure
-//! for the wrong reason:
+//! **Criteria whose fixtures did not exist.** The render corpus
+//! `platform-acceptance.md` names was built after the first pass over this
+//! module, and every criterion that had been waiting on one is written at the
+//! end of the file, under *what the render corpus unblocked*. What is still
+//! unbuilt is what that document's fixture table marks as unbuilt —
+//! `blend-modes`, `late-blend` and `opacity-driven` — each with a row saying
+//! which narrower assertion stands in for it and on which fixture, and each
+//! standing in here: `WARM-2` and `WARM-3` on `rigged` and `one-part`,
+//! `WARM-6` on `rigged:opacity-multi`.
 //!
-//! - `DRAW-5`, `DRAW-12` — `grouped`, `grouped:flat`, `masked:composite`,
-//!   `masked:members`;
-//! - `DRAW-6`, `DRAW-7`, `DRAW-10`'s sample-point half, `DRAW-11` —
-//!   `masked` and the committed sample points its row specifies;
-//! - `CONV-1` — `transform-chain`;
-//! - `CONV-3` — `y-pair`;
-//! - `LOOP-2`, `LOOP-3` — `textures-many`/`textures-few`, and the
-//!   many-parts variant of `masked`;
-//! - `LOOP-1`'s whole-variety form — `render-variety`. The narrower form over
-//!   `rigged` is written here, as `concerns.rs` writes the per-stage ones.
+//! **The structural half of `WARM-4` and `WARM-5` is not here either**, and
+//! cannot be: that the runtime holds no `Backend` at all is a claim about
+//! source text rather than about a run, and it lives in
+//! `scripts/no-backend-in-the-runtime.sh` with the other gate-5 lints. Each
+//! test says in its own comment what it can and cannot see without it.
 //!
 //! # Two things every test here depends on
 //!
@@ -2051,4 +2055,376 @@ fn draw_8_a_non_finite_composed_transform_still_emits_finite_geometry() {
             "every placed vertex is finite, including beneath a transform that overflowed"
         );
     }
+}
+
+// ------------------- C, continued: what the backend boundary carries
+
+/// One call a backend was asked to make, in the order it was asked.
+///
+/// `Recording` above answers *what was created*; `WARM-4` and `WARM-5` are
+/// about **when**, and an ordering is the one thing a counter cannot show. A
+/// puppet is named here by the address of the [`PreparedPuppet`] the call was
+/// about, which tells two of them apart without this module knowing anything
+/// about what one holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Call {
+    Prepare(usize),
+    Release(usize),
+    Submit,
+    Present,
+}
+
+/// Which prepared puppet a call was about.
+fn addressed(prepared: &PreparedPuppet) -> usize {
+    std::ptr::from_ref(prepared) as usize
+}
+
+/// A backend that records the order it was called in, and counts as
+/// [`Recording`] does.
+///
+/// Implemented here, outside the crate, for the reason `Recording` is: an
+/// assertion about what a submission does must not be an assertion about
+/// `rigel-runtime`'s own stub. It needs no device and no graphics library.
+#[derive(Default)]
+struct Sequenced {
+    calls: Vec<Call>,
+    counters: DeviceCounters,
+}
+
+impl Sequenced {
+    /// How many frames reached the device.
+    fn presented(&self) -> usize {
+        self.calls
+            .iter()
+            .filter(|call| **call == Call::Present)
+            .count()
+    }
+}
+
+impl Backend for Sequenced {
+    fn configure(&mut self, offered: &SurfaceRequirements) -> Result<(), SurfaceRefused> {
+        SurfaceRequirements::accept(offered)
+    }
+
+    fn prepare(
+        &mut self,
+        prepared: &PreparedPuppet,
+        _puppet: &Puppet,
+    ) -> Result<(), BackendRefused> {
+        self.calls.push(Call::Prepare(addressed(prepared)));
+        self.counters.pipelines_prepared += prepared.prepared().len() as u64;
+        self.counters.resource_creations += prepared.prepared().len() as u64;
+        Ok(())
+    }
+
+    fn release(&mut self, prepared: &PreparedPuppet) {
+        self.calls.push(Call::Release(addressed(prepared)));
+    }
+
+    fn submit(&mut self, _frame: &rigel_runtime::render::Frame<'_>) -> Result<(), BackendRefused> {
+        self.calls.push(Call::Submit);
+        Ok(())
+    }
+
+    fn present(&mut self) -> Result<(), BackendRefused> {
+        self.calls.push(Call::Present);
+        Ok(())
+    }
+
+    fn counters(&self) -> DeviceCounters {
+        self.counters
+    }
+}
+
+/// One presented frame: the displayed puppet advanced, recorded, submitted and
+/// presented, with a second puppet recorded alongside it when there is one.
+///
+/// Returns **the displayed puppet's own** commands — filtered by the recording
+/// its `record` returned, the way `SURF-4` separates two puppets sharing one
+/// frame — and the nodes it drew, in stream order.
+fn present_frame(
+    stage: &mut RenderStage,
+    backend: &mut Sequenced,
+    displayed: &mut Runtime,
+    displayed_prepared: &PreparedPuppet,
+    alongside: Option<(&mut Runtime, &PreparedPuppet)>,
+) -> (Vec<Command>, Vec<Id>) {
+    displayed.advance(support::frame());
+    stage.begin_frame(plain_framing());
+    let recorded = stage.record(displayed_prepared, displayed.pose().posed_tree());
+    if let Some((second, second_prepared)) = alongside {
+        second.advance(support::frame());
+        stage.record(second_prepared, second.pose().posed_tree());
+    }
+    backend
+        .submit(&stage.frame())
+        .expect("a recorded frame is submitted");
+    backend.present().expect("a submitted frame is presented");
+
+    let commands: Vec<Command> = stage
+        .frame()
+        .commands()
+        .iter()
+        .filter(|command| match command {
+            Command::Draw(draw) => draw.puppet == recorded,
+            Command::Open(pass) => pass.puppet == recorded,
+            Command::Compose(compose) => compose.puppet == recorded,
+        })
+        .copied()
+        .collect();
+    let drawn: Vec<Id> = commands
+        .iter()
+        .filter_map(Command::as_draw)
+        .map(|draw| displayed.node_id(draw.node))
+        .collect();
+    (commands, drawn)
+}
+
+/// `WARM-4`: preparing a second puppet never runs on the frame thread of one
+/// already displayed.
+///
+/// With `rigged` presenting, `stress` arrives alongside: loaded, installed,
+/// its render states enumerated and the device asked to create what they need
+/// — all of it **between** two of the displayed puppet's frames. The three
+/// assertions the row names: no frame of `rigged` carries a non-zero
+/// resource-creation counter, no frame is skipped, and `rigged`'s own draws
+/// are unchanged throughout.
+///
+/// **Wrong build:** installs inline, so loading a large puppet from a stranger
+/// is a visible stall on stream — and a hostile file must not be able to stall
+/// the render loop while it is being refused.
+///
+/// **What a single-threaded test can and cannot see.** That no work happens
+/// *on the frame thread* is an obligation on the host application's ordering,
+/// which this surface cannot enforce; what is asserted here is the half that
+/// is the runtime's — that nothing between `begin_frame` and `present` creates
+/// a resource, that the frame count keeps its cadence across the arrival, and
+/// that a second puppet appearing in the stage leaves the first's stream
+/// untouched, command for command. **This test sequences the calls itself, so
+/// it asserts over its own ordering**; that no *other* ordering is reachable
+/// is the row's code half, `scripts/no-backend-in-the-runtime.sh`, which
+/// refuses a `Backend` held anywhere in the crate a non-test path can reach.
+#[test]
+fn warm_4_preparing_a_second_puppet_never_runs_on_the_frame_thread() {
+    let mut displayed = support::installed("rigged");
+    let displayed_prepared = PreparedPuppet::of(&displayed);
+    let mut backend = Sequenced::default();
+    backend
+        .prepare(&displayed_prepared, displayed.puppet())
+        .expect("the displayed puppet is prepared on the load path");
+    let mut stage = RenderStage::new();
+    stage.reserve_for(&displayed_prepared);
+
+    let expected = expected_drawn(displayed.puppet());
+    assert!(
+        !expected.is_empty(),
+        "the displayed puppet draws something, or this row asserts nothing"
+    );
+
+    let mut streams: Vec<Vec<Command>> = Vec::new();
+    let mut numbers = Vec::new();
+    let mut created_in_frame = Vec::new();
+
+    for _ in 0..3 {
+        let before = backend.counters().resource_creations;
+        let (commands, drawn) = present_frame(
+            &mut stage,
+            &mut backend,
+            &mut displayed,
+            &displayed_prepared,
+            None,
+        );
+        created_in_frame.push(backend.counters().resource_creations - before);
+        numbers.push(stage.frame().number());
+        streams.push(commands);
+        assert_eq!(
+            drawn, expected,
+            "before the second puppet arrives, the displayed puppet draws its own parts"
+        );
+    }
+
+    // The second puppet's whole arrival, off the frame path: a file from
+    // outside loaded, installed, its render states enumerated, and the device
+    // asked to create them.
+    let before_arrival = backend.counters().resource_creations;
+    let (mut stress, _scratch) = workload(rigel_workload::Dimensions::stress(), "warm-4-stress");
+    let stress_prepared = PreparedPuppet::of(&stress);
+    stage.reserve_for(&stress_prepared);
+    backend
+        .prepare(&stress_prepared, stress.puppet())
+        .expect("the second puppet is prepared on the loading path");
+    assert!(
+        backend.counters().resource_creations > before_arrival,
+        "the second puppet's arrival creates something, or this row asserts nothing"
+    );
+
+    for _ in 0..3 {
+        let before = backend.counters().resource_creations;
+        let (commands, drawn) = present_frame(
+            &mut stage,
+            &mut backend,
+            &mut displayed,
+            &displayed_prepared,
+            Some((&mut stress, &stress_prepared)),
+        );
+        created_in_frame.push(backend.counters().resource_creations - before);
+        numbers.push(stage.frame().number());
+        streams.push(commands);
+        assert_eq!(
+            drawn, expected,
+            "with the second puppet alongside, the displayed puppet still draws its own parts"
+        );
+    }
+
+    assert!(
+        stage.frame().commands().len() > streams[0].len(),
+        "the second puppet is genuinely alongside — the frame carries its commands too, or \
+         this row asserts nothing"
+    );
+    assert!(
+        created_in_frame.iter().all(|created| *created == 0),
+        "no frame of the displayed puppet creates a GPU resource: {created_in_frame:?}"
+    );
+    assert!(
+        numbers.windows(2).all(|pair| pair[1] == pair[0] + 1),
+        "no frame is skipped while a second puppet is loaded alongside: {numbers:?}"
+    );
+    for (index, stream) in streams.iter().enumerate() {
+        assert_eq!(
+            stream, &streams[0],
+            "frame {index}: the already-displayed puppet's own draws are unchanged throughout"
+        );
+    }
+    assert_eq!(
+        backend.presented(),
+        streams.len(),
+        "every frame recorded reached the device — none was skipped at the boundary either"
+    );
+}
+
+/// `WARM-5`: a replace prepares the new puppet before anything of the old one
+/// is released.
+///
+/// **The changed file is `rigged:masked-pair`.** The catalogue's rule is that
+/// a `rigged:<change>` fixture is `rigged` with *exactly one change*, which is
+/// what *the same puppet, from a changed file* means; saving a modified
+/// `rigged` into a scratch directory instead would put the write path inside a
+/// criterion that is not about it. This one is chosen among them because its
+/// change is visible in the **command stream**: a second mask names a second
+/// part, and a part a mask names is not drawn (`DRAW-9`), so the old and new
+/// draw sequences differ node for node rather than only in geometry — which is
+/// what makes *every frame until the swap carries the old puppet's draws* an
+/// assertion with two distinguishable answers.
+///
+/// The peak of two puppets resident is accepted and is the price of
+/// [I4](../../../../docs/invariants.md) (`docs/runtime.md`, *Loading never
+/// disturbs what is already there*).
+///
+/// **What a single-threaded test can and cannot see**, as in `WARM-4`: the
+/// order of `prepare` and `release` is the host's to issue, and what is
+/// asserted here is that the boundary records it in that order, that no frame
+/// mixes the two puppets, that nothing is prepared or released inside a
+/// frame's submission, and that no frame after the swap creates a resource.
+/// That the runtime cannot take either call into the frame path is the row's
+/// code half, `scripts/no-backend-in-the-runtime.sh`. **The peak of two
+/// puppets resident is asserted by nothing**, here or anywhere: resident bytes
+/// is a budget rather than a counted quantity, so the soak is the only thing
+/// that could see it.
+#[test]
+fn warm_5_a_replace_prepares_the_new_puppet_before_releasing_the_old() {
+    let mut old = support::installed("rigged");
+    let old_prepared = PreparedPuppet::of(&old);
+    let mut backend = Sequenced::default();
+    backend
+        .prepare(&old_prepared, old.puppet())
+        .expect("the displayed puppet is prepared on the load path");
+    let mut stage = RenderStage::new();
+    stage.reserve_for(&old_prepared);
+
+    let old_expected = expected_drawn(old.puppet());
+    assert!(
+        !old_expected.is_empty(),
+        "the displayed puppet draws something, or this row asserts nothing"
+    );
+    let mut numbers = Vec::new();
+
+    for _ in 0..3 {
+        let (_, drawn) = present_frame(&mut stage, &mut backend, &mut old, &old_prepared, None);
+        numbers.push(stage.frame().number());
+        assert_eq!(
+            drawn, old_expected,
+            "every frame until the swap carries the old puppet's draws"
+        );
+    }
+
+    // The replace, off the frame path: the changed file is loaded, installed
+    // and prepared while the old puppet is still the one being presented.
+    let mut new = support::installed("rigged:masked-pair");
+    let new_prepared = PreparedPuppet::of(&new);
+    let new_expected = expected_drawn(new.puppet());
+    assert_ne!(
+        new_expected, old_expected,
+        "the reloaded file draws a different sequence, or this row asserts nothing"
+    );
+    stage.reserve_for(&new_prepared);
+    backend
+        .prepare(&new_prepared, new.puppet())
+        .expect("the new puppet is prepared before the swap");
+
+    // One more frame of the old puppet: the new one is complete and prepared,
+    // nothing of the old one has been released, and the old one is still what
+    // is displayed.
+    let (_, drawn) = present_frame(&mut stage, &mut backend, &mut old, &old_prepared, None);
+    numbers.push(stage.frame().number());
+    assert_eq!(
+        drawn, old_expected,
+        "the old puppet is still the one presented until the swap"
+    );
+
+    // The swap, and only then the release.
+    let at_swap = backend.counters().resource_creations;
+    backend.release(&old_prepared);
+
+    for _ in 0..3 {
+        let (_, drawn) = present_frame(&mut stage, &mut backend, &mut new, &new_prepared, None);
+        numbers.push(stage.frame().number());
+        assert_eq!(
+            drawn, new_expected,
+            "every frame after the swap carries the new puppet's draws, and no frame mixes the two"
+        );
+        assert_eq!(
+            backend.counters().resource_creations,
+            at_swap,
+            "no frame after the swap creates a resource"
+        );
+    }
+
+    let prepared_new = backend
+        .calls
+        .iter()
+        .position(|call| *call == Call::Prepare(addressed(&new_prepared)))
+        .expect("the new puppet was prepared");
+    let released_old = backend
+        .calls
+        .iter()
+        .position(|call| *call == Call::Release(addressed(&old_prepared)))
+        .expect("the old puppet was released");
+    assert!(
+        prepared_new < released_old,
+        "the new puppet is prepared before anything of the old one is released: {:?}",
+        backend.calls
+    );
+    assert!(
+        backend
+            .calls
+            .windows(2)
+            .all(|pair| pair[0] != Call::Submit || pair[1] == Call::Present),
+        "nothing is prepared or released between a frame's submission and its presentation — \
+         the swap falls between frames rather than within one: {:?}",
+        backend.calls
+    );
+    assert!(
+        numbers.windows(2).all(|pair| pair[1] == pair[0] + 1),
+        "no frame is skipped across the replace: {numbers:?}"
+    );
 }

@@ -235,7 +235,7 @@ check under a required name.
 | 2 | `cargo test --workspace --locked` — unit and acceptance tests, and the structural UI assertions — run through `scripts/test-record.sh`, then `scripts/tests-ran.sh`, `scripts/fixtures-check.sh` and `scripts/workloads-check.sh` |
 | 3 | The per-frame counters against their committed baseline, on the reference and stress puppets |
 | 4 | `scripts/docs-check.sh` |
-| 5 | `scripts/no-outbound.sh` over our own code, `scripts/locked-graph.sh` over the dependency graph, `scripts/actions-pinned.sh` over the workflow files, `scripts/allocation-bounded.sh` over the decoding path |
+| 5 | `scripts/no-outbound.sh` over our own code, `scripts/locked-graph.sh` over the dependency graph, `scripts/actions-pinned.sh` over the workflow files, `scripts/allocation-bounded.sh` over the decoding path, `scripts/no-backend-in-the-runtime.sh` over the render stage |
 
 Gate 3 is the one that carries the frame budget, and it runs without a GPU — see
 [runtime.md](runtime.md#counters-are-the-requirement-proposed). **It is not wired**, and the
@@ -268,6 +268,12 @@ somebody else's repository and one `@v4` would otherwise pass every gate here.
 no load limit checked on that length first — the check
 [security.md](concerns/security.md) had described for two subsystems without implementing, and
 which found an unbounded reservation on its first run.
+`scripts/no-backend-in-the-runtime.sh` refuses a `Backend` held anywhere in `rigel-runtime` that
+a non-test path can reach, which is the code half of `WARM-4` and `WARM-5`
+([platform-acceptance.md](requirements/platform-acceptance.md)): both criteria are orderings the
+host application issues, so a test has to sequence the calls itself and can only show that the
+surface permits the required order — where a crate that holds no backend cannot call one from a
+frame at all.
 
 **Each of these self-tests before it scans.** A lint that has never been seen to fail is not
 known to work, and this set has already produced one that could not: an awk reserved word made

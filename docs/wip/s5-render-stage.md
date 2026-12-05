@@ -17,11 +17,9 @@ draws a loaded puppet in a window.
 
 ## Status
 
-**Current task:** 6 — the warm-up pass, against a real backend.
-**Blocked on:** nothing. The stage is built and the suite is green.
-**Blocked on:** five rulings — see *Contradicts docs*, rows beginning *`conv_1`*, *`draw_7`*,
-*`draw_14`*, *`draw_16`* and *`warm_3`*. The first is a format question and is the only one that
-is not a defect in a test or a fixture.
+**Current task:** 7 — a non-finite framing transform, which `begin_frame` must refuse.
+**Blocked on:** nothing. The stage is built, every `WARM-` criterion is closed, and the suite is
+green.
 
 ---
 
@@ -126,7 +124,7 @@ there immediately. This list is everything else, and it survives every task clea
 
 ## Caught at gate
 
-- *(nothing yet — no gate has run; task 8 carries the only one)*
+- *(nothing yet — no gate has run; task 9 carries the only one)*
 
 ## Found when the suite first ran green
 
@@ -284,23 +282,62 @@ passing before. The counters are produced headlessly on both workloads, nothing 
 `render-variety` for 200 frames, and the five that fail are recorded in *Contradicts docs*: four
 assert something no correct build can produce, and one turns on a unit no document states.
 
-### 6. The warm-up pass — `todo`, and most of it is already delivered
-**Read this before planning any work here.** Task 5 enumerated the prepared set at load in
-`PreparedPuppet::of`, and **every `WARM-` criterion now passes**, `WARM-3`'s unfamiliar-mode
-clause included — it asserts *no larger*, which is what *nothing extra is prepared* means, after
-the criterion and its test were both corrected.
+### 6. The warm-up pass — `done`
+Task 5 enumerated the prepared set at load in `PreparedPuppet::of`, which left `WARM-1`,
+`WARM-2`, `WARM-3` and `WARM-6` already passing — `WARM-3`'s unfamiliar-mode clause included, it
+asserting *no larger*, which is what *nothing extra is prepared* means, after the criterion and
+its test were both corrected.
 
 **`late-blend` is not needed and its mention here was stale.** The fixture existed to exhibit a
 configuration first reached minutes into a stream; with nothing culled and composites flattened at
 install, every reachable configuration is reached on the **first presented frame**, so that
 failure cannot occur. [runtime.md](../runtime.md) carries the same correction.
 
-**What is actually left** is `WARM-4` and `WARM-5`, which assert against a **real backend** and
-therefore cannot be written until task 7 exists. Consider folding this task into task 7 rather
-than running it separately.
-**Done when:** `WARM-4` and `WARM-5` pass against the wgpu backend. No user gate.
+**`WARM-4` and `WARM-5` never needed a real backend, and this task's own claim that they did
+was wrong.** Both assert over the **ordering** of `Backend` calls and over the per-frame
+resource-creation counter; neither needs pixels. *Deferred* below simultaneously claimed they
+were already written, which no file bore out — the two halves of this document contradicted each
+other and both were false.
 
-### 7. The wgpu backend submits the stream — `todo`
+**Done.** `warm_4_…` and `warm_5_…` in `crates/rigel-runtime/tests/acceptance/render.rs`, with a
+call-logging `Sequenced` backend beside `Recording`, because an ordering is the one thing a
+counter cannot show. Commissioned from an author that had not read the implementation, as
+[testing.md](../testing.md) *Who writes what* requires: blindness was free until task 5 shipped
+and is discipline afterwards, and this is the first task to pay for it.
+
+**Both criteria gained a `script` half**, which is the finding that outlived the tests. Neither
+row could be *enforced* by any test — `prepare`, `release` and the frame calls are separate
+things a caller sequences, so a test picks the ordering it then asserts. The runtime holds a
+`Backend` nowhere a non-test path reaches, so a call from the frame loop is **unconstructible**
+rather than unobserved, and that is a grep: `scripts/no-backend-in-the-runtime.sh`, gate 5.
+`DRAW-8` set the precedent in this feature.
+**Done when:** `WARM-4` and `WARM-5` pass, their structural half runs in CI, and the suite is
+recorded. No user gate.
+
+### 7. A non-finite framing transform — `todo`
+Nothing rules on one. The evaluation pass guarantees finite vertices, so the only remaining route
+to non-finite geometry in a frame is a `SurfaceTransform` the **application** supplies.
+**`begin_frame` refuses it** — not trusting it, and not substituting an identity, which would
+invent a rule and present a silently wrong frame.
+
+- **[I2](../invariants.md).** A non-finite transform places every vertex nowhere, and what
+  reaches the render surface on that path is not rendered puppet content.
+- **It poisons the counters**, which is the reason that is easy to miss. `Bounds` accumulates
+  placed vertices, so a NaN framing makes *estimated shaded pixels* NaN — and every comparison
+  against a ceiling is false for NaN, so the S6 gate that exists to catch growth would **pass
+  silently**. A poisoned counter is worse than a crash.
+- **It is the grain already set.** `SurfaceRequirements::accept` refuses rather than falling back
+  (`CONV-5`), and `Backend::configure` refuses rather than compensating. A substitution would be
+  a second convention.
+
+**Before the backend deliberately**, so task 8 is written against the final surface rather than
+adapted to it. Every `begin_frame` call site changes, the acceptance suite's included; that edit
+is mechanical and adds no assertion, but the criterion itself is written by someone who has not
+read the implementation.
+**Done when:** `begin_frame` refuses a non-finite framing, [runtime.md](../runtime.md) states the
+rule beside the framing rule, a criterion carries it, and the suite is recorded. No user gate.
+
+### 8. The wgpu backend submits the stream — `todo`
 Device and queue, the backend pinned on Windows, the noop device used headlessly, `Bgra8Unorm` and
 the colour space pinned explicitly, textures uploaded at load with one bind per distinct texture,
 pipelines compiled during warm-up, the stream submitted to an offscreen target. Presentation
@@ -309,7 +346,7 @@ through `Queue::present`.
 presented frame onward, asserted; the suite passes and is recorded. No user gate — nothing is
 visible yet.
 
-### 8. The throwaway viewer — `todo`
+### 9. The throwaway viewer — `todo`
 An example binary opening a decoration-free winit window that loads a puppet and draws it, the
 runtime handed the surface rather than owning it.
 **Done when:** the owner has looked at a puppet drawn in the window and said it is right.
@@ -356,8 +393,28 @@ Beside them: `Pose::posed_tree` and `PosedTree` in `pose.rs`, `TextureHandle` in
 | `Restriction::admits` | The union of a node's mask entries, each entry's own inversion applied first, answered by a half-plane test over the mask part's placed triangles |
 | `SurfaceRequirements::accept` | A `match` per field with no wildcard arm, refusing by naming the field that disagreed |
 
+*Task 6 — the warm-up criteria closed.* `warm_4_…` and `warm_5_…` in the acceptance suite, on a
+call-logging `Sequenced` backend; `scripts/no-backend-in-the-runtime.sh` and its `--self-test`,
+run in CI as a gate-5 step and named in [stack.md](../stack.md).
+
 **Decisions made:**
 
+*Task 6.*
+
+- **`WARM-4` and `WARM-5` are asserted against the suite's own backend, not against wgpu.** Both
+  are claims about the ordering of `Backend` calls and about a per-frame counter; neither needs
+  pixels. Asserting them through wgpu would make two load-ordering criteria depend on a device
+  being present in CI, which is the dependency the whole command-stream design exists to avoid.
+- **Their code half is a `script`, not a `judgment`.** The blind author proposed judgment, having
+  correctly found that no test can enforce either row — a test sequences the calls it then
+  asserts over. The stronger fact is one it could not see: the runtime holds a `Backend` nowhere
+  a non-test path reaches, so the wrong build is unconstructible rather than unobserved.
+  [testing.md](../testing.md) ranks a script above an agent's attention, and `DRAW-8` had already
+  set the precedent here.
+- **The gate skips inline `#[cfg(test)]` blocks by brace depth, not by stopping at the first
+  one.** A scanner that stopped reading there would leave a hole shaped exactly like the thing it
+  refuses; the self-test plants a backend held *after* an inline test module and requires it to
+  fail.
 - **The render stage is handed a `PosedTree` and never a `Pose`.** The unguarded quantities —
   a node's composed transform and its raw deformation offsets — are not reachable from the
   stage at all, rather than reachable and declined. `DRAW-8`'s script half becomes *the stage
@@ -448,15 +505,39 @@ it is right now*.
 | `WARM-3` said *nothing extra* loosely enough that its own test author read equality into it | Now says **no larger** in terms |
 | `grouped` was built assuming an opacity binding replaces rather than multiplies | Fixture corrected, and it is now strictly harder than before |
 | `masked:reference-removed` shipped without the expectations its test reads | Fixture builder corrected |
+| `platform-acceptance.md`'s `WARM-4` and `WARM-5` carried a `test` half only, and neither is enforceable by a test — each sequences the calls it then asserts over | Both rows now `test`, `script`, each naming the wrong build the script sees and the test cannot |
+| `render.rs`'s module comment said every body was `unimplemented!()` "so every test here fails", and that the fixture corpus was unbuilt. Both false since tasks 4 and 5, and the first tells the next blind author to read a pass as a fault | Corrected in place, and it now names which fixtures `platform-acceptance.md` still marks unbuilt and what stands in for each |
+| **This document contradicted itself about `WARM-4` and `WARM-5`** — task 6 said they could not be written before a real backend, *Deferred* said they already were, and neither was true | Both corrected. Recorded because the shape generalises: a status slot and a deferral slot drifting apart is invisible while nobody reads both in one sitting |
+| `runtime.md`'s *peak of two puppets resident*, which `WARM-5` cites, is reachable by no assertion — resident bytes is a budget in `platform.md` and not one of its counted quantities, so it is observable only in the soak | Stated inside the `WARM-5` row rather than left to be rediscovered. The decision of whether to count it is S6's |
 
-**Outstanding, and the one thing a fresh session should route:**
+**Outstanding, and what a fresh session should route:**
 
-- **Nothing rules on a non-finite framing transform.** The stage guarantees finite vertices, so
-  the only remaining route to non-finite geometry in a frame is a `SurfaceTransform` the
-  **application** supplies, and no document says whether the runtime must refuse one, substitute
-  for it, or trust it. This is [I2](../invariants.md)-adjacent: on every failure path, only
-  rendered puppet content reaches the surface. It wants a sentence in
-  [runtime.md](../runtime.md) beside the framing rule, and probably a criterion.
+- **The non-finite framing transform is ruled on and is now task 7** — `begin_frame` refuses.
+  The reasoning, including the counter-poisoning argument that was not visible when this was
+  first raised, is in that task.
+- **Nothing in a design document says that *preparation* is load-path work.**
+  [evaluation.md](../evaluation.md) says **install** never runs on the frame thread of a puppet
+  already being displayed; `WARM-4` asserts about **preparing**, and `Runtime::install` and
+  `Backend::prepare` are separate steps. The obligation on preparation is stated in
+  `backend.rs`'s doc comment and in the criterion, which cite each other. A provenance defect
+  rather than a soundness one, and the amended row and the script now both state it.
+- **Nothing defines *the swap* that `WARM-5` turns on.** No replace entry point is named in
+  `platform-acceptance.md`, in [runtime.md](../runtime.md) *Loading never disturbs what is
+  already there*, or in the render stage's vocabulary, so the test had to define it. **This is
+  the one of these that can make a passing test meaningless**: if a replace path is later built
+  where the runtime owns the swap, `WARM-5` keeps passing against a sequence no build performs,
+  and a green test and an uncovered path look identical from outside. Wants one sentence in
+  [runtime.md](../runtime.md) naming the replace as an ordered step — loaded, installed,
+  prepared, recorded in place of, released.
+- **`WARM-5`'s *a changed file* is undefined.** It reads most naturally as the same puppet
+  edited and re-saved to the same path, which is what a streamer re-saving from Studio does, and
+  the corpus has no such pair — `rigged:<change>` variants are different files differing by one
+  change. The test uses `rigged:masked-pair` and says so; if the row means same-path-rewritten,
+  nothing covers it.
+- **`WARM-4`'s *no frame is skipped* is undefined.** Read as the frame number advancing by
+  exactly one per presented frame plus every recorded frame reaching `present`. `LOOP-5`'s *the
+  frame count still advances* is the nearest definition; a cross-reference would settle it
+  without adding one.
 
 **Traps:**
 
@@ -487,6 +568,20 @@ it is right now*.
 
 **Assumptions:**
 
+*Task 6.* Each is recorded in the test that rests on it, not only here.
+
+- **`rigged:masked-pair` is *a changed `rigged`*** for `WARM-5`'s purposes — a `rigged:<change>`
+  fixture being `rigged` with exactly one change. Chosen among them because its change shows in
+  the **command stream**: a second mask names a second part, and a part a mask names is not drawn
+  (`DRAW-9`), so the two draw sequences differ node for node rather than only in geometry.
+- **The swap is the frame boundary** at which the new prepared puppet is recorded in place of the
+  old and the old is released. See *Outstanding* — nothing defines it.
+- **No frame is skipped** means consecutive frame numbers, plus every recorded frame presented.
+- **`WARM-4`'s *draws are unchanged*** is asserted as the full command stream attributed to that
+  puppet, not merely the drawn node sequence. The stronger reading held across the arrival.
+
+*Task 5.*
+
 - **A composition back from an offscreen pass is a draw call and contributes a state change**,
   since it binds a pipeline, a texture and a target like any other. Recorded as an assumption
   because no document says so — see *Contradicts docs*.
@@ -514,15 +609,12 @@ it is right now*.
 
 *Task 5.*
 
-- **`WARM-4` and `WARM-5`** — preparing a second puppet off the frame thread, and a replace that
-  prepares before releasing. Both are assertions about a backend's behaviour and the backend is
-  task 7; the suite's own `Recording` backend makes them writable, and they are already written.
 - **The counter ceilings, the baseline file and the soak.** S6's, unchanged.
 
-- **The wgpu implementation of `Backend`, and the noop device**, which are task 6. Nothing in
+- **The wgpu implementation of `Backend`, and the noop device**, which are task 8. Nothing in
   this crate names a graphics library yet.
 - **`tests/counters/`**, which `platform-acceptance.md` says does not exist yet. Task 3's, with
   the rest of the suite.
 - **A headless `Backend` for tests.** `render/shapes.rs` shows one is implementable from outside
-  the crate, which is the property that matters; shipping one is task 6's call once the noop
+  the crate, which is the property that matters; shipping one is task 8's call once the noop
   device is in.
