@@ -43,6 +43,33 @@ reader would reach for next belongs here above all others.>
 
 ## Entries
 
+## 2026-12-05 — An unrecognised blend mode is drawn as `normal`, and the part is named in a warning
+
+**Decided:** When a build meets a `blend_mode` it has no code for, in a file declaring a later
+version, it draws the part as `normal` and warns on open naming the part. The token is preserved
+and written back untouched.
+
+**Because:** this is not a reading of the unknown token — it is behaving as though the field were
+**absent**, which is what *inert* means in [format.md](format.md)'s *An unfamiliar value in a
+field this build knows*, and exactly what `EXT-7` tests by deleting the material. Recorded here
+because it **looks** like the thing that section forbids. That section says a build with no code
+for a value must not fall back to a default, and a newcomer reading the two together will
+conclude the renderer is cheating and "fix" it to refuse the part or to skip drawing it. Both
+fixes lose a streamer's art to protect them from it looking plain.
+
+**Rejected:** *Not drawing the part* — protects the viewer from a wrong picture by losing the
+artwork instead, and a hole in a character found mid-stream is the worse failure; it is also the
+opposite of the trade the `kind` row of that same table already makes, where an unreadable node
+is kept and drawn at rest. *Drawing it silently* — the shading a mode was chosen for becomes an
+opaque smear, which reads as a plausible picture rather than a fault and tells the rigger
+nothing; that is the argument for carrying `multiply` at all, so ignoring it here would undercut
+the feature's own reason for existing.
+
+**Consequences:** the warning is a load message rather than puppet content, so *reported entity*
+in `EXT-7` has to mean what the puppet contains and not what the load said about it — stated in
+`format.md` where the row cites it. A build that refuses the part instead passes no criterion
+and breaks files from the future; one that draws it silently passes `UNF-2` and fails `MSG-3`.
+
 ## 2026-12-05 — The runtime renders in linear light with premultiplied alpha
 
 **Decided:** The runtime's single internal colour and alpha convention is linear light,

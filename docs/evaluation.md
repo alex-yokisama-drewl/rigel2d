@@ -430,7 +430,8 @@ contribution is derived by subtracting the neutral keypoint.
 ## 4. Composition is additive, and the order of every sum is fixed **[proposed]**
 
 Several bindings routinely touch one node — head roll, pitch and yaw at once is ordinary rigging
-rather than an edge case. They combine by **summation**:
+rather than an edge case. They combine by **summation, with two components carved out that
+multiply** — a transform's scale, and an opacity:
 
 - **Deformations** are per-vertex offsets from the [rest pose](vocabulary.md). Offsets add.
 - **Transforms accumulate componentwise** — each of translation, rotation angle and scale on its

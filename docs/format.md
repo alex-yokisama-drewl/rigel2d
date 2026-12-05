@@ -138,7 +138,7 @@ version**, never on recognisability. What differs is only that the core format n
 When a build opens a file declaring a lower minor and saves it, it writes the file at the current
 version and preserves the bytes it read as a sibling file in the same directory, named by
 appending `.bak-<major>.<minor>` to the original file name. The suffix is the version the backup
-*holds*, not the version written: `hero.rigel2d` upgraded from 3.0 becomes `hero.rigel2d` at 3.1
+*holds*, not the version written: `hero.rigel2d` upgraded from 3.1 becomes `hero.rigel2d` at 3.2
 beside `hero.rigel2d.bak-3.0`. **An `x.0` exists only as the earlier-version fixture `VER-4`
 needs** — no build writes one, because *the minor is never zero* binds what this build emits and
 not what it can open.
@@ -392,9 +392,6 @@ cheaper-looking one wrong.
 
 ### Masks **[proposed]**
 
-**This document described masks nowhere before minor 3.2**, although the format has carried a
-`mask` field since the beginning. A third-party writer had nothing to spell them from.
-
 A part or a composite carries `masks`, an array. Each entry carries a `source` — the identifier
 of the **part** whose evaluated geometry restricts — and `invert`, written only when true.
 
@@ -411,9 +408,9 @@ this build can read becomes unreadable. What a 3.1 build makes of a 3.2 file is 
 like any other minor: it opens, warns naming what it does not understand, preserves the array
 untouched, and draws the node unmasked.
 
-**A mask's `source` must name a part**, not a composite and not a deformer, and the validator
-refuses anything else. **What may be masked is wider than what may mask**: the target is the node
-carrying the array, which is a part or a composite.
+**What may be masked is wider than what may mask**: the target is the node carrying the array, a
+part or a composite, while a `source` names a part. [Validation](#validation-proposed) carries the
+rule and what a rejection names.
 
 **Several entries union** and the order of the array does not matter to the result — so the
 canonical writer sorts them by `source`, as it sorts every other collection, and a reordering is
@@ -927,8 +924,8 @@ rules it cannot:
 - **an `opacity` **binding's** values each finite, at or above zero and at or below one** — a
   rule of its own, separate from the node field's below, because a rejection sends a rigger to
   the binding or to the node and never to both, which is the split `joint-length-positive`
-  already makes. The committed schema has bounded these since 3.2 and **the reader did not**,
-  so a file this build accepted failed the schema a third-party writer is told to run;
+  already makes. The committed schema bounds them too, and the two must not disagree — a file
+  this build accepts and the schema refuses is a conformance claim contradicting itself;
 - **an `opacity` finite, at or above zero and at or below one.** A non-finite or out-of-range
   value is a defect in the file and is refused, which is distinct from the runtime's fallback for
   a value a *binding* composes to — the file states a rest value, and a rest value nobody can
@@ -1053,7 +1050,7 @@ A second sharpening is that a size inside its own limit can still cost many time
 is held in memory, so what is bounded has to be the **held** quantity and not only the stored
 one. A payload's bytes and the structure parsed out of them are therefore limited separately.
 
-**Masks are a new unbounded collection at minor 3.2 unless they are bounded here.** A node's
+**Masks are a collection, so they are bounded here.** A node's
 `masks` array is limited per node, and **a second limit bounds the total across the puppet**,
 because a per-node figure multiplied by a node count permits a quantity no per-node limit
 describes — the same shape that made `TotalKeyframeCount` necessary beside `KeyframesPerTrack`.
