@@ -761,7 +761,7 @@ It is in the pose because this stage reads the pose and must not reach back into
 
 **What a mask may restrict, what several of them do, whether one may be inverted, and whether the
 masking part is itself drawn are in
-[requirements/puppet.md](requirements/puppet.md#a-mask-restricts-a-node-by-another-parts-evaluated-geometry-decided)**,
+[requirements/puppet.md](requirements/puppet.md#a-mask-restricts-a-node-by-another-parts-evaluated-geometry-and-its-artworks-alpha-decided)**,
 which owns those rules; they are not restated here. The same document carries a node's
 **opacity**, which this stage applies, and its **blend mode**, which selects the render state
 this stage draws with — and which [I5](invariants.md) requires to exist before the first

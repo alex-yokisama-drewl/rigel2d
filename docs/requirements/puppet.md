@@ -123,9 +123,60 @@ handed to a shader that is already compiled; a blend mode is compiled state. Eve
 puppet can reach must therefore exist before the first frame is presented
 ([I5](../invariants.md)), and an opacity carries no such obligation.
 
-## A mask restricts a node by another part's evaluated geometry **[decided]**
+## A parameter may drive draw order **[open]**
 
-Settled 2026-12-05. [vocabulary.md](../vocabulary.md) defines the term.
+Wanted, and the owner has named use cases: a hair strand that sits behind the face must come in
+front as the head turns, which today costs a rigger two parts and an opposed opacity. **Not
+built, and deliberately not built yet** — what is settled is that it is wanted, and that the
+format can gain it later without breaking a file.
+
+**Adding it later is cheap, which is why it is not being rushed.** A binding kind is an
+enumerated field, so a file declaring a later minor version may carry a kind this build has
+never heard of: the binding contributes nothing, is carried whole and is written back verbatim
+([format.md](../format.md#an-unfamiliar-value-in-a-field-this-build-knows-proposed)). That path
+is exercised, not merely designed — `rigged:future-minor-binding-kind` and its test. An older
+build meeting a draw-order binding therefore draws the rig in tree order rather than refusing
+the file, which is the same trade the unfamiliar node kind makes.
+
+**What it must not be added without, and the reason this is `[open]` rather than merely
+scheduled.** *Estimated shaded pixels*, *draw calls* and *offscreen passes* are unaffected: the
+set of draws stays a function of the puppet, and only their sequence moves. **State changes are
+not.** [runtime.md](../runtime.md) counts them over a frame's draws **in stream order** — each
+pipeline, bound texture and render target differing from the preceding draw's — so reordering
+the same draws changes the count. That makes one counted quantity **pose-dependent**, which is
+exactly what *no culling* ([evaluation.md](../evaluation.md)) refuses for the stated reason that
+*a ceiling over a pose-dependent quantity is a ceiling over the pose the baseline captured*.
+
+So this feature and the counter gate have to be designed together, and the gate is S6's. The
+resolution is probably a ceiling taken over the **worst reachable ordering** — the orderings a
+puppet can reach are bounded by its keypoints and enumerable at install, in the same spirit as
+the prepared set — but that is a design question and nobody has done it. **Deciding the ceiling
+first and adding draw order afterwards is the ordering that produces a gate quietly asserting
+nothing.**
+
+## A mask restricts a node by another part's evaluated geometry and its artwork's alpha **[decided]**
+
+Settled 2026-12-05; the alpha half settled 2026-12-06, resolving a contradiction this section
+carried from the start. [vocabulary.md](../vocabulary.md) defines the term.
+
+**A mask is an alpha stencil, not a region.** What a point beneath it takes is the mask part's
+alpha where the mask's evaluated geometry covers it, and nothing where it does not. A fully
+opaque mask with a hard edge therefore behaves exactly as a geometry-only mask would — the
+hard-edged case is the special case, not a separate feature.
+
+**Why this needed settling.** This section was written reasoning about soft edges — the
+composite-versus-members clause below turns entirely on a mask's *partial alpha* being applied
+twice — while its own heading said *geometry*. Partial alpha cannot come from geometry. Building
+the render stage surfaced it: a hard-edged build renders `masked:composite` and `masked:members`
+byte for byte identically, which is what [platform-acceptance.md](platform-acceptance.md)'s
+`DRAW-12` names as *what counts as wrong*. One of the two readings had to go, and the one that
+survives is the one the rest of the section, the criterion and its fixtures were already built
+for.
+
+**Not settled for Cubism's sake, though it agrees with it.** Live2D Cubism masks apply the mask's
+translucency to what they clip ([2026-12-06-cubism-model.md](../research/2026-12-06-cubism-model.md)),
+so this keeps a conversion route open — but Cubism compatibility is **not** a requirement of this
+project ([plan.md](../wip/plan.md)), and this rule stands without it.
 
 - **What may be masked is a part or a composite.** Masking a composite restricts the group once
   it is composed, which is **not** the same as masking each part in it: where the mask has soft

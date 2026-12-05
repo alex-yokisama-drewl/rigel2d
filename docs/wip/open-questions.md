@@ -18,6 +18,7 @@ needs and survives this file being deleted. This file adds only the grouping.
 | Question | Lives in |
 |---|---|
 | How a streamer learns something broke, when the render surface stays clean and the control surface may be behind a game | `requirements/performing.md` — *How a streamer learns something broke* |
+| When a parameter-driven draw order is built, and what a state-change ceiling means once one exists — **S6 must not commit that ceiling first** | `requirements/puppet.md` — *A parameter may drive draw order* |
 | Whether a scene can be edited while streaming, and whether there is a locked state | `requirements/performing.md` — *Editing a scene while streaming* |
 | Whether Studio keeps rolling backups, and how many | `requirements/authoring.md` — *Rolling backups* |
 | What form crash recovery takes — a prompt, an autosave journal, or both | `requirements/authoring.md`, inline |
