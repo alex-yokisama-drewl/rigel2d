@@ -606,11 +606,6 @@ it is right now*.
   applications and the whole acceptance suite — and nothing stops the crate's own later code from
   recording without beginning a frame. Stated in the row rather than left implied. Closing it is
   a crate-internal change and is not urgent.
-- **The type `begin_frame` returns is named `FrameRecorder`, and no [vocabulary.md](../vocabulary.md)
-  row covers it.** Built from two sanctioned words and the suite calls the value `recorder`, so
-  nothing collides today — but *guard*, the obvious alternative name, is already in use in this
-  project for the finite-value guards the evaluation pass applies, and must not settle here.
-  **The owner's**, like every term.
 
 - **The non-finite framing transform is ruled on and is now task 7** — `begin_frame` refuses.
   The reasoning, including the counter-poisoning argument that was not visible when this was
