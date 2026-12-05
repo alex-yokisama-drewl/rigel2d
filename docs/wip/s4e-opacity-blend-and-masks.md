@@ -137,7 +137,17 @@ there immediately. This list is everything else, and it survives every task clea
 
 ## Caught at gate
 
-- *(nothing yet)*
+- **The acceptance tests were written by the agent that wrote the code.** Not a gate catch — the
+  implementer reported it against its own work, which is the only reason it was noticed at all.
+  [testing.md](../../.claude/rules/testing.md) and [plan.md](plan.md) both require that acceptance
+  tests be written by an agent that has not seen the implementation, and `plan.md` states flatly
+  that *the implementer never writes the acceptance tests*. Task 2 commissioned the **criteria**
+  and nothing commissioned the **tests**, and task 3's brief then asserted the tests existed.
+  The gap is between the two steps, where neither brief owned it.
+  **The checklist entry this becomes:** a task that implements criteria names the file its tests
+  live in and who wrote them, and a dispatch that cannot name a test author is incomplete.
+  Mitigated here by an independent review of the tests against the criteria, which is weaker than
+  having written them apart and is worth saying so.
 
 ---
 

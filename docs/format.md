@@ -54,7 +54,7 @@ set is wider than the writer's output, so the two are tested separately.
 
 `rigel2d.json` exists so that deciding whether to refuse a file costs one small bounded read,
 before any load limit is at risk and before the manifest is parsed. It carries a major and a
-minor number and nothing a reader needs to interpret. The current format version is **3.1**.
+minor number and nothing a reader needs to interpret. The current format version is **3.2**.
 **The minor is never zero**: `VER-4` needs a fixture at *an earlier version this build
 upgrades*, a differing major is refused rather than upgraded, so the upgradeable earlier
 version must share the current major — which the first minor of a major has none of. The
@@ -909,10 +909,13 @@ rules it cannot:
 - identifiers unique, and none above the high-water mark;
 - the tree acyclic with one root, and that root a kind that contains;
 - every node's children of a kind its parent's kind may contain, read from the table above;
-- **neither an `opacity` nor a `blend_mode` on a kind that draws nothing of its own** — a cage, a
-  chain deformer, a physics node, or an unfamiliar kind. A rule of its own rather than the
-  unmarked-data rule, so that a rejection names the field and the kind instead of reporting an
-  unexpected member, and so a defect fixture has a rule to be refused *for*;
+- **none of `opacity`, `blend_mode` or `masks` on a kind that draws nothing of its own** — a
+  cage, a chain deformer, a physics node, or an unfamiliar kind. A rule of its own rather than
+  the unmarked-data rule, so that a rejection names the field and the kind instead of reporting
+  an unexpected member, and so a defect fixture has a rule to be refused *for*. **All three
+  fields, not only the two this minor adds to a drawing node**: a mask restricts where something
+  draws, so it is as meaningless on a cage as an opacity is, and leaving it to the
+  unmarked-data rule would make one of the three report differently from the others;
 - **never both `mask` and `masks` on one node.** The reader accepts either — `mask` is how a 3.1
   file spells a single entry — and a file carrying both is a half-finished migration or a
   confused writer. Union, prefer-one and refuse are all defensible, and they are different files;
