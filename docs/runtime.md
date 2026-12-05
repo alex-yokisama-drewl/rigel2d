@@ -218,6 +218,50 @@ toolkit, which is [stack.md](stack.md)'s and not restated here.
 Studio's gizmos are drawn by Studio, outside the render surface, over a viewport that contains
 the same rendered content Live would produce.
 
+**A non-finite framing transform is refused, and the frame is not begun.** Settled 2026-12-05.
+The evaluation pass guarantees finite vertices, so a transform the application supplies is the
+only remaining route by which a non-finite value can reach a command. The runtime neither trusts
+one nor substitutes an identity for it: a substitution would present the puppet at a framing
+nobody asked for, silently, which is a rule invented rather than a rule followed — the same
+objection this document makes to a fallback surface format.
+
+Two things are at stake, and the second is the one that is easy to miss:
+
+- **[I2](invariants.md).** A non-finite transform places every vertex nowhere, and what reaches
+  the render surface on that path is not rendered puppet content.
+- **It poisons the counters, and a NaN poisons them silently.** The bounding box an offscreen
+  target's *used region* is defined over accumulates placed vertices, so a non-finite framing
+  makes that box non-finite. *Estimated shaded pixels* is an integer taken from it, and **the
+  cast saturates**: a NaN becomes **zero** and an infinity becomes the integer's maximum. So the
+  two cases are not symmetric and the dangerous one is the NaN — it reports *nothing was shaded*,
+  every ceiling holds, and a reader sees a healthy figure rather than a poisoned one. The
+  infinity fails loudly and is the harmless case. A counter gate built to catch growth therefore
+  passes rather than fails exactly where it is least able to notice.
+
+**A refusal costs the application a frame, never the one on screen.** Nothing is cleared and the
+frame number does not advance, so what was last recorded stays whole and presentable. That is
+[I4](invariants.md)'s shape applied to a frame rather than to a load, and for the same reason:
+what is already displayed is rendered puppet content, and something that cannot be recorded
+correctly must not replace it.
+
+**A frame number frozen by repeated refusals is the application failing, not an error state of
+the runtime's**, so it does not contradict *a frozen stream and a wrong stream are different
+failures*. The framing is a value the application computed and handed in; the runtime holds no
+error state, raises no dialog and keeps the last good frame presentable. A build whose framing is
+non-finite every frame has a bug in its own arithmetic, and the counter standing still is how
+that becomes visible rather than something the runtime should paper over.
+
+**Keeping the last finite framing was considered and rejected.** It is not open to the objection
+that a substituted identity is — that framing is one somebody did ask for — and it would keep the
+stream moving. It is still wrong, because the runtime would then hold framing state across
+frames, which is a camera by another name, and a camera inside a library embedded in two
+applications that frame differently is what this whole section exists to prevent.
+
+**The extent is not checked with it**, and that question is not settled here. A zero dimension
+poisons nothing. It does not make the frame empty, though — nothing is culled, so the stream
+still carries every draw and still reports shaded pixels for geometry placed outside the
+surface.
+
 ## The input boundary **[proposed]**
 
 A source may set channel values and start animations. The runtime exposes nothing else to it

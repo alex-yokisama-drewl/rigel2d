@@ -60,8 +60,8 @@ use std::collections::HashMap;
 use rigel_format::{BlendMode, Id, Puppet};
 use rigel_runtime::render::{
     AlphaMode, Backend, BackendRefused, ColourSpace, Command, DeviceCounters, Extent,
-    FrameCounters, Framing, PreparedPuppet, RenderStage, SurfaceFormat, SurfaceRefused,
-    SurfaceRequirements, SurfaceTransform, Target,
+    FrameCounters, Framing, FramingRefused, PreparedPuppet, RenderStage, SurfaceFormat,
+    SurfaceRefused, SurfaceRequirements, SurfaceTransform, Target,
 };
 use rigel_runtime::{NodeHandle, Runtime};
 
@@ -128,7 +128,9 @@ impl Rendering {
     /// One frame at a stated framing, with the pass advanced first.
     fn frame_at(&mut self, framing: Framing) {
         self.runtime.advance(support::frame());
-        self.stage.begin_frame(framing);
+        self.stage
+            .begin_frame(framing)
+            .expect("a finite framing begins a frame");
         self.stage
             .record(&self.prepared, self.runtime.pose().posed_tree());
     }
@@ -336,7 +338,9 @@ fn draw_1_reversing_siblings_reverses_the_drawn_order() {
     let prepared = PreparedPuppet::of(&runtime);
     let mut stage = RenderStage::new();
     stage.reserve_for(&prepared);
-    stage.begin_frame(plain_framing());
+    stage
+        .begin_frame(plain_framing())
+        .expect("a finite framing begins a frame");
     stage.record(&prepared, runtime.pose().posed_tree());
     let after: Vec<Id> = stage
         .frame()
@@ -904,7 +908,10 @@ fn loop_1_recording_a_frame_allocates_nothing() {
     let allocated = crate::counting::peak_bytes(|| {
         for _ in 0..200 {
             rendering.runtime.advance(support::frame());
-            rendering.stage.begin_frame(plain_framing());
+            rendering
+                .stage
+                .begin_frame(plain_framing())
+                .expect("a finite framing begins a frame");
             rendering
                 .stage
                 .record(&rendering.prepared, rendering.runtime.pose().posed_tree());
@@ -925,7 +932,9 @@ fn loop_1_recording_a_frame_allocates_nothing() {
 #[test]
 fn loop_5_a_frame_with_nothing_to_draw_is_still_a_frame() {
     let mut stage = RenderStage::new();
-    stage.begin_frame(plain_framing());
+    stage
+        .begin_frame(plain_framing())
+        .expect("a finite framing begins a frame");
     let first = stage.frame().number();
     assert_eq!(
         stage.frame().commands().len(),
@@ -933,7 +942,9 @@ fn loop_5_a_frame_with_nothing_to_draw_is_still_a_frame() {
         "no puppet was recorded, so the stream is empty"
     );
 
-    stage.begin_frame(plain_framing());
+    stage
+        .begin_frame(plain_framing())
+        .expect("a finite framing begins a frame");
     assert_eq!(
         stage.frame().number(),
         first + 1,
@@ -974,7 +985,9 @@ fn warm_1_nothing_is_created_from_the_first_presented_frame_onward() {
         }
         for _ in 0..4 {
             runtime.advance(support::frame());
-            stage.begin_frame(plain_framing());
+            stage
+                .begin_frame(plain_framing())
+                .expect("a finite framing begins a frame");
             stage.record(&prepared, runtime.pose().posed_tree());
             backend.submit(&stage.frame()).expect("submitting");
             backend.present().expect("presenting");
@@ -1011,7 +1024,9 @@ fn warm_2_the_prepared_set_is_enumerated_before_the_first_frame() {
     stage.reserve_for(&prepared);
     for _ in 0..8 {
         runtime.advance(support::frame());
-        stage.begin_frame(plain_framing());
+        stage
+            .begin_frame(plain_framing())
+            .expect("a finite framing begins a frame");
         stage.record(&prepared, runtime.pose().posed_tree());
         assert_eq!(
             prepared.prepared(),
@@ -1080,7 +1095,9 @@ fn warm_6_an_opacity_creates_no_render_state() {
             }
         }
         runtime.advance(support::frame());
-        stage.begin_frame(plain_framing());
+        stage
+            .begin_frame(plain_framing())
+            .expect("a finite framing begins a frame");
         stage.record(&prepared, runtime.pose().posed_tree());
         assert_eq!(
             prepared.prepared(),
@@ -1106,7 +1123,9 @@ fn warm_6_an_opacity_creates_no_render_state() {
 fn surf_1_the_frame_carries_puppet_content_and_nothing_else() {
     // No puppet loaded.
     let mut stage = RenderStage::new();
-    stage.begin_frame(plain_framing());
+    stage
+        .begin_frame(plain_framing())
+        .expect("a finite framing begins a frame");
     assert!(
         stage.frame().commands().is_empty(),
         "with no puppet recorded there is nothing to draw, and nothing stands in for it"
@@ -1187,11 +1206,15 @@ fn surf_4_an_additional_puppet_is_additive() {
     stage.reserve_for(&displayed_prepared);
     stage.reserve_for(&alongside_prepared);
 
-    stage.begin_frame(plain_framing());
+    stage
+        .begin_frame(plain_framing())
+        .expect("a finite framing begins a frame");
     stage.record(&displayed_prepared, displayed.pose().posed_tree());
     let alone: Vec<Command> = stage.frame().commands().to_vec();
 
-    stage.begin_frame(plain_framing());
+    stage
+        .begin_frame(plain_framing())
+        .expect("a finite framing begins a frame");
     let first = stage.record(&displayed_prepared, displayed.pose().posed_tree());
     let second = stage.record(&alongside_prepared, alongside.pose().posed_tree());
     let both: Vec<Command> = stage.frame().commands().to_vec();
@@ -1214,6 +1237,241 @@ fn surf_4_an_additional_puppet_is_additive() {
         both.len() > alone.len(),
         "the new puppet's draws are additional rather than substituted"
     );
+}
+
+/// The values `docs/runtime.md` means by *non-finite*. An infinity places a
+/// vertex nowhere exactly as a NaN does, and only one of the three is the
+/// case anyone thinks of.
+const NOT_FINITE: [f32; 3] = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY];
+
+/// Every framing `SURF-6` hands the stage, each with the refusal it must name:
+/// one non-finite component at a time, at each position of the linear part and
+/// of the translation.
+///
+/// **One at a time, never two together.** A build that checked the determinant
+/// — which is finite for a linear part of `[[∞, 0], [0, 0]]` — or that checked
+/// the first component only, accepts a framing that places every vertex
+/// nowhere, and a single all-NaN case would not see it.
+///
+/// What is deliberately absent is a framing non-finite in **both** parts:
+/// which refusal is named then is not something `docs/runtime.md` settles, and
+/// a test asserting one would be inventing the answer.
+fn refused_framings() -> Vec<(String, Framing, FramingRefused)> {
+    let mut out = Vec::new();
+    for value in NOT_FINITE {
+        for column in 0..2 {
+            for row in 0..2 {
+                let mut framing = plain_framing();
+                framing.to_surface.linear[column][row] = value;
+                out.push((
+                    format!("linear[{column}][{row}] = {value}"),
+                    framing,
+                    FramingRefused::NonFiniteLinear,
+                ));
+            }
+        }
+        for component in 0..2 {
+            let mut framing = plain_framing();
+            framing.to_surface.translation[component] = value;
+            out.push((
+                format!("translation[{component}] = {value}"),
+                framing,
+                FramingRefused::NonFiniteTranslation,
+            ));
+        }
+    }
+    out
+}
+
+/// `SURF-6`, first half: a non-finite framing is refused and no frame is
+/// begun, component by component.
+///
+/// The evaluation pass guarantees finite vertices, so the framing the
+/// application supplies is the last remaining route by which a non-finite
+/// value can reach a command (`docs/runtime.md`, *The render surface
+/// boundary*).
+///
+/// **Wrong build:** substitutes an identity, which presents the puppet at a
+/// framing nobody asked for, silently — a rule invented rather than a rule
+/// followed, and the same objection that document makes to a fallback surface
+/// format. **Also wrong:** a check over the transform taken whole, which lets
+/// through every framing whose non-finite component the aggregate hides.
+///
+/// **The extent is not asserted here.** A zero dimension draws nothing and
+/// poisons nothing, which `docs/runtime.md` says is a different question and
+/// leaves unsettled.
+#[test]
+fn surf_6_a_non_finite_framing_is_refused_component_by_component() {
+    let mut stage = RenderStage::new();
+    assert_eq!(
+        plain_framing().accept(),
+        Ok(()),
+        "a finite framing is accepted, or this table asserts nothing"
+    );
+    stage
+        .begin_frame(plain_framing())
+        .expect("a finite framing begins a frame");
+    let begun = stage.frame().number();
+
+    for (label, framing, expected) in refused_framings() {
+        assert_eq!(
+            framing.accept(),
+            Err(expected),
+            "{label}: refused, and the refusal names the part that disagreed"
+        );
+        assert_eq!(
+            stage.begin_frame(framing),
+            Err(expected),
+            "{label}: the stage refuses it rather than trusting it or substituting an identity"
+        );
+    }
+
+    assert_eq!(
+        stage.frame().number(),
+        begun,
+        "no refusal began a frame: the frame number is where the one accepted framing left it"
+    );
+}
+
+/// `SURF-6`, second half: a refusal costs the application a frame, never the
+/// one on screen.
+///
+/// Nothing is cleared and the frame number does not advance, so what was last
+/// recorded stays whole and presentable. That is
+/// [I4](../../../../docs/invariants.md)'s shape applied to a frame rather than
+/// to a load, and for the same reason: what is already displayed is rendered
+/// puppet content, and something that cannot be recorded correctly must not
+/// replace it.
+///
+/// The pass is advanced across each refusal, so a build that kept a frame only
+/// by not touching anything is not what passes this.
+///
+/// **Wrong build:** refuses, and clears the frame it had — which turns the
+/// application's bad arithmetic into a blank stream, the failure
+/// [I2](../../../../docs/invariants.md) and `SURF-3` are both about.
+#[test]
+fn surf_6_a_refusal_leaves_the_recorded_frame_whole_and_the_number_unmoved() {
+    let mut rendering = rendering("rigged");
+    rendering.frame_at(plain_framing());
+
+    let commands = rendering.commands();
+    let geometry = rendering.stage.frame().all_geometry().to_vec();
+    let counters = FrameCounters::of(&rendering.stage.frame());
+    let number = rendering.stage.frame().number();
+    let framing = rendering.stage.frame().framing();
+    assert!(
+        !commands.is_empty(),
+        "the fixture recorded something, or *unchanged* is a comparison between two empties"
+    );
+
+    for (label, refused, _) in refused_framings() {
+        rendering.runtime.advance(support::frame());
+        assert!(
+            rendering.stage.begin_frame(refused).is_err(),
+            "{label}: refused"
+        );
+        assert_eq!(
+            rendering.commands(),
+            commands,
+            "{label}: the last recorded frame is still there, command for command"
+        );
+        assert_eq!(
+            rendering.stage.frame().all_geometry().to_vec(),
+            geometry,
+            "{label}: and its placed geometry is untouched"
+        );
+        assert_eq!(
+            FrameCounters::of(&rendering.stage.frame()),
+            counters,
+            "{label}: and its counters are the counters of the frame that was recorded"
+        );
+        assert_eq!(
+            rendering.stage.frame().framing(),
+            framing,
+            "{label}: and the frame still reports the framing it was actually recorded at"
+        );
+        assert_eq!(
+            rendering.stage.frame().number(),
+            number,
+            "{label}: the frame number does not advance for a frame that was never begun"
+        );
+    }
+
+    rendering.frame_at(plain_framing());
+    assert_eq!(
+        rendering.stage.frame().number(),
+        number + 1,
+        "a refusal consumes no frame number: the next finite framing is the next frame"
+    );
+    assert_eq!(
+        rendering.commands(),
+        commands,
+        "and the stage records the same puppet at the same framing as before the refusals"
+    );
+}
+
+/// `SURF-6`, third half, and the one a refusal-only assertion misses: a
+/// refused framing never reaches the counters.
+///
+/// *Estimated shaded pixels* is defined over a bounding box that accumulates
+/// **placed** vertices, so a framing taken on trust makes that box non-finite
+/// and the counter gate built to catch growth passes rather than fails
+/// (`docs/runtime.md`, *The render surface boundary*). A poisoned counter is
+/// worse than a visibly wrong frame, because nothing downstream can tell it
+/// from a healthy one.
+///
+/// **The mechanism is saturation rather than the NaN comparison that document
+/// names**, and that is a finding rather than a quibble: the counted quantity
+/// is an integer, so a non-finite box reaches it through a float-to-integer
+/// cast, which in Rust saturates. A NaN lands on **zero** — every ceiling
+/// holds, and the figure reads to a reviewer as *nothing was shaded* rather
+/// than as poison. An infinity lands on `u64::MAX`, which every ceiling
+/// catches loudly. So the two non-finite cases are not symmetric, the NaN is
+/// the dangerous one, and `> 0` below is the assertion that sees it.
+///
+/// **Wrong build:** records the frame and refuses afterwards, or refuses the
+/// draw but lets the bounding box accumulate first — each of which leaves a
+/// frame whose figure no ceiling can catch.
+#[test]
+fn surf_6_a_refused_framing_never_reaches_the_counters() {
+    let mut rendering = rendering("rigged");
+    rendering.frame_at(plain_framing());
+    let before = FrameCounters::of(&rendering.stage.frame());
+    assert!(
+        before.estimated_shaded_pixels > 0,
+        "the fixture shades something, or a poisoned figure and this one are the same number"
+    );
+
+    for (label, refused, _) in refused_framings() {
+        rendering.runtime.advance(support::frame());
+        assert!(
+            rendering.stage.begin_frame(refused).is_err(),
+            "{label}: refused"
+        );
+    }
+
+    let after = FrameCounters::of(&rendering.stage.frame());
+    assert_eq!(
+        after, before,
+        "the surviving frame's counters are the ones it was recorded with"
+    );
+    assert!(
+        after.estimated_shaded_pixels > 0,
+        "and the figure a ceiling is compared against is still a figure — a NaN box would \
+         saturate to zero here, under every ceiling anyone could commit"
+    );
+    for vertex in rendering.stage.frame().all_geometry() {
+        assert!(
+            vertex[0].is_finite() && vertex[1].is_finite(),
+            "every placed vertex of the surviving frame is finite"
+        );
+    }
+    for draw in rendering.commands().iter().filter_map(Command::as_draw) {
+        assert!(
+            draw.bounds.area().is_finite(),
+            "and every bounding box the shaded-pixel figure is summed from is finite"
+        );
+    }
 }
 
 // ----------------------------------------- F. the frame has one convention
@@ -1518,7 +1776,9 @@ fn draw_7_a_part_no_mask_names_is_restricted_by_nothing() {
     let prepared = PreparedPuppet::of(&runtime);
     let mut stage = RenderStage::new();
     stage.reserve_for(&prepared);
-    stage.begin_frame(plain_framing());
+    stage
+        .begin_frame(plain_framing())
+        .expect("a finite framing begins a frame");
     stage.record(&prepared, runtime.pose().posed_tree());
     let rendering = Rendering {
         runtime,
@@ -2024,7 +2284,10 @@ fn loop_1_recording_the_whole_variety_allocates_nothing() {
                 let _ = rendering.runtime.drive_parameter(handle, &[at]);
             }
             rendering.runtime.advance(support::frame());
-            rendering.stage.begin_frame(plain_framing());
+            rendering
+                .stage
+                .begin_frame(plain_framing())
+                .expect("a finite framing begins a frame");
             rendering
                 .stage
                 .record(&rendering.prepared, rendering.runtime.pose().posed_tree());
@@ -2150,7 +2413,9 @@ fn present_frame(
     alongside: Option<(&mut Runtime, &PreparedPuppet)>,
 ) -> (Vec<Command>, Vec<Id>) {
     displayed.advance(support::frame());
-    stage.begin_frame(plain_framing());
+    stage
+        .begin_frame(plain_framing())
+        .expect("a finite framing begins a frame");
     let recorded = stage.record(displayed_prepared, displayed.pose().posed_tree());
     if let Some((second, second_prepared)) = alongside {
         second.advance(support::frame());

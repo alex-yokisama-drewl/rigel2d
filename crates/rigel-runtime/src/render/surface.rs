@@ -95,6 +95,65 @@ pub struct Framing {
     pub extent: Extent,
 }
 
+impl Framing {
+    /// Accept this framing, or refuse it by naming what disagreed.
+    ///
+    /// **A refusal and never a substitution.** The evaluation pass guarantees
+    /// finite vertices, so a framing the application supplies is the only
+    /// remaining route by which a non-finite value can reach a command, and
+    /// nothing downstream can recover from one: an identity substituted here
+    /// would present a puppet at a framing nobody asked for, silently, which
+    /// is a rule invented rather than a rule followed.
+    ///
+    /// Two things are at stake and the second is the one that is easy to miss:
+    ///
+    /// - [I2](../../../../docs/invariants.md). A non-finite transform places
+    ///   every vertex nowhere, and what reaches the render surface on that
+    ///   path is not rendered puppet content.
+    /// - **The counters.** [`Bounds`](super::stream::Bounds) accumulates
+    ///   placed vertices, so a NaN framing makes *estimated shaded pixels*
+    ///   NaN — and every comparison against a ceiling is false for NaN, so the
+    ///   counter gate built to catch growth would pass rather than fail. A
+    ///   poisoned counter is worse than a frame that is visibly wrong.
+    ///
+    /// The extent is not checked here: a zero dimension draws nothing and
+    /// poisons nothing, which is a different question from this one.
+    pub fn accept(&self) -> Result<(), FramingRefused> {
+        if !self
+            .to_surface
+            .linear
+            .iter()
+            .flatten()
+            .all(|component| component.is_finite())
+        {
+            return Err(FramingRefused::NonFiniteLinear);
+        }
+        if !self
+            .to_surface
+            .translation
+            .iter()
+            .all(|component| component.is_finite())
+        {
+            return Err(FramingRefused::NonFiniteTranslation);
+        }
+        Ok(())
+    }
+}
+
+/// Why a framing the application supplied cannot begin a frame.
+///
+/// Carries the component that disagreed and no value read from a file: a
+/// framing is the application's, not a puppet's, and whatever this says,
+/// nothing about it reaches the render surface
+/// ([I2](../../../../docs/invariants.md)).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FramingRefused {
+    /// A component of the linear part is not finite.
+    NonFiniteLinear,
+    /// A component of the translation is not finite.
+    NonFiniteTranslation,
+}
+
 /// The pixel format of the surface the runtime is handed.
 ///
 /// Only the distinction the transparency spike settled is modelled: an sRGB

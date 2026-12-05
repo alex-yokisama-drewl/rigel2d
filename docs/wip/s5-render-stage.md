@@ -17,9 +17,9 @@ draws a loaded puppet in a window.
 
 ## Status
 
-**Current task:** 7 — a non-finite framing transform, which `begin_frame` must refuse.
-**Blocked on:** nothing. The stage is built, every `WARM-` criterion is closed, and the suite is
-green.
+**Current task:** 8 — `record` is reachable only through an accepted framing.
+**Blocked on:** nothing. The stage is built, the `WARM-` criteria and `SURF-6` are closed, and
+the suite is green.
 
 ---
 
@@ -120,11 +120,18 @@ there immediately. This list is everything else, and it survives every task clea
 
 ## Tried and rejected
 
-- *(nothing yet)*
+- **Keeping the last finite framing when one is refused**, instead of refusing the frame. It
+  escapes the objection a substituted identity meets — that framing *was* one somebody asked for
+  — and it would keep the stream moving where refusing freezes the frame number. It is still
+  wrong: the runtime would hold framing state across frames, which is a camera by another name,
+  and a camera inside a library embedded in two applications that frame differently is what
+  `CONV-9` and *The render surface boundary* exist to prevent. Raised by the author of `SURF-6`
+  while stress-testing the settled rule, and recorded so it is not re-proposed as an
+  improvement.
 
 ## Caught at gate
 
-- *(nothing yet — no gate has run; task 9 carries the only one)*
+- *(nothing yet — no gate has run; task 10 carries the only one)*
 
 ## Found when the suite first ran green
 
@@ -314,7 +321,7 @@ rather than unobserved, and that is a grep: `scripts/no-backend-in-the-runtime.s
 **Done when:** `WARM-4` and `WARM-5` pass, their structural half runs in CI, and the suite is
 recorded. No user gate.
 
-### 7. A non-finite framing transform — `todo`
+### 7. A non-finite framing transform — `done`
 Nothing rules on one. The evaluation pass guarantees finite vertices, so the only remaining route
 to non-finite geometry in a frame is a `SurfaceTransform` the **application** supplies.
 **`begin_frame` refuses it** — not trusting it, and not substituting an identity, which would
@@ -330,14 +337,44 @@ invent a rule and present a silently wrong frame.
   (`CONV-5`), and `Backend::configure` refuses rather than compensating. A substitution would be
   a second convention.
 
-**Before the backend deliberately**, so task 8 is written against the final surface rather than
-adapted to it. Every `begin_frame` call site changes, the acceptance suite's included; that edit
-is mechanical and adds no assertion, but the criterion itself is written by someone who has not
-read the implementation.
-**Done when:** `begin_frame` refuses a non-finite framing, [runtime.md](../runtime.md) states the
-rule beside the framing rule, a criterion carries it, and the suite is recorded. No user gate.
+**Before the backend deliberately**, so the backend is written against the final surface rather
+than adapted to it. Every `begin_frame` call site changed; that edit was mechanical, added no
+assertion and weakened none.
 
-### 8. The wgpu backend submits the stream — `todo`
+**Done.** `Framing::accept` and `FramingRefused` in `render/surface.rs`, `begin_frame` returning
+a `Result` and refusing before it touches anything, the rule in [runtime.md](../runtime.md)
+*The render surface boundary*, and **`SURF-6`** with three tests — written by an author that had
+read no implementation but the declared surface.
+
+**The blind pass corrected the rule's own reasoning, which is why it was worth paying for.**
+This task's argument said a non-finite framing makes *estimated shaded pixels* non-finite and
+that every comparison against a ceiling is false for a NaN. True of the bounding box, false of
+the counter: it is an integer, the cast **saturates**, and the two cases are not symmetric —
+a NaN becomes **zero** and an infinity becomes the maximum. The conclusion stands and the NaN is
+worse than stated, because *nothing was shaded* reads as healthy where a NaN would read as
+broken. Measured, not reasoned about.
+**Done when:** as above, and the suite recorded. No user gate.
+
+### 8. `record` is reachable only through an accepted framing — `todo`
+**`begin_frame` refusing is not yet enough, and this is a hole, not a polish.** Nothing says what
+`record` does after a refused framing, and what it does today is **append to the frame that was
+supposed to stay whole**. Measured on `rigged`: a recorded frame of six commands becomes twelve
+after `let _ = stage.begin_frame(non_finite);` and an ordinary `record`. `SURF-6`'s claim that
+the last frame survives is therefore true only of a caller who reads the `Result`.
+
+This is the same class of defect as the one task 6 closed, and it takes the same answer: make
+the wrong call **unconstructible** rather than merely unobserved. A `begin_frame` that returns a
+guard, with `record` living on the guard, is the shape — a successful accept becomes the only
+route to recording, enforced by the compiler rather than by a counter or a reviewer.
+
+**Before the backend**, for the reason task 7 was: the surface should stop moving before anything
+is written against it.
+**Done when:** `record` cannot be called without an accepted framing, a criterion carries it,
+and the suite is recorded. The criterion is written by someone who has not read the
+implementation. No user gate.
+
+### 9. The wgpu backend submits the stream — `todo`
+
 Device and queue, the backend pinned on Windows, the noop device used headlessly, `Bgra8Unorm` and
 the colour space pinned explicitly, textures uploaded at load with one bind per distinct texture,
 pipelines compiled during warm-up, the stream submitted to an offscreen target. Presentation
@@ -346,7 +383,7 @@ through `Queue::present`.
 presented frame onward, asserted; the suite passes and is recorded. No user gate — nothing is
 visible yet.
 
-### 9. The throwaway viewer — `todo`
+### 10. The throwaway viewer — `todo`
 An example binary opening a decoration-free winit window that loads a puppet and draws it, the
 runtime handed the surface rather than owning it.
 **Done when:** the owner has looked at a puppet drawn in the window and said it is right.
@@ -397,7 +434,27 @@ Beside them: `Pose::posed_tree` and `PosedTree` in `pose.rs`, `TextureHandle` in
 call-logging `Sequenced` backend; `scripts/no-backend-in-the-runtime.sh` and its `--self-test`,
 run in CI as a gate-5 step and named in [stack.md](../stack.md).
 
+*Task 7 — the framing refusal.* `Framing::accept` and `FramingRefused` in `render/surface.rs`;
+`RenderStage::begin_frame` returning a `Result` and refusing before any mutation; the rule in
+[runtime.md](../runtime.md) *The render surface boundary*; `SURF-6` and its three tests, which
+cover the refusal component by component, the survival of the recorded frame, and that no
+refused framing reaches the counters.
+
 **Decisions made:**
+
+*Task 7.*
+
+- **A non-finite framing is refused, not trusted and not substituted for.** The reasoning, and
+  the counter-saturation argument that corrected it, are in task 7 and in
+  [runtime.md](../runtime.md).
+- **The refusal happens before any mutation**, so a refused frame costs the application a frame
+  and never the one on screen. A stream half-cleared by a refused framing would leave `frame()`
+  returning something that is neither the last frame nor this one.
+- **The extent is not checked with the transform.** A zero dimension draws nothing and poisons
+  nothing; it is a different question and is left open deliberately rather than answered in
+  passing.
+- **A refusal names which part disagreed** — the linear part or the translation — following
+  `SurfaceRequirements::accept`, which refuses by naming the field rather than by `!=`.
 
 *Task 6.*
 
@@ -508,6 +565,9 @@ it is right now*.
 | `platform-acceptance.md`'s `WARM-4` and `WARM-5` carried a `test` half only, and neither is enforceable by a test — each sequences the calls it then asserts over | Both rows now `test`, `script`, each naming the wrong build the script sees and the test cannot |
 | `render.rs`'s module comment said every body was `unimplemented!()` "so every test here fails", and that the fixture corpus was unbuilt. Both false since tasks 4 and 5, and the first tells the next blind author to read a pass as a fault | Corrected in place, and it now names which fixtures `platform-acceptance.md` still marks unbuilt and what stands in for each |
 | **This document contradicted itself about `WARM-4` and `WARM-5`** — task 6 said they could not be written before a real backend, *Deferred* said they already were, and neither was true | Both corrected. Recorded because the shape generalises: a status slot and a deferral slot drifting apart is invisible while nobody reads both in one sitting |
+| **`runtime.md`'s own new rule named the wrong mechanism**, written this cycle and caught by the blind pass before it was a day old: *estimated shaded pixels* is an integer, the float-to-integer cast **saturates**, and a NaN therefore reports **zero** rather than a NaN. The conclusion survived; the reason did not, and the NaN turned out to be the dangerous case precisely because zero reads as healthy | Corrected in place, in the criterion row and in the test, with the asymmetry stated. Measured with a three-line program rather than reasoned about |
+| Nothing says what `record` does after a refused `begin_frame`. It **appends to the frame that was supposed to stay whole** — six commands become twelve on `rigged` | Task 8. `SURF-6`'s survival claim holds only for a caller that reads the `Result`, which is the gap that task closes |
+| *frame number* (`runtime.md`), *frame count* (`SURF-3`, `SURF-5`, `LOOP-5`) and `Frame::number()` are three names for one thing, and **`framing` is a settled design term and a public type with no [vocabulary.md](../vocabulary.md) row** | Unrouted — a vocabulary term is settled with the owner, not by an implementer. See *Outstanding* |
 | `runtime.md`'s *peak of two puppets resident*, which `WARM-5` cites, is reachable by no assertion — resident bytes is a budget in `platform.md` and not one of its counted quantities, so it is observable only in the soak | Stated inside the `WARM-5` row rather than left to be rediscovered. The decision of whether to count it is S6's |
 
 **Outstanding, and what a fresh session should route:**
@@ -534,6 +594,12 @@ it is right now*.
   the corpus has no such pair — `rigged:<change>` variants are different files differing by one
   change. The test uses `rigged:masked-pair` and says so; if the row means same-path-rewritten,
   nothing covers it.
+- **Three names for the frame's number, and `framing` has no vocabulary row.** `runtime.md` says
+  *frame number*, `platform-acceptance.md` says *frame count*, the API says `Frame::number()`;
+  and `Framing` is now a public type and a term in a settled design document with no row in
+  [vocabulary.md](../vocabulary.md). [CLAUDE.md](../../CLAUDE.md) makes a new term the owner's,
+  settled before it appears in code — this one appeared first. **The owner's, not an
+  implementer's.**
 - **`WARM-4`'s *no frame is skipped* is undefined.** Read as the frame number advancing by
   exactly one per presented frame plus every recorded frame reaching `present`. `LOOP-5`'s *the
   frame count still advances* is the nearest definition; a cross-reference would settle it
@@ -567,6 +633,17 @@ it is right now*.
   a correct build, which is `CONV-2`'s warning arriving from a direction it did not name.
 
 **Assumptions:**
+
+*Task 7.*
+
+- **A refusal must name which part of the transform disagreed.** [runtime.md](../runtime.md) says
+  only *refused*; the house pattern and `FramingRefused`'s shape make naming the obvious reading,
+  so `SURF-6` asserts it. If naming is the declared surface's courtesy rather than the
+  requirement's demand, the row is slightly stronger than what it traces to.
+- **Which part is named when both are non-finite is unspecified**, so nothing asserts it. The
+  table carries one non-finite component at a time.
+- **Non-finite means both infinities as well as NaN**, which is the plain reading of the word and
+  of `is_finite` — and the saturation finding shows the two behave quite differently downstream.
 
 *Task 6.* Each is recorded in the test that rests on it, not only here.
 
@@ -611,10 +688,10 @@ it is right now*.
 
 - **The counter ceilings, the baseline file and the soak.** S6's, unchanged.
 
-- **The wgpu implementation of `Backend`, and the noop device**, which are task 8. Nothing in
+- **The wgpu implementation of `Backend`, and the noop device**, which are task 9. Nothing in
   this crate names a graphics library yet.
 - **`tests/counters/`**, which `platform-acceptance.md` says does not exist yet. Task 3's, with
   the rest of the suite.
 - **A headless `Backend` for tests.** `render/shapes.rs` shows one is implementable from outside
-  the crate, which is the property that matters; shipping one is task 8's call once the noop
+  the crate, which is the property that matters; shipping one is task 9's call once the noop
   device is in.

@@ -71,8 +71,8 @@ pub use stream::{
     Bounds, Command, Compose, Draw, Frame, MaskEntry, Pass, PuppetHandle, Restriction, Span, Target,
 };
 pub use surface::{
-    AlphaMode, ColourSpace, Extent, Framing, SurfaceFormat, SurfaceRefused, SurfaceRequirements,
-    SurfaceTransform,
+    AlphaMode, ColourSpace, Extent, Framing, FramingRefused, SurfaceFormat, SurfaceRefused,
+    SurfaceRequirements, SurfaceTransform,
 };
 
 /// What one installed puppet's load derived for the render stage.
@@ -505,7 +505,8 @@ impl PreparedPuppet {
 /// # Recording a frame
 ///
 /// ```text
-/// stage.begin_frame(framing);          // the framing the application supplies
+/// stage.begin_frame(framing)?;         // the application's, and refused if
+///                                      // it is not finite
 /// stage.record(&prepared, pose.posed_tree());   // once per puppet on screen
 /// backend.submit(&stage.frame())?;
 /// backend.present()?;
@@ -630,7 +631,19 @@ impl RenderStage {
     /// overload that omits it and no remembered value from last frame — a
     /// default transform used when the application supplies none is a camera
     /// with the question begged (`CONV-9`).
-    pub fn begin_frame(&mut self, framing: Framing) {
+    ///
+    /// **A non-finite framing is refused, and refused before anything is
+    /// touched** ([`Framing::accept`] carries why). The frame already recorded
+    /// is left whole and the frame number does not advance, so a refusal costs
+    /// the application a frame and never the one on screen — the same shape as
+    /// [I4](../../../docs/invariants.md), for the same reason: what is already
+    /// displayed is rendered puppet content, and a frame that cannot be
+    /// recorded correctly must not replace it.
+    pub fn begin_frame(&mut self, framing: Framing) -> Result<(), FramingRefused> {
+        // Before any mutation. A stream half-cleared by a refused framing
+        // would leave `frame()` returning something that is neither the last
+        // frame nor this one.
+        framing.accept()?;
         self.commands.clear();
         self.geometry.clear();
         self.masks.clear();
@@ -640,6 +653,7 @@ impl RenderStage {
         self.recorded = 0;
         self.next_target = 1;
         self.frames += 1;
+        Ok(())
     }
 
     /// Record one installed puppet's commands into the frame being recorded.

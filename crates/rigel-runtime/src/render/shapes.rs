@@ -107,7 +107,9 @@ fn geometry_of(
     framing: Framing,
     node: NodeHandle,
 ) -> Vec<[f32; 2]> {
-    stage.begin_frame(framing);
+    stage
+        .begin_frame(framing)
+        .expect("a finite framing begins a frame");
     stage.record(prepared, runtime.pose().posed_tree());
     let frame = stage.frame();
     let draw = frame
@@ -131,14 +133,18 @@ fn identical_command_for_command(
     runtime: &Runtime,
     framing: Framing,
 ) -> bool {
-    stage.begin_frame(framing);
+    stage
+        .begin_frame(framing)
+        .expect("a finite framing begins a frame");
     stage.record(prepared, runtime.pose().posed_tree());
     let before = {
         let frame = stage.frame();
         (frame.commands().to_vec(), frame.all_geometry().to_vec())
     };
 
-    stage.begin_frame(framing);
+    stage
+        .begin_frame(framing)
+        .expect("a finite framing begins a frame");
     stage.record(prepared, runtime.pose().posed_tree());
     let after = {
         let frame = stage.frame();
@@ -156,7 +162,9 @@ fn two_puppets_in_one_frame(
     alongside: (&PreparedPuppet, &Runtime),
     framing: Framing,
 ) -> (PuppetHandle, PuppetHandle, usize) {
-    stage.begin_frame(framing);
+    stage
+        .begin_frame(framing)
+        .expect("a finite framing begins a frame");
     let first = stage.record(displayed.0, displayed.1.pose().posed_tree());
     let second = stage.record(alongside.0, alongside.1.pose().posed_tree());
     let frame = stage.frame();
@@ -172,7 +180,9 @@ fn two_puppets_in_one_frame(
 /// `LOOP-5`, `SURF-5`: a frame is produced when there is nothing to draw, and
 /// the frame count still advances.
 fn empty_frame_still_a_frame(stage: &mut RenderStage, framing: Framing) -> (usize, u64) {
-    stage.begin_frame(framing);
+    stage
+        .begin_frame(framing)
+        .expect("a finite framing begins a frame");
     let frame = stage.frame();
     (frame.commands().len(), frame.number())
 }
@@ -191,7 +201,9 @@ fn lookup_iterations_across_a_frame(
     framing: Framing,
 ) -> (u64, u64) {
     let before = stage.counters();
-    stage.begin_frame(framing);
+    stage
+        .begin_frame(framing)
+        .expect("a finite framing begins a frame");
     stage.record(prepared, runtime.pose().posed_tree());
     let after = stage.counters();
     (
