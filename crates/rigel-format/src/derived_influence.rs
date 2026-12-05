@@ -110,7 +110,7 @@ pub(crate) fn charge(nodes: &[Node], opaque: &[OpaqueNode]) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::puppet::{Cage, Id, Mesh, NodeBody, Part, Transform};
+    use crate::puppet::{Cage, Composite, Id, Mesh, NodeBody, Part, Transform};
 
     fn node(id: u64, parent: u64, body: NodeBody) -> Node {
         Node {
@@ -151,7 +151,9 @@ mod tests {
                 },
                 texture: Id(900),
                 texture_flip: Default::default(),
-                mask: Id::NONE,
+                opacity: crate::puppet::DEFAULT_OPACITY,
+                blend_mode: crate::puppet::BlendMode::Normal,
+                masks: Vec::new(),
                 provenance: None,
             }),
         )
@@ -181,7 +183,10 @@ mod tests {
     /// under every deformer above it, which is `DEF-7`'s whole subject.
     #[test]
     fn a_node_owning_no_points_is_charged_for_its_origin() {
-        let nodes = vec![cage(1, Id::NONE.0, 2, 2), node(2, 1, NodeBody::Composite)];
+        let nodes = vec![
+            cage(1, Id::NONE.0, 2, 2),
+            node(2, 1, NodeBody::Composite(Composite::default())),
+        ];
         assert_eq!(
             charge(&nodes, &[]),
             DERIVED_INFLUENCE_ENTRY_BYTES + DERIVED_INFLUENCE_NODE_PASS_BYTES

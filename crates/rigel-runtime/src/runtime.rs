@@ -796,8 +796,8 @@ mod tests {
                             .any(|t| t.id == part.texture),
                         "a part references a texture the puppet does not carry"
                     );
-                    if part.mask != rigel_format::Id::NONE {
-                        assert!(runtime.node(part.mask).is_some(), "a mask resolves");
+                    for mask in part.masks.iter() {
+                        assert!(runtime.node(mask.source).is_some(), "a mask resolves");
                     }
                 }
                 NodeBody::Physics(physics) if physics.output != rigel_format::Id::NONE => {
@@ -1228,7 +1228,7 @@ mod tests {
                             rotation: 0.0,
                             scale: [1.0, 1.0],
                         },
-                        body: NodeBody::Composite,
+                        body: NodeBody::Composite(rigel_format::Composite::default()),
                         extensions: Extensions::default(),
                     },
                     Node {

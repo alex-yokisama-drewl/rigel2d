@@ -40,12 +40,20 @@ impl FormatVersion {
     /// no code path from any superseded major to this one anywhere in this
     /// crate, and there must not be one (`BRK-2`).
     ///
-    /// **The minor is 1 rather than 0** for the reason it was 1 at both
-    /// previous majors: `VER-4` needs a fixture declaring "an earlier version
-    /// this build upgrades", and an earlier *minor* only exists if the current
-    /// one is not the first. `crates/rigel-fixtures/src/puppet.rs` carries the
-    /// same note beside the figure the corpus is built from.
-    pub const CURRENT: FormatVersion = FormatVersion { major: 3, minor: 1 };
+    /// **The minor is 2** for opacity, blend modes and the mask array — three
+    /// additions, one bump, because a version number says what a build must
+    /// understand and not how many changes were made to reach it. The mask
+    /// array *replaces* the single `mask` field and this is still a minor: the
+    /// reader accepts a 3.1 `mask` as a one-entry uninverted array and the
+    /// canonical writer emits only `masks`, so no file this build can read
+    /// becomes unreadable (`MASK-6`, `docs/format.md`, *Masks*).
+    ///
+    /// It has never been 0, for the reason it was 1 at both previous majors:
+    /// `VER-4` needs a fixture declaring "an earlier version this build
+    /// upgrades", and an earlier *minor* only exists if the current one is not
+    /// the first. `crates/rigel-fixtures/src/puppet.rs` carries the same note
+    /// beside the figure the corpus is built from.
+    pub const CURRENT: FormatVersion = FormatVersion { major: 3, minor: 2 };
 
     /// The majors this build refuses by name, each with the break that
     /// superseded it.

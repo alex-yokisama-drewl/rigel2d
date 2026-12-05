@@ -399,6 +399,7 @@ pub fn all() -> Vec<Fixture> {
     chains(&mut c);
     joint_bindings(&mut c);
     install_work(&mut c);
+    drawing(&mut c);
     containers(&mut c);
     c.0
 }
@@ -714,6 +715,11 @@ fn chains(c: &mut Catalogue) {
         |doc| {
             let root = doc.node(N_ROOT);
             root.insert("kind".into(), json!("chain_deformer"));
+            // The members that belonged to it **as a composite**: a chain
+            // deformer draws nothing of its own, so carrying either would be a
+            // second defect and the rejection would name two rules.
+            root.remove("opacity");
+            root.remove("blend_mode");
             root.insert(
                 "joints".into(),
                 json!([
@@ -1692,7 +1698,8 @@ fn tree(c: &mut Catalogue) {
         Expect::Rejected,
         "a mask naming a node that is not there",
         |doc| {
-            doc.node(N_HAIR).insert("mask".into(), json!(9999));
+            doc.node(N_HAIR)
+                .insert("masks".into(), json!([{"source": 9999}]));
         },
     );
 
@@ -4745,6 +4752,12 @@ fn layered(doc: &mut Doc) {
             {"id": K_MOUTH_OPEN, "position": [1.0]},
         ]),
     );
+    // A third keypoint on `mouth_open` is a third value for everything bound
+    // to it, the opacity binding `rigged` carries included — a count that no
+    // longer matches its parameter is a stale binding, and this fixture is
+    // accepted.
+    doc.binding(B_HIGHLIGHT_OPACITY)
+        .insert("values".into(), json!([1.0, 0.7, 0.4]));
     // Every channel value a committed case feeds is a **point of the curve**,
     // deliberately: nothing in the documents states how a response curve
     // behaves between its stored points, so a case landing between two of
@@ -5333,5 +5346,339 @@ fn evaluation(c: &mut Catalogue) {
         "`rigged:sparse-grid-transform` with its unstored position authored at the separable \
          value, and nothing else changed",
         sparse_grid_transform_authored,
+    );
+}
+
+// ------------------------------------------------- opacity, blend mode, masks
+
+/// Set a node's `masks` to literal entries.
+fn masks_on(node: u64, entries: Value) -> impl FnOnce(&mut Doc) {
+    move |doc: &mut Doc| {
+        doc.node(node).insert("masks".into(), entries);
+    }
+}
+
+/// The three members a node that draws carries, and the one collection 3.2
+/// added.
+///
+/// **One defect per defect fixture**, as everywhere here: each rejected row
+/// below changes exactly one thing against `rigged`, which already carries an
+/// opacity and a blend mode on two nodes and a one-entry `masks` array on a
+/// third.
+fn drawing(c: &mut Catalogue) {
+    // ------------------------------------------------- the accepted fixtures
+
+    c.push(
+        "rigged:masked-pair",
+        Expect::Accepted,
+        "a node carrying two masks naming two different parts, one of them inverted, \
+         in an authored order that is not their source order",
+        {
+            let mut doc = puppet::rigged();
+            masked_pair_authored(&mut doc);
+            archive_of(
+                &doc,
+                VERSION_MAJOR,
+                VERSION_MINOR,
+                &puppet::texture_payloads(),
+            )
+        },
+    );
+
+    // The same puppet with its two entries in the **other** order, which is
+    // `source` order and is what the canonical writer emits.
+    //
+    // `MASK-3` asks for the pair "hand-authored in each of the two orders";
+    // this corpus is files rather than a builder a test can call, so the
+    // second order is a second file. Both load to one puppet and both save to
+    // one set of bytes, which is the whole assertion.
+    c.push(
+        "rigged:masked-pair-sorted",
+        Expect::Accepted,
+        "`rigged:masked-pair`'s two masks in source order, which is the order the canonical \
+         writer puts them in",
+        {
+            let mut doc = puppet::rigged();
+            masked_pair_sorted(&mut doc);
+            archive_of(
+                &doc,
+                VERSION_MAJOR,
+                VERSION_MINOR,
+                &puppet::texture_payloads(),
+            )
+        },
+    );
+
+    // **Hand-authored necessarily**: a file our own writer produced could not
+    // carry a default written out, so a round trip through our code could not
+    // reach this case at all (`OPA-2`, `OPA-3`, `MASK-2`).
+    //
+    // It is `rigged` with the three defaults spelled out and nothing else, so
+    // the puppet it loads to **is** `rigged`'s — which is what lets `OPA-3`
+    // assert the two save to the same bytes.
+    c.variant(
+        "rigged:defaults-written-out",
+        Expect::Accepted,
+        "opacity 1, blend_mode normal and invert false spelled out where the canonical \
+         writer omits all three",
+        |doc| {
+            let back = doc.node(N_HAIR_BACK);
+            back.insert("opacity".into(), json!(1.0));
+            back.insert("blend_mode".into(), json!("normal"));
+            doc.node(N_HAIR).insert(
+                "masks".into(),
+                json!([{"invert": false, "source": N_FACE_MASK}]),
+            );
+        },
+    );
+
+    // A **valid earlier-minor file**, not a defect fixture: the single `mask`
+    // field the array replaced, in a file declaring the minor that was current
+    // when that was the only spelling. The three members 3.2 added are taken
+    // out, because a 3.1 writer had none of them (`MASK-6`).
+    c.variant_at(
+        "rigged:single-mask-3.1",
+        Expect::Accepted,
+        "the single mask field the array replaced, in a file at the minor that spelled it \
+         that way",
+        VERSION_MAJOR,
+        VERSION_MINOR - 1,
+        |doc| {
+            let hair = doc.node(N_HAIR);
+            hair.remove("masks");
+            hair.insert("mask".into(), json!(N_FACE_MASK));
+            for node in [N_ROOT, N_FACE] {
+                let object = doc.node(node);
+                object.remove("opacity");
+                object.remove("blend_mode");
+            }
+            let bindings = doc
+                .obj()
+                .get_mut("bindings")
+                .and_then(Value::as_array_mut)
+                .expect("bindings is an array");
+            bindings.retain(|binding| binding["kind"] != "opacity");
+        },
+    );
+
+    // The unfamiliar inhabitant of the one enumerated field 3.2 added, in a
+    // file declaring a **later** minor, which is what licenses it. The part is
+    // named here so a message can be checked against it (`UNF-2`, `MSG-3`).
+    c.variant_at(
+        "rigged:future-minor-blend-unfamiliar",
+        Expect::Accepted,
+        "a blend mode token this build does not recognise, on the face part, in a \
+         later-version file",
+        VERSION_MAJOR,
+        VERSION_MINOR + 1,
+        |doc| {
+            doc.node(N_FACE)
+                .insert("blend_mode".into(), json!("overlay"));
+        },
+    );
+
+    // ------------------------------------------------------- opacity's range
+
+    c.variant(
+        "rigged:opacity-nonfinite",
+        Expect::Rejected,
+        "an opacity that overflows to infinity once parsed",
+        |doc| {
+            let placeholder = doc.raws.add("1e400");
+            doc.node(N_FACE).insert("opacity".into(), placeholder);
+        },
+    );
+
+    c.variant(
+        "rigged:opacity-above-one",
+        Expect::Rejected,
+        "an opacity above one, which is refused rather than clamped",
+        |doc| {
+            doc.node(N_FACE).insert("opacity".into(), json!(1.5));
+        },
+    );
+
+    c.variant(
+        "rigged:opacity-below-zero",
+        Expect::Rejected,
+        "an opacity below zero, which is refused rather than clamped",
+        |doc| {
+            doc.node(N_FACE).insert("opacity".into(), json!(-0.25));
+        },
+    );
+
+    c.variant(
+        "rigged:blend-mode-unfamiliar",
+        Expect::Rejected,
+        "a blend mode token the format does not define, at the current version",
+        |doc| {
+            doc.node(N_FACE)
+                .insert("blend_mode".into(), json!("overlay"));
+        },
+    );
+
+    // ---------------------------------- neither field on a kind that draws nothing
+
+    c.variant(
+        "rigged:opacity-on-a-cage",
+        Expect::Rejected,
+        "an opacity on a cage, which draws nothing of its own",
+        |doc| {
+            doc.node(N_BODY).insert("opacity".into(), json!(0.5));
+        },
+    );
+
+    c.variant(
+        "rigged:blend-mode-on-a-chain-deformer",
+        Expect::Rejected,
+        "a blend mode on a chain deformer, which draws nothing of its own",
+        |doc| {
+            doc.node(N_CHAIN)
+                .insert("blend_mode".into(), json!("multiply"));
+        },
+    );
+
+    c.variant(
+        "rigged:opacity-on-a-physics-node",
+        Expect::Rejected,
+        "an opacity on a physics node, which draws nothing of its own",
+        |doc| {
+            doc.node(N_PHYSICS).insert("opacity".into(), json!(0.5));
+        },
+    );
+
+    // ------------------------------------------------------- what may mask
+
+    c.variant(
+        "rigged:mask-source-is-a-composite",
+        Expect::Rejected,
+        "a mask naming a composite, whose geometry is its children's",
+        masks_on(N_HAIR, json!([{"source": N_ROOT}])),
+    );
+
+    c.variant(
+        "rigged:mask-source-is-a-cage",
+        Expect::Rejected,
+        "a mask naming a cage, which draws nothing to restrict by",
+        masks_on(N_HAIR, json!([{"source": N_BODY}])),
+    );
+
+    c.variant(
+        "rigged:mask-source-is-self",
+        Expect::Rejected,
+        "a node masking itself, which is circular and has no reading",
+        masks_on(N_HAIR, json!([{"source": N_HAIR}])),
+    );
+
+    c.variant(
+        "rigged:mask-source-missing",
+        Expect::Rejected,
+        "a mask entry carrying no source, which is a defect rather than a default",
+        masks_on(N_HAIR, json!([{}])),
+    );
+
+    c.variant(
+        "rigged:mask-duplicate-source",
+        Expect::Rejected,
+        "two of one node's masks naming the same source",
+        masks_on(
+            N_HAIR,
+            json!([{"source": N_FACE_MASK}, {"source": N_FACE_MASK}]),
+        ),
+    );
+
+    // The one worth having: the two entries differ **only** in `invert`, which
+    // is a contradiction the file cannot resolve — and a build deduplicating
+    // on the whole entry accepts it and picks a winner by read order
+    // (`MASK-5`).
+    c.variant(
+        "rigged:mask-duplicate-source-differing-invert",
+        Expect::Rejected,
+        "two of one node's masks naming the same source and disagreeing about invert",
+        masks_on(
+            N_HAIR,
+            json!([{"source": N_FACE_MASK}, {"invert": true, "source": N_FACE_MASK}]),
+        ),
+    );
+
+    // ------------------------------------------------- the opacity binding
+
+    c.variant(
+        "rigged:opacity-binding-on-a-cage",
+        Expect::Rejected,
+        "an opacity binding on a cage, which has no opacity to drive",
+        |doc| {
+            doc.binding(B_HIGHLIGHT_OPACITY)
+                .insert("target".into(), json!(N_BODY));
+        },
+    );
+
+    c.variant(
+        "rigged:opacity-binding-values-too-many",
+        Expect::Rejected,
+        "an opacity binding storing more values than its parameter has keypoints",
+        |doc| {
+            doc.binding(B_HIGHLIGHT_OPACITY)
+                .insert("values".into(), json!([1.0, 0.4, 0.2]));
+        },
+    );
+
+    // ------------------------------------------------------- the load limit
+
+    // One mask more than the per-node limit, on a single node, each naming a
+    // **distinct part that the puppet carries** — so the file's only defect is
+    // the count, and the rejection is the per-node limit's rather than the
+    // duplicate rule's or a dangling reference's (`LIM-10`).
+    //
+    // The aggregate limit stands beside it and is not what refuses this: the
+    // per-node check runs before this node's entries are added to the running
+    // total, which is the order a cage's grid points are charged in.
+    c.variant(
+        "rigged:masks-over-node-limit",
+        Expect::Rejected,
+        "one mask more than the per-node limit on a single node, each naming a distinct \
+         part the puppet carries",
+        |doc| {
+            let mut entries = Vec::with_capacity(PROVISIONAL_MASKS_PER_NODE + 1);
+            for step in 0..=PROVISIONAL_MASKS_PER_NODE {
+                let id = SPARE + step as u64;
+                doc.push_node(puppet::leaf_node(id, "part", "mask_source", N_ROOT));
+                entries.push(json!({"source": id}));
+            }
+            doc.node(N_HAIR)
+                .insert("masks".into(), Value::Array(entries));
+        },
+    );
+}
+
+/// `rigged:masked-pair`'s two masks, in an authored order that is **not** their
+/// `source` order.
+///
+/// The authored order is what `MASK-3` reads: the canonical writer sorts by
+/// `source`, so a build preserving what it read produces different bytes from
+/// one that sorts, and the two files are the same puppet.
+fn masked_pair_authored(doc: &mut Doc) {
+    doc.node(N_HAIR).insert(
+        "masks".into(),
+        json!([
+            {"source": N_FACE_MASK},
+            {"invert": true, "source": N_HAIR_BACK},
+        ]),
+    );
+}
+
+/// `rigged:masked-pair`'s two masks in `source` order, which is the order the
+/// canonical writer puts them in.
+///
+/// `MASK-3` hand-authors the pair in **each** of the two orders and asserts
+/// both save to the same bytes; a test reaches a fixture as a file, so the
+/// second order is `rigged:masked-pair-sorted` rather than a second call here.
+fn masked_pair_sorted(doc: &mut Doc) {
+    doc.node(N_HAIR).insert(
+        "masks".into(),
+        json!([
+            {"invert": true, "source": N_HAIR_BACK},
+            {"source": N_FACE_MASK},
+        ]),
     );
 }

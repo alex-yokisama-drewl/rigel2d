@@ -34,9 +34,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::containment::NodeKind;
 use crate::json::Json;
 use crate::puppet::{
-    Animation, Binding, BindingValues, ChannelMapping, CompositionMode, Extensions, Id, Mesh, Node,
-    NodeBody, OutputSource, Parameter, Part, PhysicsNode, Preserved, Puppet, TextureFlip,
-    TextureRecord, Track, Transform,
+    Animation, Binding, BindingValues, BlendMode, ChannelMapping, CompositionMode, DEFAULT_OPACITY,
+    Extensions, Id, Mask, Mesh, Node, NodeBody, OutputSource, Parameter, Part, PhysicsNode,
+    Preserved, Puppet, TextureFlip, TextureRecord, Track, Transform,
 };
 use crate::validate::Violation;
 use crate::version::{FORMAT_NAME, FormatVersion};
@@ -460,6 +460,18 @@ fn canonicalise(puppet: &Puppet) -> Puppet {
         node.extensions
             .entries
             .sort_by(|a, b| a.namespace.cmp(&b.namespace));
+        // **Masks by `source`.** The entries union, so their order cannot
+        // matter to the result and a reordering is not a different puppet —
+        // which is exactly why it must not survive into the file (`MASK-3`).
+        //
+        // Nothing is repathed for this one, unlike the keypoint and trigger
+        // sorts above: a mask entry's preserved members are keyed by the
+        // `source` they sit on rather than by a position, so a sort cannot
+        // move them (`crate::decode`, *Why an entry's preserved members are
+        // keyed by `source`*).
+        if let Some(masks) = node.body.masks_mut() {
+            masks.sort_by_key(|mask| mask.source);
+        }
     }
     out.preserved
         .members
@@ -499,6 +511,9 @@ fn permute(values: &BindingValues, order: &[usize]) -> BindingValues {
         }
         BindingValues::Deformation(held) => {
             BindingValues::Deformation(order.iter().map(|from| held[*from].clone()).collect())
+        }
+        BindingValues::Opacity(held) => {
+            BindingValues::Opacity(order.iter().map(|from| held[*from]).collect())
         }
         BindingValues::Joint(held) => {
             BindingValues::Joint(order.iter().map(|from| held[*from]).collect())
@@ -1053,7 +1068,16 @@ impl Writer<'_> {
             self.transform(node.id, &["transform"], &node.transform),
         );
         match &node.body {
-            NodeBody::Composite => out.text("kind", NodeKind::Composite.as_str()),
+            NodeBody::Composite(composite) => {
+                out.text("kind", NodeKind::Composite.as_str());
+                self.drawing(
+                    &mut out,
+                    node.id,
+                    composite.opacity,
+                    &composite.blend_mode,
+                    &composite.masks,
+                );
+            }
             NodeBody::Cage(cage) => {
                 out.text("kind", NodeKind::Cage.as_str());
                 // All three always written: `docs/format.md`'s absent-when-
@@ -1101,10 +1125,58 @@ impl Writer<'_> {
         out.into_json()
     }
 
+    /// The three members a node that draws carries: its `opacity`, its
+    /// `blend_mode` and its `masks`.
+    ///
+    /// **Each is absent at its default**, which is the whole stored form of a
+    /// default here — a reader accepts one written out and this writer never
+    /// emits one, so one puppet has one canonical file (`OPA-3`, `MASK-2`).
+    /// The entries are already in `source` order, which
+    /// [`canonicalise`] put them in.
+    ///
+    /// `mask`, the spelling a 3.1 file used, is **never** written: the array
+    /// replaced it, and emitting both would give one state two stored forms.
+    fn drawing(
+        &self,
+        out: &mut Object,
+        owner: Id,
+        opacity: f64,
+        blend_mode: &BlendMode,
+        masks: &[Mask],
+    ) {
+        if opacity != DEFAULT_OPACITY {
+            out.number("opacity", opacity);
+        }
+        if blend_mode != &BlendMode::Normal {
+            out.text("blend_mode", blend_mode.as_str());
+        }
+        if masks.is_empty() {
+            return;
+        }
+        out.put(
+            "masks",
+            Json::Array(
+                masks
+                    .iter()
+                    .map(|mask| {
+                        let mut held = Object::new();
+                        held.integer("source", mask.source.0);
+                        if mask.invert {
+                            held.put("invert", Json::Bool(true));
+                        }
+                        let key = mask.source.0.to_string();
+                        self.preserve(&mut held, owner, &["masks", key.as_str()]);
+                        held.into_json()
+                    })
+                    .collect(),
+            ),
+        );
+    }
+
     fn part(&self, out: &mut Object, owner: Id, part: &Part) {
         self.mesh(out, owner, &part.mesh);
         out.integer("texture", part.texture.0);
-        out.reference("mask", part.mask);
+        self.drawing(out, owner, part.opacity, &part.blend_mode, &part.masks);
         if part.texture_flip != TextureFlip::default()
             || self.preserved_at(owner, &["texture_flip"])
         {
@@ -1332,6 +1404,9 @@ impl Writer<'_> {
                 ),
                 BindingValues::Deformation(values) => {
                     Json::Array(values.iter().map(|offsets| pairs(offsets)).collect())
+                }
+                BindingValues::Opacity(values) => {
+                    Json::Array(values.iter().map(|held| number(*held)).collect())
                 }
                 BindingValues::Joint(values) => Json::Array(
                     values

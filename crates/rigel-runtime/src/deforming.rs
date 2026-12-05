@@ -719,7 +719,9 @@ mod tests {
                 },
                 texture: Id(TEXTURE),
                 texture_flip: TextureFlip::default(),
-                mask: Id::NONE,
+                opacity: rigel_format::DEFAULT_OPACITY,
+                blend_mode: rigel_format::BlendMode::Normal,
+                masks: Vec::new(),
                 provenance: None,
             }),
         )
@@ -1904,7 +1906,11 @@ mod tests {
     /// A node that owns no points, so its origin is the only thing a deformer
     /// above it has to move.
     fn composite(id: u64, parent: u64, at: [f64; 2]) -> Node {
-        let mut node = node(id, parent, NodeBody::Composite);
+        let mut node = node(
+            id,
+            parent,
+            NodeBody::Composite(rigel_format::Composite::default()),
+        );
         node.transform.translation = at;
         node
     }
@@ -2900,7 +2906,11 @@ mod tests {
                 inner_grid[1],
                 [magnitude(rng, -3, 6), magnitude(rng, -3, 6)],
             ),
-            node(MIDDLE, INNER, NodeBody::Composite),
+            node(
+                MIDDLE,
+                INNER,
+                NodeBody::Composite(rigel_format::Composite::default()),
+            ),
             part(UNDER, MIDDLE, vertices),
         ];
         for entry in &mut nodes {
@@ -3010,7 +3020,7 @@ mod tests {
         match &node.body {
             NodeBody::Part(part) => part.mesh.vertices.len(),
             NodeBody::Cage(cage) => cage.points() as usize,
-            NodeBody::ChainDeformer(_) | NodeBody::Composite | NodeBody::Physics(_) => 0,
+            NodeBody::ChainDeformer(_) | NodeBody::Composite(_) | NodeBody::Physics(_) => 0,
         }
     }
 

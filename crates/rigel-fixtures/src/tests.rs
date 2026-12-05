@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 use std::io::{Cursor, Read};
 use std::sync::OnceLock;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::fixtures::{self, Expect, Fixture};
 use crate::puppet::{self, *};
@@ -43,6 +43,26 @@ fn declares_another_version(name: &str) -> bool {
         || name.contains("old-version")
         || name.contains("breaking-version")
         || name.contains("superseded")
+        || names_a_version(name)
+}
+
+/// Whether a fixture name **ends in a version number** — `rigged:single-mask-3.1`.
+///
+/// The catalogue's rule is *unless its name says otherwise*, and naming the
+/// version outright is the plainest way a name can say it. Read rather than
+/// listed, so a fixture for an earlier minor added later is covered on arrival.
+fn names_a_version(name: &str) -> bool {
+    let Some(last) = name.rsplit('-').next() else {
+        return false;
+    };
+    let mut halves = last.split('.');
+    let (Some(major), Some(minor), None) = (halves.next(), halves.next(), halves.next()) else {
+        return false;
+    };
+    !major.is_empty()
+        && !minor.is_empty()
+        && major.bytes().all(|b| b.is_ascii_digit())
+        && minor.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// The corpus, built once for the whole test binary. Building it is not cheap —
@@ -340,10 +360,10 @@ fn rigged_carries_everything_the_catalogue_row_names() {
         node_by_id(puppet, N_HAIR)["texture"]
     );
 
-    // "one part acting as a mask for another"
+    // "one part acting as a mask for another", stored as a one-entry array
     assert_eq!(
-        node_by_id(puppet, N_HAIR)["mask"].as_u64(),
-        Some(N_FACE_MASK)
+        node_by_id(puppet, N_HAIR)["masks"],
+        json!([{"source": N_FACE_MASK}])
     );
     assert_eq!(node_by_id(puppet, N_FACE_MASK)["kind"], "part");
 

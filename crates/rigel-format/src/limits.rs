@@ -200,6 +200,28 @@ pub enum LimitKind {
     /// only a running total can reach (`LIM-2`) — the same shape
     /// [`LimitKind::TotalKeyframeCount`] takes, in `crate::decode`.
     TotalCageGridPointCount,
+    /// Mask entries on **one node**.
+    ///
+    /// `masks` is a new stored collection at minor 3.2 — the shape that
+    /// replaced a single `mask` reference — so it is sized from the file and
+    /// needs a figure in front of it (`LIM-8`, `docs/concerns/security.md`).
+    ///
+    /// **It exists so that a rejection names the node.** The aggregate below is
+    /// what decides whether a load can exhaust memory; this one is what turns
+    /// *too many masks* into an identifier a rigger can go and look at
+    /// (`LIM-10`, `docs/format.md`, *Load limits*).
+    MaskCountPerNode,
+    /// Mask entries across **every node in the puppet**, summed.
+    ///
+    /// [`LimitKind::MaskCountPerNode`]'s aggregate, standing to it as
+    /// [`LimitKind::TotalCageGridPointCount`] stands to
+    /// [`LimitKind::CageGridPointCount`]: a per-node figure multiplied by a
+    /// node count permits a quantity no per-node limit describes, which is the
+    /// shape that made [`LimitKind::TotalKeyframeCount`] necessary.
+    ///
+    /// Charged as a running total across the node walk, for the reason the two
+    /// aggregates above are.
+    TotalMaskCount,
     /// **Deformers on the path from the root to any one node**, counted through
     /// every entry of the stored tree and refused well below
     /// [`LimitKind::TreeDepth`].
@@ -312,6 +334,8 @@ impl LimitKind {
         LimitKind::CageColumnCount,
         LimitKind::CageGridPointCount,
         LimitKind::TotalCageGridPointCount,
+        LimitKind::MaskCountPerNode,
+        LimitKind::TotalMaskCount,
         LimitKind::DeformerNestingDepth,
         LimitKind::InstallWork,
         LimitKind::DerivedInfluenceBytes,
@@ -351,6 +375,8 @@ impl LimitKind {
             LimitKind::CageColumnCount => "cage-column-count",
             LimitKind::CageGridPointCount => "cage-grid-point-count",
             LimitKind::TotalCageGridPointCount => "total-cage-grid-point-count",
+            LimitKind::MaskCountPerNode => "mask-count-per-node",
+            LimitKind::TotalMaskCount => "total-mask-count",
             LimitKind::DeformerNestingDepth => "deformer-nesting-depth",
             LimitKind::InstallWork => "install-work",
             LimitKind::DerivedInfluenceBytes => "derived-influence-bytes",
@@ -753,6 +779,33 @@ pub const FIGURES: &[Figure] = &[
                against CAGE_GRID_POINT_RESIDENT_BYTES is there to catch. It must \
                match TOTAL_CAGE_GRID_POINT_LIMIT in crates/rigel-fixtures, or \
                cage-grid-points-over-aggregate is just over nothing",
+    },
+    Figure {
+        kind: LimitKind::MaskCountPerNode,
+        limit: stress(80),
+        basis: Basis::Stress,
+        note: "the Masks and composites row, which platform.md states as mask \
+               references over a whole puppet. No row counts masks per node and \
+               none is likely to -- a rigger unions two or three -- so the \
+               puppet-wide figure is what this takes four times, which makes it \
+               deliberately generous: a node may carry as many masks as four \
+               stress puppets hold between them. A tighter figure derived from \
+               one mask per part, which is how the stress corpus is shaped, \
+               would be an authoring limit wearing a load limit's clothes. It \
+               must match PROVISIONAL_MASKS_PER_NODE in crates/rigel-fixtures, \
+               or rigged:masks-over-node-limit is just over nothing",
+    },
+    Figure {
+        kind: LimitKind::TotalMaskCount,
+        limit: stress(80),
+        basis: Basis::Stress,
+        note: "the same Masks and composites row, read in the unit it is stated \
+               in: this is the aggregate and the row is a whole-puppet count, so \
+               four times it is the figure LIM-4 fixes. It equals the per-node \
+               row above and bounds something different -- the per-node figure \
+               multiplied by NodeCount permits 691,200 mask references, which is \
+               the quantity no per-node limit describes and the shape that made \
+               TotalKeyframeCount necessary",
     },
     Figure {
         kind: LimitKind::DeformerNestingDepth,

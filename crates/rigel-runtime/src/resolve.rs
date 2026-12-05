@@ -675,14 +675,21 @@ impl Resolved {
                 let (vertices, mask, texture, drives) = match &node.body {
                     NodeBody::Part(part) => (
                         part.mesh.vertices.len(),
-                        node_of(part.mask),
+                        // **The first entry only, which is this subsystem's
+                        // next task and not this one.** A node's masks became
+                        // an array at format 3.2 and the runtime still carries
+                        // one handle; taking the first keeps every existing
+                        // single-mask puppet resolving exactly as it did while
+                        // the wider shape lands with the evaluation pass
+                        // (`docs/wip/s4e-opacity-blend-and-masks.md`, task 4).
+                        part.masks.first().and_then(|mask| node_of(mask.source)),
                         find(&textures_by_id, part.texture),
                         None,
                     ),
                     NodeBody::Cage(cage) => (cage.points() as usize, None, None, None),
                     // A chain deformer owns no points: it is driven through
                     // its joints, never by offsets on points it does not have.
-                    NodeBody::ChainDeformer(_) | NodeBody::Composite => (0, None, None, None),
+                    NodeBody::ChainDeformer(_) | NodeBody::Composite(_) => (0, None, None, None),
                     NodeBody::Physics(physics) => (0, None, None, parameter_of(physics.output)),
                 };
                 ResolvedNode {
@@ -783,6 +790,12 @@ impl Resolved {
                 BindingValues::Transform(values) => Values::Transform(values),
                 BindingValues::Deformation(values) => Values::Deformation(values),
                 BindingValues::Joint(values) => Values::Joint(values),
+                // **No fill for an opacity binding yet.** Nothing evaluates
+                // one, so a separable extension over a sparse grid would fit
+                // values nothing reads. It lands with the evaluation of the
+                // kind, in this subsystem's next task
+                // (`docs/wip/s4e-opacity-blend-and-masks.md`).
+                BindingValues::Opacity(_) => continue,
             };
             binding.fill = plan.apply(values);
         }
@@ -1083,7 +1096,7 @@ fn rest_vertices(puppet: &Puppet) -> Vec<[f32; 2]> {
             // A chain deformer's joints are not points it owns — nothing
             // deforms them, and a `deformation` binding on one is a kind
             // mismatch the validator refuses.
-            NodeBody::ChainDeformer(_) | NodeBody::Composite | NodeBody::Physics(_) => {}
+            NodeBody::ChainDeformer(_) | NodeBody::Composite(_) | NodeBody::Physics(_) => {}
         }
     }
     rest
@@ -1806,7 +1819,16 @@ mod tests {
             mesh: mesh(vertices),
             texture: Id(40),
             texture_flip: TextureFlip::default(),
-            mask,
+            opacity: rigel_format::DEFAULT_OPACITY,
+            blend_mode: rigel_format::BlendMode::Normal,
+            masks: if mask == Id::NONE {
+                Vec::new()
+            } else {
+                vec![rigel_format::Mask {
+                    source: mask,
+                    invert: false,
+                }]
+            },
             provenance: None,
         })
     }
@@ -1889,7 +1911,11 @@ mod tests {
             declared_version: None,
             nodes: vec![
                 node(11, 10, part(Id(13), 3)),
-                node(10, Id::NONE.0, NodeBody::Composite),
+                node(
+                    10,
+                    Id::NONE.0,
+                    NodeBody::Composite(rigel_format::Composite::default()),
+                ),
                 node(
                     12,
                     10,
@@ -1971,7 +1997,11 @@ mod tests {
         let mut puppet = subject();
         // A node whose parent is nobody, which no validated file carries and
         // which install cannot refuse.
-        puppet.nodes.push(node(14, 777, NodeBody::Composite));
+        puppet.nodes.push(node(
+            14,
+            777,
+            NodeBody::Composite(rigel_format::Composite::default()),
+        ));
         let resolved = Resolved::of(&puppet).0;
         let mut seen: Vec<usize> = resolved.preorder.iter().map(|node| node.0).collect();
         seen.sort_unstable();

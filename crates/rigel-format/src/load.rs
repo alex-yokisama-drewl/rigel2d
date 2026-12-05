@@ -491,6 +491,7 @@ pub(crate) fn read_file(path: &Path) -> Result<Opened, Rejection> {
         ));
     }
     warnings.extend(unfamiliar_kind_warnings(&decoded.puppet));
+    warnings.extend(unfamiliar_blend_mode_warnings(&decoded.puppet));
     if !decoded.unrecognised_extensions.is_empty() {
         let named: Vec<&str> = decoded
             .unrecognised_extensions
@@ -587,6 +588,32 @@ fn unfamiliar_kind_warnings(puppet: &Puppet) -> Vec<String> {
             "This build has no code for the binding kind {:?}, which binding {} declares. \
              It contributes nothing, and nothing is substituted for it.",
             unknown.kind, unknown.id.0
+        ));
+    }
+    out
+}
+
+/// What the person is told about a `blend_mode` this build has never heard of.
+///
+/// **The one thing removal does not reproduce.** The field is inert — the node
+/// draws as though it carried none — which `UNF-2` tests by deleting it; the
+/// warning is asserted separately, at `MSG-3`, because deleting a field warns
+/// about nothing.
+///
+/// It **names the node**, by identifier, which is what a rigger can find the
+/// part by and what survives a rename ([I3](../../../docs/invariants.md)). A
+/// generic *this file is newer* line is the named wrong build: it does not say
+/// which cheek is drawn plainly.
+fn unfamiliar_blend_mode_warnings(puppet: &Puppet) -> Vec<String> {
+    let mut out = Vec::new();
+    for node in &puppet.nodes {
+        let Some(crate::puppet::BlendMode::Unfamiliar(token)) = node.body.blend_mode() else {
+            continue;
+        };
+        out.push(format!(
+            "This build has no code for the blend mode {:?}, which node {} declares. \
+             It is drawn as though it carried none, and the value is kept.",
+            token, node.id.0
         ));
     }
     out
@@ -765,7 +792,7 @@ mod tests {
             vec![10, 11, 12, 80, 13, 18, 14, 15, 16, 17]
         );
         assert_eq!(node(&puppet, 10).parent, Id::NONE, "the root has no parent");
-        assert!(matches!(node(&puppet, 10).body, NodeBody::Composite));
+        assert!(matches!(node(&puppet, 10).body, NodeBody::Composite(_)));
         assert!(matches!(node(&puppet, 11).body, NodeBody::Cage(_)));
 
         // The chain deformer is a node of its own, holding the strand and its
@@ -785,7 +812,14 @@ mod tests {
             panic!("node 13 is a part")
         };
         assert_eq!(hair.texture, Id(21), "a part references a texture");
-        assert_eq!(hair.mask, Id(17));
+        assert_eq!(
+            hair.masks,
+            vec![crate::puppet::Mask {
+                source: Id(17),
+                invert: false,
+            }],
+            "a one-entry masks array, the shape 3.2 widened the field to"
+        );
         assert_eq!(hair.texture_flip, TextureFlip::default(), "absent is unset");
         let provenance = hair.provenance.as_ref().expect("import provenance");
         assert_eq!(provenance.source_id, "layer-hair");
@@ -793,7 +827,7 @@ mod tests {
         let NodeBody::Part(face) = &node(&puppet, 12).body else {
             panic!("node 12 is a part")
         };
-        assert_eq!(face.mask, Id::NONE, "an absent mask is the reserved zero");
+        assert!(face.masks.is_empty(), "an absent masks array is unmasked");
         assert_eq!(face.mesh.vertices.len(), 4);
         assert_eq!(face.mesh.triangles.len(), 2);
 
@@ -837,7 +871,7 @@ mod tests {
 
         assert_eq!(
             puppet.bindings.iter().map(|b| b.id.0).collect::<Vec<_>>(),
-            vec![50, 51, 52, 53, 54, 55, 56]
+            vec![50, 51, 52, 53, 54, 55, 56, 57]
         );
         assert!(puppet.bindings.iter().all(|b| !b.stale));
         // `grid` is a conditional member: the cage's deformation binding
@@ -1255,7 +1289,7 @@ mod tests {
         assert!(
             beneath
                 .iter()
-                .any(|body| matches!(body, NodeBody::Composite))
+                .any(|body| matches!(body, NodeBody::Composite(_)))
         );
         assert!(
             beneath

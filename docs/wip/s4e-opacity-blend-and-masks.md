@@ -17,7 +17,7 @@ kind is forgotten entirely.
 
 ## Status
 
-**Current task:** 3 — the format crate carries 3.2
+**Current task:** 4 — evaluation: an opacity binding, and the mode reaching the pose
 **Blocked on:** nothing. Every product decision this needs was settled with the owner on
 2026-12-05 and is in [requirements/puppet.md](../requirements/puppet.md).
 
@@ -162,7 +162,7 @@ The gaps it found are closed rather than carried: opacity's composition is now s
 — a kind that draws nothing carrying one of the new fields, and a node carrying both `mask` and
 `masks`.
 
-### 3. The format crate carries 3.2 — `todo`
+### 3. The format crate carries 3.2 — `done`
 Opacity, blend mode **and** the mask array, in one change: both fields through load, validation,
 canonical write and byte-identical round trip, each with its own defect fixture; the mask shape
 moving from a single reference on a part to a bounded collection on a part or a composite, each
@@ -194,10 +194,52 @@ than deleting it.
 **Built:**
 - `format.md`'s stored form for opacity, blend modes and masks, with validation and limits.
 - The acceptance criteria for all of it, written without sight of an implementation.
+- **The format crate at 3.2** (task 3). A part and a composite each carry an `opacity`, a
+  `blend_mode` and a `masks` array; `NodeBody::Composite` is a body rather than a unit variant and
+  the three members are read through `NodeBody::opacity`, `blend_mode` and `masks`. A new
+  `opacity` binding kind with its own `BindingValues`. New validation rules —
+  `field-on-a-kind-that-draws-nothing`, `opacity-within-range`, `mask-source-is-a-part`,
+  `mask-sources-distinct`, `never-both-mask-and-masks`. New load limits —
+  `mask-count-per-node` and `total-mask-count`, checked before the array is allocated. A `draws`
+  column on the containment declaration, which is where *a kind that draws nothing* is now read
+  from. The committed schema, its boundary document and the version strings in all of it. The
+  fixtures the criteria name, which `crates/rigel-format/tests/fixtures/catalogue.json` lists,
+  and `tests/acceptance/drawing.rs`, which carries section T, `VAL-34`…`VAL-37`, `MSG-3` and
+  `LIM-10`.
 
 **Decisions made:**
 - See *Decisions* above; the mask-array-as-minor and the unfamiliar-mode readings are the two a
   reviewer should check hardest.
+- **The three members live in the node body, not on `Node`.** `NodeBody::Composite` gained a
+  `Composite` struct so that a cage cannot hold an opacity even in memory. The rejection for a
+  file that puts one there is the reader's, which is where a member that is simply present is
+  seen.
+- **No type was invented for *the drawing state a node carries*.** `Part` and `Composite` spell
+  the three members out twice, and accessors on `NodeBody` read them together.
+  `docs/vocabulary.md` sanctions no term for the triple, and a term invented by an implementer
+  collides rather than propagating.
+- **The reader sorts `masks` by `source` as well as the writer.** `MASK-3` asks that both
+  authored orders *load to the same state*, which is only true if the order is not part of the
+  state. Sorting on read loses nothing — the writer sorts anyway — and it keeps `ID-8`'s
+  whole-puppet equality honest instead of normalising inside the test.
+- **A mask entry's preserved members are keyed by its `source`, not by its position.** Every
+  other indexed collection uses a position; this one cannot, because the writer sorts and a
+  position would move between read and write.
+- **`masks` on a kind that draws nothing is `unmarked-data`, not the new rule.** `format.md`
+  states the dedicated rule for `opacity` and `blend_mode` only, so a cage carrying `masks` is
+  refused as an unexpected member. Worth a sentence in `format.md` either way.
+- **`mask` is accepted at any declared version**, not only below 3.2 — *the reader accepts more
+  than the writer emits* says nothing about a version gate, and the state has one stored form
+  because the writer never emits `mask`.
+- **Both mask figures are `4 ×` the stress puppet's mask-references row (320).** No dimension
+  counts masks per node and `format.md` says which row to take needs settling; the puppet-wide
+  row used per node is the generous reading, and a figure derived from *one mask per part*, which
+  is how `stress` is shaped, would be an authoring limit wearing a load limit's clothes.
+- **`rigel-workload` was left alone.** It writes `mask` and declares 3.1, which this build opens
+  normally, so `stress` still loads and the committed digests still reproduce. Regenerating it
+  would have cost 400 MB of workload for nothing this task needs.
+- **The runtime got the smallest change that compiles**: `resolve` takes `masks.first()`, the
+  opacity binding composes nothing and gets no fill plan. Each site names task 4.
 
 **Contradicts docs:**
 - **`format.md`'s `blend_mode` inert row cited `EXT-7` in a way that could not hold**: EXT-7
@@ -207,10 +249,72 @@ than deleting it.
   sentence** — routed, not fixed.
 - **The schema carries `mask` on the part branch only.** A composite may now be masked, so
   `crates/rigel-format/schema/puppet.schema.json` is narrower than the requirement in a second
-  way beyond the single-versus-many one. Task 4's.
+  way beyond the single-versus-many one. **Fixed in task 3**, along with the composite branch,
+  the `blend_mode` enum, the binding kind and the version strings across `schema/`.
+- **`format.md`'s version section still says *The current format version is 3.1*** while
+  *Opacity and blend mode* says those were added at 3.2. The build now writes 3.2, so the
+  document contradicts itself on its own page. Not fixed here — `docs/` outside this file is not
+  this task's to edit.
+- **`OPA-5` cites the wrong rule for `rigged:opacity-binding-values-too-many`.** It names
+  `VAL-30`, which is the *one coordinate per axis* rule; a binding storing more values than its
+  parameter has keypoints is `VAL-5`'s, `binding-value-count-agrees-with-stale-mark`. The row's
+  assertion — that the fixture is refused — is satisfiable either way and the test asserts the
+  rule that actually fires.
+- **`MASK-3` asks for one fixture "hand-authored in each of the two orders".** The corpus is
+  files and a test reaches a fixture by catalogue name, so the second order is a second file,
+  `rigged:masked-pair-sorted`. It is in the builder and the catalogue and **not** in
+  `puppet-acceptance.md`'s fixture table.
+- **`MASK-4` says to assert that *`rigged`'s root composite may carry a mask*.** `rigged` carries
+  no mask on its root and the fixture table does not say it should; the test builds the masked
+  composite in memory and puts it through the validator, a save and a load. Either the criterion
+  or the fixture row wants a sentence.
+- **`LIM-10` says "LIM-4's table carries a mask row".** `LIM-4` has no test and therefore no
+  table — `tests/acceptance/limits.rs` records that writing it is still owed. The two figures
+  carry `Basis::Stress` and name the row they came from, which is what that table would read.
+- **The acceptance *tests* for section T did not exist.** The brief said they did; task 2
+  produced the criteria document only. Task 3 wrote them, which puts the author of the code and
+  the author of the tests in one session — the separation `.claude/rules/testing.md` calls
+  load-bearing. Every row's assertion is the criterion's own words, and where one could not be
+  satisfied as written it is listed above rather than quietly weakened. **A design-blind review
+  of `tests/acceptance/drawing.rs` against section T is worth the round trip.**
 
 **Traps:**
+- **`rigged` is the control every other fixture is read against, and this task changed it.**
+  Adding the opacity binding on `mouth_open` broke `rigged:layered`, which gives that parameter a
+  third keypoint — the binding's value count then disagreed with it and an accepted fixture was
+  refused. Any variant that changes a parameter's keypoints has to change every binding that
+  reads it.
+- **A variant that rewrites a node's `kind` inherits the members of the old kind.**
+  `rigged:chain-root` turns the root composite into a chain deformer and so carried an opacity on
+  a kind that draws nothing — two rules named for a one-defect fixture. The variant now removes
+  both members.
+- **`rigged:masks-over-node-limit` needs 321 distinct parts to name.** Sources must be distinct
+  and must resolve, so the fixture builds the parts it names; a fixture that named absent
+  identifiers would be refused by the limit anyway and would carry three defects.
 
 **Assumptions:**
+- **The opacity binding sits on the strand's highlight and reads `mouth_open`.** The catalogue
+  row says *a third part, reading a parameter the transform and deformation bindings do not*, and
+  `mouth_open` is the only parameter that qualifies.
+- **`rigged:single-mask-3.1` carries no `opacity`, no `blend_mode` and no opacity binding**,
+  because a 3.1 writer had none of them and the row says *otherwise well-formed at that minor*.
+  The reader would accept them at that version, so this is the stricter reading.
+- **`rigged:defaults-written-out` is `rigged` with `opacity`, `blend_mode` and `invert` spelled
+  out at their defaults and nothing else changed**, which is what makes `OPA-3`'s
+  *byte-identical to saving the same puppet built with them absent* a comparison against
+  `rigged` itself.
 
 **Deferred:**
+- **Everything in `rigel-runtime`**, which is task 4: the opacity binding composes nothing, the
+  posed tree carries no opacity or blend mode, and a node's masks resolve to the first entry
+  only.
+- **The aggregate mask limit's just-over fixture**, which `LIM-10` licenses as owed; it sits in
+  `tests/limits_completeness.rs`'s `OWED` table with the reason.
+- **`rigel-workload` still writes `mask` and declares 3.1.** Both are legal for a reader at 3.2.
+  Moving the generator to `masks` is a digest regeneration and buys nothing until something
+  needs a 3.2 workload.
+
+**Tried and rejected:**
+- **Comparing `rigged:masked-pair` before and after a round trip with the masks left in authored
+  order**, which `ID-8` fails on, since the writer sorts. The first fix normalised inside the
+  test; the second, kept, sorts in the reader, where the reason belongs — a union has no order.

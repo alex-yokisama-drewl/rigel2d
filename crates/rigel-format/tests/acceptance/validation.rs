@@ -479,7 +479,7 @@ fn val_23_containment_is_enforced_in_both_directions() {
         NodeBody::Part(_) => NodeKind::Part,
         NodeBody::Cage(_) => NodeKind::Cage,
         NodeBody::ChainDeformer(_) => NodeKind::ChainDeformer,
-        NodeBody::Composite => NodeKind::Composite,
+        NodeBody::Composite(_) => NodeKind::Composite,
         NodeBody::Physics(_) => NodeKind::Physics,
     };
     let mut carried: BTreeSet<(NodeKind, NodeKind)> = BTreeSet::new();
@@ -973,7 +973,8 @@ fn a_bindings_values_are_one_per_keypoint_of_its_parameter() {
             BindingValues::Transform(values) => values.len(),
             BindingValues::Deformation(values) => values.len(),
             // Mechanical, as above: a kind added to the format arrives here
-            // needing an arm, and this one asserts nothing of its own.
+            // needing an arm, and these assert nothing of their own.
+            BindingValues::Opacity(values) => values.len(),
             BindingValues::Joint(values) => values.len(),
         };
         assert_eq!(

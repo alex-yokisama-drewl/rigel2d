@@ -334,7 +334,7 @@ pub(crate) fn derive(
             NodeBody::ChainDeformer(chain) => chain_of[at]
                 .zip(ChainRest::of(chain))
                 .map(|(which, rest)| Rest::Chain(which, rest)),
-            NodeBody::Part(_) | NodeBody::Composite | NodeBody::Physics(_) => None,
+            NodeBody::Part(_) | NodeBody::Composite(_) | NodeBody::Physics(_) => None,
         };
         let Some(rest) = rest else {
             continue;
@@ -890,7 +890,9 @@ mod tests {
                 },
                 texture: Id(900),
                 texture_flip: TextureFlip::default(),
-                mask: Id::NONE,
+                opacity: rigel_format::DEFAULT_OPACITY,
+                blend_mode: rigel_format::BlendMode::Normal,
+                masks: Vec::new(),
                 provenance: None,
             }),
         )
@@ -1262,7 +1264,11 @@ mod tests {
     fn a_node_that_bends_nothing_is_walked_through() {
         let subject = puppet(vec![
             cage(1, 0, 3, 3, [2.0, 2.0]),
-            node(2, 1, NodeBody::Composite),
+            node(
+                2,
+                1,
+                NodeBody::Composite(rigel_format::Composite::default()),
+            ),
             part(3, 2, vec![[0.5, 0.5]]),
         ]);
         let found = derivation(&subject);
@@ -1636,7 +1642,11 @@ mod tests {
     /// A node that owns no points, so a deformer above it has nothing but its
     /// origin to derive.
     fn composite(id: u64, parent: u64, at: [f64; 2]) -> Node {
-        let mut node = node(id, parent, NodeBody::Composite);
+        let mut node = node(
+            id,
+            parent,
+            NodeBody::Composite(rigel_format::Composite::default()),
+        );
         node.transform.translation = at;
         node
     }

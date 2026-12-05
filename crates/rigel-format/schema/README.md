@@ -10,7 +10,7 @@ so that a third party who runs the schema knows exactly what they have and have 
 | `rigel2d.schema.json` | the `rigel2d.json` archive entry |
 | `puppet.schema.json` | the `puppet.json` archive entry |
 
-Both are JSON Schema draft 2020-12, and both describe **format version 3.1**. Neither describes
+Both are JSON Schema draft 2020-12, and both describe **format version 3.2**. Neither describes
 the archive around them — entry names, compression, ordering and the load limits are the
 container's rules and are in `docs/format.md`.
 
@@ -28,7 +28,7 @@ Each rule the validator names, and which side of the line it falls on. The rule 
 |---|---|---|
 | `identifier-zero-reserved` | yes | `entity_identifier` has a minimum of one; the reserved zero is admitted only where a *reference* may be empty |
 | `axis-polarity-declared` | yes | the member is required, which is the whole rule: an absence is not the value `unknown` |
-| `enumerated-value-known` | partly | every enumerated field carries its list. What a schema cannot express is the **version gate** — an unfamiliar value is legal in a file declaring a later minor, and a schema pinned to 3.1 has no way to say so |
+| `enumerated-value-known` | partly | every enumerated field carries its list. What a schema cannot express is the **version gate** — an unfamiliar value is legal in a file declaring a later minor, and a schema pinned to 3.2 has no way to say so |
 | `unmarked-data` | yes | `additionalProperties: false`, and `unevaluatedProperties: false` on a node, whose members depend on its kind. The same gate applies: a later minor licenses the material |
 | `extension-declares-version`, `extension-declares-name` | yes | both are required members of an `x` entry |
 | `numbers-finite` | yes | every interpreted number is bounded at the single-precision limits, which is the rule stated rather than approximated: finiteness is judged at the precision evaluation uses, so a value finite as a double and infinite as a single is out of range here too |
@@ -66,6 +66,11 @@ Each rule the validator names, and which side of the line it falls on. The rule 
 | `interpolation-opens-a-segment` | no | names a position in an array — the **last** keyframe — which is not a constraint on an element |
 | `bezier-control-time-inside-segment` | no | compares a control time against the keyframe after the one carrying it |
 | `trigger-events-unique` | no | a uniqueness rule over array elements |
+| `opacity-within-range` | yes | `opacity` is bounded at zero and one, which is the whole rule. Its *finite* half is `numbers-finite`'s, above, and the two stay apart because a non-finite opacity and an out-of-range one are different defects |
+| `field-on-a-kind-that-draws-nothing` | partly | `opacity` and `blend_mode` appear only on the `part` and `composite` branches, and `unevaluatedProperties: false` on a node is what refuses them elsewhere. What the schema cannot say is **which rule** refused it: a reader running it learns that a cage carried an unexpected member, not that the member was an opacity and that a cage draws nothing of its own |
+| `mask-source-is-a-part` | partly | `source` is a required member, which is the half about an absence. Whether it names a **part**, and whether it names the node carrying it, are references the schema cannot follow |
+| `mask-sources-distinct` | no | a uniqueness rule over one member of array elements. `uniqueItems` compares whole entries, which is the reading this rule exists to refuse: two entries differing only in `invert` are distinct items and name one source |
+| `never-both-mask-and-masks` | no | a member forbidden by the presence of a sibling. Both are legal where they stand, so neither can be refused there |
 
 **A file this schema accepts is not yet a valid puppet.** It is a file whose *shapes* are right.
 
@@ -77,7 +82,7 @@ and they are deliberately not written here: a limit is enforced against bytes an
 actually produced, several figures are still provisional, and a second copy in a file nothing
 checks would be the drift this project keeps scripts to prevent.
 
-## Three places the schema is stricter than this build's reader
+## Where the schema is stricter than this build's reader
 
 Each is a question for `docs/format.md` rather than a decision taken here. They were recorded in
 `docs/wip/s2-format.md`, which was deleted when S2 merged — a working document does not outlive
@@ -89,8 +94,10 @@ its branch, so `docs/format.md` is the only standing record.
 - **An `x` entry requires `data`.** `EXT-3` names `version` and `name`; the document names no
   third required member, and the reader requires `data` as well.
 - **A node's `kind` is one of the kinds the table in `docs/format.md` declares, and a binding's
-  `kind` one of the three *A binding* declares.** That is the rule at version 3.1. A file
-  declaring a later minor may carry a kind this build has never heard of in either field, which
+  `kind` one of the kinds *A binding* declares, and a `blend_mode` one of the tokens *Opacity
+  and blend mode* lists.** That is the rule at version 3.2. A file
+  declaring a later minor may carry a value this build has never heard of in any of the three,
+  which
   loads and is preserved opaquely (`UNK-1`, `UNK-4`) — so running this schema over such a file
   reports material the format expects it to carry. It is the version gate the row for
   `enumerated-value-known` above already names, reaching the two **kind** fields as much as the

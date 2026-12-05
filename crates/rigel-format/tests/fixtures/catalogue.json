@@ -1099,6 +1099,132 @@
       "note": "one more nested cage than the deformer nesting cap admits, carrying no parameter, so nothing but that cap is exceeded"
     },
     {
+      "expect": "accepted",
+      "file": "rigged.masked-pair.rigel2d",
+      "name": "rigged:masked-pair",
+      "note": "a node carrying two masks naming two different parts, one of them inverted, in an authored order that is not their source order"
+    },
+    {
+      "expect": "accepted",
+      "file": "rigged.masked-pair-sorted.rigel2d",
+      "name": "rigged:masked-pair-sorted",
+      "note": "`rigged:masked-pair`'s two masks in source order, which is the order the canonical writer puts them in"
+    },
+    {
+      "expect": "accepted",
+      "file": "rigged.defaults-written-out.rigel2d",
+      "name": "rigged:defaults-written-out",
+      "note": "opacity 1, blend_mode normal and invert false spelled out where the canonical writer omits all three"
+    },
+    {
+      "expect": "accepted",
+      "file": "rigged.single-mask-3.1.rigel2d",
+      "name": "rigged:single-mask-3.1",
+      "note": "the single mask field the array replaced, in a file at the minor that spelled it that way"
+    },
+    {
+      "expect": "accepted",
+      "file": "rigged.future-minor-blend-unfamiliar.rigel2d",
+      "name": "rigged:future-minor-blend-unfamiliar",
+      "note": "a blend mode token this build does not recognise, on the face part, in a later-version file"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.opacity-nonfinite.rigel2d",
+      "name": "rigged:opacity-nonfinite",
+      "note": "an opacity that overflows to infinity once parsed"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.opacity-above-one.rigel2d",
+      "name": "rigged:opacity-above-one",
+      "note": "an opacity above one, which is refused rather than clamped"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.opacity-below-zero.rigel2d",
+      "name": "rigged:opacity-below-zero",
+      "note": "an opacity below zero, which is refused rather than clamped"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.blend-mode-unfamiliar.rigel2d",
+      "name": "rigged:blend-mode-unfamiliar",
+      "note": "a blend mode token the format does not define, at the current version"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.opacity-on-a-cage.rigel2d",
+      "name": "rigged:opacity-on-a-cage",
+      "note": "an opacity on a cage, which draws nothing of its own"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.blend-mode-on-a-chain-deformer.rigel2d",
+      "name": "rigged:blend-mode-on-a-chain-deformer",
+      "note": "a blend mode on a chain deformer, which draws nothing of its own"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.opacity-on-a-physics-node.rigel2d",
+      "name": "rigged:opacity-on-a-physics-node",
+      "note": "an opacity on a physics node, which draws nothing of its own"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.mask-source-is-a-composite.rigel2d",
+      "name": "rigged:mask-source-is-a-composite",
+      "note": "a mask naming a composite, whose geometry is its children's"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.mask-source-is-a-cage.rigel2d",
+      "name": "rigged:mask-source-is-a-cage",
+      "note": "a mask naming a cage, which draws nothing to restrict by"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.mask-source-is-self.rigel2d",
+      "name": "rigged:mask-source-is-self",
+      "note": "a node masking itself, which is circular and has no reading"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.mask-source-missing.rigel2d",
+      "name": "rigged:mask-source-missing",
+      "note": "a mask entry carrying no source, which is a defect rather than a default"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.mask-duplicate-source.rigel2d",
+      "name": "rigged:mask-duplicate-source",
+      "note": "two of one node's masks naming the same source"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.mask-duplicate-source-differing-invert.rigel2d",
+      "name": "rigged:mask-duplicate-source-differing-invert",
+      "note": "two of one node's masks naming the same source and disagreeing about invert"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.opacity-binding-on-a-cage.rigel2d",
+      "name": "rigged:opacity-binding-on-a-cage",
+      "note": "an opacity binding on a cage, which has no opacity to drive"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.opacity-binding-values-too-many.rigel2d",
+      "name": "rigged:opacity-binding-values-too-many",
+      "note": "an opacity binding storing more values than its parameter has keypoints"
+    },
+    {
+      "expect": "rejected",
+      "file": "rigged.masks-over-node-limit.rigel2d",
+      "name": "rigged:masks-over-node-limit",
+      "note": "one mask more than the per-node limit on a single node, each naming a distinct part the puppet carries"
+    },
+    {
       "expect": "rejected",
       "file": "rigged.decompression-bomb.rigel2d",
       "name": "rigged:decompression-bomb",
@@ -1161,6 +1287,6 @@
   ],
   "version": {
     "major": 3,
-    "minor": 1
+    "minor": 2
   }
 }

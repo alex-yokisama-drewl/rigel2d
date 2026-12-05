@@ -222,6 +222,13 @@ fn compose_node(
                     offset[1] += y;
                 }
             }
+            // **An `opacity` binding is not composed yet.** Nothing in the
+            // posed tree carries an opacity to multiply into: that is this
+            // subsystem's next task, which adds the slot and the composition
+            // rule together (`docs/wip/s4e-opacity-blend-and-masks.md`, task
+            // 4). Doing half of it here would put a value nowhere anything
+            // reads it.
+            BindingValues::Opacity(_) => {}
             // **A `joint` binding drives a joint, and a joint is not a node.**
             // Its target never resolves to a node handle, so no node's
             // binding list carries it and this arm is unreachable from a
@@ -508,7 +515,9 @@ mod tests {
                     },
                     texture: Id::NONE,
                     texture_flip: TextureFlip::default(),
-                    mask: Id::NONE,
+                    opacity: rigel_format::DEFAULT_OPACITY,
+                    blend_mode: rigel_format::BlendMode::Normal,
+                    masks: Vec::new(),
                     provenance: None,
                 }),
                 extensions: Extensions::default(),
@@ -1078,7 +1087,7 @@ mod tests {
     #[test]
     fn a_deformation_on_a_node_with_no_mesh_writes_nothing() {
         let mut puppet = subject();
-        puppet.nodes[0].body = NodeBody::Composite;
+        puppet.nodes[0].body = NodeBody::Composite(rigel_format::Composite::default());
         puppet.bindings.push(deformation_binding(
             300,
             ONE_AXIS,
