@@ -1854,6 +1854,12 @@ pub fn y_pair() -> Doc {
 ///   matrix product, which cannot represent the shear an ancestor with
 ///   non-uniform scale and a rotated descendant produce.
 ///
+/// **The angles are radians**, which is what `docs/format.md` states for every
+/// angle in a puppet file — a node transform's `rotation` and a joint's
+/// `angle` alike. This fixture was authored before that was written down and
+/// carried degrees; nothing in the file says which, which is why the rule
+/// needed stating rather than inferring.
+///
 /// **The expected vertices are not committed here, and the row that said they
 /// would be was wrong.** A rotation's sine and cosine are not exact in `f32`
 /// — `90°` in radians has a cosine of about `−4.4e−8` rather than `0` — so a
@@ -1868,14 +1874,14 @@ pub fn transform_chain() -> Doc {
         "composite",
         "parent",
         NR_ROOT,
-        transform(10.0, -20.0, 30.0, 2.0, 0.5),
+        transform(10.0, -20.0, 0.5, 2.0, 0.5),
     );
     let child = node(
         NR_CHILD,
         "composite",
         "child",
         NR_PARENT,
-        transform(40.0, 0.0, 15.0, 1.0, 1.0),
+        transform(40.0, 0.0, 0.25, 1.0, 1.0),
     );
     let mut part = square_part(NR_A, "art", NR_CHILD, [0.0, 0.0], 16.0, T_FACE);
     part.as_object_mut()
@@ -2141,7 +2147,13 @@ fn fade_parameter() -> Value {
     })
 }
 
-/// An `opacity` binding taking a node from [`GROUP_OPACITY`] to exactly one.
+/// An `opacity` binding whose contributions are [`GROUP_OPACITY`] and one.
+///
+/// **Contributions, not values the node takes.** An opacity binding multiplies
+/// the node's stored opacity rather than replacing it, so a node storing one
+/// composes to `GROUP_OPACITY` at the near keypoint and to **exactly one** at
+/// the far one — which is what `DRAW-16` needs and what a node storing
+/// `GROUP_OPACITY` could never reach.
 fn fade_binding(target: u64) -> Value {
     json!({
         "id": BR_FADE,
@@ -2171,11 +2183,14 @@ fn fade_binding(target: u64) -> Value {
 /// `DRAW-5`, whose structural half is the pass and whose picture half is a
 /// gate.
 pub fn grouped() -> Doc {
-    let mut group = node(NR_GROUP, "composite", "group", NR_ROOT, identity());
-    group
-        .as_object_mut()
-        .expect("a node is an object")
-        .insert("opacity".into(), json!(GROUP_OPACITY));
+    // **The stored opacity is one and the binding is what goes below it.** An
+    // `opacity` binding **multiplies** the stored value (`docs/evaluation.md`
+    // stage 4), so a group storing `0.5` and binding `[0.5, 1.0]` composes to
+    // `0.5` at both ends and never reaches one — which is the clause `DRAW-16`
+    // turns on. Storing one instead also makes the fixture harder: the stored
+    // value alone would flatten this composite, and only what the binding can
+    // **reach** keeps its pass.
+    let group = node(NR_GROUP, "composite", "group", NR_ROOT, identity());
 
     let nodes = json!([
         cage_node(NR_ROOT, "root", 0, CAGE_ROWS, CAGE_COLUMNS, CAGE_EXTENT),

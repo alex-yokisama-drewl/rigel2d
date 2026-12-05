@@ -1151,13 +1151,14 @@ fn render_corpus(c: &mut Catalogue) {
         &mut transform_chain,
         json!({
             "node": puppet::NR_A,
-            // Degrees, as the format stores them, with the scales and
-            // translations beside them. The criterion composes these by the
-            // rule `docs/evaluation.md` states rather than reading a committed
+            // **Radians**, which is what `docs/format.md` states for every
+            // angle in a puppet file, with the scales and translations beside
+            // them. The criterion composes these by the rule
+            // `docs/evaluation.md` states rather than reading a committed
             // vertex list, because a rotation's sine and cosine are not exact
             // in `f32` and a committed list would be a committed rounding.
-            "parent": {"rotation": 30.0, "scale": [2.0, 0.5], "translation": [10.0, -20.0]},
-            "child": {"rotation": 15.0, "scale": [1.0, 1.0], "translation": [40.0, 0.0]},
+            "parent": {"rotation": 0.5, "scale": [2.0, 0.5], "translation": [10.0, -20.0]},
+            "child": {"rotation": 0.25, "scale": [1.0, 1.0], "translation": [40.0, 0.0]},
             "mesh": [[0.0, 0.0], [16.0, 0.0], [16.0, 16.0], [0.0, 16.0]],
         }),
     );
@@ -1224,7 +1225,14 @@ fn render_corpus(c: &mut Catalogue) {
 
     // The incidental-reference case: the reference drops and the dependent
     // stays. One change from `masked` and no other.
-    let mut reference_removed = puppet::masked();
+    //
+    // **Cloned from the doc the expectations are already on**, not built from a
+    // second `puppet::masked()`: a fresh instance ships without them and every
+    // criterion reading it panics in `support::expectations` rather than
+    // asserting. The sample points are the masked part's and stay true of a
+    // file whose mask reference is gone — `DRAW-7` asserts the part is
+    // unrestricted *at* them.
+    let mut reference_removed = masked.clone();
     reference_removed
         .obj()
         .insert("name".into(), json!("masked:reference-removed"));

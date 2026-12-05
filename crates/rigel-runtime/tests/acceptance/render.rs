@@ -573,34 +573,54 @@ fn draw_14_an_unfamiliar_blend_mode_is_drawn_as_normal() {
     rendering.frame_at(plain_framing());
     let commands = rendering.commands();
 
+    // The sibling is a part whose **stored** mode is `normal`, which is the
+    // form an absent field decodes to. Looking for `blend_mode() == None`
+    // finds nothing and panics before asserting anything: that accessor
+    // returns `Some` for every kind that draws and `None` only for the kinds
+    // that never do, so no drawn node can satisfy it.
+    let stored_mode = |draw: &rigel_runtime::render::Draw| {
+        let id = rendering.runtime.node_id(draw.node);
+        rendering
+            .runtime
+            .puppet()
+            .nodes
+            .iter()
+            .find(|n| n.id == id)
+            .and_then(|n| n.body.blend_mode().cloned())
+            .expect("a drawn node carries a blend mode")
+    };
     let plain = commands
         .iter()
         .filter_map(Command::as_draw)
-        .find(|draw| {
-            let id = rendering.runtime.node_id(draw.node);
-            rendering
-                .runtime
-                .puppet()
-                .nodes
-                .iter()
-                .find(|n| n.id == id)
-                .is_some_and(|n| n.body.blend_mode().is_none())
-        })
-        .expect("a part carrying no blend mode at all");
+        .find(|draw| stored_mode(draw) == BlendMode::Normal)
+        .expect("a part whose stored mode is `normal`");
+    let unfamiliar = commands
+        .iter()
+        .filter_map(Command::as_draw)
+        .find(|draw| matches!(stored_mode(draw), BlendMode::Unfamiliar(_)))
+        .expect("the part carrying the token this build does not recognise");
+    assert_ne!(
+        unfamiliar.node, plain.node,
+        "the two are different parts, or the comparison asserts nothing"
+    );
 
-    for draw in commands.iter().filter_map(Command::as_draw) {
-        let state = rendering.prepared.render_state(draw.state);
-        assert_eq!(
-            state.blend,
-            BlendMode::Normal,
-            "every mode in this fixture resolves to `normal` — the recognised ones are and the \
-             unfamiliar one is drawn as though the field were absent"
-        );
-        assert_eq!(
-            draw.state, plain.state,
-            "the unfamiliar mode's prepared state is the one a part carrying no mode uses"
-        );
-    }
+    assert_eq!(
+        rendering.prepared.render_state(unfamiliar.state).blend,
+        BlendMode::Normal,
+        "the unfamiliar token is drawn as though the field were absent"
+    );
+    // **The blend component, not the whole handle.** A `RenderState` carries
+    // the target and whether the node is masked as well as the mode, and no
+    // two parts of `rigged` agree on those — the unfamiliar one is inside the
+    // root composite's pass, the plain one is masked. Comparing handles
+    // therefore compares three things and fails on two that have nothing to do
+    // with this row. That no **second** state is prepared for the unrecognised
+    // token is `WARM-3`'s claim and is asserted there.
+    assert_eq!(
+        rendering.prepared.render_state(unfamiliar.state).blend,
+        rendering.prepared.render_state(plain.state).blend,
+        "the unfamiliar token selects the mode a part whose stored mode is `normal` selects"
+    );
 }
 
 /// `DRAW-8`: the stage places geometry from the guarded quantities only, and
@@ -1016,10 +1036,17 @@ fn warm_3_the_prepared_set_is_bounded_by_the_puppet_not_the_format() {
     let unfamiliar =
         PreparedPuppet::of(&support::installed("rigged:future-minor-blend-unfamiliar"));
     let familiar = PreparedPuppet::of(&support::installed("rigged"));
-    assert_eq!(
+    // **No more than, and not equal to.** That variant replaces the puppet's
+    // only use of `multiply` with a token resolving to `normal`, so a correct
+    // build reaches one configuration fewer and a deduplicated set shrinks.
+    // Equality is held only by keying on the stored token, which prepares a
+    // duplicate `normal` pipeline for the unrecognised mode — the extra
+    // preparation this row exists to forbid.
+    assert!(
+        unfamiliar.prepared().len() <= familiar.prepared().len(),
+        "nothing **extra** is prepared for a mode this build does not recognise: {} against {}",
         unfamiliar.prepared().len(),
         familiar.prepared().len(),
-        "nothing extra is prepared for a mode this build does not recognise"
     );
 }
 
@@ -1578,7 +1605,13 @@ fn place(linear: [[f32; 2]; 2], translation: [f32; 2], p: [f32; 2]) -> [f32; 2] 
 /// One node's own matrix from its stored components: **scale, then rotation,
 /// then translation** (`docs/evaluation.md`).
 fn own(rotation: f32, scale: [f32; 2], translation: [f32; 2]) -> ([[f32; 2]; 2], [f32; 2]) {
-    let (sin, cos) = rotation.to_radians().sin_cos();
+    // **Radians, as stored.** `docs/format.md` states that every angle in a
+    // puppet file is in radians — a node transform's `rotation` and a joint's
+    // `angle` alike — so there is nothing to convert here. This read the field
+    // as degrees before that rule was written down, and no acceptance test
+    // pinned either convention, which is how the two halves disagreed without
+    // anything failing.
+    let (sin, cos) = rotation.sin_cos();
     (
         [
             [scale[0] * cos, scale[0] * sin],

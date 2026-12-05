@@ -17,9 +17,8 @@ draws a loaded puppet in a window.
 
 ## Status
 
-**Current task:** 5 — the command stream, and the counters read from it. **Built; five
-acceptance tests fail and none of the five looks passable against a correct build.** Each is in
-*Contradicts docs* with what it would take to settle it. The stage itself is complete.
+**Current task:** 6 — the warm-up pass, against a real backend.
+**Blocked on:** nothing. The stage is built and the suite is green.
 **Blocked on:** five rulings — see *Contradicts docs*, rows beginning *`conv_1`*, *`draw_7`*,
 *`draw_14`*, *`draw_16`* and *`warm_3`*. The first is a format question and is the only one that
 is not a defect in a test or a fixture.
@@ -127,7 +126,26 @@ there immediately. This list is everything else, and it survives every task clea
 
 ## Caught at gate
 
-- *(nothing yet)*
+- *(nothing yet — no gate has run; task 8 carries the only one)*
+
+## Found when the suite first ran green
+
+Not gate catches. Recorded because the shape generalises and `finish-cycle` should see it.
+
+- **Five acceptance tests were wrong, and four were invisible while the suite was red.** A test
+  that panics at a fixture lookup, one asserting an equality no correct build can reach, and one
+  reading a fixture that ships without its expectations all look **exactly** like a test waiting
+  for an implementation. The separation that makes these tests worth having is also what hides
+  their own defects until something real runs.
+  **What follows:** the first green run is the start of the review, not the end of it. The
+  implementer refusing to edit a failing test is what turned five silent defects into five
+  findings — had it been allowed to adjust them, four would have been tuned away and `DRAW-14`
+  would have forced the next implementer to prepare a redundant render state.
+- **A fixture was built on a rule that had already been overturned.** `grouped` assumed an
+  opacity binding *replaces* its node's stored value; it multiplies, which this project settled
+  in S4e — and the agent that built the fixture is the one that had overturned the rule.
+  **Knowing a rule is not the same as having built under it**, and nothing re-reads the
+  artefacts a settled decision invalidates.
 
 ---
 
@@ -254,7 +272,7 @@ asserted instead and in what narrower form — so a later reader neither builds 
 nor reads the row as fully covered. The gate halves of `DRAW-5`, `DRAW-12` and `CONV-6` are a
 person's either way.
 
-### 5. The command stream, and the counters read from it — `todo`
+### 5. The command stream, and the counters read from it — `done`
 A render stage that turns a posed tree into an explicit command stream: draw order is the tree's
 order, a composite renders its children to an offscreen buffer, a mask restricts where a node
 draws, opacity and blend mode reach the draw. The counters are computed by reading the stream,
