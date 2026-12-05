@@ -924,7 +924,7 @@ fn loop_1_recording_a_frame_allocates_nothing() {
 }
 
 /// `LOOP-5`, `SURF-5`: a frame is produced when there is nothing to draw, and
-/// the frame count still advances.
+/// the frame number still advances.
 ///
 /// **Wrong build:** an early return on the nothing-to-draw path, which stops
 /// the stream rather than showing an empty one — and which `SURF-1` would
@@ -948,7 +948,7 @@ fn loop_5_a_frame_with_nothing_to_draw_is_still_a_frame() {
     assert_eq!(
         stage.frame().number(),
         first + 1,
-        "the frame count advances for a frame carrying no commands at all"
+        "the frame number advances for a frame carrying no commands at all"
     );
 }
 
@@ -2463,7 +2463,7 @@ fn present_frame(
 /// *on the frame thread* is an obligation on the host application's ordering,
 /// which this surface cannot enforce; what is asserted here is the half that
 /// is the runtime's — that nothing between `begin_frame` and `present` creates
-/// a resource, that the frame count keeps its cadence across the arrival, and
+/// a resource, that the frame number keeps its cadence across the arrival, and
 /// that a second puppet appearing in the stage leaves the first's stream
 /// untouched, command for command. **This test sequences the calls itself, so
 /// it asserts over its own ordering**; that no *other* ordering is reachable

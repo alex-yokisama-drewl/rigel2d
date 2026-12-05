@@ -178,7 +178,7 @@ fn two_puppets_in_one_frame(
 }
 
 /// `LOOP-5`, `SURF-5`: a frame is produced when there is nothing to draw, and
-/// the frame count still advances.
+/// the frame number still advances.
 fn empty_frame_still_a_frame(stage: &mut RenderStage, framing: Framing) -> (usize, u64) {
     stage
         .begin_frame(framing)

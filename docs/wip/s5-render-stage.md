@@ -567,7 +567,7 @@ it is right now*.
 | **This document contradicted itself about `WARM-4` and `WARM-5`** — task 6 said they could not be written before a real backend, *Deferred* said they already were, and neither was true | Both corrected. Recorded because the shape generalises: a status slot and a deferral slot drifting apart is invisible while nobody reads both in one sitting |
 | **`runtime.md`'s own new rule named the wrong mechanism**, written this cycle and caught by the blind pass before it was a day old: *estimated shaded pixels* is an integer, the float-to-integer cast **saturates**, and a NaN therefore reports **zero** rather than a NaN. The conclusion survived; the reason did not, and the NaN turned out to be the dangerous case precisely because zero reads as healthy | Corrected in place, in the criterion row and in the test, with the asymmetry stated. Measured with a three-line program rather than reasoned about |
 | Nothing says what `record` does after a refused `begin_frame`. It **appends to the frame that was supposed to stay whole** — six commands become twelve on `rigged` | Task 8. `SURF-6`'s survival claim holds only for a caller that reads the `Result`, which is the gap that task closes |
-| *frame number* (`runtime.md`), *frame count* (`SURF-3`, `SURF-5`, `LOOP-5`) and `Frame::number()` are three names for one thing, and **`framing` is a settled design term and a public type with no [vocabulary.md](../vocabulary.md) row** | Unrouted — a vocabulary term is settled with the owner, not by an implementer. See *Outstanding* |
+| *frame number*, *frame count* and *frame counter* were three names for one thing, and the last of them sat one word from *per-frame counter*, which is a different thing entirely. **`frame` and `framing` had reached code and a settled design document with no [vocabulary.md](../vocabulary.md) row** | Settled by the owner 2026-12-05: **frame**. `vocabulary.md` now carries *frame*, *frame number* and *framing*, and the renames went through documents, comments and tests in one change, as that document requires |
 | `runtime.md`'s *peak of two puppets resident*, which `WARM-5` cites, is reachable by no assertion — resident bytes is a budget in `platform.md` and not one of its counted quantities, so it is observable only in the soak | Stated inside the `WARM-5` row rather than left to be rediscovered. The decision of whether to count it is S6's |
 
 **Outstanding, and what a fresh session should route:**
@@ -594,15 +594,9 @@ it is right now*.
   the corpus has no such pair — `rigged:<change>` variants are different files differing by one
   change. The test uses `rigged:masked-pair` and says so; if the row means same-path-rewritten,
   nothing covers it.
-- **Three names for the frame's number, and `framing` has no vocabulary row.** `runtime.md` says
-  *frame number*, `platform-acceptance.md` says *frame count*, the API says `Frame::number()`;
-  and `Framing` is now a public type and a term in a settled design document with no row in
-  [vocabulary.md](../vocabulary.md). [CLAUDE.md](../../CLAUDE.md) makes a new term the owner's,
-  settled before it appears in code — this one appeared first. **The owner's, not an
-  implementer's.**
 - **`WARM-4`'s *no frame is skipped* is undefined.** Read as the frame number advancing by
   exactly one per presented frame plus every recorded frame reaching `present`. `LOOP-5`'s *the
-  frame count still advances* is the nearest definition; a cross-reference would settle it
+  frame number still advances* is the nearest definition; a cross-reference would settle it
   without adding one.
 
 **Traps:**

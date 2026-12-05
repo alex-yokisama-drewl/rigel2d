@@ -95,7 +95,7 @@ every cycle. Each entry carries its provenance. See README.md.
 
 ### Live never stops rendering
 
-- **No dialog or error state stops the frame counter advancing** — `judgment`
+- **No dialog or error state stops the frame number advancing** — `judgment`
   → `test`.
   Seeded at planning, 2026-11-26.
 - **The render surface's structure contains nothing but the render target, in every error state** — `judgment`
