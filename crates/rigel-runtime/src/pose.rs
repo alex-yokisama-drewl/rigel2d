@@ -745,23 +745,19 @@ impl Pose {
 /// produced it: valid until the next [`crate::Runtime::advance`].
 #[derive(Clone, Copy)]
 pub struct PosedTree<'pose> {
-    // Read by every accessor below once they are implemented; today each is an
-    // `unimplemented!()` and nothing touches it. The allow goes with the last
-    // of them (task 4 of `docs/wip/s5-render-stage.md`).
-    #[allow(dead_code)]
     pose: &'pose Pose,
 }
 
 impl<'pose> PosedTree<'pose> {
     /// Which frame this pose is, as [`Pose::frame`] reports it.
     pub fn frame(&self) -> u64 {
-        unimplemented!()
+        self.pose.frame()
     }
 
     /// A node's final transform, as [`Pose::transform`] gives it: stage 5's
     /// affine matrix, finite on every path.
-    pub fn transform(&self, _node: NodeHandle) -> AccumulatedTransform {
-        unimplemented!()
+    pub fn transform(&self, node: NodeHandle) -> AccumulatedTransform {
+        self.pose.transform(node)
     }
 
     /// A node's evaluated geometry in puppet space, as [`Pose::vertices`] gives
@@ -769,21 +765,21 @@ impl<'pose> PosedTree<'pose> {
     ///
     /// **Evaluated, not rest.** What a mask restricts by is this
     /// (`DRAW-6`), and the two agree at the neutral keypoint and nowhere else.
-    pub fn vertices(&self, _node: NodeHandle) -> &'pose [[f32; 2]] {
-        unimplemented!()
+    pub fn vertices(&self, node: NodeHandle) -> &'pose [[f32; 2]] {
+        self.pose.vertices(node)
     }
 
     /// A node's composed opacity, as [`Pose::opacity`] gives it. Always inside
     /// `[0, 1]`, and `1` for a kind that carries none.
-    pub fn opacity(&self, _node: NodeHandle) -> f32 {
-        unimplemented!()
+    pub fn opacity(&self, node: NodeHandle) -> f32 {
+        self.pose.opacity(node)
     }
 
     /// A node's blend mode, as [`Pose::blend_mode`] gives it. Never
     /// [`rigel_format::BlendMode::Unfamiliar`] — a token this build has never
     /// heard of resolved to `normal` at install (`DRAW-14`).
-    pub fn blend_mode(&self, _node: NodeHandle) -> &'pose BlendMode {
-        unimplemented!()
+    pub fn blend_mode(&self, node: NodeHandle) -> &'pose BlendMode {
+        self.pose.blend_mode(node)
     }
 }
 

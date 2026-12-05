@@ -88,9 +88,67 @@ impl FrameCounters {
     /// no commands: `CNT-1`'s *none is absent, and none reads zero merely
     /// because nothing was submitted* is the difference between a counter that
     /// gates and one that holds forever because hosted CI has no GPU.
-    pub fn of(_frame: &super::Frame<'_>) -> FrameCounters {
-        unimplemented!()
+    pub fn of(frame: &super::Frame<'_>) -> FrameCounters {
+        use super::Command;
+
+        let mut counters = FrameCounters::default();
+        let mut shaded = 0.0f64;
+        // What the preceding **draw** bound. A composition back is a draw, so
+        // it joins this run rather than sitting outside it
+        // (`docs/runtime.md`, *Counters are the requirement*).
+        let mut previous: Option<Bound> = None;
+
+        for command in frame.commands() {
+            let bound = match command {
+                Command::Open(_) => {
+                    counters.offscreen_passes += 1;
+                    continue;
+                }
+                Command::Draw(draw) => {
+                    shaded += f64::from(draw.bounds.area());
+                    Bound {
+                        pipeline: (draw.puppet, draw.state.0 as u64),
+                        // A part's texture, tagged apart from a pass's target
+                        // so that the two can never be read as the same bind.
+                        texture: (0, draw.puppet, draw.texture.0 as u64),
+                        target: draw.target,
+                    }
+                }
+                Command::Compose(compose) => {
+                    shaded += f64::from(compose.bounds.area());
+                    Bound {
+                        pipeline: (compose.puppet, compose.state.0 as u64),
+                        // What a composition binds is the buffer it reads.
+                        texture: (1, compose.puppet, u64::from(compose.source.0)),
+                        target: compose.target,
+                    }
+                }
+            };
+
+            counters.draw_calls += 1;
+            counters.state_changes += match previous {
+                // The first draw of a frame counts all three.
+                None => 3,
+                Some(before) => {
+                    u64::from(bound.pipeline != before.pipeline)
+                        + u64::from(bound.texture != before.texture)
+                        + u64::from(bound.target != before.target)
+                }
+            };
+            previous = Some(bound);
+        }
+
+        counters.estimated_shaded_pixels = shaded as u64;
+        counters
     }
+}
+
+/// What one draw of a frame binds, for the state-change count.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Bound {
+    pipeline: (super::PuppetHandle, u64),
+    texture: (u8, super::PuppetHandle, u64),
+    target: super::Target,
 }
 
 /// What the backend has done since it was made.

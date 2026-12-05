@@ -58,7 +58,7 @@ pub mod state;
 pub mod stream;
 pub mod surface;
 
-use rigel_format::Id;
+use rigel_format::{BindingKind, BlendMode, Id, NodeBody};
 
 use crate::handle::{NodeHandle, TextureHandle};
 use crate::pose::PosedTree;
@@ -107,14 +107,120 @@ pub use surface::{
 ///   became `normal` at install, which keeps a string comparison out of the
 ///   frame loop and adds nothing to the prepared set (`DRAW-14`, `WARM-3`).
 #[derive(Debug)]
-// Every field is read once the accessors below are implemented; the allow goes
-// with the last of them (task 4 of `docs/wip/s5-render-stage.md`).
-#[allow(dead_code)]
 pub struct PreparedPuppet {
+    /// The frame, as the puppet alone fixes it: every command in order, with
+    /// everything on it that a pose cannot change.
+    ///
+    /// **This is where *a draw is a function of the puppet* is paid for.**
+    /// Recording a frame walks this and fills in the pose-dependent half, so a
+    /// build cannot make a per-frame decision about what to emit without first
+    /// abandoning this structure (`DRAW-15`, `DRAW-16`).
+    plan: Vec<Planned>,
     /// The render configurations this puppet can reach, each once.
     prepared: Vec<RenderState>,
-    /// The distinct textures its drawn parts reference, each once.
-    textures: Vec<TextureHandle>,
+    /// The distinct textures its drawn parts and its mask parts reference.
+    textures: Vec<Id>,
+    /// The same list as handles, so that [`PreparedPuppet::textures`] can hand
+    /// back a slice rather than build one.
+    texture_handles: Vec<TextureHandle>,
+    /// Every planned mask entry, flat; a planned draw or composition names a
+    /// run.
+    masks: Vec<PlannedMask>,
+    /// Every mask part's triangles, flat, so that recording one is a copy
+    /// rather than a reach back into the puppet.
+    triangles: Vec<[u32; 3]>,
+    /// The nodes this puppet draws, in draw order.
+    draw_order: Vec<NodeHandle>,
+    /// How many placed vertices one frame of this puppet writes: its drawn
+    /// parts' meshes, plus a mask part's mesh once per entry naming it.
+    vertices: usize,
+    /// How many offscreen buffers one frame of this puppet opens.
+    offscreen: u16,
+}
+
+/// One planned mask entry: the reference, resolved, and the geometry it will
+/// restrict by.
+#[derive(Clone, Copy, Debug)]
+struct PlannedMask {
+    source: NodeHandle,
+    invert: bool,
+    triangles: Span,
+}
+
+/// One planned command. The same three shapes as [`Command`], carrying what
+/// install knew and leaving out what only a frame can supply.
+#[derive(Clone, Copy, Debug)]
+enum Planned {
+    Open {
+        node: NodeHandle,
+        target: u16,
+        into: u16,
+    },
+    Draw {
+        node: NodeHandle,
+        target: u16,
+        texture: TextureHandle,
+        state: RenderStateHandle,
+        masks: Span,
+    },
+    Compose {
+        node: NodeHandle,
+        source: u16,
+        target: u16,
+        state: RenderStateHandle,
+        masks: Span,
+    },
+}
+
+/// What a node kind does to a frame.
+///
+/// **Exhaustive, with no wildcard arm**, so that a node kind added to the
+/// format fails to compile here rather than quietly drawing nothing. A kind
+/// that draws and is silently skipped loses art on a stream and is invisible to
+/// every criterion written against the kinds that exist.
+enum Role {
+    /// Draws a mesh with a texture: a part.
+    Draws,
+    /// Renders its children to a buffer, unless install flattened it.
+    Groups,
+    /// Contributes nothing of its own to the frame, and is transparent to draw
+    /// order (`DRAW-1`).
+    Nothing,
+}
+
+fn role(body: &NodeBody) -> Role {
+    match body {
+        NodeBody::Part(_) => Role::Draws,
+        NodeBody::Composite(_) => Role::Groups,
+        NodeBody::Cage(_) | NodeBody::ChainDeformer(_) | NodeBody::Physics(_) => Role::Nothing,
+    }
+}
+
+/// The mesh a node owns, for the kinds that own one a frame reads.
+///
+/// Exhaustive for the reason [`role`] is. A cage owns points, but they are a
+/// deformer's control grid rather than anything drawn or masked with.
+fn drawn_mesh(body: &NodeBody) -> Option<&rigel_format::Mesh> {
+    match body {
+        NodeBody::Part(part) => Some(&part.mesh),
+        NodeBody::Cage(_)
+        | NodeBody::ChainDeformer(_)
+        | NodeBody::Composite(_)
+        | NodeBody::Physics(_) => None,
+    }
+}
+
+/// One step of the install-time walk.
+enum Step {
+    Enter {
+        node: NodeHandle,
+        target: u16,
+    },
+    Close {
+        node: NodeHandle,
+        buffer: u16,
+        into: u16,
+    },
 }
 
 impl PreparedPuppet {
@@ -125,8 +231,219 @@ impl PreparedPuppet {
     /// built on handles: every reference a frame carries was resolved once,
     /// here, and nothing in the frame loop resolves anything
     /// ([I3](../../../docs/invariants.md), `CNT-4`).
-    pub fn of(_runtime: &Runtime) -> PreparedPuppet {
-        unimplemented!()
+    pub fn of(runtime: &Runtime) -> PreparedPuppet {
+        let resolved = runtime.resolved();
+        let puppet = runtime.puppet();
+        let count = resolved.nodes.len();
+
+        // The parts some node names as a mask. A part that defines a region is
+        // not itself drawn (`DRAW-9`), so this is read before the walk rather
+        // than discovered during it.
+        let mut is_mask_source = vec![false; count];
+        for node in &puppet.nodes {
+            for mask in node.body.masks() {
+                if let Some(source) = runtime.node(mask.source) {
+                    is_mask_source[source.0] = true;
+                }
+            }
+        }
+
+        // Children in the tree's **stored order**, which is draw order
+        // (`DRAW-1`). The resolved nodes are in the file's own order, so an
+        // index walk gives the stored order without sorting anything.
+        let mut children: Vec<Vec<NodeHandle>> = vec![Vec::new(); count];
+        let mut roots: Vec<NodeHandle> = Vec::new();
+        for at in 0..count {
+            match resolved.nodes[at].parent {
+                Some(parent) => children[parent.0].push(NodeHandle(at)),
+                None => roots.push(NodeHandle(at)),
+            }
+        }
+
+        let mut prepared = PreparedPuppet {
+            plan: Vec::new(),
+            prepared: Vec::new(),
+            textures: Vec::new(),
+            texture_handles: Vec::new(),
+            masks: Vec::new(),
+            triangles: Vec::new(),
+            draw_order: Vec::new(),
+            vertices: 0,
+            offscreen: 0,
+        };
+
+        let mut stack: Vec<Step> = roots
+            .iter()
+            .rev()
+            .map(|node| Step::Enter {
+                node: *node,
+                target: SURFACE,
+            })
+            .collect();
+
+        while let Some(step) = stack.pop() {
+            match step {
+                Step::Enter { node, target } => {
+                    let body = &puppet.nodes[node.0].body;
+                    let part = matches!(role(body), Role::Draws);
+                    let open =
+                        matches!(role(body), Role::Groups) && !prepared.flattened(runtime, node);
+                    let inner = if open {
+                        prepared.offscreen += 1;
+                        let buffer = prepared.offscreen;
+                        prepared.plan.push(Planned::Open {
+                            node,
+                            target: buffer,
+                            into: target,
+                        });
+                        // Pushed before the children, so it pops after them.
+                        stack.push(Step::Close {
+                            node,
+                            buffer,
+                            into: target,
+                        });
+                        buffer
+                    } else {
+                        // A part that defines a region is not itself drawn
+                        // (`DRAW-9`).
+                        if part && !is_mask_source[node.0] {
+                            let state = prepared.state_for(runtime, node, target);
+                            let texture = prepared.texture_for(runtime, node);
+                            let masks = prepared.plan_masks(runtime, node);
+                            prepared.plan.push(Planned::Draw {
+                                node,
+                                target,
+                                texture,
+                                state,
+                                masks,
+                            });
+                            prepared.draw_order.push(node);
+                            prepared.vertices += resolved.nodes[node.0].vertices;
+                        }
+                        target
+                    };
+                    for child in children[node.0].iter().rev() {
+                        stack.push(Step::Enter {
+                            node: *child,
+                            target: inner,
+                        });
+                    }
+                }
+                Step::Close { node, buffer, into } => {
+                    let state = prepared.state_for(runtime, node, into);
+                    let masks = prepared.plan_masks(runtime, node);
+                    prepared.plan.push(Planned::Compose {
+                        node,
+                        source: buffer,
+                        target: into,
+                        state,
+                        masks,
+                    });
+                }
+            }
+        }
+
+        prepared
+    }
+
+    /// Whether a composite has nothing for an offscreen pass to do.
+    ///
+    /// *Can reach* is read from the puppet and never from what a frame holds:
+    /// an opacity is drivable, so a composite carrying an `opacity` binding can
+    /// reach a value below one whatever this frame's is, and one carrying none
+    /// and storing exactly one can never leave it
+    /// (`docs/evaluation.md`, *A composite is flattened at install, or never*;
+    /// `DRAW-16`).
+    fn flattened(&self, runtime: &Runtime, node: NodeHandle) -> bool {
+        let resolved = runtime.resolved();
+        let stored = &runtime.puppet().nodes[node.0];
+        let drivable = resolved.nodes[node.0]
+            .bindings
+            .iter()
+            .any(|at| resolved.bindings[*at].kind == BindingKind::Opacity);
+        stored.body.masks().is_empty()
+            && resolved.blend_modes[node.0] == BlendMode::Normal
+            && resolved.rest_opacity[node.0] == 1.0
+            && !drivable
+    }
+
+    /// The handle for one node's render configuration, adding it to the
+    /// prepared set the first time that configuration is reached.
+    fn state_for(&mut self, runtime: &Runtime, node: NodeHandle, target: u16) -> RenderStateHandle {
+        let state = RenderState {
+            blend: runtime.resolved().blend_modes[node.0].clone(),
+            masked: !runtime.puppet().nodes[node.0].body.masks().is_empty(),
+            target: if target == SURFACE {
+                TargetKind::Surface
+            } else {
+                TargetKind::Offscreen
+            },
+        };
+        match self.prepared.iter().position(|held| *held == state) {
+            Some(at) => RenderStateHandle(at),
+            None => {
+                self.prepared.push(state);
+                RenderStateHandle(self.prepared.len() - 1)
+            }
+        }
+    }
+
+    /// The handle for the texture a part references, adding it to the distinct
+    /// list the first time it is referenced.
+    fn texture_for(&mut self, runtime: &Runtime, node: NodeHandle) -> TextureHandle {
+        let id = match &runtime.puppet().nodes[node.0].body {
+            NodeBody::Part(part) => part.texture,
+            // A kind that draws no mesh references no texture. Exhaustive for
+            // the reason [`role`] is.
+            NodeBody::Cage(_)
+            | NodeBody::ChainDeformer(_)
+            | NodeBody::Composite(_)
+            | NodeBody::Physics(_) => Id::NONE,
+        };
+        match self.textures.iter().position(|held| *held == id) {
+            Some(at) => TextureHandle(at),
+            None => {
+                self.textures.push(id);
+                self.texture_handles
+                    .push(TextureHandle(self.textures.len() - 1));
+                TextureHandle(self.textures.len() - 1)
+            }
+        }
+    }
+
+    /// One node's masks, resolved and planned.
+    fn plan_masks(&mut self, runtime: &Runtime, node: NodeHandle) -> Span {
+        let start = self.masks.len();
+        let stored: Vec<rigel_format::Mask> = runtime.puppet().nodes[node.0].body.masks().to_vec();
+        for mask in stored {
+            // Resolved by identifier, once, here: what remains per frame is a
+            // lookup (`DRAW-7`, `LOOP-3`). A reference that names nothing is
+            // the incidental-reference case and leaves the node unmasked.
+            let Some(source) = runtime.node(mask.source) else {
+                continue;
+            };
+            // A mask names a **part** and never a composite or a deformer
+            // (`MASK-4`), so a source of any other kind restricts nothing —
+            // which is the incidental case rather than a refusal.
+            let triangles = match drawn_mesh(&runtime.puppet().nodes[source.0].body) {
+                Some(mesh) => {
+                    let at = self.triangles.len();
+                    self.triangles.extend_from_slice(&mesh.triangles);
+                    Span::between(at, self.triangles.len())
+                }
+                None => Span::EMPTY,
+            };
+            self.masks.push(PlannedMask {
+                source,
+                invert: mask.invert,
+                triangles,
+            });
+            self.vertices += runtime.resolved().nodes[source.0].vertices;
+            // A mask part's own artwork reaches the device too: its alpha is
+            // what a soft-edged mask restricts by.
+            self.texture_for(runtime, source);
+        }
+        Span::between(start, self.masks.len())
     }
 
     /// Every render configuration this puppet can reach, each once.
@@ -137,12 +454,12 @@ impl PreparedPuppet {
     /// completely, blow the puppet-load budget, and be invisible to every other
     /// criterion in that section.
     pub fn prepared(&self) -> &[RenderState] {
-        unimplemented!()
+        &self.prepared
     }
 
     /// One prepared configuration, as a [`Draw`] or a [`Compose`] names it.
-    pub fn render_state(&self, _state: RenderStateHandle) -> &RenderState {
-        unimplemented!()
+    pub fn render_state(&self, state: RenderStateHandle) -> &RenderState {
+        &self.prepared[state.0]
     }
 
     /// The distinct textures this puppet's drawn parts reference.
@@ -153,7 +470,7 @@ impl PreparedPuppet {
     /// decoded nor uploaded (`docs/concerns/performance.md`, *Memory and
     /// loading*).
     pub fn textures(&self) -> &[TextureHandle] {
-        unimplemented!()
+        &self.texture_handles
     }
 
     /// The identifier of the texture a handle resolves to, so that a backend
@@ -162,8 +479,8 @@ impl PreparedPuppet {
     /// The one place this crate goes back from a handle to an identifier on
     /// the render path, and it is load-path work: a backend asks once, while
     /// uploading, never per frame ([I3](../../../docs/invariants.md)).
-    pub fn texture_id(&self, _texture: TextureHandle) -> Id {
-        unimplemented!()
+    pub fn texture_id(&self, texture: TextureHandle) -> Id {
+        self.textures[texture.0]
     }
 
     /// Which nodes this puppet draws, in draw order.
@@ -173,7 +490,7 @@ impl PreparedPuppet {
     /// drawn sequence are different sequences, and `DRAW-1` fails against a
     /// correct build if the walk is taken whole.
     pub fn draw_order(&self) -> &[NodeHandle] {
-        unimplemented!()
+        &self.draw_order
     }
 }
 
@@ -211,31 +528,71 @@ impl PreparedPuppet {
 /// which is the shape [`Pose`](crate::Pose) already takes. `CNT-5` counts
 /// allocations from the **first** presented frame, so a buffer grown on frame
 /// one is a failure and not a warm-up.
-// Every field is read once the methods below are implemented; see
-// `PreparedPuppet` for when the allow goes.
-#[allow(dead_code)]
 pub struct RenderStage {
     /// The frame being recorded, in order.
-    commands: Vec<Command>,
+    pub(crate) commands: Vec<Command>,
     /// Placed geometry, which a [`Draw`]'s and a [`MaskEntry`]'s spans index.
-    geometry: Vec<[f32; 2]>,
+    pub(crate) geometry: Vec<[f32; 2]>,
     /// Resolved masks, which a [`Draw`]'s and a [`Compose`]'s spans index.
-    masks: Vec<MaskEntry>,
+    pub(crate) masks: Vec<MaskEntry>,
     /// What the application supplied for the frame being recorded.
     ///
     /// `Option` because a stage that has recorded no frame has no framing, and
     /// **not** so that one can be defaulted: there is no value here the runtime
     /// chose (`CONV-9`).
-    framing: Option<Framing>,
+    pub(crate) framing: Option<Framing>,
     /// How many frames have been begun.
-    frames: u64,
+    pub(crate) frames: u64,
     counters: StageCounters,
+    /// Every mask part's triangles, copied in beside its placed vertices.
+    pub(crate) triangles: Vec<[u32; 3]>,
+    /// One bounding-box accumulator per target of the frame being recorded,
+    /// index zero being the surface.
+    ///
+    /// What an offscreen pass contributes to *estimated shaded pixels* is the
+    /// **used region** of its target — the box of what was drawn into it — so
+    /// the box has to be accumulated while the draws inside the pass are
+    /// recorded and read when it is composited back.
+    target_bounds: Vec<Bounds>,
+    /// How many puppets have been recorded into the frame being recorded.
+    recorded: u16,
+    /// The next offscreen buffer number this frame, so that two puppets'
+    /// passes never collide.
+    next_target: u16,
+    /// What [`RenderStage::reserve_for`] has been told to hold.
+    required: Required,
+}
+
+/// What the buffers must hold for every puppet the stage has been reserved
+/// for, so that no frame grows one (`CNT-5`).
+#[derive(Clone, Copy, Debug, Default)]
+struct Required {
+    commands: usize,
+    geometry: usize,
+    masks: usize,
+    triangles: usize,
+    targets: usize,
 }
 
 impl RenderStage {
     /// A stage with no frame recorded and nothing reserved.
     pub fn new() -> RenderStage {
-        unimplemented!()
+        RenderStage {
+            commands: Vec::new(),
+            geometry: Vec::new(),
+            masks: Vec::new(),
+            framing: None,
+            frames: 0,
+            counters: StageCounters::default(),
+            triangles: Vec::new(),
+            target_bounds: vec![Bounds::EMPTY],
+            recorded: 0,
+            next_target: 1,
+            required: Required {
+                targets: 1,
+                ..Required::default()
+            },
+        }
     }
 
     /// Size the frame buffers so that recording this puppet allocates nothing.
@@ -249,8 +606,21 @@ impl RenderStage {
     /// Reserving for a puppet twice is not an error and reserves nothing
     /// further; capacity is never given back, so a replace that reserves for
     /// the new puppet before releasing the old one allocates once at most.
-    pub fn reserve_for(&mut self, _prepared: &PreparedPuppet) {
-        unimplemented!()
+    pub fn reserve_for(&mut self, prepared: &PreparedPuppet) {
+        self.required.commands += prepared.plan.len();
+        self.required.geometry += prepared.vertices;
+        self.required.masks += prepared.masks.len();
+        self.required.triangles += prepared.triangles.len();
+        self.required.targets += prepared.offscreen as usize;
+
+        reserve(&mut self.commands, self.required.commands);
+        reserve(&mut self.geometry, self.required.geometry);
+        reserve(&mut self.masks, self.required.masks);
+        reserve(&mut self.triangles, self.required.triangles);
+        // Length rather than capacity: the accumulators are indexed by target
+        // number, so they have to exist before the first pass writes one.
+        self.target_bounds
+            .resize(self.required.targets, Bounds::EMPTY);
     }
 
     /// Begin a frame: the stream is emptied and the framing fixed.
@@ -260,8 +630,16 @@ impl RenderStage {
     /// overload that omits it and no remembered value from last frame — a
     /// default transform used when the application supplies none is a camera
     /// with the question begged (`CONV-9`).
-    pub fn begin_frame(&mut self, _framing: Framing) {
-        unimplemented!()
+    pub fn begin_frame(&mut self, framing: Framing) {
+        self.commands.clear();
+        self.geometry.clear();
+        self.masks.clear();
+        self.triangles.clear();
+        self.target_bounds.fill(Bounds::EMPTY);
+        self.framing = Some(framing);
+        self.recorded = 0;
+        self.next_target = 1;
+        self.frames += 1;
     }
 
     /// Record one installed puppet's commands into the frame being recorded.
@@ -279,8 +657,142 @@ impl RenderStage {
     /// what reaches a frame, and both originate in a loaded puppet — which is
     /// how [I2](../../../docs/invariants.md) is structural here rather than
     /// observed in the states somebody thought of (`SURF-2`).
-    pub fn record(&mut self, _prepared: &PreparedPuppet, _posed: PosedTree<'_>) -> PuppetHandle {
-        unimplemented!()
+    pub fn record(&mut self, prepared: &PreparedPuppet, posed: PosedTree<'_>) -> PuppetHandle {
+        let framing = self
+            .framing
+            .expect("a frame was begun; there is no other way to record into one");
+        let puppet = PuppetHandle(self.recorded);
+        self.recorded += 1;
+        // Each puppet's planned buffer numbers are its own, counted from one.
+        // Shifting them by what the frame has already opened is what lets two
+        // puppets share a frame without their passes colliding (`SURF-4`).
+        let shift = self.next_target - 1;
+        self.next_target += prepared.offscreen;
+        // A caller that skipped [`RenderStage::reserve_for`] gets its buffers
+        // grown here rather than a panic mid-frame: an allocation is a slope
+        // and a frame that does not render is a cliff
+        // ([I2](../../../docs/invariants.md)). `CNT-5` is what keeps the
+        // reserved path the one that runs.
+        if self.target_bounds.len() < self.next_target as usize {
+            self.target_bounds
+                .resize(self.next_target as usize, Bounds::EMPTY);
+        }
+
+        for planned in &prepared.plan {
+            match *planned {
+                Planned::Open { node, target, into } => {
+                    let target = Target::offscreen(target + shift);
+                    self.target_bounds[target.index()] = Bounds::EMPTY;
+                    self.commands.push(Command::Open(Pass {
+                        puppet,
+                        node,
+                        target,
+                        into: shifted(into, shift),
+                        extent: framing.extent,
+                    }));
+                }
+                Planned::Draw {
+                    node,
+                    target,
+                    texture,
+                    state,
+                    masks,
+                } => {
+                    let target = shifted(target, shift);
+                    let (geometry, bounds) = self.place(&framing, &posed, node);
+                    let masks = self.record_masks(&framing, &posed, prepared, masks);
+                    self.target_bounds[target.index()].merge(bounds);
+                    // One indexed read per drawn part, never a scan of the
+                    // texture list or of the prepared set (`LOOP-2`).
+                    self.counters.lookup_iterations += 1;
+                    self.commands.push(Command::Draw(Draw {
+                        puppet,
+                        node,
+                        target,
+                        texture,
+                        state,
+                        opacity: posed.opacity(node),
+                        masks,
+                        geometry,
+                        bounds: bounds.settled(),
+                    }));
+                }
+                Planned::Compose {
+                    node,
+                    source,
+                    target,
+                    state,
+                    masks,
+                } => {
+                    let source = Target::offscreen(source + shift);
+                    let target = shifted(target, shift);
+                    let masks = self.record_masks(&framing, &posed, prepared, masks);
+                    let used = self.target_bounds[source.index()];
+                    self.target_bounds[target.index()].merge(used);
+                    self.commands.push(Command::Compose(Compose {
+                        puppet,
+                        node,
+                        source,
+                        target,
+                        state,
+                        opacity: posed.opacity(node),
+                        masks,
+                        bounds: used.settled(),
+                    }));
+                }
+            }
+        }
+        puppet
+    }
+
+    /// One node's evaluated geometry, placed into the frame's buffer.
+    ///
+    /// The two quantities a consumer may place geometry with are the
+    /// accumulated transform and the evaluated vertices, and this reads the
+    /// second of them: [`PosedTree`] offers no other
+    /// (`docs/concerns/security.md`, `DRAW-8`).
+    fn place(
+        &mut self,
+        framing: &Framing,
+        posed: &PosedTree<'_>,
+        node: NodeHandle,
+    ) -> (Span, Bounds) {
+        let start = self.geometry.len();
+        let mut bounds = Bounds::EMPTY;
+        for vertex in posed.vertices(node) {
+            let placed = framing.to_surface.place(*vertex);
+            bounds.hold(placed);
+            self.geometry.push(placed);
+        }
+        (Span::between(start, self.geometry.len()), bounds)
+    }
+
+    /// One node's planned masks, with this frame's evaluated geometry.
+    fn record_masks(
+        &mut self,
+        framing: &Framing,
+        posed: &PosedTree<'_>,
+        prepared: &PreparedPuppet,
+        planned: Span,
+    ) -> Span {
+        let start = self.masks.len();
+        for at in planned.range() {
+            let entry = prepared.masks[at];
+            let (geometry, _) = self.place(framing, posed, entry.source);
+            let triangles = self.triangles.len();
+            self.triangles
+                .extend_from_slice(&prepared.triangles[entry.triangles.range()]);
+            // One indexed read per entry, whatever the puppet's part count
+            // (`LOOP-3`).
+            self.counters.mask_lookup_iterations += 1;
+            self.masks.push(MaskEntry {
+                source: entry.source,
+                invert: entry.invert,
+                geometry,
+                triangles: Span::between(triangles, self.triangles.len()),
+            });
+        }
+        Span::between(start, self.masks.len())
     }
 
     /// The frame recorded so far.
@@ -288,17 +800,37 @@ impl RenderStage {
     /// Borrowed from this stage and valid until the next
     /// [`RenderStage::begin_frame`].
     pub fn frame(&self) -> Frame<'_> {
-        unimplemented!()
+        Frame { stage: self }
     }
 
     /// What recording has cost beyond what the stream shows.
     pub fn counters(&self) -> StageCounters {
-        unimplemented!()
+        self.counters
     }
 }
 
 impl Default for RenderStage {
     fn default() -> RenderStage {
-        unimplemented!()
+        RenderStage::new()
     }
 }
+
+/// A planned buffer number as this frame's target: zero stays the surface.
+fn shifted(target: u16, shift: u16) -> Target {
+    if target == SURFACE {
+        Target::SURFACE
+    } else {
+        Target::offscreen(target + shift)
+    }
+}
+
+/// Grows a buffer's capacity to hold what has been reserved, without touching
+/// what is in it.
+fn reserve<T>(buffer: &mut Vec<T>, required: usize) {
+    if buffer.capacity() < required {
+        buffer.reserve_exact(required - buffer.len());
+    }
+}
+
+/// The planned buffer number of the frame's surface.
+const SURFACE: u16 = 0;

@@ -49,15 +49,33 @@ pub struct Span {
 }
 
 impl Span {
+    /// The empty run, which is what a node carrying no mask and a node with no
+    /// mesh both emit.
+    pub(crate) const EMPTY: Span = Span { start: 0, len: 0 };
+
+    /// A run from a start and an end in one of the stage's buffers.
+    pub(crate) fn between(start: usize, end: usize) -> Span {
+        Span {
+            start: start as u32,
+            len: (end - start) as u32,
+        }
+    }
+
+    /// This run, as a range into the buffer it indexes.
+    pub(crate) fn range(&self) -> std::ops::Range<usize> {
+        let start = self.start as usize;
+        start..start + self.len as usize
+    }
+
     /// How many entries the run holds.
     pub fn len(&self) -> usize {
-        unimplemented!()
+        self.len as usize
     }
 
     /// Whether the run is empty — a draw whose node carries no mask, or a node
     /// with no mesh.
     pub fn is_empty(&self) -> bool {
-        unimplemented!()
+        self.len == 0
     }
 }
 
@@ -76,13 +94,47 @@ pub struct Bounds {
 }
 
 impl Bounds {
+    /// A box holding nothing: the accumulator a pass starts from, and what a
+    /// node with no mesh emits once [`Bounds::settled`] has read it.
+    pub(crate) const EMPTY: Bounds = Bounds {
+        min: [f32::INFINITY; 2],
+        max: [f32::NEG_INFINITY; 2],
+    };
+
+    /// Grows this box to hold a point.
+    pub(crate) fn hold(&mut self, point: [f32; 2]) {
+        self.min = [self.min[0].min(point[0]), self.min[1].min(point[1])];
+        self.max = [self.max[0].max(point[0]), self.max[1].max(point[1])];
+    }
+
+    /// Grows this box to hold another.
+    pub(crate) fn merge(&mut self, other: Bounds) {
+        self.hold(other.min);
+        self.hold(other.max);
+    }
+
+    /// This box as a command carries it: zeroed where nothing was held, so
+    /// that an emitted value is a rectangle rather than a pair of infinities.
+    pub(crate) fn settled(self) -> Bounds {
+        if self.min[0] > self.max[0] || self.min[1] > self.max[1] {
+            Bounds {
+                min: [0.0, 0.0],
+                max: [0.0, 0.0],
+            }
+        } else {
+            self
+        }
+    }
+
     /// This box's area in target pixels.
     ///
     /// Zero for a box with no extent — a node with no mesh, or geometry
     /// collapsed by a deformer driven to zero — which is a draw that shades
     /// nothing and is still a draw (`DRAW-15`).
     pub fn area(&self) -> f32 {
-        unimplemented!()
+        let width = (self.max[0] - self.min[0]).max(0.0);
+        let height = (self.max[1] - self.min[1]).max(0.0);
+        width * height
     }
 }
 
@@ -120,9 +172,19 @@ impl Target {
     /// The surface the frame is presented on.
     pub const SURFACE: Target = Target(0);
 
+    /// One offscreen buffer of a frame, numbered from one.
+    pub(crate) fn offscreen(at: u16) -> Target {
+        Target(at)
+    }
+
+    /// This target as an index into the stage's per-target accumulators.
+    pub(crate) fn index(&self) -> usize {
+        self.0 as usize
+    }
+
     /// Whether this is the frame's surface.
     pub fn is_surface(&self) -> bool {
-        unimplemented!()
+        self.0 == Target::SURFACE.0
     }
 }
 
@@ -152,6 +214,35 @@ pub struct MaskEntry {
     /// Evaluated and not rest (`DRAW-6`): the two agree at the neutral keypoint
     /// and nowhere else, which is the failure a rigger sees only in motion.
     pub geometry: Span,
+    /// The mask part's triangles, as [`Restriction::admits`] needs them.
+    ///
+    /// Vertices alone do not say what a mesh covers, and a bounding box is not
+    /// the same region: it agrees with the four square fixtures and
+    /// over-admits on every mesh that is not a rectangle. Copied into the
+    /// frame beside the placed vertices, which costs a mask part's index count
+    /// and nothing per drawn part.
+    pub triangles: Span,
+}
+
+/// Whether a point in target pixels lies within a mesh.
+///
+/// The half-plane test over each triangle, with no orientation assumed: a
+/// mirrored part's triangles wind the other way and a rule reading one winding
+/// would admit nothing there. A point on an edge is inside, which no committed
+/// sample sits on.
+fn covers(point: [f32; 2], vertices: &[[f32; 2]], triangles: &[[u32; 3]]) -> bool {
+    triangles.iter().any(|triangle| {
+        let corners = triangle.map(|at| vertices.get(at as usize).copied().unwrap_or([0.0, 0.0]));
+        let side = |a: [f32; 2], b: [f32; 2]| {
+            (b[0] - a[0]) * (point[1] - a[1]) - (b[1] - a[1]) * (point[0] - a[0])
+        };
+        let sides = [
+            side(corners[0], corners[1]),
+            side(corners[1], corners[2]),
+            side(corners[2], corners[0]),
+        ];
+        !(sides.iter().any(|&s| s < 0.0) && sides.iter().any(|&s| s > 0.0))
+    })
 }
 
 /// Where a node draws, as the frame emitted it.
@@ -161,11 +252,11 @@ pub struct MaskEntry {
 /// correct on every fixture carrying one mask.
 #[derive(Clone, Copy)]
 pub struct Restriction<'frame> {
-    #[allow(dead_code)] // Read once the accessors below are implemented.
     masks: &'frame [MaskEntry],
     /// The frame's whole geometry buffer, which each entry's own span indexes.
-    #[allow(dead_code)]
     geometry: &'frame [[f32; 2]],
+    /// The frame's whole mask-triangle buffer, likewise.
+    triangles: &'frame [[u32; 3]],
 }
 
 impl<'frame> Restriction<'frame> {
@@ -173,7 +264,7 @@ impl<'frame> Restriction<'frame> {
     /// them. Empty for a node no mask names, which draws unrestricted
     /// (`DRAW-7`).
     pub fn masks(&self) -> &'frame [MaskEntry] {
-        unimplemented!()
+        self.masks
     }
 
     /// Whether a point in **target pixels** is admitted.
@@ -187,8 +278,22 @@ impl<'frame> Restriction<'frame> {
     /// alpha matters — is a claim about values, and this project asserts on
     /// structure and never on pixels: `DRAW-12`'s half that needs a person is a
     /// gate for exactly that reason.
-    pub fn admits(&self, _point: [f32; 2]) -> bool {
-        unimplemented!()
+    pub fn admits(&self, point: [f32; 2]) -> bool {
+        if self.masks.is_empty() {
+            return true;
+        }
+        self.masks.iter().any(|entry| {
+            let covers = covers(
+                point,
+                &self.geometry[entry.geometry.range()],
+                &self.triangles[entry.triangles.range()],
+            );
+            // Each entry's **own** inversion, applied before the union.
+            // Inverting the composed restriction instead agrees whenever a
+            // node carries exactly one mask and disagrees on every node
+            // carrying two (`DRAW-11`).
+            covers != entry.invert
+        })
     }
 }
 
@@ -340,17 +445,26 @@ impl Command {
     /// The walk and the drawn sequence are different sequences and every
     /// ordering criterion depends on the difference (`DRAW-1`).
     pub fn as_draw(&self) -> Option<&Draw> {
-        unimplemented!()
+        match self {
+            Command::Draw(draw) => Some(draw),
+            Command::Open(_) | Command::Compose(_) => None,
+        }
     }
 
     /// This command as an opening pass.
     pub fn as_pass(&self) -> Option<&Pass> {
-        unimplemented!()
+        match self {
+            Command::Open(pass) => Some(pass),
+            Command::Draw(_) | Command::Compose(_) => None,
+        }
     }
 
     /// This command as a composition back into an enclosing target.
     pub fn as_compose(&self) -> Option<&Compose> {
-        unimplemented!()
+        match self {
+            Command::Compose(compose) => Some(compose),
+            Command::Open(_) | Command::Draw(_) => None,
+        }
     }
 }
 
@@ -366,8 +480,7 @@ impl Command {
 /// of, and the absence of a command binds the states nobody did
 /// ([I2](../../../../docs/invariants.md)).
 pub struct Frame<'stage> {
-    #[allow(dead_code)] // Read once the accessors below are implemented.
-    stage: &'stage super::RenderStage,
+    pub(crate) stage: &'stage super::RenderStage,
 }
 
 impl<'stage> Frame<'stage> {
@@ -377,12 +490,14 @@ impl<'stage> Frame<'stage> {
     /// frame is produced even when there is nothing to draw, because an early
     /// return on that path stops the stream rather than showing an empty one.
     pub fn number(&self) -> u64 {
-        unimplemented!()
+        self.stage.frames
     }
 
     /// What the application supplied for this frame.
     pub fn framing(&self) -> super::Framing {
-        unimplemented!()
+        self.stage
+            .framing
+            .expect("a frame has been begun, which is the only way to reach one")
     }
 
     /// The stream, in order.
@@ -393,12 +508,12 @@ impl<'stage> Frame<'stage> {
     /// invisible on a puppet whose parts do not overlap and wrong on every
     /// puppet that does (`DRAW-1`).
     pub fn commands(&self) -> &'stage [Command] {
-        unimplemented!()
+        &self.stage.commands
     }
 
     /// One run of placed geometry.
-    pub fn geometry(&self, _span: Span) -> &'stage [[f32; 2]] {
-        unimplemented!()
+    pub fn geometry(&self, span: Span) -> &'stage [[f32; 2]] {
+        &self.stage.geometry[span.range()]
     }
 
     /// Every placed vertex this frame emitted, in one run.
@@ -407,16 +522,20 @@ impl<'stage> Frame<'stage> {
     /// comparison `SURF-3` and `CONV-4` make — two frames agree when their
     /// commands agree and this agrees.
     pub fn all_geometry(&self) -> &'stage [[f32; 2]] {
-        unimplemented!()
+        &self.stage.geometry
     }
 
     /// The restriction a [`Draw`] or a [`Compose`] carries.
-    pub fn restriction(&self, _span: Span) -> Restriction<'stage> {
-        unimplemented!()
+    pub fn restriction(&self, span: Span) -> Restriction<'stage> {
+        Restriction {
+            masks: &self.stage.masks[span.range()],
+            geometry: &self.stage.geometry,
+            triangles: &self.stage.triangles,
+        }
     }
 
     /// Every mask entry this frame emitted, in one run.
     pub fn all_masks(&self) -> &'stage [MaskEntry] {
-        unimplemented!()
+        &self.stage.masks
     }
 }

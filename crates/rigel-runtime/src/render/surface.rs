@@ -32,7 +32,7 @@ impl Extent {
     /// `u64` because the product of two `u32`s is not a `u32`, and a load limit
     /// bounds a texture rather than a surface.
     pub fn area(&self) -> u64 {
-        unimplemented!()
+        u64::from(self.width) * u64::from(self.height)
     }
 }
 
@@ -72,8 +72,11 @@ impl SurfaceTransform {
     /// The whole of what the stage does with this value, written once so that a
     /// test deriving `CONV-8`'s expectation by hand and the stage placing a
     /// vertex cannot disagree about the convention.
-    pub fn place(&self, _point: [f32; 2]) -> [f32; 2] {
-        unimplemented!()
+    pub fn place(&self, point: [f32; 2]) -> [f32; 2] {
+        [
+            self.linear[0][0] * point[0] + self.linear[1][0] * point[1] + self.translation[0],
+            self.linear[0][1] * point[0] + self.linear[1][1] * point[1] + self.translation[1],
+        ]
     }
 }
 
@@ -173,8 +176,30 @@ impl SurfaceRequirements {
     /// Each refusal names the one field that disagreed, because a message
     /// saying only *unsupported surface* leaves a person to guess which of
     /// three pins the host missed.
-    pub fn accept(_offered: &SurfaceRequirements) -> Result<(), SurfaceRefused> {
-        unimplemented!()
+    pub fn accept(offered: &SurfaceRequirements) -> Result<(), SurfaceRefused> {
+        // A `match` per field, each listing what is accepted and refusing the
+        // rest by name. Not `!=` against `REQUIRED`, which would say only that
+        // something disagreed, and not a wildcard arm, which would silently
+        // accept an inhabitant added later.
+        match offered.format {
+            SurfaceFormat::Bgra8Unorm => {}
+            refused @ (SurfaceFormat::Bgra8UnormSrgb | SurfaceFormat::Other) => {
+                return Err(SurfaceRefused::Format(refused));
+            }
+        }
+        match offered.colour_space {
+            ColourSpace::Srgb => {}
+            refused @ ColourSpace::Unspecified => {
+                return Err(SurfaceRefused::ColourSpace(refused));
+            }
+        }
+        match offered.alpha {
+            AlphaMode::Premultiplied => {}
+            refused @ (AlphaMode::Opaque | AlphaMode::Inherit) => {
+                return Err(SurfaceRefused::Alpha(refused));
+            }
+        }
+        Ok(())
     }
 }
 

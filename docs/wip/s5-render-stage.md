@@ -17,8 +17,12 @@ draws a loaded puppet in a window.
 
 ## Status
 
-**Current task:** 5 — the command stream, and the counters read from it
-**Blocked on:** nothing.
+**Current task:** 5 — the command stream, and the counters read from it. **Built; five
+acceptance tests fail and none of the five looks passable against a correct build.** Each is in
+*Contradicts docs* with what it would take to settle it. The stage itself is complete.
+**Blocked on:** five rulings — see *Contradicts docs*, rows beginning *`conv_1`*, *`draw_7`*,
+*`draw_14`*, *`draw_16`* and *`warm_3`*. The first is a format question and is the only one that
+is not a defect in a test or a fixture.
 
 ---
 
@@ -258,12 +262,22 @@ with no device. Reads only the accumulated transform and the evaluated vertices.
 **Done when:** the counters are produced headlessly on `reference` and `stress`, the `DRAW-`,
 `CNT-` and `LOOP-` criteria pass, and `scripts/test-record.sh` records it. No user gate.
 
+**Built, and 124 of 129 acceptance tests pass** — 37 of the 42 render rows, and all 87 that were
+passing before. The counters are produced headlessly on both workloads, nothing allocates over
+`render-variety` for 200 frames, and the five that fail are recorded in *Contradicts docs*: four
+assert something no correct build can produce, and one turns on a unit no document states.
+
 ### 6. The warm-up pass — `todo`
 Enumerate from puppet data, at load, every blend, mask and composite configuration the loaded
 puppet can reach, and prepare each. **`late-blend` is the fixture that makes this bite** — its
 only `screen` and only mask sit at opacity zero at every neutral keypoint.
 **Done when:** the `WARM-` criteria pass, including that the prepared set is bounded by the puppet
 and not by the format. No user gate.
+
+**Task 5 delivered most of it.** The prepared set is enumerated at load by `PreparedPuppet::of`,
+and `WARM-1`, `WARM-2`, `WARM-6` and `WARM-3`'s first clause pass. What is left here is
+`WARM-3`'s unfamiliar-mode clause — which cannot pass as written, see *Contradicts docs* —
+`WARM-4` and `WARM-5` against a real backend, and `late-blend` once that fixture exists.
 
 ### 7. The wgpu backend submits the stream — `todo`
 Device and queue, the backend pinned on Windows, the noop device used headlessly, `Bgra8Unorm` and
@@ -310,6 +324,17 @@ than deleting it.
 
 Beside them: `Pose::posed_tree` and `PosedTree` in `pose.rs`, `TextureHandle` in `handle.rs`.
 
+*Task 5 — the stage behind the surface.* Every `unimplemented!()` in
+`crates/rigel-runtime/src/render/` and in `PosedTree` is gone. What runs now:
+
+| Piece | What it does |
+|---|---|
+| `PreparedPuppet::of` | Walks the resolved tree once at load and builds the **plan** — every command in order, with the node, target, texture, render state and resolved masks already on it. Decides flattening, enumerates the prepared set, and collects the distinct textures and the mask parts' triangles |
+| `RenderStage::record` | Walks the plan and fills in the pose-dependent half: placed geometry, composed opacity, bounding boxes. No branch in it decides *what* to emit |
+| `FrameCounters::of` | Reads a stream with no backend in the process: draw calls, state changes, offscreen passes, estimated shaded pixels |
+| `Restriction::admits` | The union of a node's mask entries, each entry's own inversion applied first, answered by a half-plane test over the mask part's placed triangles |
+| `SurfaceRequirements::accept` | A `match` per field with no wildcard arm, refusing by naming the field that disagreed |
+
 **Decisions made:**
 
 - **The render stage is handed a `PosedTree` and never a `Pose`.** The unguarded quantities —
@@ -350,6 +375,41 @@ Beside them: `Pose::posed_tree` and `PosedTree` in `pose.rs`, `TextureHandle` in
 - **Heap allocations are in none of the counter structs.** A `#[global_allocator]` is a property
   of a binary and `rigel-runtime` must not know one exists; see *Contradicts docs*.
 
+*Task 5.*
+
+- **The plan is built at install and the frame only fills it in.** *A draw is a function of the
+  puppet, not of the pose* stops being a rule somebody has to remember: there is no place in
+  `record` where a per-frame decision about what to emit could be made without first abandoning
+  the structure. `DRAW-15` and `DRAW-16` fall out of it.
+- **A `Draw` carries the mask part's triangles as well as its placed vertices**, which is a field
+  added to `MaskEntry` since the surface was declared. Vertices alone do not say what a mesh
+  covers, and the bounding box — the alternative, which needs no index buffer — agrees with the
+  four square fixtures and over-admits on every mesh that is not a rectangle. The copy costs a
+  mask part's index count per frame and nothing per drawn part.
+- **`covers` assumes no winding.** A point is inside a triangle when the three half-plane signs
+  do not disagree, which admits both windings and the edge. A rule reading one winding admits
+  nothing on a mirrored part, and a mirror is an ordinary thing for a rig to carry.
+- **A node kind's role is an exhaustive `match`, not a `matches!` chain.** `role` and
+  `drawn_mesh` list every variant of `NodeBody`, so a kind added to the format fails to compile
+  here rather than silently drawing nothing — the shape S4e's review asked for and the reason a
+  defaulting arm is worse than no arm.
+- **`record` grows its target-bounds buffer if the caller skipped `reserve_for`.** An allocation
+  is a slope and a frame that panics is a cliff ([I2](../invariants.md)); `CNT-5` is what keeps
+  the reserved path the one that runs.
+- **Targets are numbered per frame, not per puppet.** Each puppet's plan counts its buffers from
+  one and `record` shifts them by what the frame has already opened, so two puppets in one frame
+  cannot collide (`SURF-4`).
+- **`Runtime::resolved` is a new crate-internal accessor.** The render stage builds its plan from
+  the tree, the masks and the textures **as the install already resolved them**, rather than
+  resolving them a second time from the stored form. It stays `pub(crate)`: a public route to
+  the resolved form is a public route to the indices [I3](../invariants.md) keeps out of a file.
+- **The full mask list is resolved here, not in `resolve.rs`.** `ResolvedNode::mask` holds only
+  the first entry and its own comment defers the list to this stage, so `PreparedPuppet` resolves
+  all of them and `masked:two` and `masked:inverted` have something to read.
+- **`render/shapes.rs` is kept rather than deleted.** The acceptance suite's `DRAW-8` names it as
+  where the structural half is checked — that `PosedTree` offers the two guarded quantities and
+  no route to the unguarded pair — so deleting it would delete half a criterion.
+
 **Contradicts docs:**
 
 - **`docs/requirements/platform.md`, *How this is verified*, lists heap allocations among the
@@ -380,6 +440,51 @@ Beside them: `Pose::posed_tree` and `PosedTree` in `pose.rs`, `TextureHandle` in
   `docs/runtime.md`'s *What the stack settled* describes a failure its own rules now foreclose.**
   Confirmed while reading it for this task; still unrepaired.
 
+*Task 5 — five acceptance tests that cannot pass against a correct build.* `render.rs` was not
+edited and no fixture was changed. Each row says what it would take.
+
+- **`conv_1` — the unit of a node transform's rotation is stated nowhere, and the two sides chose
+  differently.** The runtime treats the stored `rotation` as **radians** (`pose.rs`,
+  `AccumulatedTransform::of`, since S4); `transform-chain`'s test composes its expectation with
+  `.to_radians()`, so it reads the field as **degrees**. `docs/format.md` describes the field and
+  gives no unit; `docs/evaluation.md` fixes the matrix convention and not the unit. Changing the
+  runtime to degrees breaks six S4 unit tests in `tree.rs` and `deforming.rs` and **no acceptance
+  test**, which is measured rather than guessed — so the acceptance suite pins neither and the
+  unit tests only encode their author's own assumption. *What it needs:* one sentence in
+  `docs/format.md`. **The default is radians**, because every other angle in the project is
+  (`PosedJoint`'s bend, physics) and because changing it changes what every file already written
+  means — under which `conv_1`'s `.to_radians()` is the defect.
+- **`draw_14` — the test looks for a part that carries no blend mode, and no such thing exists in
+  memory.** `NodeBody::blend_mode()` returns `Some(&BlendMode::Normal)` for *every* part, because
+  an absent field decodes to the default. So `.find(|draw| ... blend_mode().is_none())` matches no
+  drawn node and the test panics at its `expect` before reaching an assertion. *What it needs:*
+  the test comparing against a sibling whose stored mode is `normal`, not one whose `blend_mode()`
+  is `None`. Nothing in the implementation can change the answer.
+- **`draw_16` (the `grouped` half) — the fixture cannot reach the opacity the test asserts.**
+  `grouped` gives its composite a **stored** opacity of `GROUP_OPACITY` (0.5) *and* an `opacity`
+  binding whose far keypoint is `1.0`. An opacity binding **multiplies** the stored value
+  (`docs/evaluation.md` stage 4, and `Pose::opacity` resets to the stored value rather than to
+  one), so the composed opacity at the far keypoint is `0.5 × 1.0 = 0.5` and can never be `1.0`.
+  *What it needs:* the fixture storing `1.0` on the group and leaving the `0.5` to the binding's
+  near keypoint — which leaves `draw_5` passing, since the composed value at neutral is still
+  `0.5`.
+- **`draw_7` — `masked:reference-removed` carries no committed expectations.** The builder calls
+  `puppet::masked()` a second time to make the variant, and the `expect_evaluation` block was
+  attached to the first instance, so the variant ships without it and `support::expectations`
+  panics. *What it needs:* the same block on the variant. One line in `crates/rigel-fixtures`.
+- **`warm_3`'s unfamiliar-mode clause is unsatisfiable for any deduplicated prepared set.** It
+  asserts the set has the **same size** for `rigged` and for
+  `rigged:future-minor-blend-unfamiliar`. That variant replaces the face part's `multiply` — the
+  puppet's only use of it — with a token that resolves to `normal` at install, so the puppet
+  genuinely reaches one configuration fewer and any set keyed on what the puppet reaches shrinks
+  by exactly one. Keying on the stored *token* instead would hold the count, at the price of
+  preparing a duplicate `normal` pipeline for the unrecognised mode — which is the *extra*
+  preparation the criterion exists to forbid. *What it needs:* the criterion and the test
+  asserting **no more than** rather than **equal to**, which is what `nothing extra is prepared`
+  says in prose.
+- **`docs/format.md` gives no unit for a joint's `angle` either**, and `PosedJoint` documents
+  radians. Same gap, one field over; worth settling in the same sentence.
+
 **Traps:**
 
 - **A `Frame` that borrows both the stage and the pose cannot be captured.** The first shape
@@ -390,6 +495,22 @@ Beside them: `Pose::posed_tree` and `PosedTree` in `pose.rs`, `TextureHandle` in
 - **`#[derive(Clone)]` does not count as a read for dead-code analysis**, so a view type whose
   accessors are all `unimplemented!()` warns on its one private field. Each such field carries an
   `#[allow(dead_code)]` with the task that removes it named in the comment beside it.
+
+*Task 5.*
+
+- **`Vec::reserve(n)` reserves for `len + n`, not for `n`.** A sizing helper that passes the
+  required total to `reserve` leaves a buffer short whenever it already has capacity, and the
+  failure shows up only as an allocation inside the measured window — a `CNT-5` failure a long
+  way from its cause. `reserve` here compares against **capacity** and calls `reserve_exact` with
+  the difference from **len**.
+- **The bounding-box accumulator cannot start at zero.** A box that starts at the origin reports
+  a used region reaching back to it for any pass whose content is elsewhere, and silently inflates
+  *estimated shaded pixels*. It starts at infinities and `Bounds::settled` turns an untouched one
+  into a zero rectangle at the point it is emitted, so no command ever carries an infinity.
+- **`-0.0 + 0.0` is `+0.0`, and it does not matter.** Placing a vertex under an identity framing
+  changes the sign of a negative zero, which `CONV-8` compares with `assert_eq!` — and `-0.0 ==
+  0.0` under `PartialEq`, so the comparison holds. A bit-wise comparison there would fail against
+  a correct build, which is `CONV-2`'s warning arriving from a direction it did not name.
 
 **Assumptions:**
 
@@ -403,7 +524,27 @@ Beside them: `Pose::posed_tree` and `PosedTree` in `pose.rs`, `TextureHandle` in
   criterion needs a per-target transform and `Pass` carries its own extent, so a later divergence
   is additive.
 
+*Task 5.*
+
+- **Nothing guards the framing transform.** The evaluation pass guarantees finite vertices, so the
+  only route to a non-finite frame is a non-finite `SurfaceTransform` — which the application
+  supplies and no document says what to do with. `DRAW-8` passes because a finite framing over
+  finite vertices is finite. Recorded rather than guarded, because inventing a fallback would be
+  inventing a rule; the cheap alternative is for `begin_frame` to be able to refuse.
+- **A composition's bound texture is the buffer it reads.** The state-change counter treats it as
+  a bind distinct from any part's texture, which `docs/runtime.md` implies — *it binds a pipeline,
+  a texture and a target exactly as any other does* — without saying which texture.
+- **A mask part's own texture is uploaded.** `PreparedPuppet::textures` includes it, because a
+  soft-edged mask restricts by its artwork's alpha. No criterion asserts either way.
+
 **Deferred:**
+
+*Task 5.*
+
+- **`WARM-4` and `WARM-5`** — preparing a second puppet off the frame thread, and a replace that
+  prepares before releasing. Both are assertions about a backend's behaviour and the backend is
+  task 7; the suite's own `Recording` backend makes them writable, and they are already written.
+- **The counter ceilings, the baseline file and the soak.** S6's, unchanged.
 
 - **The wgpu implementation of `Backend`, and the noop device**, which are task 6. Nothing in
   this crate names a graphics library yet.
