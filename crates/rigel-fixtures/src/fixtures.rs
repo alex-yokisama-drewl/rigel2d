@@ -384,6 +384,7 @@ const DEGENERATE_PHYSICS: &[(&str, &str, f64, &str)] = &[
 pub fn all() -> Vec<Fixture> {
     let mut c = Catalogue(Vec::new());
     base(&mut c);
+    render_corpus(&mut c);
     versions(&mut c);
     extensions(&mut c);
     tree(&mut c);
@@ -1117,6 +1118,223 @@ fn install_work(c: &mut Catalogue) {
             VERSION_MINOR,
             &[puppet::texture_payloads()[0].clone()],
         ),
+    );
+}
+
+// --------------------------------------------- the render stage's own corpus
+
+/// The fixtures `platform-acceptance.md`'s table specifies for the render
+/// stage, and nothing else reads.
+///
+/// **They are not `rigged` variants.** Each is a small standalone puppet with
+/// a tree built for one question, because `rigged` is the control every other
+/// fixture is read against and bending it to carry a mask pair, a rotated
+/// chain and three distinct textures would make every criterion that reads it
+/// depend on all three.
+fn render_corpus(c: &mut Catalogue) {
+    let y_pair = puppet::y_pair();
+    c.push(
+        "y-pair",
+        Expect::Accepted,
+        "two parts with identical meshes, one translated from the other by a positive y in \
+         puppet space",
+        archive_of(
+            &y_pair,
+            VERSION_MAJOR,
+            VERSION_MINOR,
+            &[puppet::texture_payloads()[0].clone()],
+        ),
+    );
+
+    let mut transform_chain = puppet::transform_chain();
+    expect_evaluation(
+        &mut transform_chain,
+        json!({
+            "node": puppet::NR_A,
+            // Degrees, as the format stores them, with the scales and
+            // translations beside them. The criterion composes these by the
+            // rule `docs/evaluation.md` states rather than reading a committed
+            // vertex list, because a rotation's sine and cosine are not exact
+            // in `f32` and a committed list would be a committed rounding.
+            "parent": {"rotation": 30.0, "scale": [2.0, 0.5], "translation": [10.0, -20.0]},
+            "child": {"rotation": 15.0, "scale": [1.0, 1.0], "translation": [40.0, 0.0]},
+            "mesh": [[0.0, 0.0], [16.0, 0.0], [16.0, 16.0], [0.0, 16.0]],
+        }),
+    );
+    c.push(
+        "transform-chain",
+        Expect::Accepted,
+        "a rotated, non-uniformly scaled parent over a translated, rotated child, chosen so \
+         that the two multiplication orders and a transposed linear part each differ",
+        archive_of(
+            &transform_chain,
+            VERSION_MAJOR,
+            VERSION_MINOR,
+            &[puppet::texture_payloads()[0].clone()],
+        ),
+    );
+
+    for (name, id, distinct) in [("textures-few", 3104, false), ("textures-many", 3105, true)] {
+        let doc = puppet::texture_pair(name, id, distinct);
+        c.push(
+            name,
+            Expect::Accepted,
+            "equal part counts, equal meshes and an equal tree, differing only in how many \
+             distinct textures the parts reference",
+            archive_of(
+                &doc,
+                VERSION_MAJOR,
+                VERSION_MINOR,
+                &puppet::texture_payloads_for(distinct),
+            ),
+        );
+    }
+
+    let mask_payloads = vec![
+        puppet::texture_payloads()[0].clone(),
+        puppet::texture_payloads()[2].clone(),
+    ];
+
+    let mut masked = puppet::masked();
+    expect_evaluation(
+        &mut masked,
+        json!({
+            "masked": puppet::NR_TARGET,
+            "control": puppet::NR_CONTROL,
+            "veil": puppet::NR_VEIL,
+            "parameter": puppet::PR_REVEAL,
+            // In target pixels under an identity framing, which is puppet
+            // space. The veil covers `[0, 40]²` at the neutral keypoint and
+            // `[60, 100] × [0, 40]` driven — disjoint in x, so a build
+            // resolving the mask against rest geometry disagrees at every one.
+            "samples": [
+                {"at": [10.0, 10.0], "neutral": true, "driven": false},
+                {"at": [30.0, 30.0], "neutral": true, "driven": false},
+                {"at": [80.0, 10.0], "neutral": false, "driven": true},
+            ],
+        }),
+    );
+    c.push(
+        "masked",
+        Expect::Accepted,
+        "a part masked by a second whose evaluated geometry moves while its rest geometry does \
+         not, with a third unmasked part over the same extent as a control",
+        archive_of(&masked, VERSION_MAJOR, VERSION_MINOR, &mask_payloads),
+    );
+
+    // The incidental-reference case: the reference drops and the dependent
+    // stays. One change from `masked` and no other.
+    let mut reference_removed = puppet::masked();
+    reference_removed
+        .obj()
+        .insert("name".into(), json!("masked:reference-removed"));
+    reference_removed.node(puppet::NR_TARGET).remove("masks");
+    c.push(
+        "masked:reference-removed",
+        Expect::Accepted,
+        "`masked` with the mask reference deleted and nothing else changed",
+        archive_of(
+            &reference_removed,
+            VERSION_MAJOR,
+            VERSION_MINOR,
+            &mask_payloads,
+        ),
+    );
+
+    // `masked` with many more parts and the **same single masked node**, which
+    // is the pair `LOOP-3` asserts over: what remains per frame once a mask
+    // reference is resolved at install is a lookup, and a build that searched
+    // the parts for the masking one is free here and linear in a real rig.
+    let mut many_parts = puppet::masked();
+    many_parts
+        .obj()
+        .insert("name".into(), json!("masked:many-parts"));
+    {
+        let nodes = many_parts
+            .obj()
+            .get_mut("nodes")
+            .and_then(Value::as_array_mut)
+            .expect("nodes is an array");
+        for step in 0..60u64 {
+            nodes.push(puppet::spare_part(
+                puppet::SPARE + 200 + step,
+                puppet::NR_ROOT,
+                step,
+            ));
+        }
+    }
+    c.push(
+        "masked:many-parts",
+        Expect::Accepted,
+        "`masked` with many more parts and the same single masked node",
+        archive_of(&many_parts, VERSION_MAJOR, VERSION_MINOR, &mask_payloads),
+    );
+
+    let mut masked_two = puppet::masked_two();
+    expect_evaluation(
+        &mut masked_two,
+        json!({
+            "masked": puppet::NR_TARGET,
+            "first": puppet::NR_VEIL,
+            "second": puppet::NR_VEIL_TWO,
+            // The first covers `[0, 40]²`, the second `[20, 60]²`. Neither
+            // contains the other, which is what stops *keep the last mask*
+            // agreeing with the union.
+            "samples": [
+                {"admitted": true, "at": [30.0, 30.0], "where": "inside both"},
+                {"admitted": true, "at": [10.0, 10.0], "where": "inside the first alone"},
+                {"admitted": true, "at": [50.0, 50.0], "where": "inside the second alone"},
+                {"admitted": false, "at": [80.0, 80.0], "where": "outside both"},
+            ],
+        }),
+    );
+    c.push(
+        "masked:two",
+        Expect::Accepted,
+        "a node carrying two masks whose hard-edged regions overlap partially, with four \
+         committed sample points",
+        archive_of(&masked_two, VERSION_MAJOR, VERSION_MINOR, &mask_payloads),
+    );
+
+    // One of the two inverted and nothing else changed, so the same four
+    // points answer the other way — and a build inverting the **composed**
+    // restriction rather than the one entry is caught, which a node carrying
+    // a single mask cannot catch.
+    let mut inverted = puppet::masked_two();
+    inverted
+        .obj()
+        .insert("name".into(), json!("masked:inverted"));
+    inverted.node(puppet::NR_TARGET).insert(
+        "masks".into(),
+        json!([
+            {"invert": true, "source": puppet::NR_VEIL},
+            {"source": puppet::NR_VEIL_TWO},
+        ]),
+    );
+    expect_evaluation(
+        &mut inverted,
+        json!({
+            "masked": puppet::NR_TARGET,
+            "first": puppet::NR_VEIL,
+            "second": puppet::NR_VEIL_TWO,
+            // The first entry is inverted, so it admits everything outside
+            // `[0, 40]²`; the union with the second then answers:
+            "samples": [
+                {"admitted": true, "at": [30.0, 30.0], "where": "inside the second"},
+                {"admitted": false, "at": [10.0, 10.0], "where": "inside the inverted one only"},
+                {"admitted": true, "at": [50.0, 50.0], "where": "outside the inverted one"},
+                {"admitted": true, "at": [80.0, 80.0], "where": "outside both regions"},
+            ],
+            // What a build inverting the composed restriction would give
+            // instead, which agrees nowhere but the last point.
+            "composed_inversion": [false, false, false, true],
+        }),
+    );
+    c.push(
+        "masked:inverted",
+        Expect::Accepted,
+        "`masked:two` with one of its two masks inverted and nothing else changed",
+        archive_of(&inverted, VERSION_MAJOR, VERSION_MINOR, &mask_payloads),
     );
 }
 

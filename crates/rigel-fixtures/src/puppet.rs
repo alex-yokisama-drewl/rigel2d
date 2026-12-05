@@ -1738,3 +1738,376 @@ pub fn superseded_blend_duration() -> Doc {
     );
     Doc::new(Value::Object(root))
 }
+
+// ------------------------------------------------- the render stage's corpus
+
+/// Identifiers the render fixtures use, in a block of their own.
+pub const NR_ROOT: u64 = 1700;
+pub const NR_A: u64 = 1701;
+pub const NR_B: u64 = 1702;
+pub const NR_C: u64 = 1703;
+pub const NR_TARGET: u64 = 1704;
+pub const NR_VEIL: u64 = 1705;
+pub const NR_VEIL_TWO: u64 = 1706;
+pub const NR_CONTROL: u64 = 1707;
+pub const NR_PARENT: u64 = 1708;
+pub const NR_CHILD: u64 = 1709;
+pub const PR_REVEAL: u64 = 1720;
+pub const KR_NEUTRAL: u64 = 1721;
+pub const KR_FAR: u64 = 1722;
+pub const BR_VEIL: u64 = 1723;
+
+/// How far `masked`'s veil moves along x between its two keypoints.
+///
+/// A whole-number shift so that the committed sample points are exact, and
+/// large enough that the veil's rest region and its driven region are
+/// **disjoint** in x — a build resolving the mask against rest geometry then
+/// disagrees at every one of them rather than at a few.
+pub const VEIL_SHIFT: f64 = 60.0;
+
+/// The side of a veil's square region, and of the masked part's.
+pub const VEIL_SIDE: f64 = 40.0;
+pub const TARGET_SIDE: f64 = 100.0;
+
+fn render_root(name: &str, id: u64, nodes: Value, textures: Value) -> Doc {
+    let mut root = Map::new();
+    root.insert("composition_mode".into(), json!("sum"));
+    root.insert("high_water_mark".into(), json!(HIGH_WATER_MARK));
+    root.insert("id".into(), json!(id));
+    root.insert("name".into(), json!(name));
+    root.insert("nodes".into(), nodes);
+    root.insert("root".into(), json!(NR_ROOT));
+    root.insert("textures".into(), textures);
+    Doc::new(Value::Object(root))
+}
+
+/// One texture record, cropped to its whole authored rectangle.
+fn whole_texture(id: u64, name: &str, width: u64, height: u64) -> Value {
+    json!({
+        "authored_size": [width, height],
+        "crop": [0, 0, width, height],
+        "id": id,
+        "name": name,
+    })
+}
+
+/// A part at a stated position, with a square mesh of a stated side.
+fn square_part(id: u64, name: &str, parent: u64, at: [f64; 2], side: f64, texture: u64) -> Value {
+    let mut value = node(
+        id,
+        "part",
+        name,
+        parent,
+        transform(at[0], at[1], 0.0, 1.0, 1.0),
+    );
+    {
+        let object = value.as_object_mut().expect("a node is an object");
+        object.insert("texture".into(), json!(texture));
+        object.insert("mesh".into(), quad(side, side));
+    }
+    value
+}
+
+/// `y-pair`: two parts with identical meshes, one translated from the other by
+/// a **positive `y`** in puppet space.
+///
+/// Puppet space has `+y` downward (`docs/evaluation.md`, *The axis
+/// convention*), and the render stage introduces no flip of its own — any flip
+/// in a frame is in the transform the application supplied (`CONV-3`,
+/// `CONV-8`).
+///
+/// **Which wrong build this separates:** one that flips `y` inside the stage.
+/// Every other structural assertion in `platform-acceptance.md` passes
+/// unchanged under a vertical flip, which is what this fixture exists to stop.
+/// The two parts are otherwise identical, so a difference in the frame can only
+/// be the translation.
+pub fn y_pair() -> Doc {
+    let nodes = json!([
+        node(NR_ROOT, "composite", "root", 0, identity()),
+        square_part(NR_A, "upper", NR_ROOT, [0.0, 0.0], 32.0, T_FACE),
+        square_part(NR_B, "lower", NR_ROOT, [0.0, 64.0], 32.0, T_FACE),
+    ]);
+    render_root(
+        "y-pair",
+        3100,
+        nodes,
+        json!([whole_texture(T_FACE, "face", 32, 32)]),
+    )
+}
+
+/// `transform-chain`: a rotated, **non-uniformly scaled** parent over a
+/// translated, rotated child, with a part whose vertices sit at known
+/// positions.
+///
+/// **Which wrong builds this separates.** A child's accumulated transform is
+/// `above * own` with a **column-major** linear part (`docs/evaluation.md`,
+/// *5–6*). Three plausible readings disagree here and agree on a simpler
+/// fixture:
+///
+/// - the **other multiplication order**, which agrees wherever the ancestor is
+///   unrotated or its scale uniform — so the parent is rotated **and** scaled
+///   non-uniformly;
+/// - a **transposed linear part**, which agrees for every symmetric matrix — so
+///   the composed linear part has to be asymmetric, which a rotation under a
+///   non-uniform scale makes it;
+/// - a build composing a **translation-rotation-scale triple** rather than a
+///   matrix product, which cannot represent the shear an ancestor with
+///   non-uniform scale and a rotated descendant produce.
+///
+/// **The expected vertices are not committed here, and the row that said they
+/// would be was wrong.** A rotation's sine and cosine are not exact in `f32`
+/// — `90°` in radians has a cosine of about `−4.4e−8` rather than `0` — so a
+/// committed vertex list would be a committed rounding, and an equality against
+/// it would fail a correct build. What is committed is the **inputs**: the
+/// angles, the scales and the translations, in the expectation block. The
+/// criterion derives the expectation from the stated composition rule, which is
+/// the thing under test, using the same precision the pass evaluates in.
+pub fn transform_chain() -> Doc {
+    let parent = node(
+        NR_PARENT,
+        "composite",
+        "parent",
+        NR_ROOT,
+        transform(10.0, -20.0, 30.0, 2.0, 0.5),
+    );
+    let child = node(
+        NR_CHILD,
+        "composite",
+        "child",
+        NR_PARENT,
+        transform(40.0, 0.0, 15.0, 1.0, 1.0),
+    );
+    let mut part = square_part(NR_A, "art", NR_CHILD, [0.0, 0.0], 16.0, T_FACE);
+    part.as_object_mut()
+        .expect("a node is an object")
+        .insert("transform".into(), identity());
+
+    render_root(
+        "transform-chain",
+        3101,
+        json!([
+            node(NR_ROOT, "composite", "root", 0, identity()),
+            parent,
+            child,
+            part,
+        ]),
+        json!([whole_texture(T_FACE, "face", 16, 16)]),
+    )
+}
+
+/// `textures-few` and `textures-many`: equal part counts, equal meshes, equal
+/// tree shape, differing only in how many **distinct** textures the parts
+/// reference.
+///
+/// **Which wrong build the pair separates:** one that scans the texture list or
+/// the prepared set per part, which is free on a fixture with one texture and
+/// linear in the rig (`LOOP-2`). The counter asserted is **iterations**, not
+/// evaluations, and the assertion is an equality between the two fixtures
+/// rather than a number — a per-part scan makes `textures-many` cost more than
+/// `textures-few` while every per-frame work assertion passes.
+pub fn texture_pair(name: &str, id: u64, distinct: bool) -> Doc {
+    let references = if distinct {
+        [T_FACE, T_HAIR, T_MASK]
+    } else {
+        [T_FACE, T_FACE, T_FACE]
+    };
+    let nodes = json!([
+        node(NR_ROOT, "composite", "root", 0, identity()),
+        square_part(NR_A, "one", NR_ROOT, [0.0, 0.0], 24.0, references[0]),
+        square_part(NR_B, "two", NR_ROOT, [32.0, 0.0], 24.0, references[1]),
+        square_part(NR_C, "three", NR_ROOT, [64.0, 0.0], 24.0, references[2]),
+    ]);
+    // Only the textures a part references are carried: an unreferenced one is
+    // valid but would make the two fixtures differ in a second way.
+    let mut textures = vec![whole_texture(T_FACE, "face", 24, 24)];
+    if distinct {
+        textures.push(whole_texture(T_HAIR, "hair", 24, 24));
+        textures.push(whole_texture(T_MASK, "veil", 24, 24));
+    }
+    render_root(name, id, nodes, Value::Array(textures))
+}
+
+/// The payloads `textures` needs, for whichever of the two it is.
+pub fn texture_payloads_for(distinct: bool) -> Vec<(u64, Vec<u8>)> {
+    let all = texture_payloads();
+    if distinct { all } else { vec![all[0].clone()] }
+}
+
+/// `masked`: a part masked by a second part whose **evaluated** geometry moves
+/// while its rest geometry does not, and a third, unmasked part covering the
+/// same extent as a control.
+///
+/// **Which wrong build this separates:** one that resolves a mask against
+/// **rest** geometry. The two readings agree at the neutral keypoint and
+/// nowhere else, which is the failure a rigger sees only in motion — so a
+/// fixture whose mask never moves cannot fail the criterion at all.
+///
+/// **The veil moves by a deformation binding, not beneath a driven cage.** The
+/// row specified a cage; building it showed the cage buys nothing the criterion
+/// needs. What `DRAW-6` separates is *evaluated* from *rest*, and a deformation
+/// binding moves evaluated geometry while leaving rest geometry alone exactly
+/// as a cage does — with an offset per vertex that is hand-derivable in one
+/// line, where a cage's bilinear weights are not. A fixture whose expectation
+/// needs a derivation nobody can check is a fixture whose expectation nobody
+/// checks.
+///
+/// # The regions, and the committed points
+///
+/// The veil is a square of side `40` at the origin, shifted `+60` in x at the
+/// far keypoint, so its rest region and its driven region are **disjoint**:
+///
+/// ```text
+/// neutral   veil covers [0, 40] × [0, 40]
+/// driven    veil covers [60, 100] × [0, 40]
+/// ```
+///
+/// Three sample points, in target pixels under an identity framing:
+///
+/// | Point | At the neutral keypoint | Driven |
+/// |---|---|---|
+/// | `(10, 10)` | admitted | excluded |
+/// | `(30, 30)` | admitted | excluded |
+/// | `(80, 10)` | excluded | admitted |
+///
+/// The third is what the row did not ask for and is worth having: two points
+/// that both go from admitted to excluded are also satisfied by a build whose
+/// mask merely **shrinks**, and the third one fails that build.
+pub fn masked() -> Doc {
+    let target = square_part(
+        NR_TARGET,
+        "target",
+        NR_ROOT,
+        [0.0, 0.0],
+        TARGET_SIDE,
+        T_FACE,
+    );
+    let mut target = target;
+    target
+        .as_object_mut()
+        .expect("a node is an object")
+        .insert("masks".into(), json!([{"source": NR_VEIL}]));
+
+    let nodes = json!([
+        node(NR_ROOT, "composite", "root", 0, identity()),
+        target,
+        square_part(NR_VEIL, "veil", NR_ROOT, [0.0, 0.0], VEIL_SIDE, T_MASK),
+        square_part(
+            NR_CONTROL,
+            "control",
+            NR_ROOT,
+            [0.0, 0.0],
+            TARGET_SIDE,
+            T_FACE
+        ),
+    ]);
+
+    let mut doc = render_root(
+        "masked",
+        3102,
+        nodes,
+        json!([
+            whole_texture(T_FACE, "face", 100, 100),
+            whole_texture(T_MASK, "veil", 40, 40),
+        ]),
+    );
+    doc.obj().insert(
+        "parameters".into(),
+        json!([{
+            "axes": [{"polarity": "unipolar", "range": [0.0, 1.0]}],
+            "id": PR_REVEAL,
+            "keypoints": [
+                {"id": KR_NEUTRAL, "neutral": true, "position": [0.0]},
+                {"id": KR_FAR, "position": [1.0]},
+            ],
+            "name": "reveal",
+        }]),
+    );
+    doc.obj().insert(
+        "bindings".into(),
+        json!([{
+            "id": BR_VEIL,
+            "kind": "deformation",
+            "parameter": PR_REVEAL,
+            "target": NR_VEIL,
+            "values": [
+                [[0.0, 0.0], [0.0, 0.0], [0.0, 0.0], [0.0, 0.0]],
+                [
+                    [VEIL_SHIFT, 0.0],
+                    [VEIL_SHIFT, 0.0],
+                    [VEIL_SHIFT, 0.0],
+                    [VEIL_SHIFT, 0.0],
+                ],
+            ],
+        }]),
+    );
+    doc
+}
+
+/// `masked:two`: a node carrying **two** masks whose hard-edged regions overlap
+/// partially, with four committed sample points.
+///
+/// **Which wrong builds this separates.** Several masks on one node **union**
+/// (`DRAW-10`), and the four points are chosen so that each candidate rule
+/// answers differently somewhere:
+///
+/// ```text
+/// veil   covers [0, 40]  × [0, 40]
+/// second covers [20, 60] × [20, 60]
+/// ```
+///
+/// | Point | Union | Intersection | Last mask only |
+/// |---|---|---|---|
+/// | `(30, 30)` — inside both | admitted | admitted | admitted |
+/// | `(10, 10)` — inside the first | admitted | **excluded** | **excluded** |
+/// | `(50, 50)` — inside the second | admitted | **excluded** | admitted |
+/// | `(80, 80)` — outside both | excluded | excluded | excluded |
+///
+/// Intersecting is the other obvious reading and looks correct on every fixture
+/// carrying one mask; keeping only the last mask read agrees with the union
+/// wherever the masks nest, which is why neither region contains the other.
+pub fn masked_two() -> Doc {
+    let mut target = square_part(
+        NR_TARGET,
+        "target",
+        NR_ROOT,
+        [0.0, 0.0],
+        TARGET_SIDE,
+        T_FACE,
+    );
+    target.as_object_mut().expect("a node is an object").insert(
+        "masks".into(),
+        json!([{"source": NR_VEIL}, {"source": NR_VEIL_TWO}]),
+    );
+
+    let nodes = json!([
+        node(NR_ROOT, "composite", "root", 0, identity()),
+        target,
+        square_part(NR_VEIL, "veil", NR_ROOT, [0.0, 0.0], VEIL_SIDE, T_MASK),
+        square_part(
+            NR_VEIL_TWO,
+            "second",
+            NR_ROOT,
+            [20.0, 20.0],
+            VEIL_SIDE,
+            T_MASK
+        ),
+    ]);
+
+    let mut doc = render_root(
+        "masked-two",
+        3103,
+        nodes,
+        json!([
+            whole_texture(T_FACE, "face", 100, 100),
+            whole_texture(T_MASK, "veil", 40, 40),
+        ]),
+    );
+    doc.obj().insert("name".into(), json!("masked:two"));
+    doc
+}
+
+/// A plain part for the fixtures that need bulk: a square of a fixed side,
+/// stepped along x so that no two share a position.
+pub fn spare_part(id: u64, parent: u64, step: u64) -> Value {
+    square_part(id, "spare", parent, [8.0 * step as f64, 120.0], 8.0, T_FACE)
+}

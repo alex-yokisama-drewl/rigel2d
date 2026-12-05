@@ -17,7 +17,7 @@ draws a loaded puppet in a window.
 
 ## Status
 
-**Current task:** 4 — the command stream, and the counters read from it
+**Current task:** 5 — the command stream, and the counters read from it
 **Blocked on:** nothing.
 
 ---
@@ -198,7 +198,7 @@ nobody has built — `grouped`, `grouped:flat`, `masked` and its variants, `blen
 only. They are listed rather than written against a fixture that would panic in the catalogue
 lookup, which is a failure for the wrong reason and reads like a real one.
 
-### 4. The render fixture corpus, and the tests it unblocks — `todo`
+### 4. The render fixture corpus, and the tests it unblocks — `done`
 Ten criteria could not be written because the fixtures they name do not exist: `grouped`,
 `grouped:flat`, `masked` and its variants, `textures-many`, `textures-few`, `transform-chain`,
 `y-pair`, `render-variety`. Build them in `crates/rigel-fixtures` with hand-derived expectations
@@ -211,6 +211,30 @@ rather than by discipline. **This is the last task where that is free.**
 **Done when:** the fixtures reproduce byte for byte under `scripts/fixtures-check.sh`, the new
 tests fail inside a declared body, and they are committed with no production code beside them.
 No user gate.
+
+**Done.** Nine fixtures, each a small standalone puppet rather than a `rigged` variant —
+`y-pair`, `transform-chain`, `textures-few`, `textures-many`, `masked`,
+`masked:reference-removed`, `masked:two`, `masked:inverted`, `masked:many-parts`. All reproduce
+byte for byte, all validate, and the criteria they unblocked — `DRAW-6`, `DRAW-7`, `DRAW-10`,
+`DRAW-11`, `CONV-1`, `CONV-3`, `LOOP-2`, `LOOP-3` — each fail inside a declared body.
+
+**Standalone rather than variants, deliberately.** `rigged` is the control every other fixture is
+read against, and bending it to carry a mask pair, a rotated chain and three distinct textures
+would make every criterion that reads it depend on all three — the shape that cost S4e a broken
+variant when an opacity binding met a parameter's third keypoint.
+
+**`scripts/docs-check.sh`'s fixture-catalogue walk now reads `platform-acceptance.md` too.** It
+read only the puppet and deformation documents, so every fixture introduced for the render stage
+was invisible to it. Recorded as a gap two rounds ago, closed here in the change that first
+generates one.
+
+**Three rows of `platform-acceptance.md`'s fixture table were wrong and are corrected**, each
+because building the fixture showed it — the detail is in those rows.
+
+**Still owed:** `grouped`, `grouped:flat`, `masked:composite`, `masked:members`, `render-variety`,
+`blend-modes`, `late-blend`, `opacity-driven`, carrying `DRAW-5`'s and `DRAW-12`'s structural
+halves and `LOOP-1`'s whole-variety form. The gate halves of `DRAW-5`, `DRAW-12` and `CONV-6` are
+a person's either way.
 
 ### 5. The command stream, and the counters read from it — `todo`
 A render stage that turns a posed tree into an explicit command stream: draw order is the tree's

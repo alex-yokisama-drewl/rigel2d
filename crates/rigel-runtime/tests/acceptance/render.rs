@@ -1380,3 +1380,389 @@ fn surf_2_no_command_targets_anything_but_the_surface_or_an_opened_pass() {
         );
     }
 }
+
+// ------------------------------- what the render corpus unblocked
+
+/// A sample point out of a committed expectation.
+fn sample_point(sample: &serde_json::Value) -> [f32; 2] {
+    let at = sample["at"].as_array().expect("a sample names a point");
+    [
+        at[0].as_f64().expect("a coordinate") as f32,
+        at[1].as_f64().expect("a coordinate") as f32,
+    ]
+}
+
+/// Whether the frame's restriction on a stated node admits a stated point.
+fn admits(rendering: &Rendering, node: Id, point: [f32; 2]) -> bool {
+    let commands = rendering.commands();
+    let draw = commands
+        .iter()
+        .filter_map(Command::as_draw)
+        .find(|draw| rendering.runtime.node_id(draw.node) == node)
+        .copied()
+        .expect("the masked node draws");
+    rendering
+        .stage
+        .frame()
+        .restriction(draw.masks)
+        .admits(point)
+}
+
+/// `DRAW-6`: a mask restricts the node that names it, by the mask part's
+/// **evaluated** geometry.
+///
+/// `masked`'s veil covers `[0, 40]²` at the neutral keypoint and
+/// `[60, 100] × [0, 40]` driven — disjoint in x, so the two readings disagree
+/// at every committed point rather than at a few.
+///
+/// **Wrong build:** resolves the mask against **rest** geometry, which agrees
+/// with the requirement at the neutral keypoint and disagrees everywhere the
+/// rig is actually posed — the failure a rigger sees only in motion.
+#[test]
+fn draw_6_a_mask_restricts_by_the_mask_parts_evaluated_geometry() {
+    let mut rendering = rendering("masked");
+    let expected = support::expectations(rendering.runtime.puppet());
+    let node = support::id(&expected, "masked");
+    let control = support::id(&expected, "control");
+    let parameter = support::id(&expected, "parameter");
+    let samples = expected["samples"].as_array().expect("committed samples");
+
+    rendering.frame_at(plain_framing());
+    for sample in samples {
+        assert_eq!(
+            admits(&rendering, node, sample_point(sample)),
+            sample["neutral"].as_bool().expect("a committed answer"),
+            "at the neutral keypoint, {:?}",
+            sample["at"]
+        );
+    }
+
+    // The control part names no mask and is restricted by nothing, at either
+    // end — so a build that restricted everything passes neither half.
+    assert!(
+        admits(&rendering, control, [10.0, 10.0]),
+        "a part no mask names draws unrestricted"
+    );
+
+    let handle = support::parameter_handle(&rendering.runtime, parameter);
+    rendering
+        .runtime
+        .drive_parameter(handle, &[1.0])
+        .expect("the reveal parameter has no other base driver");
+    rendering.frame_at(plain_framing());
+    for sample in samples {
+        assert_eq!(
+            admits(&rendering, node, sample_point(sample)),
+            sample["driven"].as_bool().expect("a committed answer"),
+            "driven, {:?} — the restriction moved with the mask's evaluated geometry",
+            sample["at"]
+        );
+    }
+}
+
+/// `DRAW-7`: a part no mask names is restricted by nothing, and the reference
+/// is resolved by identifier.
+#[test]
+fn draw_7_a_part_no_mask_names_is_restricted_by_nothing() {
+    let mut removed = rendering("masked:reference-removed");
+    removed.frame_at(plain_framing());
+    let expected = support::expectations(removed.runtime.puppet());
+    let node = support::id(&expected, "masked");
+    for point in [[10.0f32, 10.0], [30.0, 30.0], [80.0, 10.0], [99.0, 99.0]] {
+        assert!(
+            admits(&removed, node, point),
+            "with its mask reference gone the part draws unrestricted at {point:?}"
+        );
+    }
+
+    // The same part, renamed and reordered, is still restricted by the same
+    // part: the frame uses the identifier, which the stored-form criteria
+    // assert survives and this asserts is what the frame reads.
+    let mut renamed = support::puppet("masked");
+    for node in &mut renamed.nodes {
+        node.name = format!("{}-renamed", node.name);
+    }
+    renamed.nodes.reverse();
+    let runtime = Runtime::install(renamed);
+    let prepared = PreparedPuppet::of(&runtime);
+    let mut stage = RenderStage::new();
+    stage.reserve_for(&prepared);
+    stage.begin_frame(plain_framing());
+    stage.record(&prepared, runtime.pose().posed_tree());
+    let rendering = Rendering {
+        runtime,
+        prepared,
+        stage,
+    };
+    assert!(
+        admits(&rendering, node, [10.0, 10.0]),
+        "after a rename and a reorder the same part restricts the same part"
+    );
+}
+
+/// `DRAW-10`: several masks on one node **union**.
+///
+/// The four committed points separate the union from the two candidates that
+/// look right on a fixture carrying one mask: intersecting, and keeping only
+/// the last entry read. Neither region contains the other, which is what stops
+/// the third rule agreeing with the first.
+#[test]
+fn draw_10_several_masks_on_one_node_union() {
+    let mut rendering = rendering("masked:two");
+    rendering.frame_at(plain_framing());
+    let expected = support::expectations(rendering.runtime.puppet());
+    let node = support::id(&expected, "masked");
+
+    for sample in expected["samples"].as_array().expect("committed samples") {
+        assert_eq!(
+            admits(&rendering, node, sample_point(sample)),
+            sample["admitted"].as_bool().expect("a committed answer"),
+            "{} — the entries union",
+            sample["where"].as_str().unwrap_or("")
+        );
+    }
+}
+
+/// `DRAW-11`: a mask may be inverted, and inverting one inverts only that one.
+///
+/// `masked:inverted` is `masked:two` with one entry inverted and nothing else
+/// changed, so the same four points answer the other way. The fixture also
+/// commits what a build inverting the **composed** restriction would give,
+/// which agrees with the rule at one point only.
+///
+/// **Wrong build:** inverts the composed restriction, which agrees whenever a
+/// node carries exactly one mask and disagrees on every node carrying two.
+#[test]
+fn draw_11_inverting_one_mask_inverts_only_that_one() {
+    let mut rendering = rendering("masked:inverted");
+    rendering.frame_at(plain_framing());
+    let expected = support::expectations(rendering.runtime.puppet());
+    let node = support::id(&expected, "masked");
+    let samples = expected["samples"].as_array().expect("committed samples");
+    let composed = expected["composed_inversion"]
+        .as_array()
+        .expect("what the composed inversion would give");
+
+    let got: Vec<bool> = samples
+        .iter()
+        .map(|sample| admits(&rendering, node, sample_point(sample)))
+        .collect();
+    let want: Vec<bool> = samples
+        .iter()
+        .map(|sample| sample["admitted"].as_bool().expect("a committed answer"))
+        .collect();
+    assert_eq!(
+        got, want,
+        "each entry's own inversion is applied before the union"
+    );
+
+    let wrong: Vec<bool> = composed
+        .iter()
+        .map(|v| v.as_bool().expect("a committed answer"))
+        .collect();
+    assert_ne!(
+        got, wrong,
+        "inverting the composed restriction is a different answer, and not this one"
+    );
+}
+
+/// The affine image of a point under a column-major linear part and a
+/// translation: `linear[0] * x + linear[1] * y + translation`.
+fn place(linear: [[f32; 2]; 2], translation: [f32; 2], p: [f32; 2]) -> [f32; 2] {
+    [
+        linear[0][0] * p[0] + linear[1][0] * p[1] + translation[0],
+        linear[0][1] * p[0] + linear[1][1] * p[1] + translation[1],
+    ]
+}
+
+/// One node's own matrix from its stored components: **scale, then rotation,
+/// then translation** (`docs/evaluation.md`).
+fn own(rotation: f32, scale: [f32; 2], translation: [f32; 2]) -> ([[f32; 2]; 2], [f32; 2]) {
+    let (sin, cos) = rotation.to_radians().sin_cos();
+    (
+        [
+            [scale[0] * cos, scale[0] * sin],
+            [-scale[1] * sin, scale[1] * cos],
+        ],
+        translation,
+    )
+}
+
+/// `above * own`: the ancestor's accumulated matrix applied to the node's own.
+fn compose(
+    above: ([[f32; 2]; 2], [f32; 2]),
+    own: ([[f32; 2]; 2], [f32; 2]),
+) -> ([[f32; 2]; 2], [f32; 2]) {
+    let (a, at) = above;
+    let (b, bt) = own;
+    (
+        [
+            [
+                a[0][0] * b[0][0] + a[1][0] * b[0][1],
+                a[0][1] * b[0][0] + a[1][1] * b[0][1],
+            ],
+            [
+                a[0][0] * b[1][0] + a[1][0] * b[1][1],
+                a[0][1] * b[1][0] + a[1][1] * b[1][1],
+            ],
+        ],
+        place(a, at, bt),
+    )
+}
+
+/// `CONV-1`: a child's accumulated transform is `above * own`, with a
+/// **column-major** linear part.
+///
+/// `transform-chain`'s parent is rotated **and** non-uniformly scaled, so the
+/// other multiplication order disagrees; the composed linear part is
+/// asymmetric, so a transposed one disagrees; and the pair produces a shear,
+/// which a translation-rotation-scale triple cannot represent.
+///
+/// **The expectation is composed here from the rule, not read from a committed
+/// vertex list.** A rotation's sine and cosine are not exact in `f32`, so a
+/// committed list would be a committed rounding and a correct build would fail
+/// against it — which is a correction to the fixture's row in
+/// `platform-acceptance.md`, recorded there.
+#[test]
+fn conv_1_a_childs_transform_is_above_times_own_column_major() {
+    let mut rendering = rendering("transform-chain");
+    rendering.frame_at(plain_framing());
+    let expected = support::expectations(rendering.runtime.puppet());
+    let node = support::id(&expected, "node");
+
+    let read = |key: &str| {
+        let value = &expected[key];
+        let scale = value["scale"].as_array().expect("a scale");
+        let translation = value["translation"].as_array().expect("a translation");
+        own(
+            support::number(value, "rotation") as f32,
+            [
+                scale[0].as_f64().expect("a number") as f32,
+                scale[1].as_f64().expect("a number") as f32,
+            ],
+            [
+                translation[0].as_f64().expect("a number") as f32,
+                translation[1].as_f64().expect("a number") as f32,
+            ],
+        )
+    };
+    let accumulated = compose(read("parent"), read("child"));
+
+    let mesh: Vec<[f32; 2]> = expected["mesh"]
+        .as_array()
+        .expect("the committed mesh")
+        .iter()
+        .map(|p| {
+            let p = p.as_array().expect("a vertex is a pair");
+            [
+                p[0].as_f64().expect("a number") as f32,
+                p[1].as_f64().expect("a number") as f32,
+            ]
+        })
+        .collect();
+    let want: Vec<[f32; 2]> = mesh
+        .iter()
+        .map(|v| place(accumulated.0, accumulated.1, *v))
+        .collect();
+
+    let commands = rendering.commands();
+    let draw = commands
+        .iter()
+        .filter_map(Command::as_draw)
+        .find(|draw| rendering.runtime.node_id(draw.node) == node)
+        .expect("the art draws");
+    assert_eq!(
+        rendering.stage.frame().geometry(draw.geometry).to_vec(),
+        want,
+        "the accumulated transform is `above * own` with a column-major linear part"
+    );
+}
+
+/// `CONV-3`: the axis convention survives the render stage — `+y` is downward
+/// in puppet space and the stage adds no flip of its own.
+///
+/// `y-pair`'s two parts are identical but for a positive `y` translation, so a
+/// difference in the frame can only be that translation.
+///
+/// **Wrong build:** a flip inside the stage, under which every other
+/// structural assertion in this module still passes and every rig renders
+/// upside down.
+#[test]
+fn conv_3_the_axis_convention_survives_the_stage() {
+    let mut rendering = rendering("y-pair");
+    rendering.frame_at(plain_framing());
+    let commands = rendering.commands();
+    let drawn: Vec<&rigel_runtime::render::Draw> =
+        commands.iter().filter_map(Command::as_draw).collect();
+    assert_eq!(
+        drawn.len(),
+        2,
+        "the fixture draws its pair and nothing else"
+    );
+
+    let frame = rendering.stage.frame();
+    let upper = frame.geometry(drawn[0].geometry).to_vec();
+    let lower = frame.geometry(drawn[1].geometry).to_vec();
+    for (a, b) in upper.iter().zip(lower.iter()) {
+        assert_eq!(a[0], b[0], "the pair differs in `y` alone");
+        assert!(
+            a[1] < b[1],
+            "the part at the greater puppet `y` emits the greater `y`: {a:?} against {b:?}"
+        );
+    }
+
+    // And the sign agrees with what the tree stage produced, so the stage
+    // introduces nothing of its own on top of the convention.
+    let posed = rendering.runtime.pose().posed_tree();
+    let in_puppet_space = posed.vertices(drawn[1].node).to_vec();
+    assert_eq!(
+        lower, in_puppet_space,
+        "under an identity framing the emitted values are puppet space itself"
+    );
+}
+
+/// `LOOP-2`: resolving what a part draws with is a lookup, not a search.
+///
+/// `textures-many` against `textures-few`: equal parts, equal meshes, equal
+/// tree, different distinct-texture counts. **Iterations, not evaluations** —
+/// the distinction a per-frame-work assertion alone does not make.
+///
+/// **Wrong build:** scans the texture list or the prepared set per part, which
+/// is free on a fixture and linear in the rig.
+#[test]
+fn loop_2_resolving_what_a_part_draws_with_is_a_lookup() {
+    let spent = |name: &str| {
+        let mut rendering = rendering(name);
+        let before = rendering.stage.counters();
+        rendering.frame_at(plain_framing());
+        let after = rendering.stage.counters();
+        after.lookup_iterations - before.lookup_iterations
+    };
+    assert_eq!(
+        spent("textures-many"),
+        spent("textures-few"),
+        "the iterations spent finding each part's texture and prepared state do not grow with \
+         how many distinct textures the puppet carries"
+    );
+}
+
+/// `LOOP-3`: a mask costs no search.
+///
+/// `masked` against `masked:many-parts` — many more parts, the same single
+/// masked node. A mask reference is resolved at install, so what remains per
+/// frame is a lookup and must not become a search.
+#[test]
+fn loop_3_a_mask_costs_no_search() {
+    let spent = |name: &str| {
+        let mut rendering = rendering(name);
+        let before = rendering.stage.counters();
+        rendering.frame_at(plain_framing());
+        let after = rendering.stage.counters();
+        after.mask_lookup_iterations - before.mask_lookup_iterations
+    };
+    assert_eq!(
+        spent("masked"),
+        spent("masked:many-parts"),
+        "the iterations spent finding a node's masks do not grow with the puppet's part count"
+    );
+}
