@@ -83,6 +83,18 @@ Universal entries reference them.
 - **Event matching is a lookup, not a scan** — `test`
   Assert that raising a scene event costs the same on a puppet with many animations as on one with few. *Catches:* the trigger scan being linear in animations times triggers, run at the moment a source drops — the one moment the entry above measures allocation at, but not time.
   Caught at review, 2026-11-30, on the S4 evaluation-pass review.
+- **A fill completion happens at install and never in the frame loop** — `test`
+  A fill-solve counter is zero across `advance`, on a puppet whose sparse two-dimensional parameter carries one binding of **every** kind — transform, deformation, joint and opacity. *Catches:* a build that completes an unstored grid position per frame instead of at install, which is **correct, slow, and invisible to every output-based test**, because the value it produces is identical either way. The install-time entries below bound what derivation costs; none of them says where it happens.
+  Caught at review, 2026-12-05, on the S4e opacity sweep.
+- **The allocation fixture carries one binding of every kind, and a new kind breaks the build** — `test`
+  The fixture for the entry above names its contents, and those contents predate the `opacity` kind — so a binding kind added later sits outside the measured path and nothing says so. Assert coverage with a `match` over `BindingValues` carrying **no wildcard arm**, so the next kind added fails to compile rather than quietly escaping the allocator. *Catches:* each new binding kind being a new allocation path that the one fixture meant to combine every path does not reach.
+  Caught at review, 2026-12-05, on the S4e opacity sweep.
+- **A per-frame reset over all nodes is permitted only as a bulk copy out of an install-time buffer** — `judgment`
+  → `test` by counting reset bytes per node. The *playing set* entry above is written about animations and tracks, and read literally it flags every pose buffer, since each is reset over all content as a memcpy. The distinction that matters is per-node **branching or arithmetic**, not iteration: a memcpy bounded by `NodeCount` is the shape every pose buffer already has. Stated so the entry is neither ignored for all of them nor raised against each new one.
+  Caught at review, 2026-12-05, on the S4e opacity sweep.
+- **Resident pose bytes per node stay under a stated constant** — `test`
+  Asserted from the runtime side, as `BUFFERS_PER_POINT` already is for a cage's points. *Catches:* the pose growing a buffer per node per subsystem, each defensible alone, against the player's whole-process budget — the `resident_bytes` assertion today guards cage points and nothing else.
+  Caught at review, 2026-12-05, on the S4e opacity sweep.
 - **No first-use work from the first presented frame onward** — `judgment`
   → `test`: resource creations and pipeline preparation are zero on every frame from the first presented frame onward, for every blend, mask and composite combination the puppet uses.
   Seeded at planning, 2026-11-26.
