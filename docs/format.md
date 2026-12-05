@@ -924,6 +924,11 @@ rules it cannot:
   file spells a single entry — and a file carrying both is a half-finished migration or a
   confused writer. Union, prefer-one and refuse are all defensible, and they are different files;
   refusing is the only one that cannot silently pick the wrong reading of someone's rig;
+- **an `opacity` **binding's** values each finite, at or above zero and at or below one** — a
+  rule of its own, separate from the node field's below, because a rejection sends a rigger to
+  the binding or to the node and never to both, which is the split `joint-length-positive`
+  already makes. The committed schema has bounded these since 3.2 and **the reader did not**,
+  so a file this build accepted failed the schema a third-party writer is told to run;
 - **an `opacity` finite, at or above zero and at or below one.** A non-finite or out-of-range
   value is a defect in the file and is refused, which is distinct from the runtime's fallback for
   a value a *binding* composes to — the file states a rest value, and a rest value nobody can
