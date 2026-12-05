@@ -153,16 +153,15 @@ Not gate catches. Recorded because the shape generalises and `finish-cycle` shou
 
 One commit each. Status: `todo` / `awaiting approval` / `done`.
 
-### 1. The definitions land in the design documents — `todo`
-Six things the criteria record as unanswered, each blocking a criterion that currently asserts
-less than it should. **Settle them in the design documents, not in code:** how puppet space
-reaches the surface and who supplies it; no culling; flattening at install; what *state changes*
-counts; what *estimated shaded pixels* estimates, and whether an offscreen pass contributes its
-target's area; what a *puppet load step* is. Then strike the rows they answer from
-*Criteria not written*, saying where each went.
-**Done when:** `scripts/docs-check.sh` is clean, every definition is one a counter can be
-hand-derived from, and no criterion still defers to a gap that is closed. No user gate — these are
-technical decisions, announced rather than submitted.
+### 1. The definitions land in the design documents — `done`
+The surface mapping is in [runtime.md](../runtime.md) *The render surface boundary*; *no culling*
+and *flattened at install, or never* are in [evaluation.md](../evaluation.md) *7. Render*; the
+definitions of **state changes**, **estimated shaded pixels** and **puppet load steps** are in
+[runtime.md](../runtime.md) under *Counters are the requirement*. Three more were settled later,
+when declaring the surface and implementing it found them: a composition back from a pass **is** a
+draw and a state change; an offscreen target's **used region** is the bounding box of what was
+drawn into it; and **every angle in a puppet file is in radians**, in
+[format.md](../format.md), which no document had ever said.
 
 ### 2. The render surface is declared — `done`
 Types, signatures and doc comments for the command stream, the counters read from it, and the
@@ -285,17 +284,21 @@ passing before. The counters are produced headlessly on both workloads, nothing 
 `render-variety` for 200 frames, and the five that fail are recorded in *Contradicts docs*: four
 assert something no correct build can produce, and one turns on a unit no document states.
 
-### 6. The warm-up pass — `todo`
-Enumerate from puppet data, at load, every blend, mask and composite configuration the loaded
-puppet can reach, and prepare each. **`late-blend` is the fixture that makes this bite** — its
-only `screen` and only mask sit at opacity zero at every neutral keypoint.
-**Done when:** the `WARM-` criteria pass, including that the prepared set is bounded by the puppet
-and not by the format. No user gate.
+### 6. The warm-up pass — `todo`, and most of it is already delivered
+**Read this before planning any work here.** Task 5 enumerated the prepared set at load in
+`PreparedPuppet::of`, and **every `WARM-` criterion now passes**, `WARM-3`'s unfamiliar-mode
+clause included — it asserts *no larger*, which is what *nothing extra is prepared* means, after
+the criterion and its test were both corrected.
 
-**Task 5 delivered most of it.** The prepared set is enumerated at load by `PreparedPuppet::of`,
-and `WARM-1`, `WARM-2`, `WARM-6` and `WARM-3`'s first clause pass. What is left here is
-`WARM-3`'s unfamiliar-mode clause — which cannot pass as written, see *Contradicts docs* —
-`WARM-4` and `WARM-5` against a real backend, and `late-blend` once that fixture exists.
+**`late-blend` is not needed and its mention here was stale.** The fixture existed to exhibit a
+configuration first reached minutes into a stream; with nothing culled and composites flattened at
+install, every reachable configuration is reached on the **first presented frame**, so that
+failure cannot occur. [runtime.md](../runtime.md) carries the same correction.
+
+**What is actually left** is `WARM-4` and `WARM-5`, which assert against a **real backend** and
+therefore cannot be written until task 7 exists. Consider folding this task into task 7 rather
+than running it separately.
+**Done when:** `WARM-4` and `WARM-5` pass against the wgpu backend. No user gate.
 
 ### 7. The wgpu backend submits the stream — `todo`
 Device and queue, the backend pinned on Windows, the noop device used headlessly, `Bgra8Unorm` and
@@ -430,78 +433,30 @@ Beside them: `Pose::posed_tree` and `PosedTree` in `pose.rs`, `TextureHandle` in
 
 **Contradicts docs:**
 
-- **`docs/requirements/platform.md`, *How this is verified*, lists heap allocations among the
-  counters "the runtime exposes per-frame, headlessly".** The runtime structurally cannot: a
-  `#[global_allocator]` is a property of a **binary**, and
-  `crates/rigel-runtime/tests/acceptance/main.rs` already says `rigel-runtime` does not know one
-  exists and must not, because a library depending on one would impose it on both applications.
-  The quantity *is* counted exactly, by the allocator each test binary registers — the document
-  attributes it to the wrong component. `CNT-1` is table-driven over that table, so a test
-  enumerating it will look for a counter the runtime does not have.
-- **`CNT-2` asks for the frame to be compared with "counting enabled and disabled".** On this
-  surface there is no enable: `FrameCounters::of` reads a stream that is the same stream whether
-  anything reads it. The criterion is still writable and passes trivially, which is the right
-  outcome — but it reads as though an instrumentation toggle were expected, and a later reader
-  may add one to satisfy it.
-- **`CNT-1` says the per-frame quantities are reported "with no graphics device present", and
-  two of them cannot be.** GPU resource creations and bytes uploaded are the backend's, not the
-  stream's. *No real GPU* and *no backend in the process* are different conditions, and the
-  criterion's own wording slides between them; the noop device is what closes the gap
-  (`docs/runtime.md`, *What the stack settled*), so the test needs a backend, just not a GPU.
-- **`docs/runtime.md`'s state-change definition does not say whether a composition back from an
-  offscreen pass counts as a draw.** It defines the counter over "a frame's **draws**", and a
-  composition is a draw of the offscreen target. `CNT-7` hand-derives `one-part`, which has no
-  offscreen pass, so nothing in the criteria disambiguates it — and the same gap applies to the
-  draw-call counter. Task 4 cannot derive `grouped`'s expected counters by hand until it is
-  settled. The surface does not depend on the answer: `Command` distinguishes the two.
-- **`docs/requirements/platform-acceptance.md`'s *Criteria not written* already records that
-  `docs/runtime.md`'s *What the stack settled* describes a failure its own rules now foreclose.**
-  Confirmed while reading it for this task; still unrepaired.
+**Everything raised so far is routed and fixed.** Kept as a list because `finish-cycle` reads
+this slot, and because *what a document got wrong* is worth more at the end of a cycle than *that
+it is right now*.
 
-*Task 5 — five acceptance tests that cannot pass against a correct build.* `render.rs` was not
-edited and no fixture was changed. Each row says what it would take.
+| What was wrong | Where it went |
+|---|---|
+| `platform.md` listed heap allocations among what the runtime reports headlessly; the runtime structurally cannot, and GPU resource creations and bytes uploaded are the backend's | Its table is regrouped by **what must be present to count each quantity**, which is what decides where a thing can be asserted |
+| `CNT-1` conflated *no real GPU* with *no backend in the process*; `CNT-2` asked for a comparison with counting disabled, which cannot exist | Both rewritten, each with a **Wrong test** clause — the failure was an implementer satisfying the row by building what the design forbids |
+| `runtime.md` did not say whether compositing a pass back is a draw and a state change, nor what an offscreen target's *used region* means | Both in its definition table: it is a draw, and *used* is the bounding box of what was drawn, not the allocated extent |
+| `runtime.md` justified the warm-up with a configuration first reached minutes into a stream, which no-culling and install-flattening now foreclose | Corrected in place; the rule is unchanged and stronger |
+| **No document gave a unit for a node's `rotation` or a joint's `angle`**, and the runtime and a test had each picked a different one | `format.md`: every angle in a puppet file is in **radians** |
+| `DRAW-14` asked for a comparison against an otherwise-identical sibling and named no fixture that could supply one | Criterion and test corrected — it compares the **blend component** |
+| `WARM-3` said *nothing extra* loosely enough that its own test author read equality into it | Now says **no larger** in terms |
+| `grouped` was built assuming an opacity binding replaces rather than multiplies | Fixture corrected, and it is now strictly harder than before |
+| `masked:reference-removed` shipped without the expectations its test reads | Fixture builder corrected |
 
-- **`conv_1` — the unit of a node transform's rotation is stated nowhere, and the two sides chose
-  differently.** The runtime treats the stored `rotation` as **radians** (`pose.rs`,
-  `AccumulatedTransform::of`, since S4); `transform-chain`'s test composes its expectation with
-  `.to_radians()`, so it reads the field as **degrees**. `docs/format.md` describes the field and
-  gives no unit; `docs/evaluation.md` fixes the matrix convention and not the unit. Changing the
-  runtime to degrees breaks six S4 unit tests in `tree.rs` and `deforming.rs` and **no acceptance
-  test**, which is measured rather than guessed — so the acceptance suite pins neither and the
-  unit tests only encode their author's own assumption. *What it needs:* one sentence in
-  `docs/format.md`. **The default is radians**, because every other angle in the project is
-  (`PosedJoint`'s bend, physics) and because changing it changes what every file already written
-  means — under which `conv_1`'s `.to_radians()` is the defect.
-- **`draw_14` — the test looks for a part that carries no blend mode, and no such thing exists in
-  memory.** `NodeBody::blend_mode()` returns `Some(&BlendMode::Normal)` for *every* part, because
-  an absent field decodes to the default. So `.find(|draw| ... blend_mode().is_none())` matches no
-  drawn node and the test panics at its `expect` before reaching an assertion. *What it needs:*
-  the test comparing against a sibling whose stored mode is `normal`, not one whose `blend_mode()`
-  is `None`. Nothing in the implementation can change the answer.
-- **`draw_16` (the `grouped` half) — the fixture cannot reach the opacity the test asserts.**
-  `grouped` gives its composite a **stored** opacity of `GROUP_OPACITY` (0.5) *and* an `opacity`
-  binding whose far keypoint is `1.0`. An opacity binding **multiplies** the stored value
-  (`docs/evaluation.md` stage 4, and `Pose::opacity` resets to the stored value rather than to
-  one), so the composed opacity at the far keypoint is `0.5 × 1.0 = 0.5` and can never be `1.0`.
-  *What it needs:* the fixture storing `1.0` on the group and leaving the `0.5` to the binding's
-  near keypoint — which leaves `draw_5` passing, since the composed value at neutral is still
-  `0.5`.
-- **`draw_7` — `masked:reference-removed` carries no committed expectations.** The builder calls
-  `puppet::masked()` a second time to make the variant, and the `expect_evaluation` block was
-  attached to the first instance, so the variant ships without it and `support::expectations`
-  panics. *What it needs:* the same block on the variant. One line in `crates/rigel-fixtures`.
-- **`warm_3`'s unfamiliar-mode clause is unsatisfiable for any deduplicated prepared set.** It
-  asserts the set has the **same size** for `rigged` and for
-  `rigged:future-minor-blend-unfamiliar`. That variant replaces the face part's `multiply` — the
-  puppet's only use of it — with a token that resolves to `normal` at install, so the puppet
-  genuinely reaches one configuration fewer and any set keyed on what the puppet reaches shrinks
-  by exactly one. Keying on the stored *token* instead would hold the count, at the price of
-  preparing a duplicate `normal` pipeline for the unrecognised mode — which is the *extra*
-  preparation the criterion exists to forbid. *What it needs:* the criterion and the test
-  asserting **no more than** rather than **equal to**, which is what `nothing extra is prepared`
-  says in prose.
-- **`docs/format.md` gives no unit for a joint's `angle` either**, and `PosedJoint` documents
-  radians. Same gap, one field over; worth settling in the same sentence.
+**Outstanding, and the one thing a fresh session should route:**
+
+- **Nothing rules on a non-finite framing transform.** The stage guarantees finite vertices, so
+  the only remaining route to non-finite geometry in a frame is a `SurfaceTransform` the
+  **application** supplies, and no document says whether the runtime must refuse one, substitute
+  for it, or trust it. This is [I2](../invariants.md)-adjacent: on every failure path, only
+  rendered puppet content reaches the surface. It wants a sentence in
+  [runtime.md](../runtime.md) beside the framing rule, and probably a criterion.
 
 **Traps:**
 
