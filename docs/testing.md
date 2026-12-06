@@ -29,10 +29,12 @@ compares against a committed baseline rather than passing or failing on its own 
 [platform.md](requirements/platform.md#how-this-is-verified-proposed) explains why that half carries the
 whole frame budget.
 
-**The soak is its own job too, and is excluded from the default run.** It is marked ignored by
-default and run on its own schedule — nightly by `.github/workflows/soak.yml`, and before a
-release. [platform.md](requirements/platform.md) sets the length, and carries the arithmetic for
-why a suite that slow would simply be switched off.
+**The soak is excluded from the default run, and nothing schedules it.** It is marked ignored by
+default and run with `scripts/soak.sh` — by hand, which is also what *before a release* means
+today. A nightly workflow is the owner's to add and has not been;
+[stack.md](stack.md) owns where it runs and says so under *What runs off the push path*.
+[platform.md](requirements/platform.md) sets the length, and carries the arithmetic for why a
+suite that slow would simply be switched off.
 
 **What it asserts is *flat*, and that is a different claim from the counter gate's.** A ceiling
 passes a sawtooth and passes a ramp that stays beneath it, and both are accumulation; so the soak
@@ -65,8 +67,10 @@ run first, before the measurement: four hours resting on a rule nobody has seen 
 of nothing.
 
 The growth row is the one that catches accidental quadratic behaviour in deformation
-composition and physics — the failure that makes a tool pleasant on small rigs and useless on
-real ones. It is asserted per dimension rather than as one figure, because
+composition — the failure that makes a tool pleasant on small rigs and useless on real ones.
+**Not in physics**, which this sentence claimed until 2026-12-06: no counted quantity measures
+physics work, so quadratic physics passes. [concerns/performance.md](concerns/performance.md)
+owns that qualification. It is asserted per dimension rather than as one figure, because
 [platform.md](requirements/platform.md) is explicit that the workload table does not scale
 uniformly.
 

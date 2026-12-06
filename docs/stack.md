@@ -216,7 +216,11 @@ beginner will not find the per-user directory. The checks are in [ops.md](concer
 
 ## On push **[proposed]**
 
-In order, each blocking a merge. They run as GitHub Actions, in
+In order, each blocking a merge **except gate 3**, which runs and blocks nothing: the owner chose
+on 2026-12-06 to let the counter baseline run advisory first, so `gate 3 — the counter baseline`
+is not among the required status checks on `master`. Stated here because an absent requirement
+that does not explain itself is indistinguishable from one nobody got round to. They run as
+GitHub Actions, in
 `.github/workflows/push-gates.yml`: one ordered job for the Linux gates, and a separate matrix job
 for the Windows and macOS builds.
 
@@ -261,7 +265,9 @@ gate-5 step*, and present in no workflow file for four tasks while guarding the 
 [I5](invariants.md) is asserted on. A named check nobody runs reads exactly like one that runs
 and passes, which is why the second occurrence bought a check rather than another fix.
 
-Gate 3 is the one that carries the frame budget, and it runs without a GPU — see
+Gate 3 is the one that carries the frame budget, and it runs without a GPU. **It is advisory**:
+see the opener above — it runs on every push and is required by nothing, by the owner's choice.
+See
 [runtime.md](runtime.md#counters-are-the-requirement-proposed). **It went live on 2026-12-06**,
 when S6 committed the first baseline;
 `crates/rigel-runtime/tests/counters/baseline.txt` is the file it reads, and that file carries
