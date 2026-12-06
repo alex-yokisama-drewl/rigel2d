@@ -111,6 +111,9 @@ Record the threat model, the roles, and anything exempt here on the first planni
 - **The JSON nesting depth limit has a fixture one past it** — `test`
   The depth ceiling is deliberately not part of the limits table, so the table's completeness checks never reach it. *Would have caught:* a ceiling that is silently raised or removed with every completeness check still green.
   Harvested at the S2 review, 2026-11-28.
+- **A mask entry naming the reserved identifier is in the accepted corpus the submission sweep runs over** — `judgment`, **the fixture owed**
+  → `test`. **No such fixture exists, so nothing guards a crash this case has already caused.** The validator accepts a mask entry naming identifier zero — the file loads and saves — and `PreparedPuppet::plan_masks` drops the unresolvable entry, leaving the node unmasked. Taking `masked` from the **stored** list instead declared a masked configuration with no mask entry behind it, so the backend bound a pipeline expecting a restriction's bind group, never set one, and wgpu refused the submission. *Catches:* a file traded between strangers taking the player down mid-frame, which is what [I2](../invariants.md) binds every failure path against. The reasoning and the fix are in `state_for`'s doc comment in `crates/rigel-runtime/src/render/mod.rs`; what is missing is the case in the corpus, so `every_rendering_fixture_submits` in `crates/rigel-wgpu/tests/frames.rs` sweeps a set in which it does not occur and a regression would pass. Closed by a `rigged:<change>` variant carrying such a mask and an `Expect::Accepted` row.
+  Harvested at the S5 review, 2026-12-06. Deferred by the owner the same day: a working tool before hardening one.
 
 ### The input port
 

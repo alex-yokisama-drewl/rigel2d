@@ -1094,6 +1094,55 @@ it is right now*.
 
 **Outstanding, and what a fresh session should route:**
 
+**Deferred by the owner on 2026-12-06**, the entries below marked *deferred*: the finish review
+raised each as an assertion that does not assert what its name claims, and the ruling is that a
+working tool comes before hardening one. They are recorded rather than closed so that the
+session that measures, or the one that chases a regression these would have caught, finds the
+gap already written down instead of rediscovering it. Nothing here is a defect in the build.
+
+- **A mask naming the reserved identifier has no fixture, so nothing guards the crash it
+  caused.** *Deferred.* The validator accepts a mask entry naming identifier zero — the file
+  loads and saves — and `PreparedPuppet::plan_masks` drops the unresolvable entry, leaving the
+  node unmasked. Taking `masked` from the **stored** list instead declared a masked
+  configuration with no mask entry behind it, so the backend bound a pipeline expecting a
+  restriction's bind group and never set one, and wgpu refused the submission: a file traded
+  between strangers taking the player down mid-frame, which is what [I2](../invariants.md)
+  binds every failure path against. The reasoning is in `state_for`'s doc comment and the fix is
+  there. What is missing is an **accepted** fixture carrying such a mask, so
+  `every_rendering_fixture_submits` sweeps a corpus in which the case does not occur. Closing it
+  is a `rigged:<change>` variant and an `Expect::Accepted` row.
+
+- **`resource_creations` is a hand-kept tally, and the presenting path creates a view per
+  frame.** *Deferred.* `WgpuBackend` adds a literal figure at each creation site rather than
+  observing wgpu, so a creation added later without its increment is invisible to the counter
+  that is supposed to see it. Beside that, `submit` calls `create_view` on each acquired
+  swapchain texture — a resource created inside the frame loop, exempt only by not being
+  counted. `WARM-1`'s zero is asserted on the **offscreen** path, which is what task 9's *done
+  when* names, so [I5](../invariants.md) is unasserted on the one path Live will actually use.
+  The per-frame view is under *Deferred* already with the cache that closes it; the tally is
+  the new half, and the honest statement of both is that the counter is a claim the backend
+  makes about itself.
+
+- **`LOOP-2` and `LOOP-3` compare numbers that are equal by construction.** *Deferred.*
+  `lookup_iterations` increments by one per drawn part and `mask_lookup_iterations` by one per
+  masked node, so each total **is** an item count whatever the code between the increments
+  does. The criteria assert equality between fixture pairs chosen to hold the item count fixed,
+  and that equality therefore holds for a reason unconnected to what the rows are about: a build
+  that scanned the texture list per part would increment identically unless whoever wrote the
+  scan also instrumented it. The wrong build these rows name is **not** caught. What would catch
+  it is an iteration count the lookup itself cannot avoid raising — the index operation
+  counting, rather than the loop around it.
+
+- **`reference` and `stress` carry no blend mode, no opacity and no masked composite.**
+  *Deferred.* `rigel-workload` emits deformation and transform bindings only, and nothing in it
+  writes a blend mode or an opacity; the masks it generates are part-on-part. `WARM-1` names
+  those two workloads and asks for a window driving every parameter to both ends, *opacity-driving
+  parameters included* — so on the workloads that carry the budget it drives none, and only
+  `late-blend`, a hand-built fixture with a single such node, supplies any of the configuration
+  space at all. This is the blend-and-mask half of a gap
+  [plan.md](plan.md) already records for opacity under *The workloads carry no opacity binding*;
+  the generator dimension that closes one closes all of it.
+
 - **[puppet.md](../requirements/puppet.md)'s mask section contradicts itself, and the section is
   `[decided]`.** Its heading and its binding clause say a mask restricts *by another part's
   **evaluated geometry***, which is what this build does — `coverage_fragment` writes a constant
