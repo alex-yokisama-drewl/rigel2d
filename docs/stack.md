@@ -250,7 +250,7 @@ check under a required name.
 | 2 | `cargo test --workspace --locked` — unit and acceptance tests, and the structural UI assertions — run through `scripts/test-record.sh`, then `scripts/tests-ran.sh`, `scripts/fixtures-check.sh` and `scripts/workloads-check.sh` |
 | 3 | The per-frame counters against their committed baseline, on the reference and stress puppets |
 | 4 | `scripts/docs-check.sh` |
-| 5 | `scripts/no-outbound.sh` over our own code, `scripts/locked-graph.sh` over the dependency graph, `scripts/actions-pinned.sh` over the workflow files, `scripts/allocation-bounded.sh` over the decoding path, `scripts/no-backend-in-the-runtime.sh` and `scripts/recording-only-through-begin-frame.sh` over the render stage |
+| 5 | `scripts/no-outbound.sh` over our own code, `scripts/locked-graph.sh` over the dependency graph, `scripts/actions-pinned.sh` over the workflow files, `scripts/allocation-bounded.sh` over the decoding path, `scripts/no-backend-in-the-runtime.sh` and `scripts/recording-only-through-begin-frame.sh` over the render stage, `scripts/every-creation-is-counted.sh` over the wgpu backend |
 
 Gate 3 is the one that carries the frame budget, and it runs without a GPU — see
 [runtime.md](runtime.md#counters-are-the-requirement-proposed). **It is not wired**, and the
@@ -291,6 +291,13 @@ surface permits the required order — where a crate that holds no backend canno
 frame at all. `scripts/recording-only-through-begin-frame.sh` compiles, from outside the crate,
 the shapes that would record into a frame other than through what `begin_frame` returns, and
 requires each to fail for the error it was written for — the code half of `SURF-7`.
+`scripts/every-creation-is-counted.sh` refuses a wgpu creation call written anywhere in
+`rigel-wgpu` but the one file that counts for it, and a `wgpu::Device` reaching anywhere that
+could make one — because `resource_creations` is what [I5](invariants.md) is asserted on and
+gate 3's baseline rests on that, so a creation the counter cannot see is a ceiling asserting
+nothing. Its subject owns the device rather than naming a rule about it, which is why the gate
+is short: every method of `CountingDevice` is named for what it makes, leaving `create_` to mean
+a raw call and nothing else.
 
 **Each of these self-tests before it scans.** A lint that has never been seen to fail is not
 known to work, and this set has already produced one that could not: an awk reserved word made

@@ -15,7 +15,7 @@ than builds, which is why its first work is making the things it measures worth 
 
 ## Status
 
-**Current task:** 3, `resource_creations` is observed rather than tallied.
+**Current task:** 4, `CNT-4` and `CNT-6`.
 **Blocked on:** nothing.
 
 **Task 1 found that `reference` and `stress` produced zero offscreen passes**, against a table
@@ -140,10 +140,42 @@ deferrals do not belong there, and an `[open]` tag already records them.
   added later without its increment is invisible to the counter that exists to see it — and a
   committed ceiling over that counter would be a ceiling over the backend's own claim about
   itself.
+- **The wrapper's methods are named for what they make, never `create_…`.** *Agent's call,
+  task 3.* It leaves `create_` meaning *a raw wgpu creation call* and nothing else anywhere in
+  `rigel-wgpu/src`, which is what lets the gate be an absolute rule over a token instead of a
+  rule about who the receiver was.
+- **`WgpuBackend` keeps no `resource_creations` field.** *Agent's call, task 3.* It holds
+  `pipelines_prepared` and `bytes_uploaded`, which are not device objects, and builds a
+  `DeviceCounters` on demand. There is no field to add a literal to, which is a stronger
+  statement than a field nobody writes to.
+- **`WgpuBackend::device()` hands out the `CountingDevice`, not the raw pair.** *Agent's call,
+  task 3.* The capability [stack.md](../stack.md) names — Studio sharing one device — is kept;
+  what is removed is the uncounted route. A host creating through it is counted like the
+  backend, and `crates/rigel-wgpu/tests/adapter.rs`'s read-back now says so in its own doc
+  comment. The `wgpu::Queue` is still handed over whole, because a queue creates nothing.
+- **The gate does not exempt `#[cfg(test)]`,** unlike `scripts/no-backend-in-the-runtime.sh`.
+  *Agent's call, task 3.* That sibling has a test module that implements the forbidden trait on
+  purpose; this one has no such need, and a unit test wanting a durable object has the same
+  route production code has.
+- **The per-frame surface view stays uncounted.** *Agent's call, task 3* — **and it touches a
+  claim [concerns/performance.md](../concerns/performance.md) makes the other way round.** See
+  *Contradicts docs*.
 
 ## Tried and rejected
 
-*(Nothing yet.)*
+- **A script that greps for a `create_` call beside an increment.** The rung below, and
+  [testing.md](../testing.md) says so: it would assert that the literal is there and never that
+  it is right. The wrapper is the guard; the script only proves the wrapper cannot be bypassed.
+  Ruled out before task 3 started and restated here so nobody re-proposes it.
+- **Keeping the wrapper's methods named `create_…` to mirror wgpu.** It would have left the gate
+  unable to tell a counted call from a raw one by the token alone, and reduced to a rule about
+  who the receiver was — which a grep cannot settle and which a local binding defeats. Naming
+  each method for what it makes costs one unfamiliar call site per creation and makes `create_`
+  mean exactly one thing in the crate.
+- **Deleting `WgpuBackend::device()`.** [stack.md](../stack.md) has Studio sharing this device
+  for its own window, so the capability is wanted; what was wrong was handing out a
+  `wgpu::Device`. It now hands out the `CountingDevice`, so a host's own creations are counted
+  like the backend's.
 
 ## Caught at gate
 
@@ -216,7 +248,7 @@ a driven opacity. No gate.
 `FrameCounters::of(..).offscreen_passes`: `reference` **4**, `stress` **40** — the figures the
 corrected row declares, against the zero both produced before.
 
-### 3. `resource_creations` is observed, not tallied — `todo`
+### 3. `resource_creations` is observed, not tallied — `done`
 
 Replace the hand-kept increments in `WgpuBackend` with a count that cannot drift from what the
 device is actually asked for — taken from the device side, or guarded so that a creation call
@@ -227,6 +259,12 @@ it stays that way with a script carrying a `--self-test`, in the idiom of
 
 **Done when:** a creation added without an increment fails something, demonstrated by planting
 one. No gate — the self-test is the evidence.
+
+**Built as a wrapper rather than a grep.** `CountingDevice` owns the `wgpu::Device`, keeps it
+private and offers the creation calls this backend makes; each counts as it creates.
+`scripts/every-creation-is-counted.sh` is gate 5's proof that the wrapper cannot be bypassed.
+**Every figure the old tally claimed was correct** — see *Built*, which records what was
+measured against what was claimed.
 
 ### 4. `CNT-4` and `CNT-6` — `todo`
 
@@ -282,6 +320,28 @@ than deleting it.
 
 - **Task 1.** The dimension table's configuration rows, and the correction to *Offscreen passes
   per frame*. [platform.md](../requirements/platform.md).
+- **Task 3.** `CountingDevice` in `crates/rigel-wgpu/src/device.rs`: it owns the
+  `wgpu::Device`, keeps it private, and is the only route to a creation in the crate. Its
+  creation methods are generated from a `counted!` declaration block, so adding one is adding a
+  line and the increment arrives with it; the two uncounted calls —
+  `CountingDevice::command_encoder` and `CountingDevice::view_of_acquired` — are methods of
+  their own carrying the reason. `WgpuBackend` holds no `resource_creations` field at all: it
+  keeps `pipelines_prepared` and `bytes_uploaded`, and `counters()` reads the creations off the
+  device. `scripts/every-creation-is-counted.sh` is a new gate-5 step, named in
+  [stack.md](../stack.md) beside its siblings, scanning four shapes with a `--self-test` that
+  plants each. Four unit tests in `backend.rs` hold the construction and sizing enumerations
+  against what the device reports.
+
+  **Every hand figure was right, and that is the measurement.** Construction observed **13**
+  against the **13** claimed, with the same composition the comment enumerated. `size_for`'s
+  `+= made` arithmetic, `prepare`'s `+= 3` per distinct texture and `pipeline_for`'s `+= 1` all
+  reproduced exactly: no test expectation moved, and
+  `crates/rigel-wgpu/tests/frames.rs`'s zero-creation assertions pass unchanged. What the task
+  bought is not a corrected number but the inability to write the next one wrong — demonstrated
+  by planting a creation through the wrapper with no literal touched, which failed
+  `construction_creates_what_it_enumerates` at 14 against 13, and a raw creation outside the
+  wrapper, which the gate named.
+
 - **Task 2.** `Dimensions` carries `masked_composites`, `non_normal_blend_modes`,
   `opacity_bindings` and `selector_group`, each refused as arithmetic over the declared rows when
   it contradicts the row it is a share of. `crates/rigel-workload` emits non-normal blend modes
@@ -329,6 +389,10 @@ than deleting it.
 | **[format.md](../format.md)'s load-limits section still asks which dimension row the mask limits are a multiple of**, and offers *Masks and composites* and *Offscreen passes per frame* as the candidates. The second is no longer a candidate in any reading: it counts unflattened composites and never masks | **Not fixed.** The open question can now be narrowed to one row, and the *Masked composites* row did not exist when it was written |
 | **`platform.md` declared 11 and 80 offscreen passes per frame, and both workloads produce zero.** Measured 2026-12-06 by recording a frame of each and reading `FrameCounters::of`. The quantity had three readings that nothing reconciled: the table gave it the mask-reference figure; `crates/rigel-workload` reads the row as the **composite count** and emits that many, which is what `TOOL-1` checks structurally; and the runtime opens a pass only for a composite **install could not flatten**. The generator emits plain composites, so every one flattens. The row was satisfied as a tree shape and never as a cost | Task 1. The row now counts unflattened composites, is driven by the masked-composite, blend-mode and opacity rows beside it, and the paragraph deriving it carries the measurement. Task 2 is what makes a generated workload reach it |
 | **A mask opens no offscreen pass**, so the figure the row was copied from could not have been right under any reading. A restriction is evaluated inside the draw | Stated in the same paragraph, because *a mask and an offscreen pass are not the same thing* was already in the row and had not been followed through |
+| **`runtime.md`'s counter definition table names the command encoder and its command buffer as the exemption, and does not name the per-frame view of an acquired swapchain image** — which fails the same test for the same reason. The table's stated test is *whether the object outlives the submission that used it*; `WgpuBackend::submit` makes that view, `encode` uses it, and it is dropped before `submit` returns. By the table's own test it is not durable | **Not fixed** — `runtime.md` is out of this task's scope and is the single owner of what the quantity counts. The code states the reading where a reader will find it, on `CountingDevice::view_of_acquired`, and says the table does not name it. Owed: the exemption sentence should name both |
+| **[concerns/performance.md](../concerns/performance.md)'s frame-loop entry reads the opposite**, calling the per-frame view *a resource created inside the frame loop, exempt only by not being counted*, and naming *the cache that removes the per-frame view* as part of what closes the entry. That is a second test for a quantity S5 gave a single owner, and it disagrees with the owner | **Not fixed.** The two documents must be made to agree, and `runtime.md` is the one that governs. If the owner's reading prevails instead, the cache does not fix it either — see the next row |
+| **The justification the code carried for the exemption was false.** `backend.rs`'s header said *a swapchain image is handed over per frame and wgpu offers no way to view it once*. wgpu 30 implements `Eq`, `Ord` and `Hash` on `wgpu::Texture` (`src/api/texture.rs:19`, `impl_eq_ord_hash_proxy!(Texture => .inner)`), so a view **is** cacheable by the acquired image's identity, over the small fixed set a swapchain holds | Replaced. The exemption now rests on durability, which is the test `runtime.md` states, rather than on an API claim that is not true. **Note for whoever reads the cache as the fix:** an acquired texture exists only inside a frame, so a cache still creates a view on the first presented frame of each swapchain image — which is exactly what I5 forbids as tightened on 2026-12-05. A cache moves the creation, it does not remove it |
+| **`crates/rigel-wgpu/tests/frames.rs`'s zero-creation assertion never reaches the presenting path.** `nothing_is_created_from_the_first_presented_frame_onward` runs on `WgpuBackend::headless`, which has no surface, so `submit` never acquires a texture and never makes the view the whole question is about. [counters.rs](../../crates/rigel-runtime/src/render/counters.rs) and `performance.md` both already record that the zero is asserted offscreen only — what neither says is that the test's name reads as the general claim | **Not fixed** — changing the test is out of scope and the gap is already recorded. Worth knowing before task 5 or 6 rests a ceiling on that assertion |
 
 **Traps:**
 
@@ -348,6 +412,15 @@ than deleting it.
   `Dimensions::composites_kept_open_without_a_mask`. Changing either figure in `platform.md`
   without changing that rule fails `workload_dimensions.rs` and nothing else — which is the
   intended place to find out, and worth knowing before reading the failure as a build defect.
+- **`wgpu::Texture::create_view` is a creation with no device in front of it**, and it is the
+  one hole a wrapper over the device does not close on its own. Two of the three call sites were
+  counted and one was not. If a future type is handed back from `CountingDevice` with its own
+  `create_…` method on it, the same hole reopens and only the gate's shape 1 will say so.
+- **`rustfmt` moves a call off the line its marker was on.** The encoder exemption was written
+  with `// not durable:` above `self.device` and rustfmt split the call so the marker was two
+  lines from it; the gate's lookback is one line and it failed on the real tree while the
+  self-test passed. The fix is to bind the descriptor first so the call fits one line. Any
+  marker-based rule in this repository has this failure mode.
 - **A mask source is not itself drawn (`DRAW-9`)**, so a blend mode spent on one is spent on a
   node no frame draws, and a selector option that is a mask source is not an option. The
   generator excludes both, and the exclusions are invisible until a declaration is small enough
@@ -366,6 +439,11 @@ than deleting it.
   not state*.
 - **A blend mode goes to `multiply` and `screen` alternately**, so a workload carries both. No row
   states the split between them.
+- **The per-frame surface view is exempt because it is not durable.** That is `runtime.md`'s
+  stated test applied as written, and `runtime.md` is the quantity's single owner — but the
+  table names only the encoder, and `performance.md` reads the other way. The implementation
+  takes the owner's test; if the owner's *list* was meant to be exhaustive instead, the view
+  should count and `WARM-1` would need a presenting backend to be asserted on at all.
 
 **Deferred:**
 
@@ -373,6 +451,12 @@ than deleting it.
   **bindings** — and emitting one would be a second unstated choice keeping composites open.
 - **Inverted masks.** `invert` is never written, because no row declares an inverted mask and the
   absent form is the stored form of *not inverted*.
+- **Caching the per-frame surface view.** Explicitly out of task 3's scope, and the reading
+  above says a cache would not settle the question anyway — it moves the creation to the first
+  presented frame of each swapchain image rather than removing it.
+- **Asserting the zero on a presenting backend.** It needs a surface, which needs a window;
+  `examples/viewer.rs` has one and no test does. Recorded in
+  [concerns/performance.md](../concerns/performance.md) already.
 - **The three documents named in *Contradicts docs* that were not edited.** `platform.md`'s stale
   two-units paragraph, `CLAUDE.md`'s binding summary, and `format.md`'s mask-limit open question
   are all outside this task's scope and are the main session's to route.

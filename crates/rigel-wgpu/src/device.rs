@@ -1,4 +1,6 @@
-//! Getting a device and a queue, with the choices `docs/stack.md` pinned.
+//! Getting a device and a queue, with the choices `docs/stack.md` pinned —
+//! and [`CountingDevice`], which is the only thing in this crate that holds a
+//! device once one has been got.
 //!
 //! Three of the spike's findings live here and nowhere else, because this is
 //! the only module that talks to wgpu's instance:
@@ -21,9 +23,26 @@
 //!   [`wgpu::Device::noop`] makes in wgpu's own source. Polling once rather
 //!   than taking a dependency on an executor keeps the locked graph as small
 //!   as the gate over it wants it (`scripts/locked-graph.sh`).
+//!
+//! # Why the device is wrapped
+//!
+//! `resource_creations` is what [I5](../../../docs/invariants.md) is asserted
+//! on, and a committed baseline is about to rest on it. Until 2026-12-06 the
+//! backend kept that figure by hand — a literal added beside each creation
+//! site — so a creation added later without its increment was invisible to
+//! the counter that exists to see it.
+//!
+//! [`CountingDevice`] removes the opportunity rather than adding a reviewer's
+//! note about it. It owns the [`wgpu::Device`], keeps it private, and offers
+//! the creation calls this backend makes; each counts as it creates, through
+//! the one function [`CountingDevice::durable`]. Nothing else in the crate
+//! holds a device, so an uncounted creation is not merely unobserved — it has
+//! nowhere to be written. `scripts/every-creation-is-counted.sh` is the gate
+//! that says it stays that way.
 
 use core::future::Future;
 use core::pin::pin;
+use core::sync::atomic::{AtomicU64, Ordering};
 use core::task::{Context, Poll, Waker};
 
 use rigel_runtime::render::BackendRefused;
@@ -88,7 +107,7 @@ pub fn noop_instance() -> wgpu::Instance {
 pub fn acquire(
     instance: &wgpu::Instance,
     compatible: Option<&wgpu::Surface<'_>>,
-) -> Result<(wgpu::Device, wgpu::Queue), BackendRefused> {
+) -> Result<(CountingDevice, wgpu::Queue), BackendRefused> {
     let adapter = ready(instance.request_adapter(&wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::LowPower,
         force_fallback_adapter: false,
@@ -126,7 +145,7 @@ pub fn acquire(
     .ok_or(BackendRefused::NoDevice)?
     .map_err(|_| BackendRefused::NoDevice)?;
 
-    Ok((device, queue))
+    Ok((CountingDevice::of(device), queue))
 }
 
 /// The value of a future that is ready on its first poll, or `None`.
@@ -139,5 +158,169 @@ fn ready<F: Future>(future: F) -> Option<F::Output> {
     match pin!(future).poll(&mut Context::from_waker(Waker::noop())) {
         Poll::Ready(value) => Some(value),
         Poll::Pending => None,
+    }
+}
+
+/// A [`wgpu::Device`] that counts every durable object it is asked for.
+///
+/// **The only route to a creation in this crate.** The device inside is
+/// private and no method hands out a borrow of it, so a creation call written
+/// anywhere else has nothing to write it on — which is what makes an
+/// uncounted creation unconstructible rather than merely unreviewed
+/// (`docs/testing.md`, *Deterministic first*).
+///
+/// # What is counted, and what is not
+///
+/// `docs/runtime.md`'s counter definition table owns the test and this type
+/// applies it rather than restating a second one: **does the object outlive
+/// the submission that used it.** A texture, a view, a buffer, a sampler, a
+/// bind group, a layout, a shader module and a pipeline all do, and are
+/// counted. Two objects do not, and each is a method of its own carrying the
+/// reason:
+///
+/// | Not counted | Why |
+/// |---|---|
+/// | [`CountingDevice::command_encoder`] | wgpu requires one per submission and no design avoids it, so a counter including it would make zero unreachable and the invariant unassertable. The table names this one |
+/// | [`CountingDevice::view_of_acquired`] | The view of a swapchain image a frame has just acquired. It is dropped at the end of the submission that made it, so it fails the same test the encoder fails. **The table does not name it** — see `docs/wip/s6-counter-gate.md` |
+///
+/// # Counting is a shared-reference operation
+///
+/// An [`AtomicU64`] rather than a `Cell`, because every creation method takes
+/// `&self` — a backend creating a bind group while holding a borrow of its
+/// own layouts is the ordinary case — and because the wrapper must stay
+/// `Sync`, as the [`wgpu::Device`] it replaces is.
+pub struct CountingDevice {
+    /// **Private, and borrowed out by nothing.** This field is the whole of
+    /// the guarantee.
+    device: wgpu::Device,
+    creations: AtomicU64,
+}
+
+/// The creation calls this backend makes, each counted as it creates.
+///
+/// **A declaration rather than a body**, so that adding one is adding a line
+/// to the invocation below and the increment arrives with it. A method whose
+/// body somebody wrote is a method somebody can write without the increment.
+///
+/// **Each method is named for what it makes and not `create_…`**, which is
+/// deliberate: it leaves `create_` meaning *a raw wgpu creation call* and
+/// nothing else, anywhere in this crate's source. That is what lets
+/// `scripts/every-creation-is-counted.sh` be an absolute rule — the token
+/// appears in this file and nowhere else — instead of a rule about who the
+/// receiver was, which a grep cannot settle.
+macro_rules! counted {
+    ( $( $made:ident = $call:ident ( $descriptor:ty ) -> $object:ty ; )* ) => {
+        impl CountingDevice {
+            $(
+                #[doc = concat!(
+                    "[`wgpu::Device::", stringify!($call), "`], counted."
+                )]
+                pub fn $made(&self, descriptor: $descriptor) -> $object {
+                    self.durable(self.device.$call(descriptor))
+                }
+            )*
+        }
+    };
+}
+
+counted! {
+    shader_module = create_shader_module(wgpu::ShaderModuleDescriptor<'_>) -> wgpu::ShaderModule;
+    sampler = create_sampler(&wgpu::SamplerDescriptor<'_>) -> wgpu::Sampler;
+    bind_group_layout =
+        create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor<'_>) -> wgpu::BindGroupLayout;
+    pipeline_layout =
+        create_pipeline_layout(&wgpu::PipelineLayoutDescriptor<'_>) -> wgpu::PipelineLayout;
+    render_pipeline =
+        create_render_pipeline(&wgpu::RenderPipelineDescriptor<'_>) -> wgpu::RenderPipeline;
+    buffer = create_buffer(&wgpu::BufferDescriptor<'_>) -> wgpu::Buffer;
+    texture = create_texture(&wgpu::TextureDescriptor<'_>) -> wgpu::Texture;
+    bind_group = create_bind_group(&wgpu::BindGroupDescriptor<'_>) -> wgpu::BindGroup;
+}
+
+impl CountingDevice {
+    fn of(device: wgpu::Device) -> CountingDevice {
+        CountingDevice {
+            device,
+            creations: AtomicU64::new(0),
+        }
+    }
+
+    /// **The one place the count rises.** Every counted method is
+    /// `self.durable(..)` around one wgpu call, on one line, which is the
+    /// shape the gate reads.
+    fn durable<T>(&self, made: T) -> T {
+        self.creations.fetch_add(1, Ordering::Relaxed);
+        made
+    }
+
+    /// How many durable objects this device has been asked for.
+    ///
+    /// What `resource_creations` reports. Cumulative since the device was
+    /// acquired, and never reset — a counter read either side of a frame is
+    /// how the invariant is asserted.
+    pub fn creations(&self) -> u64 {
+        self.creations.load(Ordering::Relaxed)
+    }
+
+    /// A view of one of this device's textures, counted.
+    ///
+    /// Hand-written rather than generated because the call is on the
+    /// [`wgpu::Texture`] and not on the device — which is exactly why it has
+    /// to be here. A texture handed back to a caller that viewed it for
+    /// itself would be an uncounted creation with no device in front of it,
+    /// and that is the one hole a wrapper over the device does not close on
+    /// its own.
+    pub fn view(&self, texture: &wgpu::Texture) -> wgpu::TextureView {
+        self.durable(texture.create_view(&Default::default()))
+    }
+
+    /// A view of a swapchain image a frame has just acquired. **Not counted.**
+    ///
+    /// Not durable, by the test `docs/runtime.md` states: it is made inside a
+    /// submission and dropped at the end of it, exactly as the command
+    /// encoder beside it is. It is a separate method from
+    /// [`CountingDevice::view`] so that the exemption is a call a
+    /// reader can find rather than a silence.
+    ///
+    /// **The acquired texture cannot be created here**, which is the other
+    /// half: it arrives from the surface, so this is a view of something this
+    /// device never allocated.
+    pub fn view_of_acquired(&self, texture: &wgpu::Texture) -> wgpu::TextureView {
+        // not durable: dropped with the submission that made it.
+        texture.create_view(&Default::default())
+    }
+
+    /// An encoder for one submission. **Not counted**, and the one exemption
+    /// `docs/runtime.md`'s definition table names: wgpu requires one per
+    /// submission and no design avoids it.
+    // not durable
+    pub fn command_encoder(&self, label: &str) -> wgpu::CommandEncoder {
+        let descriptor = wgpu::CommandEncoderDescriptor { label: Some(label) };
+        // not durable: finished and submitted within one submission.
+        self.device.create_command_encoder(&descriptor)
+    }
+
+    /// What this device will actually hold, which is the adapter's own
+    /// limits — see `acquire` for why that is not the downlevel floor.
+    pub fn limits(&self) -> wgpu::Limits {
+        self.device.limits()
+    }
+
+    /// Configure a surface on this device.
+    ///
+    /// Here because [`wgpu::Surface::configure`] takes the device, and the
+    /// device does not leave this type. Configuring a surface allocates its
+    /// images, which belong to the surface rather than to the device and are
+    /// not objects this device was asked for.
+    pub fn configure(&self, surface: &wgpu::Surface<'_>, config: &wgpu::SurfaceConfiguration) {
+        surface.configure(&self.device, config);
+    }
+
+    /// Wait on submitted work, for a host reading a target back.
+    ///
+    /// Not a creation and not a frame-loop call: a capture route maps a
+    /// buffer and has to wait for the copy.
+    pub fn poll(&self, poll_type: wgpu::PollType) -> Result<wgpu::PollStatus, wgpu::PollError> {
+        self.device.poll(poll_type)
     }
 }
