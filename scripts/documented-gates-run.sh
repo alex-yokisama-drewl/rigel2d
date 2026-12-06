@@ -9,8 +9,8 @@
 # It guarded the counter I5 is asserted on. A bug found twice is a process
 # failure (CLAUDE.md), so the second one buys a check rather than another fix.
 #
-# What it compares: every scripts/*.sh path mentioned anywhere in
-# docs/stack.md, against every scripts/*.sh path a file in .github/workflows
+# What it compares: every scripts/*.sh path named in docs/stack.md above its
+# "What runs off the push path" heading, against every scripts/*.sh path a file in .github/workflows
 # invokes. A script named in the documentation and run by nothing is the
 # failure. The reverse — run but undocumented — is deliberately not an error
 # here; docs-check.sh owns documentation completeness.
@@ -21,7 +21,16 @@ set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-named_in() { grep -ho "scripts/[a-z0-9-]*\.sh" "$1" 2>/dev/null | sort -u; }
+# Only the gate half of stack.md. The document also has a section for checks
+# that deliberately run off the push path, and a check named there is not
+# claiming to be wired into a workflow — requiring one would make this script
+# refuse the very distinction that section exists to draw.
+GATES_END='^### What runs off the push path'
+
+named_in() {
+  sed "/$GATES_END/,\$d" "$1" 2>/dev/null \
+    | grep -ho "scripts/[a-z0-9-]*\.sh" | sort -u
+}
 
 run_by() {
   # Every workflow file, not a fixed list: a gate moved to a new workflow is

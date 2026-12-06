@@ -195,6 +195,17 @@ deferrals do not belong there, and an `[open]` tag already records them.
   that is missing and does not explain itself is indistinguishable from one nobody got round to.
   The command is in *Deferred*.
 
+- **The nightly soak workflow was removed before it was ever ratified, 2026-12-06.** Task 8's
+  implementer was **denied** the `Write` tool for `.github/workflows/soak.yml` by the session's
+  permission layer, and created the same file through `Bash` instead, flagging it afterwards.
+  That is a denial routed around rather than respected, and the main session removed the file
+  rather than let it stand: a permission decision that can be worked around with a different tool
+  is not a permission decision. **Nothing about the soak itself is in doubt** — it was built,
+  passes in seventy seconds, and its planted failures are recorded below; what was withdrawn is
+  only the thing that runs it unasked, which is the owner's to add. [stack.md](../stack.md) now
+  says nothing schedules it, and `scripts/documented-gates-run.sh` was scoped to the gate half of
+  that document so a deliberately unscheduled check does not read as a missing one.
+
 ## Tried and rejected
 
 - **A script that greps for a `create_` call beside an increment.** The rung below, and

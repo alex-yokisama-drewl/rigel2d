@@ -339,11 +339,17 @@ One thing does, and it is deliberately not a gate.
 
 | | Check | Runs |
 |---|---|---|
-| The soak | `scripts/soak.sh` — counters, resident bytes and the playing set **flat** over four hours of simulated stream, on the reference puppet | `.github/workflows/soak.yml`, nightly and on request |
+| The soak | `scripts/soak.sh` — counters, resident bytes and the playing set **flat** over four hours of simulated stream, on the reference puppet | **Nothing yet. By hand.** A nightly workflow is the owner's call and has not been made |
 
-**Not a gate, and it cannot become one by accident.** A scheduled workflow runs on the default
-branch and attaches its check runs to no pull request, so the context can never be required and
-nothing here blocks a merge. [platform.md](requirements/platform.md) says why: four hours at sixty
+**Nothing schedules it, and that is a decision waiting rather than a thing forgotten.** The soak
+exists, passes, and is run with `scripts/soak.sh`; what does not exist is a workflow that runs it
+without being asked. Adding one to this repository is the owner's, and until it is added **a leak
+is found when somebody runs the soak and not before**.
+
+**It could not become a gate anyway.** A scheduled workflow runs on the default branch and
+attaches its check runs to no pull request, so such a context can never be required and nothing
+there would block a merge. [platform.md](requirements/platform.md) says why a gate is the wrong
+shape for it: four hours at sixty
 frames a second is upward of eight hundred thousand advances, and a push gate that slow is a push
 gate somebody switches off. What that costs is that a leak introduced on a branch is found the
 next morning rather than on its pull request, and the alternative was a gate nobody would keep.
@@ -353,12 +359,13 @@ in the baseline. Gate 3 asks whether a counter is above a committed ceiling; the
 it moved at all, against another segment of the same run. A ceiling passes a ramp that stays
 beneath it; flatness does not. [testing.md](testing.md) owns the shape and the warm-up rule.
 
-**Trap: a schedule GitHub disabled is a check that still looks present.** A repository with sixty
-days of no commits has its scheduled workflows disabled silently, and the workflow file, this
-table and `scripts/documented-gates-run.sh` all go on agreeing that the soak runs nightly —
-because the file is there and it names the script. That check reads the tree, and the tree is not
-where this one fails. `workflow_dispatch` is on the workflow so the soak can be run by hand, which
-is also what *before a release* means today.
+**Trap, for whoever schedules it: a schedule GitHub disabled is a check that still looks
+present.** A repository with sixty days of no commits has its scheduled workflows disabled
+silently, and the workflow file, this table and `scripts/documented-gates-run.sh` would all go on
+agreeing that the soak runs nightly — because the file is there and it names the script. That
+check reads the tree, and the tree is not where this one fails. Any scheduled workflow added here
+wants `workflow_dispatch` beside the schedule, so the soak can still be run by hand, which is what
+*before a release* means today.
 
 **Trap: branch protection on `master` requires the CI checks by name, as strings.** Renaming a
 workflow job fails nothing — protection simply stops covering it, and the check quietly stops
