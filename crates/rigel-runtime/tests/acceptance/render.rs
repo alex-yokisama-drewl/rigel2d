@@ -62,13 +62,13 @@
 use std::collections::HashMap;
 
 use rigel_format::{BlendMode, Id, Puppet};
-use rigel_runtime::counted::{Condition, Counted, Reading, Readings};
+use rigel_runtime::counted::{Cadence, Condition, Counted, Reading, Readings};
 use rigel_runtime::render::{
     AlphaMode, Backend, BackendRefused, ColourSpace, Command, DeviceCounters, Extent,
     FrameCounters, Framing, FramingRefused, PreparedPuppet, RenderStage, SurfaceFormat,
     SurfaceRefused, SurfaceRequirements, SurfaceTransform, Target,
 };
-use rigel_runtime::{NodeHandle, Runtime};
+use rigel_runtime::{NodeHandle, Runtime, SceneEvent};
 
 use crate::support;
 
@@ -1026,6 +1026,473 @@ fn cnt_3_each_counter_moves_with_its_own_quantity() {
         "compositing an offscreen pass back is a draw; a counter omitting it would fall as a \
          rig moved work into composites"
     );
+}
+
+/// Every quantity whose correct reading is **zero on every frame**, under the
+/// condition a frame can be counted with no backend in the process.
+///
+/// Enumerated from [`Counted::ALL`] exactly as [`under`] is, so a must-be-zero
+/// quantity added to `platform.md`'s table is carried across `CNT-4`'s window
+/// without an edit here. The filter selects *name resolutions* today; what it
+/// must never become is a line naming it.
+fn zero_on_every_frame() -> Vec<Counted> {
+    let nothing = Readings::default();
+    Counted::ALL
+        .iter()
+        .copied()
+        .filter(|quantity| {
+            quantity.cadence() == Cadence::PerFrame
+                && quantity.condition() == Condition::NoBackendAtAll
+                && matches!(quantity.read(&nothing), Reading::MustBeZero(_))
+        })
+        .collect()
+}
+
+/// One frame of `CNT-4`'s window, asserted **on that frame**.
+///
+/// The reading is a difference across **the whole frame** — this frame's
+/// input delivered and then the `advance` that evaluates it — and not across
+/// the `advance` alone. That width is the point: the build `CNT-4` names as
+/// wrong resolves a channel name *per packet*, and a packet is handed in
+/// before a frame rather than during one, so a window measured across
+/// `advance` alone would read zero under exactly the build the criterion is
+/// about. The one act that may resolve is `connect_channel`, and the window
+/// holds it outside this measurement and asserts it on its own.
+///
+/// Per frame rather than over the window, because a total read at the end
+/// cannot say which frame resolved.
+fn frame_reads_zero(
+    before: rigel_runtime::Counters,
+    after: rigel_runtime::Counters,
+    quantities: &[Counted],
+    puppet: &str,
+    at: usize,
+    during: &str,
+) {
+    let readings = Readings {
+        advance: delta(before, after),
+        ..Readings::default()
+    };
+    for quantity in quantities {
+        match quantity.read(&readings) {
+            Reading::MustBeZero(0) => {}
+            Reading::MustBeZero(value) => panic!(
+                "{} is {value} on frame {at} of {puppet}, {during}: the frame loop resolved a \
+                 name, which is a defect rather than a regression",
+                quantity.name()
+            ),
+            other => panic!(
+                "{} no longer reads as a quantity whose value must be zero ({other:?}), so this \
+                 window asserts nothing about it",
+                quantity.name()
+            ),
+        }
+    }
+}
+
+/// `CNT-4`: name resolutions are zero, and **zero is the assertion rather than
+/// a ceiling**.
+///
+/// The window is `reference` advanced across every moment at which a name
+/// could plausibly be resolved: a source connecting, channel values arriving
+/// on every frame after it, a trigger firing, animations reaching all three
+/// end behaviours, a second puppet loaded alongside and advanced beside the
+/// first, and the source dropping. **Every frame of it is asserted**, not the
+/// total: a window read only at its end cannot name the frame that resolved.
+///
+/// **Wrong build:** resolves a channel name per packet rather than once at
+/// connect, which costs nothing on a fixture with one channel and grows with
+/// the rig. The window therefore carries every channel the puppet maps and
+/// sends a value on each of them on every frame, so that the per-packet build
+/// and the per-connect build differ by thousands rather than by nothing.
+///
+/// **A zero asserted over a window where nothing happened is indistinguishable
+/// from a test that did not run**, so the window's own content is asserted
+/// too: that connecting resolved each name exactly once — which is the
+/// counter being wired at all — that the trigger started the animation waiting
+/// on it, and that an animation looped, one held and one released inside the
+/// window.
+#[test]
+fn cnt_4_no_frame_of_a_full_window_resolves_a_name() {
+    /// The frame the source connects on. Everything before it is the puppet
+    /// running with no input at all.
+    const CONNECT_AT: usize = 20;
+    /// The frame the scene raises the event the puppet's trigger waits for.
+    const TRIGGER_AT: usize = 30;
+    /// The frame a second puppet is loaded alongside the first.
+    const ALONGSIDE_AT: usize = 200;
+    /// The frame the source drops. Late enough that every end behaviour in
+    /// the workload has been reached first — the longest is a four-second
+    /// clip released after its blend-out.
+    const LOST_AT: usize = 320;
+    /// The whole window, at the rate `platform.md` states its budgets at.
+    const FRAMES: usize = 380;
+
+    let quantities = zero_on_every_frame();
+    assert!(
+        !quantities.is_empty(),
+        "no quantity in the counted set reads as one that must be zero, so this window \
+         asserts nothing"
+    );
+
+    let (mut runtime, _scratch) = workload(
+        rigel_workload::Dimensions::reference(),
+        "cnt-4-reference-window",
+    );
+
+    // The names a source would supply, taken from the puppet's own channel
+    // mappings rather than spelled here: a channel is named outward, and what
+    // this test needs is *every* name this puppet would resolve.
+    let names: Vec<String> = runtime
+        .puppet()
+        .channel_mappings
+        .iter()
+        .flat_map(|mapping| mapping.channel.iter().cloned())
+        .collect();
+    assert!(
+        names.len() > 1,
+        "a window with one channel cannot tell a per-connect build from a per-packet one"
+    );
+
+    // The animation waiting on an event, and the event it waits for — read
+    // out of the file, because which event a generated workload carries is
+    // the generator's choice and not this criterion's.
+    let (triggered, event) = {
+        let puppet = runtime.puppet();
+        let animation = puppet
+            .animations
+            .iter()
+            .find(|animation| !animation.triggers.is_empty())
+            .expect("the workload carries an animation with a trigger");
+        (animation.id, animation.triggers[0].event.clone())
+    };
+    let triggered = runtime
+        .animation(triggered)
+        .expect("the animation installs");
+    let animations = runtime.animations();
+
+    let mut channels = Vec::new();
+    let mut alongside: Option<Runtime> = None;
+    let mut packets = 0usize;
+    let mut playheads: Vec<Vec<Option<f64>>> = Vec::new();
+
+    for at in 0..FRAMES {
+        let during = match at {
+            _ if at < CONNECT_AT => "before any source had connected",
+            _ if at < TRIGGER_AT => "with a source connected and sending",
+            _ if at < LOST_AT => "with animations playing and a source sending",
+            _ => "after the source dropped",
+        };
+
+        if at == CONNECT_AT {
+            // **A source connects**, which is the one moment a name is
+            // resolved after install — and the counter rising by exactly one
+            // per name is what says the counter is wired at all. Held
+            // deliberately outside the frame measured below: this is the
+            // resolution the design sanctions, and the window's claim is that
+            // there is no other.
+            let before = runtime.counters().name_resolutions;
+            channels = names
+                .iter()
+                .map(|name| {
+                    runtime
+                        .connect_channel(name)
+                        .unwrap_or_else(|| panic!("the puppet maps {name:?}"))
+                })
+                .collect();
+            assert_eq!(
+                runtime.counters().name_resolutions,
+                before + names.len() as u64,
+                "connecting is where a name is resolved, once each"
+            );
+        }
+
+        // The frame, which is this frame's input delivered and then the
+        // advance that evaluates it. Everything from here to the assertion is
+        // measured.
+        let before = runtime.counters();
+        if at == TRIGGER_AT {
+            // **A trigger fires.** The animation that waits on the event is
+            // not playing before it and is playing after, which is what makes
+            // this the trigger's doing rather than a `play`.
+            assert!(
+                !runtime.is_playing(triggered),
+                "the animation with a trigger waits for its event"
+            );
+            runtime.raise(&SceneEvent::named(&event));
+            assert!(
+                runtime.is_playing(triggered),
+                "raising the event the trigger names starts the animation that owns it"
+            );
+            // And the rest, so that all three end behaviours are reached
+            // inside the window rather than only the triggered one's.
+            for animation in &animations {
+                runtime.play(*animation);
+            }
+        }
+        if at == ALONGSIDE_AT {
+            // **A second puppet is loaded alongside**, and advanced beside
+            // the first from here on: a load that happens while a puppet is
+            // being performed must leave no name resolved in either one's
+            // frames.
+            alongside = Some(Runtime::install(support::puppet("rigged")));
+        }
+        if at == LOST_AT {
+            // **The source drops**: the data stopping, and the scene saying
+            // so. Two acts, deliberately separate.
+            runtime.lose_sources();
+            runtime.raise(&SceneEvent::source_lost());
+        }
+
+        // **Channel values arrive**, on every channel, on every frame the
+        // source is up. This is the traffic a per-packet build would resolve
+        // against.
+        if (CONNECT_AT..LOST_AT).contains(&at) {
+            for (index, channel) in channels.iter().enumerate() {
+                let value = ((at + index) % 101) as f64 / 100.0;
+                runtime
+                    .set_channel(*channel, value)
+                    .expect("a finite value on a connected channel is accepted");
+                packets += 1;
+            }
+        }
+
+        runtime.advance(support::frame());
+        frame_reads_zero(
+            before,
+            runtime.counters(),
+            &quantities,
+            "reference",
+            at,
+            during,
+        );
+        if let Some(second) = alongside.as_mut() {
+            let before = second.counters();
+            second.advance(support::frame());
+            frame_reads_zero(
+                before,
+                second.counters(),
+                &quantities,
+                "the puppet loaded alongside",
+                at,
+                during,
+            );
+        }
+        playheads.push(
+            animations
+                .iter()
+                .map(|animation| runtime.playhead(*animation))
+                .collect(),
+        );
+    }
+
+    assert!(
+        packets > names.len() * 10,
+        "the window sent {packets} values over {} channels, which is too little traffic for a \
+         build resolving a name per packet to show",
+        names.len()
+    );
+    assert!(
+        alongside.is_some(),
+        "the window never loaded a second puppet"
+    );
+
+    // All three end behaviours were reached, read off the recorded playheads:
+    // a loop wraps backwards, a release stops playing, and a hold pins its
+    // playhead at the animation's length while still playing.
+    let mut looped = false;
+    let mut released = false;
+    let mut held = false;
+    for index in 0..animations.len() {
+        let seen: Vec<Option<f64>> = playheads.iter().map(|frame| frame[index]).collect();
+        for pair in seen.windows(2) {
+            match (pair[0], pair[1]) {
+                (Some(first), Some(second)) if second < first => looped = true,
+                (Some(first), Some(second)) if second == first => held = true,
+                (Some(_), None) => released = true,
+                _ => {}
+            }
+        }
+    }
+    assert!(looped, "no animation reached a looping end behaviour");
+    assert!(held, "no animation reached a holding end behaviour");
+    assert!(released, "no animation reached a releasing end behaviour");
+}
+
+/// Every quantity the table counts **per operation** — `CNT-6`'s column.
+///
+/// Enumerated from [`Counted::ALL`], never from a list here, for the reason
+/// [`under`] carries: a row added to the table and not to the code fails.
+fn per_operation() -> Vec<Counted> {
+    Counted::ALL
+        .iter()
+        .copied()
+        .filter(|quantity| quantity.cadence() == Cadence::PerOperation)
+        .collect()
+}
+
+/// One frame's readings, for the quantities a frame can produce with no
+/// backend in the process.
+fn frame_readings(rendering: &mut Rendering) -> Readings {
+    let before = rendering.runtime.counters();
+    rendering.frame_at(plain_framing());
+    Readings {
+        frame: FrameCounters::of(&rendering.stage.frame()),
+        advance: delta(before, rendering.runtime.counters()),
+        ..Readings::default()
+    }
+}
+
+/// `CNT-6`: the per-operation quantities are reported per operation and
+/// attributed to it.
+///
+/// Table-driven over the per-operation column, enumerated from it as `CNT-1`
+/// is. **The operation is named**: `reference` is loaded from the file the
+/// generator wrote, and saved to a path holding nothing — an **ordinary**
+/// save, so the figure is not a version upgrade's, which carries the backup's
+/// bytes as well (`docs/runtime.md`).
+///
+/// The quantities with no operation to measure are skipped **by reading the
+/// enumeration**, never by naming the rows;
+/// `cnt_1_a_quantity_with_no_operation_is_recorded_as_not_written` is what
+/// holds each of them against the document that records the gap.
+#[test]
+fn cnt_6_the_per_operation_quantities_are_attributed_to_their_operation() {
+    let quantities = per_operation();
+    assert!(
+        !quantities.is_empty(),
+        "no quantity in the counted set is counted per operation"
+    );
+
+    let (path, scratch) = support::workload_file(
+        rigel_workload::Dimensions::reference(),
+        "cnt-6-reference-operations",
+    );
+    let loaded = rigel_format::load(&path).expect("reference loads");
+    let saved = rigel_format::save(&loaded.puppet, &scratch.join("reference-saved.rigel2d"))
+        .expect("reference saves");
+    assert!(
+        saved.backup.is_none(),
+        "the save this figure is attributed to is an ordinary one: an upgrade writes a backup \
+         and its bytes are in the figure too"
+    );
+
+    // **Against that load, and against that save.** Each figure rides back on
+    // the call that did the work; nothing is accumulated anywhere for a
+    // caller to read at the wrong moment.
+    let operations = Readings {
+        load: loaded.counters,
+        save: saved.counters,
+        ..Readings::default()
+    };
+    let mut measured = 0;
+    for quantity in &quantities {
+        match quantity.read(&operations) {
+            Reading::Counted(value) => {
+                assert!(
+                    value > 0,
+                    "{} is absent, or reads zero although the operation it is counted per \
+                     has just run",
+                    quantity.name()
+                );
+                measured += 1;
+            }
+            Reading::MustBeZero(value) => assert_eq!(
+                value,
+                0,
+                "{} is non-zero, which is a defect rather than a regression",
+                quantity.name()
+            ),
+            Reading::NoOperationYet { .. } => {}
+        }
+    }
+    assert!(
+        measured > 0,
+        "every per-operation quantity read as having no operation to measure, so a load and a \
+         save were performed and nothing was counted"
+    );
+
+    // **And against no frame.** The same quantities read off a `Readings`
+    // carrying a real frame and no operation at all: each must read zero,
+    // because a per-operation figure comes from the call that did the work
+    // and from nothing a frame produced. A build folding a load's work into a
+    // frame's counters is what this half catches.
+    let no_operation = frame_readings(&mut rendering("rigged"));
+    for quantity in &quantities {
+        if let Reading::Counted(value) = quantity.read(&no_operation) {
+            assert_eq!(
+                value,
+                0,
+                "{} reads {value} out of a frame that performed no load and no save, so the \
+                 figure is not attributed to an operation at all",
+                quantity.name()
+            );
+        }
+    }
+}
+
+/// `CNT-6`, the other half: a load's and a save's work lands against **no
+/// frame**.
+///
+/// Two runtimes over one fixture, advanced in lockstep. One of them loads and
+/// saves `reference` between its frames and the other does nothing, and every
+/// per-frame quantity must agree frame for frame — which it can only do if no
+/// part of a load reaches a frame's counters. The comparison is sound because
+/// the same puppet under the same framing gives the same frame exactly
+/// (`CNT-2`).
+///
+/// **Wrong build:** folds a load's work into the first frame's counters,
+/// which both hides the load cost and poisons the frame ceilings.
+#[test]
+fn cnt_6_a_load_and_a_save_land_on_no_frame() {
+    let per_frame: Vec<Counted> = under(Condition::NoBackendAtAll)
+        .into_iter()
+        .filter(|quantity| quantity.cadence() == Cadence::PerFrame)
+        .collect();
+    assert!(
+        !per_frame.is_empty(),
+        "no quantity is counted per frame with no backend, so this comparison asserts nothing"
+    );
+
+    let mut undisturbed = rendering("rigged");
+    let mut interrupted = rendering("rigged");
+    let (path, scratch) = support::workload_file(
+        rigel_workload::Dimensions::reference(),
+        "cnt-6-reference-alongside",
+    );
+
+    for at in 0..3 {
+        if at == 1 {
+            let loaded = rigel_format::load(&path).expect("reference loads");
+            let saved =
+                rigel_format::save(&loaded.puppet, &scratch.join("reference-saved.rigel2d"))
+                    .expect("reference saves");
+            let operations = Readings {
+                load: loaded.counters,
+                save: saved.counters,
+                ..Readings::default()
+            };
+            assert!(
+                per_operation().iter().any(|quantity| matches!(
+                    quantity.read(&operations),
+                    Reading::Counted(value) if value > 0
+                )),
+                "the operation whose work must not reach the next frame did none"
+            );
+        }
+        let plain = frame_readings(&mut undisturbed);
+        let after = frame_readings(&mut interrupted);
+        for quantity in &per_frame {
+            assert_eq!(
+                quantity.read(&after),
+                quantity.read(&plain),
+                "{} differs on frame {at} between two runtimes over one fixture, one of which \
+                 loaded and saved a puppet between its frames: a frame's counters can tell \
+                 that a load happened, so a load's work has landed on a frame",
+                quantity.name()
+            );
+        }
+    }
 }
 
 /// `CNT-7`: every counted quantity has a definition, and `one-part` pins each

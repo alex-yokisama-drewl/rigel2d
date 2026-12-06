@@ -537,6 +537,27 @@ impl Drop for Scratch {
     }
 }
 
+/// A generated workload, written into a scratch directory and **not loaded**.
+///
+/// The half [`workload`] is built on, split out for `CNT-6`: the quantities
+/// that criterion is about are a *load's*, so the test has to be the one that
+/// performs the load and takes the counters off the call that did the work.
+/// Everything else wants the puppet and reaches it through [`workload`].
+pub fn workload_file(declared: rigel_workload::Dimensions, label: &str) -> (PathBuf, Scratch) {
+    let built = rigel_workload::build(&declared).unwrap_or_else(|problems| {
+        let reasons: Vec<String> = problems.iter().map(|problem| problem.to_string()).collect();
+        panic!(
+            "the {label} declaration cannot be built:\n  {}",
+            reasons.join("\n  ")
+        )
+    });
+    let scratch = Scratch::new(label);
+    let path = built
+        .write_into(scratch.path())
+        .expect("the workload is written");
+    (path, scratch)
+}
+
 /// A generated workload, written into a scratch directory, loaded and
 /// installed.
 ///
@@ -550,17 +571,7 @@ impl Drop for Scratch {
 /// need it: `render.rs` for the counter criteria and `workload_dimensions.rs`
 /// for the dimension-table row that only a recorded frame can check.
 pub fn workload(declared: rigel_workload::Dimensions, label: &str) -> (Runtime, Scratch) {
-    let built = rigel_workload::build(&declared).unwrap_or_else(|problems| {
-        let reasons: Vec<String> = problems.iter().map(|problem| problem.to_string()).collect();
-        panic!(
-            "the {label} declaration cannot be built:\n  {}",
-            reasons.join("\n  ")
-        )
-    });
-    let scratch = Scratch::new(label);
-    let path = built
-        .write_into(scratch.path())
-        .expect("the workload is written");
+    let (path, scratch) = workload_file(declared, label);
     let puppet = match rigel_format::load(&path) {
         Ok(loaded) => loaded.puppet,
         Err(rejection) => panic!("{label} does not load: {rejection}"),

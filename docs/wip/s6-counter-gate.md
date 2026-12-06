@@ -15,7 +15,7 @@ than builds, which is why its first work is making the things it measures worth 
 
 ## Status
 
-**Current task:** 5, `CNT-4` and `CNT-6`.
+**Current task:** 6, `CNT-8`.
 **Blocked on:** nothing.
 
 **Task 1 found that `reference` and `stress` produced zero offscreen passes**, against a table
@@ -299,7 +299,7 @@ written* as the import row already is, rather than left looking covered. No gate
 undo row is in *Criteria not written* beside the import one, and a test holds both against that
 document rather than against a comment. The demonstration is in *Built*.
 
-### 5. `CNT-4` and `CNT-6` — `todo`
+### 5. `CNT-4` and `CNT-6` — `done`
 
 The two owed criteria that are not about growth, now that task 4 has given `CNT-6` something to
 measure. `CNT-4`: name resolutions are zero across a window containing a source connecting,
@@ -310,6 +310,15 @@ and bytes read against **that load and against no frame**, and bytes written aga
 
 **Done when:** both have tests enumerated from the tables rather than from a list kept in the
 test, so a quantity added to a table and not to the code fails. No gate.
+
+**Done.** The tests are in
+[`render.rs`](../../crates/rigel-runtime/tests/acceptance/render.rs)'s counter section, named
+`cnt_4_…` and `cnt_6_…`, each enumerated from `Counted::ALL` by the table column the criterion
+names. **The one thing the
+criterion's own wording would not have caught** is in *Contradicts docs*: `CNT-4`'s window has
+to be measured across the whole frame — input delivered, then the advance — because the build it
+names as wrong resolves inside `set_channel`, which a caller runs between advances. Each test's
+failure was demonstrated rather than assumed; see *Built*.
 
 ### 6. `CNT-8`: growth per dimension — `todo`
 
@@ -429,6 +438,40 @@ than deleting it.
   `load_steps` over `one-part`, `grouped` and `rigged` in `load.rs`, `bytes_written` over a plain
   save and over an upgrade in `save.rs`.
 
+- **Task 5.** `CNT-4`'s window and `CNT-6`'s two halves, in
+  [`render.rs`](../../crates/rigel-runtime/tests/acceptance/render.rs)'s counter section beside
+  their siblings. `support::workload_file` is new — the half of `support::workload` that writes
+  a workload without loading it, so that `CNT-6` can be the one that performs the load and take
+  the counters off the call that did the work.
+
+  **`cnt_4_no_frame_of_a_full_window_resolves_a_name`** advances `reference` across the window
+  the criterion names — nothing connected, then a source connecting, a value on **every** channel
+  the puppet maps on every frame after it, the scene raising the event the puppet's own trigger
+  waits for, every animation played so every end behaviour is reached, a second puppet
+  installed alongside and advanced beside the first, and the source dropping. The window's own
+  content is asserted, because a zero over a window where nothing happened is indistinguishable
+  from a test that did not run: connecting raises the counter by exactly one per name, the
+  triggered animation is not playing before the event and is after, and the recorded playheads
+  show one animation wrapping, one pinned and one stopping.
+
+  **`cnt_6_the_per_operation_quantities_are_attributed_to_their_operation`** loads `reference`
+  from the file the generator wrote and saves it to an empty path — **an ordinary save**, with
+  `backup.is_none()` asserted, because an upgrade's figure carries the backup's bytes as well.
+  Every per-operation quantity reads a figure off the operation that produced it, and **zero off
+  a `Readings` carrying a real frame and no operation at all**, which is the *and against no
+  frame* half as a statement about where a figure comes from.
+  **`cnt_6_a_load_and_a_save_land_on_no_frame`** is the same half as a statement about what a
+  frame can see: two runtimes over one fixture advanced in lockstep, one of them loading and
+  saving `reference` between its frames, and every per-frame quantity equal frame for frame.
+
+  **Each failure was demonstrated and the plant removed.** A resolution planted at the top of
+  `Runtime::advance` failed `CNT-4` on frame 0. The sharper one — a resolution planted in
+  `Runtime::set_channel`, which is the per-packet build the criterion names — failed it on the
+  first frame of traffic, at twenty-two against zero. For `CNT-6`, a load's steps leaked through
+  a static and folded into the next advance's `binding_evaluations` failed
+  `cnt_6_a_load_and_a_save_land_on_no_frame`; and `Counted::PuppetLoadSteps` rewired to read
+  partly off `from.frame.draw_calls` failed the *against no frame* half of its sibling.
+
 **Decisions made:**
 
 - **One composite is kept open without a mask for every composite the table masks** — half by a
@@ -491,6 +534,37 @@ than deleting it.
   `prepare`, which is where a real backend uploads them and which gets *parts sharing one
   texture leave this unchanged* right by construction.
 
+- **`CNT-4`'s window is measured across the whole frame — input delivered, then the advance —
+  and not across the advance alone.** *Agent's call, task 5,* and the one decision in it that
+  changes what the criterion asserts. See *Contradicts docs*: the build `CNT-4` names as wrong
+  resolves inside `set_channel`, which a caller runs **between** advances, so a per-frame
+  difference taken across `advance` alone reads zero under exactly that build. The window holds
+  `connect_channel` outside the measurement instead, and asserts it on its own — which is the
+  split [runtime.md](../runtime.md) already states, *identifiers resolve to handles once, at
+  install and at source connection*.
+- **Both criteria's tests live in `render.rs` beside the other `CNT-` rows**, not in a module of
+  their own. *Agent's call, task 5.* That module's header already claims the `CNT-` family and
+  `CNT-1` already carries a load and a save; splitting the per-operation half from the criterion
+  that enumerates the same table would put two readings of one column in two files. The contrast
+  with task 2's `workload_dimensions.rs` is deliberate — that one asserts a claim about the
+  **workloads**, and these assert claims about the counters.
+- **`CNT-4` enumerates the quantities that read as `MustBeZero` per frame with no backend**,
+  rather than naming *name resolutions*. *Agent's call, task 5.* It selects that one quantity
+  today; what it buys is that a second must-be-zero per-frame quantity added to the table is
+  carried across this window without an edit, which is the property `CNT-1` was rebuilt for one
+  level up.
+- **`CNT-6`'s *against no frame* half is asserted twice, from both ends.** *Agent's call, task
+  5.* Once as a statement about where a figure comes from — every per-operation quantity reads
+  zero off a `Readings` holding a real frame and no operation — and once as a statement about
+  what a frame can see, two runtimes compared frame for frame across a load. The first catches a
+  quantity wired to the wrong field; the second catches work leaking through something neither
+  field names. The planted failures hit one each, which is the evidence they are different
+  assertions rather than one written twice.
+- **The save `CNT-6` measures is an ordinary one, and the test says so and asserts it.** *Agent's
+  call, task 5,* following task 4's note: an upgrade's figure carries the backup's bytes, so a
+  test that did not pin which operation it meant would pin a figure whose meaning depends on
+  what happened to be at the path.
+
 **Contradicts docs:**
 
 | What was wrong | Where it went |
@@ -513,6 +587,10 @@ than deleting it.
 | **`CNT-7` asks for *every counted quantity* to have a definition and a fixture pinning it by hand, and its test pins the four stream quantities on `one-part`.** With five quantities now added, the gap between the criterion and its test is wider than it was | **Not fixed.** Extending an acceptance test is not an implementer's, and the per-operation half is task 5's subject anyway. What this task did instead is pin each new quantity by hand in a **unit** test beside the code, which is the other half of what `CNT-7` asks for and which no acceptance test duplicates |
 | **The corpus carries no file below the current format minor**, so the upgrade-and-backup path that `VER-4` is about has no fixture to run over: every fixture declares the current version unless its name says otherwise, and the ones that say otherwise all declare a **later** one | **Not fixed** — a fixture is `rigel-fixtures`' and outside this task. `an_upgrade_counts_the_backup_it_wrote` builds the previous file with this crate's own writer, which is weaker than a committed file from outside and is the only route available |
 | **[platform.md](../requirements/platform.md)'s table says *peak bytes during PSD import* where [platform-acceptance.md](../requirements/platform-acceptance.md)'s *Criteria not written* says *Peak bytes during an import*.** One names the importer this project has not built and the other does not | **Not fixed**, and it is the smaller half of the row above's family. The code uses the acceptance document's wording, because that is the document the test reads |
+| **`CNT-4`'s stated measurement does not catch `CNT-4`'s stated wrong build**, and this is the most load-bearing finding of task 5. The row says *advance `reference` across a window … assert the counter is zero on every frame of it*, and names the wrong build as one that *resolves a channel name per packet*. A packet is handed in through `Runtime::set_channel`, which a caller runs **between** advances — so a per-frame difference taken across `advance` alone reads zero under precisely that build. Demonstrated: a resolution planted in `set_channel` left the narrow measurement green and failed the wide one at twenty-two against zero on the first frame of traffic | **Worked around, not fixed.** The test measures across the whole frame — this frame's input delivered, then the advance — and holds `connect_channel` outside, which is the one resolution [runtime.md](../runtime.md) sanctions after install. Owed: `CNT-4` should say what *a frame* spans, because the obvious reading of its own sentence asserts less than its own wrong-build line demands |
+| **`concerns.rs`'s `concern_the_name_resolution_counter_is_zero_across_a_frame` has the same hole and is the one place the concern checklist's *nothing in the frame loop resolves by name* entry is asserted.** It sets one channel **once**, before the window, then advances 120 times with no further packets, and compares the total. The per-packet build resolves nothing inside that window at all, so the entry's existing test passes it | **Not fixed** — an acceptance test is not an implementer's to edit, and `CNT-4`'s window now covers the case. Owed: either that test sends values inside its window, or it cites `CNT-4` as what actually carries the claim |
+| **[`CNT-6`](../requirements/platform-acceptance.md) still says *undo and assert bytes retained*, and the same row's next sentence names only the import row as having no operation to measure.** Task 4 recorded *Bytes retained per undo step* in *Criteria not written* beside the import one, so the criterion now instructs a test to assert a quantity the same document records as unmeasurable, and its own summary of what is missing is short by that row | **Not fixed** — an acceptance criterion is the one thing an implementer must not edit. The test skips both by reading `Reading::NoOperationYet` off the enumeration rather than by naming either row, so it is already right when the row is corrected. Owed: drop the undo clause and let the *has no operation to measure* sentence name both |
+| **[runtime.md](../runtime.md)'s counter section says *Two carry rules rather than merely numbers:* and then shows one.** The *name resolutions must be zero* bullet is followed with **no blank line** by the *Every counted quantity needs a definition* paragraph, so that paragraph renders as a continuation of the bullet; the second rule — *GPU resource creations must be zero from the first presented frame onward* — sits below the whole definition table, far enough away that the list reads as having one item. The split predates task 4's rewrite of that preamble and was widened by it | **Not fixed** — out of this task's scope, and it is prose rather than a claim. Both rules are correct and both were read for this work. Owed: a blank line, and the two rules together above the table |
 
 **Traps:**
 
@@ -565,6 +643,28 @@ than deleting it.
   directory is read while the archive is opened, and a counter attached afterwards misses it and
   then reports a figure that looks plausible — a little under the file's size, which is exactly
   what a correct one looks like.
+- **Where a window's per-frame difference starts is the whole of what it asserts**, and the
+  boundary is invisible in the result. `CNT-4`'s window reads zero under a per-packet build when
+  it is measured across `advance` and twenty-two when it is measured across the frame, with no
+  other difference — the two tests look alike and one of them asserts nothing. Any per-frame
+  counter whose quantity can be raised by a call a caller makes between advances has this shape,
+  and the question to ask of such a test is *what is outside the measurement, and why*.
+- **The control side of a comparison across a load has to be the side that did not load.** The
+  planted leak for `cnt_6_a_load_and_a_save_land_on_no_frame` arrived through a static, so both
+  `rendering("rigged")` constructions filled it and the *undisturbed* runtime absorbed the lot
+  on its own first frame. The test still caught it — the two sides differ either way — but its
+  message named the wrong side until it was reworded to name neither.
+- **A per-frame counter is not the same on every frame of a workload.** Measured on `reference`
+  while writing task 5: `draw_calls`, `offscreen_passes`, `vertices_deformed` and
+  `binding_evaluations` hold still across the first frames, and `estimated_shaded_pixels` moves
+  on every one of them, because physics moves the bounding boxes it is the area of. Any
+  assertion comparing one frame against another frame — rather than against the same frame of
+  an identically-advanced runtime — has to say which frame it means. Tasks 6 and 7 both compare
+  counters, and a baseline read off *a* frame of `stress` is a baseline on that frame.
+- **A workload is cheap enough to generate per test and was assumed not to be.** `reference` is
+  a hundred megabytes of texture payload and each test that needs one builds its own; the whole
+  counter section still runs in seconds. Worth knowing before anyone restructures them to share
+  one.
 
 **Assumptions:**
 
@@ -597,6 +697,20 @@ than deleting it.
   decompressed figure already exists inside the container as the total-load-memory limit's
   running total, and nothing says which of the two the row means. *Read* is taken to mean read.
 
+- **That *a second puppet loading alongside* means a second `Runtime`.** *Alongside* is a scene's
+  word and this phase has no scene, so what the window builds is a second runtime installed and
+  advanced beside the first. If a scene later makes *alongside* mean something a single runtime
+  does, `CNT-4`'s window is the thing to revisit.
+- **That `connect_channel` for every channel the puppet maps is what *a source connecting*
+  means.** A real source supplies some channels a puppet does not use and omits some it does;
+  the window resolves exactly the names the puppet maps, which is the case that produces a
+  handle and therefore the case a per-packet build would resolve against. A source sending a
+  name the puppet does not carry resolves too, and nothing here exercises it.
+- **That the window's per-frame difference may start after `connect_channel` and nowhere else.**
+  [runtime.md](../runtime.md) sanctions install and source connection; the window takes that as
+  exhaustive, which is why everything but the connect is inside the measurement. If some later
+  act is also allowed to resolve, this is the line that has to say so.
+
 **Deferred:**
 
 - **A stored `opacity` below one on a node.** No row declares one — `platform.md` declares opacity
@@ -615,8 +729,20 @@ than deleting it.
 - **Extending `CNT-7`'s acceptance test to the quantities this task added.** Acceptance tests
   are written without sight of an implementation and an implementer is the one person who must
   not edit one. The hand-derived pins live in unit tests beside the code instead.
-- **`CNT-6`'s own assertions.** Task 5's, and they now have something to measure.
-- **A ceiling or a baseline figure for any of these.** Task 7's, explicitly.
+- **A ceiling or a baseline figure for any of these.** Task 7's, explicitly. Task 5 asserts
+  attribution and reporting and never a figure's size: the only inequality anywhere in it is
+  *greater than zero*.
+- **`CNT-6`'s undo clause**, and with it any assertion over *bytes retained per undo step*.
+  Studio has no undo; the row is in *Criteria not written* and the enumeration skips it by
+  reading `Reading::NoOperationYet` rather than by naming it. The criterion's own text still
+  asks for the assertion — see *Contradicts docs*.
+- **A source sending a channel name the puppet does not map.** `connect_channel` counts that
+  resolution too, deliberately, and `CNT-4`'s window never exercises it. It belongs with the
+  input boundary's criteria rather than with a counter's.
+- **`CNT-7`'s per-operation half.** Task 4 left it owed with the note that task 5 was its
+  subject; it is not. `CNT-7` asks for a hand-derived figure pinned against a **fixture**, and
+  `CNT-6` asks only that each figure be attributed to its operation — a different claim, and the
+  hand-derived pins task 4 wrote as unit tests are still the only thing covering it.
 - **Per-kind load-step counts.** The `Entity` enum in `decode.rs` makes every call site say what
   it constructed, but the figure stays one number: a breakdown would be a counted set with no
   row in `platform.md`'s table, which is the drift this task exists to close.
@@ -649,6 +775,24 @@ than deleting it.
   sites.** It would count what the file holds instead of what the load did, which is the wiring
   `CNT-3` names as wrong for a frame counter and is no better for a load one — an opaque node,
   a refused entity and a payload that would not decode are all work the puppet does not show.
+
+- **Measuring `CNT-4`'s window across `advance` alone**, which is the obvious reading of *zero
+  on every frame of it* and which `cnt_1_the_stream_derived_quantities_need_no_backend_at_all`
+  already uses. Demonstrated green under the per-packet build the criterion names as wrong, with
+  the wide measurement failing the same build at twenty-two against zero. Nobody should narrow
+  it back; see *Contradicts docs* for what the criterion owes.
+- **Letting `connect_channel` fall inside the measured frame and allowing the counter a budget
+  of one per name.** It turns `CNT-4`'s zero into a ceiling, which is the one thing the row
+  says it is not. The connect is held outside the measurement and asserted exactly instead.
+- **Naming *name resolutions* directly in `CNT-4`'s test.** It is the only quantity the filter
+  selects today, so the two are indistinguishable until a second must-be-zero quantity arrives
+  — which is exactly the shape that let `CNT-1`'s list stay right until it did not.
+- **Asserting `CNT-6`'s *against no frame* half by comparing a frame's counters before and
+  after a load on one runtime.** Consecutive frames of a workload are not equal: measured on
+  `reference`, `estimated_shaded_pixels` moves every frame while physics does, so the comparison
+  would have been against a moving target and the test would have had to exclude the quantities
+  that move — which is a list again. Two runtimes advanced in lockstep, one interrupted by the
+  load, compares two frames `CNT-2` already guarantees are identical, and excludes nothing.
 
 ---
 
