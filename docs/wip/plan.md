@@ -2,8 +2,10 @@
 
 The current phase: which subsystems get built, in what order where order matters.
 
-**Status:** agreed 2026-11-26. **Phase 1 is complete** — every subsystem in the table below is
-done, and the table carries the date each one landed. What remains is `finish-cycle`.
+**Status:** agreed 2026-11-26. **Phase 1's subsystems are all done** — the table below carries the
+date each one landed. **`finish-cycle` is in flight and paused**: start at *Closing the phase* at
+the foot of this file, which is the agenda and carries findings that cannot be recovered from the
+repository.
 `rigel-format` is the
 first subsystem with production code: a puppet file can be read, validated and written, the
 animation shape included. `crates/rigel-workload` now generates the workloads every budget in
@@ -362,3 +364,127 @@ design. They are recorded so the Studio cycle inherits them rather than re-deriv
   [deformation.md](../requirements/deformation.md) and owned by Studio, which this phase does not
   reach. They are specified now because they constrain the model that S4b and S4c build, not
   because they are near.
+
+---
+
+## Closing the phase — where `finish-cycle` stands **[in flight]**
+
+**Paused 2026-12-06 at the owner's request, mid-`finish-cycle`.** The code is done and green;
+the documentation set is not yet in a state the next phase could be briefed from. This section is
+the agenda, and it goes when the phase does.
+
+**Read this before re-running anything.** The findings below came from a whole-set `doc-reviewer`
+pass over every document in `docs/` against `crates/` and `scripts/`. **They are not recoverable
+from the repository** — re-deriving them means paying for that pass again. Each is written so it
+can be routed without re-reading the source.
+
+### Steps done
+
+| Step | State |
+|---|---|
+| 1. Documentation sweep — mechanical | `scripts/docs-check.sh` clean |
+| 1. Documentation sweep — judgment | **Pass run**; findings below, one applied |
+| 2. Harvest the gate catches | **Done.** S5's three were already in `.claude/rules/testing.md`; S6's — *a figure nobody has measured does not need a gate* — was added there |
+
+### Steps remaining
+
+| Step | What it needs |
+|---|---|
+| 1 (cont.) | Route the findings below. Most are one-line corrections; `doc-writer` applies them |
+| 3. Prune | Propose deletions from `docs/concerns/` *This project* sections to the owner — **never unilaterally**. Also stale `docs/research/` and `docs/decisions.md` entries |
+| 4. Update the index | `docs/README.md`'s status section is the report surface and is stale — see F1 |
+| 5. Retire the plan | Delete this file. An empty `docs/wip/` is the normal state between phases |
+| 6. Report | In chat, not a file |
+| 7. Read the trace | `.calibration/` exists, so this applies. `.calibration/trace.jsonl` against the suite's `design/calibration.md`, written to `docs/wip/calibration.md` |
+
+### Two decisions that are the owner's, not an agent's
+
+1. ***Shaded pixels per frame* is declared at a tenth of what the workloads measure** — 3 M and
+   9 M against 29,177,309 and 87,124,972. The fill-rate budget is tracked against the **measured**
+   figure, since that is what gate 3's ceiling carries. Either the row is right and the generator
+   overdraws far beyond a rigger, or the row is a corpus estimate that never described this
+   workload. The two readings differ by what a build has to do to be too slow. Recorded in
+   [platform.md](../requirements/platform.md) with the measurement.
+2. **Which checklist entries to prune.** Step 3 above.
+
+### Findings to route — A. A claim that is now false
+
+Those naming rows of *this* file are struck by deleting it at step 5 and are not listed again.
+
+| | Where | What is wrong |
+|---|---|---|
+| A1 | `requirements/puppet-acceptance.md` | *"Nothing is built — plan.md places the workspace and the format crate ahead of any of this — so none of it has been run."* A reader briefed from this plans Phase 1 again |
+| A2 | `requirements/README.md` | Says the puppet area alone has acceptance criteria and that tests *"wait on a workspace existing"*. Several acceptance documents exist and the suite runs |
+| A3 | `docs/README.md` status | Says the runtime evaluates *through stage 5* (stage 6 landed in S4c), that *a phase plan exists* (the phase is complete), and omits S5 and S6 entirely. **This is the report surface** — step 4 rewrites it |
+| A4 | `concerns/performance.md`, the every-stage fixture entry | Says *no such fixture exists*; the S6 soak advances `reference` for 864,000 frames under the counting allocator with physics, cages, chains, mapped channels, opacity bindings, masked composites and all three end behaviours. Decide whether the soak discharges it — the unresolved item is an **active clamp**, which nothing in the workload generator appears to carry. `platform-acceptance.md`'s *Concern entries carried* table needs the same answer |
+| A5 | `concerns/performance.md` | *"No test installs either workload into a runtime today — only `probe` and `long-animation`."* `tests/counters/` generates and measures both. The true claim is narrower: `stress` is never advanced **under the counting allocator** and never soaked |
+| A6 | `requirements/platform.md`, the offscreen paragraph | States *"`reference` and `stress` each produce zero offscreen passes"* in the present tense; that is the pre-fix state. They now perform 4 and 40 |
+| A7 | `requirements/platform-acceptance.md` | Says counter ceilings, the baseline, the CI gate and the soak *"belong to the subsystem that calibrates them"* and *"the ceilings are the next subsystem's"*. S6 built all of them, and the same file says so elsewhere |
+| A8 | `requirements/puppet.md` and `wip/open-questions.md` | Both phrase the draw-order constraint as *"S6 must not commit that ceiling first"*. S6 is done and committed none. Restate as: **no ceiling exists for state changes, and none may be committed before draw order is designed** |
+| A9 | `requirements/platform-acceptance.md` `WARM-1`, and `concerns/performance.md` | Both still say `reference` and `stress` *carry no blend mode and no driven opacity*. S6 task 2 gave them both |
+
+### Findings to route — B. Two documents disagree
+
+| | Which | Owner, and the fix |
+|---|---|---|
+| B1 | `evaluation.md` vs the code | It says a blend mode *"is in the pose because this stage reads the pose and must not reach back into the puppet"*. The stage reads it from the **resolved puppet at install**; the only `PosedTree::blend_mode` caller is a compiled-not-run shape function. **`evaluation.md` owns it.** Either the pose copy goes or the reason is rewritten — a design question, so the owner's |
+| B2 | `stack.md` `[open]` vs `runtime.md` | `stack.md` says lazily created render passes are *a non-zero resource-creation counter*; `runtime.md`'s definition table says they are **not counted**, and owns that rule. Fix `stack.md`. That `[open]` also has code built against it and should be retagged |
+| B3 | `concerns/ops.md` vs `concerns/performance.md` | The counter-ceiling check is stated twice. `performance.md` should own it; `ops.md` should link |
+| B4 | `CLAUDE.md` vs `stack.md` | `CLAUDE.md` states the Linux package list as fact; `stack.md` says the bare-container walk has **not** been repeated since `rigel-wgpu` took wgpu and winit. `stack.md` owns it; `CLAUDE.md` should link or soften |
+| B5 | `overview.md` vs `decisions.md` | `overview.md` says inochi2d's *"deformation model is the starting point"*; the model was designed on its own merits and `vocabulary.md` rejects inochi2d's mesh group. The overview predates the model |
+| B6 | `decisions.md` lifecycle | A superseded entry's successor does not carry a `(supersedes …)` pointer in its title, as the others do |
+| B7 | `vocabulary.md` Mask row | Says alpha stencil; the code is a hard-edged region. It is the only one of the places stating this that does not say the build implements the special case. The gap itself is known and in the inherit table |
+
+### Findings to route — C. Orphaned or dangling
+
+| | What |
+|---|---|
+| C1 | **The Cubism research has no destination.** Both files say they feed *whether Cubism import becomes a requirement*; `puppet.md` says compatibility is not a requirement and cites this file, which contains the word nowhere. The decision is recorded nowhere durable — put it in `overview.md` beside *not inochi2d-compatible*, or in `decisions.md`, and re-point the link |
+| C2 | `format.md` says `scripts/allocation-bounded.sh` *"is being extended to catch"* an unchecked product; it handles no products. Say *not extended*, or retag |
+| C3 | **Entries tagged `script` with no script**, which `concerns/README.md` calls worse than none: `ops.md` (required checks match job names; test count never falls; CI job timeouts) and `security.md` (save temporary created exclusively). `DRAW-8`, `SURF-2` and `CONV-9` each claim an owed script and say so. Retag or write them. **I7's was the worst of these and is now written** — `scripts/one-write-path.sh` |
+| C4 | `concerns/performance.md`'s `resource_creations` entry argues with its own earlier version. Keep the sentence saying `runtime.md` owns the definition |
+| C5 | `requirements/performing.md` has two `[open]` questions — loss per source or per puppet, and whether a source may issue commands — that are **not** in `open-questions.md`, whose first group is meant to be the owner's agenda |
+| C6 | **Vocabulary gaps.** Terms used as terms with no row: *install* and *load* (load-bearing for I3), *backend*, *command stream*, *prepared set* and *prepare*, *ceiling* and *baseline*, *workload*, *fixture*. Also *the swap*, already recorded. And `puppet-acceptance.md` uses **performance** in the banned stage sense. `vocabulary.md`'s own rule says a new term is settled with the owner first |
+| C7 | `research/2026-11-26-stack.md`'s header says `docs/stack.md` is *"currently an empty template"* |
+| C8 | `testing.md` and `deformation-acceptance.md` point at `tests/ui/` in Studio and Live. Neither exists; the applications are shells. A future location stated as present |
+
+### Findings to route — D. History
+
+The reviewer listed passages to cut and passages to keep, and **the keeps matter**: a passage
+explaining why a rejected reading was rejected stops the next session re-proposing it.
+
+**Keep:** `decisions.md` whole; `stack.md`'s rejected tether; `runtime.md`'s rejected
+last-finite-framing; `puppet.md`'s mask contradiction; `runtime.md`'s six-to-twelve-commands
+account, which is why `SURF-7` is a script; and the *found by transcribing a claim into code*
+pattern below, which must move out of this file before it is deleted.
+
+**Cut:** the *"this paragraph used to say…"* passages in `platform.md` (several),
+`platform-acceptance.md`, `runtime.md`, `testing.md`, `ops.md`, `format.md`, `invariants.md` and
+`performing.md`; and `stack.md`'s duplicated self-test paragraph. Each narrates a correction and
+gives a reader no instruction.
+
+### Findings to route — E and F. Tags, research, and the index
+
+- **`[open]` sections with code built against them, untracked:** `stack.md`'s *What this choice is
+  still exposed to* (the `rigel-wgpu` warm-up is built), and `format.md`'s number-spelling
+  question (a canonical writer ships and emits one). Two others are tracked correctly.
+- **Research:** `research/2026-11-26-linux-alpha-output.md` carries a supersession banner, and its
+  line in `docs/README.md` does not say so. The Cubism pair is C1.
+- **The index**, `docs/README.md`, is step 4 and A3.
+
+### The phase's transferable result — move this before deleting the file
+
+**Seven checks asserted less than they claimed, and every one surfaced when somebody transcribed
+a claim into code.** None by reading. `CNT-1` and `CNT-3` written as hand lists against rows that
+say table-driven; `CNT-4` measured across a window its own named wrong build could not reach, with
+the concern checklist's only name-resolution test carrying the same hole; *Offscreen passes* and
+*Shaded pixels* satisfied structurally and never as a cost; `scripts/every-creation-is-counted.sh`
+documented at length and run by no workflow for four tasks; gate 3 printing success when its test
+filter matched nothing; and **I7 naming a script that did not exist**.
+
+Two checks now exist against the class — `scripts/documented-gates-run.sh` and the exhaustive
+matches in `counted.rs` — and **neither can see a sentence nobody transcribed**. That residual is
+the honest statement of what is still open.
+
+**This belongs in `.claude/rules/` or `docs/testing.md`, not here**, because this file is deleted
+at step 5 and the pattern outlives the phase.
