@@ -58,7 +58,8 @@ Universal entries reference them.
   Seeded at planning, 2026-11-26.
 - **Nothing in the frame loop resolves by name or scans linearly** — `judgment`
   → `test`: the name-resolution counter is zero, and animation lookup is independent of animation length.
-  Seeded at planning, 2026-11-26.
+  **A frame spans the input delivered to it and the advance that consumes it**, and that clause is the whole of what this entry asserts: a packet arrives between advances, so a count taken across the advance alone reads zero under exactly the build that resolves a channel name per packet. This entry's own test did that until 2026-12-06 — it set one value *before* its window and none inside it — and was verified blind by planting the per-packet build and watching it stay green. `CNT-4` carries the claim in full; the test here now sends a packet on every frame of its window and fails under that build.
+  Seeded at planning, 2026-11-26. Hole found and closed at the S6 `CNT-4` work, 2026-12-06.
 - **Seeking a keyframe is logarithmic in the worst case, and a time jump never scans** — `test`
   Fixture with a forward jump, a loop wrap, a backward seek and a first evaluation, on the smallest animation and on one keyframe per frame. Makes the entry above concrete for keyframes. *Catches:* a forward-advancing cursor that walks every keyframe it skipped — which passes every steady-state test and fails precisely on a deadline miss, when the budget is already blown.
   Seeded at the animation planning sweep, 2026-11-28.

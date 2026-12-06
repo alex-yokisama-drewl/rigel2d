@@ -153,7 +153,15 @@ Counted quantities are listed in
 rules rather than merely numbers:
 
 - **Name resolutions must be zero.** Identifiers resolve to handles once, at install and at source
-  connection. A non-zero count is a defect, not a regression.
+  connection. A non-zero count is a defect, not a regression. **A frame, for this rule, spans
+  the input delivered to that frame and the advance that consumes it** — not the advance alone.
+  A packet arrives between advances, so a count taken across the advance only reads zero under
+  exactly the build that resolves a channel name per packet; `CNT-4` names that build as wrong
+  and was measured where it does not show until 2026-12-06.
+- **GPU resource creations must be zero from the first presented frame onward.** This is
+  [I5](invariants.md), and it is asserted as *no first-use work*: every render state any puppet
+  can reach is prepared during load.
+
 **Every counted quantity needs a definition before any figure means anything** (`CNT-7`), and
 each is written beside the counter that produces it. **The ones below are the ones a comment
 beside a field could not carry**: what they count follows from how the stream, the pass, the load
@@ -180,11 +188,7 @@ the reference machine's integrated graphics. An estimate counting only the draws
 would understate precisely what the budget exists to bound, and would *fall* as a rig moved work
 into composites.
 
-- **GPU resource creations must be zero from the first presented frame onward.** This is
-  [I5](invariants.md), and it is asserted as *no first-use work*: every render state any puppet
-  can reach is prepared during load.
-
-That rule has a sharp edge worth stating. *Every state a puppet can reach* means every
+The second of those rules has a sharp edge worth stating. *Every state a puppet can reach* means every
 combination of blend mode, mask and composite the loaded puppet actually uses, **enumerated from
 the puppet during load** rather than discovered when something first needs it.
 
