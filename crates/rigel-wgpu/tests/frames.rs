@@ -162,8 +162,18 @@ fn parts_sharing_one_texture_upload_once() {
 /// **The invariant this task exists for.** Nothing is created from the first
 /// presented frame onward, on the reference and the stress workloads
 /// ([I5](../../../docs/invariants.md), `WARM-1`).
+///
+/// **On the offscreen path, and the name says so.** This runs on
+/// [`WgpuBackend::headless`], which holds no surface, so `submit` never
+/// acquires a swapchain image. The presenting path differs in exactly one
+/// object — the view of an acquired image — which `docs/runtime.md` exempts by
+/// name as not durable, for the reason it exempts a command encoder. What is
+/// still unasserted is the zero on a backend that actually presents, which
+/// needs a window; `docs/concerns/performance.md` carries that as owed. The
+/// name used to read as the general claim, which is the half-truth this
+/// paragraph exists to stop.
 #[test]
-fn nothing_is_created_from_the_first_presented_frame_onward() {
+fn nothing_is_created_from_the_first_frame_onward_on_the_offscreen_path() {
     for dimensions in [
         rigel_workload::Dimensions::reference(),
         rigel_workload::Dimensions::stress(),

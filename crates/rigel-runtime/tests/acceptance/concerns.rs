@@ -103,11 +103,19 @@ fn concern_the_name_resolution_counter_is_zero_across_a_frame() {
         let handle = runtime.animation(animation.id).expect("the animation");
         runtime.play(handle);
     }
-    runtime.set_channel(channel, 0.5).expect("accepted");
-
-    // Everything that resolves a name has now happened.
+    // Everything a sanctioned resolution does has now happened: install, and
+    // the connect. **Channel traffic is deliberately inside the window below**
+    // and not here. Until 2026-12-06 one value was set at this point and none
+    // after, so a build resolving a channel name **per packet** — the one
+    // `CNT-4` names as wrong — delivered no packet inside the measurement and
+    // this test passed under it. Verified by planting that build: this test
+    // stayed green and `CNT-4`'s window failed at 22 against 0.
     let before = runtime.counters().name_resolutions;
-    for _ in 0..120 {
+    for step in 0..120 {
+        // A packet every frame, which is what a source does.
+        runtime
+            .set_channel(channel, 0.5 + f64::from(step % 2) * 0.1)
+            .expect("accepted");
         runtime.advance(support::frame());
     }
     assert_eq!(

@@ -26,7 +26,13 @@ use crate::rng::Rng;
 /// this stale, and the failure arrives as *the workload does not validate*
 /// rather than as *the generator's version is stale*.
 const VERSION_MAJOR: u64 = 3;
-const VERSION_MINOR: u64 = 1;
+/// **Raised from 1 to 2 on 2026-12-06**, when the workloads first carried an
+/// opacity, a blend mode and a masked composite. All three arrived at minor
+/// 3.2, and so did the `masks` array that replaced the single `mask` a 3.1 file
+/// spelled; `docs/format.md` has stated 3.2 as the current version since S5,
+/// and this constant was still 1 while the comment above it said it must be the
+/// current one.
+const VERSION_MINOR: u64 = 2;
 
 /// The scene event the first animation waits for. One of the two
 /// `docs/format.md` names a use for, carried so that a generated workload
@@ -51,6 +57,23 @@ const CAGE_EXTENT: [f64; 2] = [400.0, 400.0];
 /// in the evaluation precision — and 24 units is far above it. How many joints
 /// a chain carries *is* a dimension, and is declared.
 const JOINT_SPACING: f64 = 24.0;
+
+/// The non-normal blend modes, cycled over the nodes that carry one.
+///
+/// **The whole set `docs/format.md` defines beside `normal`**, and both of
+/// them, because a workload carrying one would leave the other out of every
+/// figure measured against it — the same argument the end-behaviour cycle
+/// rests on.
+const BLEND_MODES: [&str; 2] = ["multiply", "screen"];
+
+/// What a selector group's unselected option is set to at a keypoint.
+///
+/// Fully transparent, which is what *all fully transparent but the selected
+/// one* means. The selected one is [`SELECTED`].
+const UNSELECTED: f64 = 0.0;
+
+/// What a selector group's selected option is set to at its own keypoint.
+const SELECTED: f64 = 1.0;
 
 /// A built workload: the archive bytes, and what the declaration actually came
 /// to.
@@ -106,11 +129,29 @@ pub struct Achieved {
     /// did not reach the declared depth reports the depth it did reach.
     pub deformer_nesting: usize,
     pub mask_references: usize,
+    /// How many of [`Achieved::mask_references`] restrict a composite.
+    pub masked_composites: usize,
+    /// Nodes that draw and carry `multiply` or `screen`.
+    pub non_normal_blend_modes: usize,
+    /// Composites install will not flatten: the ones carrying a mask, a blend
+    /// mode, or an opacity binding.
+    ///
+    /// **The generator's own reading of an outcome**, counted out of what it
+    /// emitted and against the same rule `docs/evaluation.md` states. It is not
+    /// evidence that a frame performs this many offscreen passes — only a
+    /// recorded frame is, which is why
+    /// `crates/rigel-runtime/tests/acceptance/workload_dimensions.rs` asserts
+    /// the row against one and `TOOL-1` cannot.
+    pub unflattened_composites: usize,
     pub physics_nodes: usize,
     pub vertices: usize,
     pub triangles: usize,
     pub parameters: usize,
     pub bindings: usize,
+    /// How many of [`Achieved::bindings`] are of kind `opacity`.
+    pub opacity_bindings: usize,
+    /// The options of the largest selector group emitted.
+    pub selector_group: usize,
     pub channel_mappings: usize,
     pub textures: usize,
     pub authored_pixels: u64,
@@ -201,6 +242,16 @@ struct Tree {
     /// The identifiers of the kinds that contain, the first of which is the
     /// root.
     containers: Vec<u64>,
+    /// The composites an **opacity binding** is to be hung on, which is what
+    /// keeps each of them unflattened. Disjoint from the masked composites and
+    /// from the ones carrying a blend mode.
+    opacity_composites: Vec<u64>,
+    /// The selector group's options, in the order they are visible along the
+    /// selector parameter: option *n* is the one visible at keypoint *n*.
+    selector_options: Vec<u64>,
+    /// The parts an ordinary opacity binding may target: every part that is not
+    /// an option of the selector group, whose opacity is the group's to own.
+    opacity_parts: Vec<u64>,
     /// How many of [`Tree::nodes`] are physics: the figure that separates
     /// `platform.md`'s *Nodes* row from the tree's actual size.
     physics: usize,
@@ -214,6 +265,9 @@ struct Tree {
     chain_deformers: usize,
     deformer_nesting: usize,
     mask_references: usize,
+    masked_composites: usize,
+    non_normal_blend_modes: usize,
+    unflattened_composites: usize,
     vertices: usize,
     triangles: usize,
 }
@@ -225,6 +279,14 @@ struct ParameterPlan {
     id: u64,
     keypoints: usize,
     ranges: Vec<(f64, f64)>,
+}
+
+/// One binding emitted, before it is turned into JSON.
+struct PlannedBinding {
+    kind: &'static str,
+    parameter: u64,
+    target: u64,
+    values: Vec<Value>,
 }
 
 struct Builder<'a> {
@@ -272,7 +334,11 @@ impl<'a> Builder<'a> {
         let tree = self.tree(&texture_ids, &sizes, &plans);
 
         // --- bindings ------------------------------------------------------
-        let bindings = self.bindings(&tree.parts, &tree.containers, &plans);
+        let bindings = self.bindings(&tree, &plans);
+        let opacity_bindings = bindings
+            .iter()
+            .filter(|binding| binding.get("kind") == Some(&json!("opacity")))
+            .count();
 
         // --- animations ----------------------------------------------------
         let animations = self.animations(&plans);
@@ -293,11 +359,16 @@ impl<'a> Builder<'a> {
             chain_deformers: tree.chain_deformers,
             deformer_nesting: tree.deformer_nesting,
             mask_references: tree.mask_references,
+            masked_composites: tree.masked_composites,
+            non_normal_blend_modes: tree.non_normal_blend_modes,
+            unflattened_composites: tree.unflattened_composites,
             physics_nodes: tree.physics,
             vertices: tree.vertices,
             triangles: tree.triangles,
             parameters: parameters.len(),
             bindings: bindings.len(),
+            opacity_bindings,
+            selector_group: tree.selector_options.len(),
             channel_mappings: channel_mappings.len(),
             textures: textures.len(),
             authored_pixels,
@@ -342,15 +413,39 @@ impl<'a> Builder<'a> {
     }
 
     /// Parameters, and the plan the rest of the build reads them through.
+    ///
+    /// # The selector parameter
+    ///
+    /// One parameter carries **one keypoint per option** of the selector group,
+    /// because *each option is visible at its own keypoint* is the whole of
+    /// what that row asks for. Which parameter is
+    /// [`Dimensions::selector_parameter`](crate::Dimensions::selector_parameter),
+    /// the last one no physics node drives — a parameter already driven by
+    /// something else would be a second thing deciding what the group shows.
     fn parameters(&mut self) -> (Vec<Value>, Vec<ParameterPlan>) {
         let d = self.dimensions;
+        let selector_at = d.selector_parameter();
         let mut values = Vec::with_capacity(d.parameters);
         let mut plans = Vec::with_capacity(d.parameters);
 
         for index in 0..d.parameters {
             let id = self.ids.next();
-            let two_dimensional = index < d.two_dimensional_parameters;
-            let (axes, positions, ranges) = if two_dimensional {
+            let selector = selector_at == Some(index);
+            let two_dimensional = !selector && index < d.two_dimensional_parameters;
+            let (axes, positions, ranges) = if selector {
+                // One keypoint per option, evenly spaced over a unipolar axis:
+                // selecting one of several options has no mirror sense, which
+                // is what `docs/vocabulary.md` means by unipolar.
+                let count = d.selector_group.max(1);
+                let last = (count - 1).max(1) as f64;
+                (
+                    json!([{"polarity": "unipolar", "range": [0.0, 1.0]}]),
+                    (0..count)
+                        .map(|at| vec![round(at as f64 / last)])
+                        .collect::<Vec<Vec<f64>>>(),
+                    vec![(0.0, 1.0)],
+                )
+            } else if two_dimensional {
                 (
                     json!([
                         {"polarity": "bilateral", "range": [-1.0, 1.0]},
@@ -381,8 +476,11 @@ impl<'a> Builder<'a> {
             };
 
             // Exactly one neutral keypoint, at the resting value: the origin
-            // for a bilateral axis, the floor for a unipolar one.
-            let neutral = if two_dimensional {
+            // for a bilateral axis, the floor for a unipolar one — which for
+            // the selector parameter is the first option.
+            let neutral = if selector {
+                0
+            } else if two_dimensional {
                 2
             } else if index % 2 == 0 {
                 1
@@ -499,10 +597,22 @@ impl<'a> Builder<'a> {
         }
 
         // Parts, then physics chains, spread over the containers.
+        //
+        // **The selector group's options are the exception and sit under one
+        // parent**, which is what *options under one parent* means — the last
+        // composite, which is deliberately not one of the composites kept
+        // unflattened: a group's parent is where the options hang, not a reason
+        // for an offscreen pass.
+        let selector_parent = d.composites.saturating_sub(1);
+        let ordinary_parts = d.ordinary_parts();
         let part_slots: Vec<usize> = (0..d.parts)
             .map(|index| {
                 let slot = planned.len();
-                let parent = index % container_count;
+                let parent = if index >= ordinary_parts {
+                    selector_parent
+                } else {
+                    index % container_count
+                };
                 planned.push(PlannedNode {
                     id: 0,
                     kind: "part",
@@ -591,14 +701,69 @@ impl<'a> Builder<'a> {
                 "vertices": built.vertices,
             }));
         }
-        // A mask is a part restricting where another part draws. The reference
-        // is held by the part that is masked, so the offset keeps a part from
-        // masking itself.
-        for index in 0..d.mask_references {
-            let masked = part_slots[index];
-            let mask = part_slots[(index + d.parts / 2) % d.parts];
-            masks[masked] = Some(planned[mask].id);
+        // A mask is a **part** restricting where a part or a composite draws.
+        // The reference is held by what is masked, and the offset keeps a part
+        // from masking itself.
+        //
+        // The sources come from the ordinary parts, never from a selector
+        // group's options: a mask source is not itself drawn (`DRAW-9`), and an
+        // option that never draws is not an option.
+        let part_masks = d.part_mask_references();
+        let source_at = |at: usize| part_slots[(at + ordinary_parts / 2) % ordinary_parts.max(1)];
+        for index in 0..part_masks {
+            masks[part_slots[index]] = Some(planned[source_at(index)].id);
         }
+        // **The masked composites**, which are the first of the three reasons
+        // install cannot flatten a composite. They are taken from composite 1
+        // onward, so the root carries none: a mask on the root restricts the
+        // whole puppet.
+        let mut masked_composite_slots: Vec<usize> = Vec::with_capacity(d.masked_composites);
+        for index in 0..d.masked_composites {
+            let slot = 1 + index;
+            masks[slot] = Some(planned[source_at(part_masks + index)].id);
+            masked_composite_slots.push(slot);
+        }
+
+        // Every node a mask names, so that a blend mode is not spent on a part
+        // no frame draws.
+        let mask_sources: Vec<u64> = masks.iter().flatten().copied().collect();
+
+        // **Blend modes.** The composites that carry one come straight after
+        // the masked ones and are the second reason a composite stays open;
+        // the rest of the row goes to parts.
+        let mut blend: Vec<Option<&'static str>> = vec![None; planned.len()];
+        let mut blend_at = 0usize;
+        let mut blend_composite_slots: Vec<usize> = Vec::new();
+        for index in 0..d.blend_mode_composites() {
+            let slot = 1 + d.masked_composites + index;
+            blend[slot] = Some(BLEND_MODES[blend_at % BLEND_MODES.len()]);
+            blend_at += 1;
+            blend_composite_slots.push(slot);
+        }
+        for slot in part_slots
+            .iter()
+            .filter(|slot| !mask_sources.contains(&planned[**slot].id))
+            .take(d.part_blend_modes())
+        {
+            blend[*slot] = Some(BLEND_MODES[blend_at % BLEND_MODES.len()]);
+            blend_at += 1;
+        }
+
+        // And the third reason: the composites an opacity binding is hung on,
+        // which `bindings` below emits.
+        let opacity_composites: Vec<u64> = (0..d.opacity_composites())
+            .map(|index| planned[1 + d.masked_composites + d.blend_mode_composites() + index].id)
+            .collect();
+        let unflattened_composites =
+            masked_composite_slots.len() + blend_composite_slots.len() + opacity_composites.len();
+        let selector_options: Vec<u64> = part_slots[ordinary_parts..]
+            .iter()
+            .map(|slot| planned[*slot].id)
+            .collect();
+        let opacity_parts: Vec<u64> = part_slots[..ordinary_parts]
+            .iter()
+            .map(|slot| planned[*slot].id)
+            .collect();
 
         // Physics outputs. They take parameters from the end of the list and
         // channel mappings from the start, so that no parameter carries two
@@ -625,12 +790,27 @@ impl<'a> Builder<'a> {
                         1.0,
                     ),
                 );
+                // **The three members only a kind that draws may carry**, and
+                // the validator refuses any of them on a kind that does not. An
+                // opacity is absent here deliberately: a rest opacity below one
+                // and an opacity *binding* both keep a composite unflattened,
+                // and the row `platform.md` declares is the binding, so that is
+                // what the generator emits.
+                if matches!(node.kind, "part" | "composite") {
+                    if let Some(mode) = blend[*slot] {
+                        object.insert("blend_mode".into(), json!(mode));
+                    }
+                    if let Some(source) = masks[*slot] {
+                        // `masks`, never `mask`: the array is what the
+                        // canonical writer emits at 3.2, and the single field
+                        // is the 3.1 spelling a reader still accepts. `invert`
+                        // is written only when true, and none of these is.
+                        object.insert("masks".into(), json!([{"source": source}]));
+                    }
+                }
                 match node.kind {
                     "part" => {
                         let index = part_at[*slot].expect("a part");
-                        if let Some(mask) = masks[*slot] {
-                            object.insert("mask".into(), json!(mask));
-                        }
                         object.insert("mesh".into(), meshes[*slot].clone().expect("a mesh"));
                         object.insert(
                             "texture".into(),
@@ -687,18 +867,27 @@ impl<'a> Builder<'a> {
         let mut chain_deformers = 0usize;
         let mut physics = 0usize;
         let mut mask_references = 0usize;
+        let mut masked_composites = 0usize;
+        let mut non_normal_blend_modes = 0usize;
         let mut vertices = 0usize;
         let mut triangles = 0usize;
         for node in &nodes {
-            match node.get("kind").and_then(Value::as_str) {
+            let kind = node.get("kind").and_then(Value::as_str);
+            match kind {
                 Some("composite") => composites += 1,
                 Some("cage") => cages += 1,
                 Some("chain_deformer") => chain_deformers += 1,
                 Some("physics") => physics += 1,
                 _ => {}
             }
-            if node.get("mask").is_some() {
+            if node.get("masks").is_some() {
                 mask_references += 1;
+                if kind == Some("composite") {
+                    masked_composites += 1;
+                }
+            }
+            if node.get("blend_mode").is_some() {
+                non_normal_blend_modes += 1;
             }
             if let Some(mesh) = node.get("mesh") {
                 vertices += mesh
@@ -718,12 +907,18 @@ impl<'a> Builder<'a> {
             nodes,
             parts,
             containers,
+            opacity_composites,
+            selector_options,
+            opacity_parts,
             physics,
             composites,
             cages,
             chain_deformers,
             deformer_nesting,
             mask_references,
+            masked_composites,
+            non_normal_blend_modes,
+            unflattened_composites,
             vertices,
             triangles,
         }
@@ -731,63 +926,153 @@ impl<'a> Builder<'a> {
 
     /// Bindings: one value per keypoint of the parameter, and for a deformation
     /// one offset per vertex of the mesh it applies to.
-    fn bindings(
-        &mut self,
-        parts: &[(u64, usize)],
-        containers: &[u64],
-        plans: &[ParameterPlan],
-    ) -> Vec<Value> {
+    ///
+    /// # Opacity is a share of the row, not an addition to it
+    ///
+    /// `platform.md` states *Opacity bindings* as a share of *Bindings* in
+    /// those words, so the opacity bindings are **taken out of** the declared
+    /// total rather than appended to it, and they are spread evenly through it
+    /// rather than emitted as a block — a rig whose opacity bindings all sit on
+    /// the last few parameters is not the shape the row describes.
+    ///
+    /// # What each opacity binding is for
+    ///
+    /// They are handed out in a fixed order, because two of the three are
+    /// structural rather than decorative:
+    ///
+    /// 1. the **selector group**'s options, one binding each, every one fully
+    ///    transparent except at its own keypoint;
+    /// 2. the composites kept unflattened by an opacity — the third of the
+    ///    three reasons install leaves one open;
+    /// 3. whatever is left, over the ordinary parts.
+    fn bindings(&mut self, tree: &Tree, plans: &[ParameterPlan]) -> Vec<Value> {
         let d = self.dimensions;
+        let parts = &tree.parts;
+        let containers = &tree.containers;
+        let total = d.bindings.max(1);
+        let selector_plan = d.selector_parameter().map(|at| &plans[at]);
+
         let mut bindings = Vec::with_capacity(d.bindings);
+        // How many of each sort have been emitted. The alternation below is
+        // over the *non-opacity* bindings, so that removing an opacity from the
+        // rotation does not quietly turn it into a run of one kind.
+        let mut opacities = 0usize;
+        let mut others = 0usize;
         for index in 0..d.bindings {
             let id = self.ids.next();
             let parameter_at = index % plans.len();
             let keypoints = plans[parameter_at].keypoints;
-            // Deformations and transforms alternate. A deformation needs a
-            // mesh to apply to, so it targets a part; a transform moves a whole
-            // node and targets either.
-            let deformation = index % 2 == 0 && !parts.is_empty();
-            let (target, values) = if deformation {
-                let (node, vertices) = parts[index % parts.len()];
-                let values: Vec<Value> = (0..keypoints)
-                    .map(|_| {
-                        let offsets: Vec<[f64; 2]> = (0..vertices)
-                            .map(|_| [self.rng.real(-8.0, 8.0), self.rng.real(-8.0, 8.0)])
-                            .collect();
-                        json!(offsets)
-                    })
-                    .collect();
-                (node, values)
+            // Evenly spread: the *n*th binding is an opacity when the running
+            // share crosses an integer at it, which emits exactly the declared
+            // count for any share of any total.
+            let opacity =
+                (index * d.opacity_bindings) / total < ((index + 1) * d.opacity_bindings) / total;
+
+            let planned = if opacity {
+                let at = opacities;
+                opacities += 1;
+                self.opacity_binding(at, tree, plans, parameter_at, selector_plan)
             } else {
-                let targets: Vec<u64> = parts
-                    .iter()
-                    .map(|(id, _)| *id)
-                    .chain(containers.iter().copied())
-                    .collect();
-                let node = targets[index % targets.len()];
-                let values: Vec<Value> = (0..keypoints)
-                    .map(|_| {
-                        transform(
-                            self.rng.real(-20.0, 20.0),
-                            self.rng.real(-20.0, 20.0),
-                            self.rng.real(-0.3, 0.3),
-                            1.0,
-                            1.0,
-                        )
-                    })
-                    .collect();
-                (node, values)
+                let deformation = others.is_multiple_of(2) && !parts.is_empty();
+                others += 1;
+                // A deformation needs a mesh to apply to, so it targets a part;
+                // a transform moves a whole node and targets either.
+                if deformation {
+                    let (node, vertices) = parts[index % parts.len()];
+                    PlannedBinding {
+                        kind: "deformation",
+                        parameter: plans[parameter_at].id,
+                        target: node,
+                        values: (0..keypoints)
+                            .map(|_| {
+                                let offsets: Vec<[f64; 2]> = (0..vertices)
+                                    .map(|_| [self.rng.real(-8.0, 8.0), self.rng.real(-8.0, 8.0)])
+                                    .collect();
+                                json!(offsets)
+                            })
+                            .collect(),
+                    }
+                } else {
+                    let targets: Vec<u64> = parts
+                        .iter()
+                        .map(|(id, _)| *id)
+                        .chain(containers.iter().copied())
+                        .collect();
+                    PlannedBinding {
+                        kind: "transform",
+                        parameter: plans[parameter_at].id,
+                        target: targets[index % targets.len()],
+                        values: (0..keypoints)
+                            .map(|_| {
+                                transform(
+                                    self.rng.real(-20.0, 20.0),
+                                    self.rng.real(-20.0, 20.0),
+                                    self.rng.real(-0.3, 0.3),
+                                    1.0,
+                                    1.0,
+                                )
+                            })
+                            .collect(),
+                    }
+                }
             };
 
             bindings.push(json!({
                 "id": id,
-                "kind": if deformation { "deformation" } else { "transform" },
-                "parameter": plans[parameter_at].id,
-                "target": target,
-                "values": values,
+                "kind": planned.kind,
+                "parameter": planned.parameter,
+                "target": planned.target,
+                "values": planned.values,
             }));
         }
         bindings
+    }
+
+    /// One opacity binding: the `at`th of them, in the order the three sorts
+    /// are described on [`Builder::bindings`].
+    fn opacity_binding(
+        &mut self,
+        at: usize,
+        tree: &Tree,
+        plans: &[ParameterPlan],
+        parameter_at: usize,
+        selector_plan: Option<&ParameterPlan>,
+    ) -> PlannedBinding {
+        let composites = &tree.opacity_composites;
+        if at < tree.selector_options.len() {
+            let plan = selector_plan.expect("a selector group declares a selector parameter");
+            // **Every option fully transparent but the one this binding is
+            // for**, and that one visible at its own keypoint. Because every
+            // option is reachable, an install-time *invisible at every
+            // keypoint* test never fires on the group — which is the whole
+            // reason `platform.md` declares it.
+            return PlannedBinding {
+                kind: "opacity",
+                parameter: plan.id,
+                target: tree.selector_options[at],
+                values: (0..plan.keypoints)
+                    .map(|keypoint| json!(if keypoint == at { SELECTED } else { UNSELECTED }))
+                    .collect(),
+            };
+        }
+        let at = at - tree.selector_options.len();
+        let target = if at < composites.len() {
+            composites[at]
+        } else {
+            tree.opacity_parts[(at - composites.len()) % tree.opacity_parts.len().max(1)]
+        };
+        let plan = &plans[parameter_at];
+        PlannedBinding {
+            kind: "opacity",
+            parameter: plan.id,
+            target,
+            // Inside `[0, 1]`, which is what the validator requires of an
+            // opacity binding's values, and below one somewhere along the axis,
+            // which is what makes the opacity worth storing.
+            values: (0..plan.keypoints)
+                .map(|_| json!(round(self.rng.real(0.0, 1.0))))
+                .collect(),
+        }
     }
 
     fn animations(&mut self, plans: &[ParameterPlan]) -> (Vec<Value>, Vec<AchievedAnimation>) {

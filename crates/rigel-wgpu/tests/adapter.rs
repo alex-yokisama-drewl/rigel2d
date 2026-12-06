@@ -84,19 +84,26 @@ fn drawn(backend: &mut WgpuBackend, name: &str) -> (usize, u8) {
 /// `bytes_per_row` is padded to 256 because that is what
 /// `copy_texture_to_buffer` requires, which at four bytes a texel makes 64 the
 /// convenient side here.
+///
+/// **The staging buffer is created through the counted device**, which is all
+/// a host gets since 2026-12-06 — there is no raw [`wgpu::Device`] to be had
+/// from a backend. So this read-back raises `resource_creations` by one, like
+/// any other durable object, and a counter assertion either side of a frame
+/// must not straddle a call to it. Nothing in this file reads the counters;
+/// `frames.rs` does, and it never reads a target back.
 fn read_back(backend: &WgpuBackend) -> Vec<u8> {
     let (device, queue) = backend.device();
     let texture = backend
         .offscreen_target()
         .expect("an offscreen backend has a target")
         .clone();
-    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+    let buffer = device.buffer(&wgpu::BufferDescriptor {
         label: Some("read back"),
         size: u64::from(SIDE * SIDE * 4),
         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
-    let mut encoder = device.create_command_encoder(&Default::default());
+    let mut encoder = device.command_encoder("read back");
     encoder.copy_texture_to_buffer(
         texture.as_image_copy(),
         wgpu::TexelCopyBufferInfo {

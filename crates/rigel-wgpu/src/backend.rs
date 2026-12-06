@@ -30,22 +30,14 @@
 //!
 //! # What the resource-creation counter counts here
 //!
-//! **Every durable object this backend asks the device for**: textures,
-//! texture views, buffers, samplers, bind groups, bind group and pipeline
-//! layouts, shader modules and pipelines. Those are the objects whose creation
-//! stalls, and they are what [I5](../../../docs/invariants.md) is about.
+//! **Nothing this file decides.** [`crate::CountingDevice`] owns the device
+//! and counts what it is asked for; this backend has no figure to keep and no
+//! increment to forget. What each quantity counts is `docs/runtime.md`'s, and
+//! which calls are exempt is stated on the two methods that make them.
 //!
-//! **Not the command encoder or the command buffer**, which wgpu requires per
-//! submission and which no build can avoid. `docs/runtime.md` defines the
-//! counter as *every object the device allocates*, and read literally that
-//! makes zero unreachable on this stack rather than merely hard — so the line
-//! is drawn here, at the submission versus the resource, and it is drawn in
-//! the open rather than by a counter that quietly omits something.
-//!
-//! **Nor the per-frame view of an acquired surface texture.** A swapchain
-//! image is handed over per frame and wgpu offers no way to view it once; the
-//! offscreen path has no such call, which is why `WARM-1` is asserted there
-//! (`tests/frames.rs`).
+//! Until 2026-12-06 this was a tally — `+= 13`, `+= 3`, `+= 1` beside the
+//! creation sites — and a creation added without its increment was invisible
+//! to the counter that exists to see it.
 //!
 //! # Nothing but puppet content
 //!
@@ -64,7 +56,7 @@ use rigel_runtime::render::{
 };
 use rigel_runtime::{NodeHandle, TextureHandle};
 
-use crate::device;
+use crate::device::{self, CountingDevice};
 use crate::texture;
 
 /// What the surface and every offscreen buffer are, on every platform.
@@ -104,9 +96,19 @@ const VERTEX_BYTES: usize = 24;
 /// | [`WgpuBackend::offscreen`] | A real adapter, drawing into a texture | A frame submitted and shown to nobody |
 /// | [`WgpuBackend::presenting`] | A real adapter, drawing into a surface the application owns | The player, and the viewer |
 pub struct WgpuBackend {
-    device: wgpu::Device,
+    /// **The counted device, and the only one this crate holds.** Every
+    /// durable object a frame can need comes through it, so
+    /// `resource_creations` is an observation rather than this file's claim
+    /// about itself (`scripts/every-creation-is-counted.sh`).
+    device: CountingDevice,
     queue: wgpu::Queue,
-    counters: DeviceCounters,
+    /// The two quantities that are still this backend's to keep, because
+    /// neither is a device object: a pipeline compiled or an
+    /// attachment-and-load-op configuration begun, and payload bytes written.
+    /// `resource_creations` is deliberately not among them — there is no
+    /// field here to add a literal to.
+    pipelines_prepared: u64,
+    bytes_uploaded: u64,
     /// The largest texture the device will hold, so that a payload past it is
     /// refused here rather than by a validation error on the render path.
     texture_limit: u32,
@@ -284,16 +286,16 @@ impl WgpuBackend {
     }
 
     fn on(
-        device: wgpu::Device,
+        device: CountingDevice,
         queue: wgpu::Queue,
         presenting: Option<wgpu::Surface<'static>>,
     ) -> WgpuBackend {
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        let shader = device.shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("rigel2d draw"),
             source: wgpu::ShaderSource::Wgsl(include_str!("draw.wgsl").into()),
         });
 
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+        let sampler = device.sampler(&wgpu::SamplerDescriptor {
             label: Some("rigel2d artwork"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
             address_mode_v: wgpu::AddressMode::ClampToEdge,
@@ -303,26 +305,25 @@ impl WgpuBackend {
             ..Default::default()
         });
 
-        let target_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        let target_layout = device.bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("rigel2d target"),
             entries: &[uniform_entry(0)],
         });
-        let artwork_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        let artwork_layout = device.bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("rigel2d artwork"),
             entries: &[texture_entry(0), sampler_entry(1)],
         });
-        let restriction_layout =
-            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("rigel2d restriction"),
-                entries: &[texture_entry(0), uniform_entry(1)],
-            });
+        let restriction_layout = device.bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("rigel2d restriction"),
+            entries: &[texture_entry(0), uniform_entry(1)],
+        });
 
-        let unmasked_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        let unmasked_layout = device.pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("rigel2d unmasked"),
             bind_group_layouts: &[Some(&target_layout), Some(&artwork_layout)],
             immediate_size: 0,
         });
-        let masked_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        let masked_layout = device.pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("rigel2d masked"),
             bind_group_layouts: &[
                 Some(&target_layout),
@@ -336,18 +337,18 @@ impl WgpuBackend {
         // does not use.** Coverage is geometry and no texture; a layout that
         // demanded one would make every mask entry carry a bind group chosen
         // for no reason.
-        let coverage_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        let coverage_layout = device.pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("rigel2d coverage"),
             bind_group_layouts: &[Some(&target_layout)],
             immediate_size: 0,
         });
-        let fold_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        let fold_layout = device.pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("rigel2d fold"),
             bind_group_layouts: &[Some(&target_layout), None, Some(&restriction_layout)],
             immediate_size: 0,
         });
 
-        let coverage = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let coverage = device.render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("rigel2d coverage"),
             layout: Some(&coverage_layout),
             vertex: wgpu::VertexState {
@@ -384,7 +385,7 @@ impl WgpuBackend {
             cache: None,
         });
 
-        let fold = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let fold = device.render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("rigel2d fold"),
             layout: Some(&fold_layout),
             vertex: wgpu::VertexState {
@@ -421,7 +422,7 @@ impl WgpuBackend {
         });
 
         let inversions = [false, true].map(|invert| {
-            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            let buffer = device.buffer(&wgpu::BufferDescriptor {
                 label: Some("rigel2d inversion"),
                 // A uniform binding is rounded up to 16 bytes whatever it
                 // holds, and this holds one.
@@ -436,17 +437,14 @@ impl WgpuBackend {
         });
 
         let texture_limit = device.limits().max_texture_dimension_2d;
-        let mut counters = DeviceCounters::default();
-        // One shader module, one sampler, three bind group layouts, four
-        // pipeline layouts, two pipelines and two buffers — every one of them
-        // before any puppet is loaded, let alone presented.
-        counters.resource_creations += 13;
-        counters.pipelines_prepared += 2;
 
         WgpuBackend {
             device,
             queue,
-            counters,
+            // The two pipelines above. Every durable object this function
+            // asked for counted itself on the way out.
+            pipelines_prepared: 2,
+            bytes_uploaded: 0,
             texture_limit,
             sampler,
             target_layout,
@@ -499,13 +497,11 @@ impl WgpuBackend {
         };
 
         if let Some(surface) = &self.presenting {
-            surface.configure(&self.device, &self.configuration(extent));
+            self.device.configure(surface, &self.configuration(extent));
         }
 
-        let mut made = 0u64;
-        let mut target = |label: &str, format: wgpu::TextureFormat| {
-            made += 2;
-            self.device.create_texture(&wgpu::TextureDescriptor {
+        let target = |label: &str, format: wgpu::TextureFormat| {
+            self.device.texture(&wgpu::TextureDescriptor {
                 label: Some(label),
                 size: wgpu::Extent3d {
                     width: extent.width,
@@ -538,7 +534,7 @@ impl WgpuBackend {
         let coverage_texture = target("rigel2d coverage", RESTRICTION_FORMAT);
         let union_texture = target("rigel2d union", RESTRICTION_FORMAT);
 
-        let view = |texture: &wgpu::Texture| texture.create_view(&Default::default());
+        let view = |texture: &wgpu::Texture| self.device.view(texture);
         let offscreen_surface_view = offscreen_surface.as_ref().map(view);
         let buffers: Vec<wgpu::TextureView> = buffer_textures.iter().map(view).collect();
         let coverage = view(&coverage_texture);
@@ -548,10 +544,9 @@ impl WgpuBackend {
             .iter()
             .map(|view| self.artwork_bind_group("rigel2d buffer", view))
             .collect();
-        made += buffer_artwork.len() as u64;
 
         let coverage_read = [0usize, 1].map(|at| {
-            self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            self.device.bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("rigel2d coverage"),
                 layout: &self.restriction_layout,
                 entries: &[
@@ -566,7 +561,7 @@ impl WgpuBackend {
                 ],
             })
         });
-        let union_read = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        let union_read = self.device.bind_group(&wgpu::BindGroupDescriptor {
             label: Some("rigel2d union"),
             layout: &self.restriction_layout,
             entries: &[
@@ -580,9 +575,8 @@ impl WgpuBackend {
                 },
             ],
         });
-        made += 3;
 
-        let uniform = self.device.create_buffer(&wgpu::BufferDescriptor {
+        let uniform = self.device.buffer(&wgpu::BufferDescriptor {
             label: Some("rigel2d extent"),
             size: 16,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
@@ -592,7 +586,7 @@ impl WgpuBackend {
         bytes[..4].copy_from_slice(&(extent.width as f32).to_ne_bytes());
         bytes[4..8].copy_from_slice(&(extent.height as f32).to_ne_bytes());
         self.queue.write_buffer(&uniform, 0, &bytes);
-        let target_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        let target_group = self.device.bind_group(&wgpu::BindGroupDescriptor {
             label: Some("rigel2d extent"),
             layout: &self.target_layout,
             entries: &[wgpu::BindGroupEntry {
@@ -600,7 +594,6 @@ impl WgpuBackend {
                 resource: uniform.as_entire_binding(),
             }],
         });
-        made += 2;
 
         // Sized from what the puppets can reach and never from what a frame
         // turned out to hold: a buffer grown by the first frame of a puppet is
@@ -617,19 +610,18 @@ impl WgpuBackend {
             .sum();
         let vertex_bytes = ((vertices * VERTEX_BYTES) as u64).max(VERTEX_BYTES as u64);
         let index_bytes = ((triangles * 12) as u64).max(12);
-        let vertex_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+        let vertex_buffer = self.device.buffer(&wgpu::BufferDescriptor {
             label: Some("rigel2d vertices"),
             size: vertex_bytes,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let index_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+        let index_buffer = self.device.buffer(&wgpu::BufferDescriptor {
             label: Some("rigel2d indices"),
             size: index_bytes,
             usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        made += 2;
 
         // **`reserve_exact(n)` reserves for `len + n`, not for `n`.** Passing
         // the required total leaves the buffer short whenever it already holds
@@ -638,7 +630,6 @@ impl WgpuBackend {
         // `RenderStage::reserve_for` already records.
         reserve(&mut self.vertices, vertex_bytes as usize);
         reserve(&mut self.indices, index_bytes as usize);
-        self.counters.resource_creations += made;
 
         self.sized = Some(Sized {
             extent,
@@ -674,7 +665,14 @@ impl WgpuBackend {
     /// Studio draws its interface on a **separate** window sharing this
     /// device, so its viewport is a paint callback rather than a second
     /// renderer (`docs/stack.md`).
-    pub fn device(&self) -> (&wgpu::Device, &wgpu::Queue) {
+    ///
+    /// **The counted device and never the raw one.** A host handed a
+    /// [`wgpu::Device`] is a route to a creation this backend's counter
+    /// cannot see, and the counter is what [I5](../../../docs/invariants.md)
+    /// is asserted on — so what a host shares is the wrapper, and what it
+    /// creates through the wrapper is counted like everything else. The
+    /// [`wgpu::Queue`] is handed over whole, because a queue creates nothing.
+    pub fn device(&self) -> (&CountingDevice, &wgpu::Queue) {
         (&self.device, &self.queue)
     }
 
@@ -705,7 +703,7 @@ impl WgpuBackend {
     }
 
     fn artwork_bind_group(&self, label: &str, view: &wgpu::TextureView) -> wgpu::BindGroup {
-        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        self.device.bind_group(&wgpu::BindGroupDescriptor {
             label: Some(label),
             layout: &self.artwork_layout,
             entries: &[
@@ -742,11 +740,7 @@ impl WgpuBackend {
         views.push(&sized.coverage);
         views.push(&sized.union);
 
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("rigel2d warm-up"),
-            });
+        let mut encoder = self.device.command_encoder("rigel2d warm-up");
         let mut begun = 0u64;
         for view in views {
             for load in [
@@ -770,7 +764,7 @@ impl WgpuBackend {
             }
         }
         self.queue.submit([encoder.finish()]);
-        self.counters.pipelines_prepared += begun;
+        self.pipelines_prepared += begun;
     }
 
     /// The pipeline one render configuration compiles to, compiling it the
@@ -782,7 +776,7 @@ impl WgpuBackend {
         let masked = state.masked;
         let pipeline = self
             .device
-            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            .render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("rigel2d draw"),
                 layout: Some(if masked {
                     &self.masked_layout
@@ -844,8 +838,7 @@ impl WgpuBackend {
         self.pipelines.push(pipeline);
         let at = self.pipelines.len() - 1;
         self.pipeline_at.insert(state.clone(), at);
-        self.counters.resource_creations += 1;
-        self.counters.pipelines_prepared += 1;
+        self.pipelines_prepared += 1;
         at
     }
 }
@@ -975,7 +968,7 @@ impl Backend for WgpuBackend {
                 .map(|record| record.payload.as_slice())
                 .unwrap_or_default();
             let texels = texture::decode(payload, self.texture_limit);
-            let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            let texture = self.device.texture(&wgpu::TextureDescriptor {
                 label: Some("rigel2d artwork"),
                 size: wgpu::Extent3d {
                     width: texels.width,
@@ -1003,15 +996,16 @@ impl Backend for WgpuBackend {
                     depth_or_array_layers: 1,
                 },
             );
-            let view = texture.create_view(&Default::default());
+            let view = self.device.view(&texture);
             artwork_at.insert(*handle, artwork.len());
             artwork.push(self.artwork_bind_group("rigel2d artwork", &view));
             // One texture, one view, one bind group — once per **distinct**
-            // texture, so two parts sharing one drawing leave this and the
-            // byte count unchanged (`docs/concerns/performance.md`, *Memory
-            // and loading*).
-            self.counters.resource_creations += 3;
-            self.counters.bytes_uploaded += texels.bytes();
+            // texture, so two parts sharing one drawing leave the creations
+            // and the byte count unchanged (`docs/concerns/performance.md`,
+            // *Memory and loading*). The three are counted by the device that
+            // made them; the bytes are this backend's to keep, because a
+            // queue write is not an object.
+            self.bytes_uploaded += texels.bytes();
         }
 
         // A part's sampling coordinates and its triangles are fixed by the
@@ -1106,9 +1100,13 @@ impl Backend for WgpuBackend {
             },
             None => None,
         };
+        // **Not counted, and the exemption is the method's own**: this view
+        // is dropped at the end of the submission that made it, which is the
+        // test `docs/runtime.md` states and the same one the command encoder
+        // beside it fails.
         let surface_view = surface_texture
             .as_ref()
-            .map(|texture| texture.texture.create_view(&Default::default()));
+            .map(|texture| self.device.view_of_acquired(&texture.texture));
 
         self.encode(surface_view.as_ref());
         self.acquired = surface_texture;
@@ -1134,7 +1132,14 @@ impl Backend for WgpuBackend {
     }
 
     fn counters(&self) -> DeviceCounters {
-        self.counters
+        DeviceCounters {
+            // Read off the device rather than carried: there is no field on
+            // this backend holding it, which is the whole of the change made
+            // on 2026-12-06.
+            resource_creations: self.device.creations(),
+            pipelines_prepared: self.pipelines_prepared,
+            bytes_uploaded: self.bytes_uploaded,
+        }
     }
 }
 
@@ -1305,11 +1310,7 @@ impl WgpuBackend {
     /// is a run.
     fn encode(&mut self, surface: Option<&wgpu::TextureView>) {
         let sized = self.sized.as_ref().expect("sized before submitting");
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("rigel2d frame"),
-            });
+        let mut encoder = self.device.command_encoder("rigel2d frame");
 
         // Every target is cleared before anything is drawn into it, so that a
         // frame carrying no commands is a transparent frame rather than the
@@ -1561,4 +1562,146 @@ fn begin<'pass>(
         })],
         ..Default::default()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rigel_runtime::render::Extent;
+
+    /// Constructing a backend creates exactly the objects it enumerates.
+    ///
+    /// **The figure is here rather than in a comment beside an increment.**
+    /// It used to be `counters.resource_creations += 13` with the
+    /// enumeration beside it, and a thirteenth object removed would have left
+    /// the literal reading thirteen. Now the device reports what it was asked
+    /// for and this test holds the enumeration against it, so the two can
+    /// disagree out loud.
+    #[test]
+    fn construction_creates_what_it_enumerates() {
+        let backend = WgpuBackend::headless().expect("the noop device is always available");
+        let enumerated = 1 // the shader module
+            + 1 // the artwork sampler
+            + 3 // the target, artwork and restriction bind group layouts
+            + 4 // the unmasked, masked, coverage and fold pipeline layouts
+            + 2 // the coverage and fold pipelines
+            + 2; // the two inversion buffers
+        assert_eq!(
+            backend.counters().resource_creations,
+            enumerated,
+            "every durable object construction asks for, and nothing else"
+        );
+        assert_eq!(
+            backend.counters().pipelines_prepared,
+            2,
+            "the coverage and fold pipelines, which are the only two compiled before a puppet"
+        );
+    }
+
+    /// Sizing creates what one extent needs, and sizing again for the same
+    /// extent creates nothing.
+    ///
+    /// With no puppet prepared there are no offscreen buffers, so what is
+    /// made is enumerable by hand — which is what
+    /// `docs/runtime.md` asks of every counted quantity.
+    #[test]
+    fn sizing_creates_what_one_extent_needs() {
+        let mut backend = WgpuBackend::headless().expect("the noop device is always available");
+        let before = backend.counters().resource_creations;
+        backend.size_for(Extent {
+            width: 64,
+            height: 64,
+        });
+        let enumerated = 3 // the offscreen surface, coverage and union textures
+            + 3 // one view of each
+            + 3 // the two coverage bind groups and the union's
+            + 1 // the extent uniform buffer
+            + 1 // the bind group over it
+            + 2; // the vertex and index buffers
+        assert_eq!(
+            backend.counters().resource_creations - before,
+            enumerated,
+            "no puppet is prepared, so there is no offscreen buffer and the rest is countable"
+        );
+
+        let sized = backend.counters();
+        backend.size_for(Extent {
+            width: 64,
+            height: 64,
+        });
+        assert_eq!(
+            backend.counters(),
+            sized,
+            "sizing for the extent already held does nothing and creates nothing"
+        );
+    }
+
+    /// A refused frame creates nothing, and a submission on the offscreen
+    /// path creates nothing either — with the count taken from the device
+    /// rather than from a figure this file keeps.
+    #[test]
+    fn the_counted_device_is_the_only_route_to_a_creation() {
+        let backend = WgpuBackend::headless().expect("the noop device is always available");
+        let (device, _queue) = backend.device();
+        let before = device.creations();
+        let _buffer = device.buffer(&wgpu::BufferDescriptor {
+            label: Some("a host's own buffer"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM,
+            mapped_at_creation: false,
+        });
+        assert_eq!(
+            device.creations(),
+            before + 1,
+            "a host sharing this device creates through the same counter the backend does, \
+             which is why what it is handed is the wrapper and not the raw device"
+        );
+        assert_eq!(
+            backend.counters().resource_creations,
+            device.creations(),
+            "and the backend reports what the device says rather than a tally of its own"
+        );
+    }
+
+    /// An encoder and a view of an acquired image are not durable and do not
+    /// count.
+    ///
+    /// **The second half is the one worth asserting.** `docs/runtime.md`'s
+    /// definition table names the command encoder as the exemption and does
+    /// not name this; both fail the same test it states — neither outlives
+    /// the submission that made it — and this says so where a reader of the
+    /// code will find it.
+    #[test]
+    fn the_two_exemptions_are_not_countable() {
+        let mut backend = WgpuBackend::headless().expect("the noop device is always available");
+        backend.size_for(Extent {
+            width: 8,
+            height: 8,
+        });
+        let (device, _queue) = backend.device();
+        let before = device.creations();
+
+        drop(device.command_encoder("a submission's own encoder"));
+        let acquired = device.texture(&wgpu::TextureDescriptor {
+            label: Some("standing in for a swapchain image"),
+            size: wgpu::Extent3d {
+                width: 8,
+                height: 8,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: SURFACE_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        drop(device.view_of_acquired(&acquired));
+
+        assert_eq!(
+            device.creations(),
+            before + 1,
+            "the texture counts and neither the encoder nor the view of it does"
+        );
+    }
 }

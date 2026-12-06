@@ -35,6 +35,7 @@
 
 mod archive;
 pub mod containment;
+pub mod counters;
 mod decode;
 mod derived_influence;
 mod install_work;
@@ -45,6 +46,8 @@ pub mod puppet;
 pub mod save;
 pub mod validate;
 pub mod version;
+
+pub use counters::{LoadCounters, SaveCounters};
 
 pub use containment::{
     NodeKind, StoredKind, draws, draws_stored, may_be_root, may_be_root_stored, may_contain,

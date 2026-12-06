@@ -60,6 +60,7 @@
 
 use rigel_format::{BindingValues, JointDrive, Puppet, Transform};
 
+use crate::counters::Counters;
 use crate::handle::NodeHandle;
 use crate::pose::{Pose, PosedJoint, PosedTransform};
 use crate::resolve::{Fill, Grid, Resolved, ResolvedNode};
@@ -70,14 +71,19 @@ use crate::resolve::{Fill, Grid, Resolved, ResolvedNode};
 /// node's sum is over its own bindings and no node reads another's. What the
 /// *result* depends on is the order within a node, and that is
 /// [`ResolvedNode::bindings`]'s — ascending binding identifier.
-pub(crate) fn composing(puppet: &Puppet, resolved: &Resolved, pose: &mut Pose) {
+pub(crate) fn composing(
+    puppet: &Puppet,
+    resolved: &Resolved,
+    pose: &mut Pose,
+    counters: &mut Counters,
+) {
     for (at, node) in resolved.nodes.iter().enumerate() {
         if node.bindings.is_empty() {
             continue;
         }
-        compose_node(puppet, resolved, pose, NodeHandle(at), node);
+        compose_node(puppet, resolved, pose, NodeHandle(at), node, counters);
     }
-    compose_joints(puppet, resolved, pose);
+    compose_joints(puppet, resolved, pose, counters);
 }
 
 /// The bounds a joint's **composed** length scale is clamped into, after
@@ -177,7 +183,7 @@ fn clamp_length(length: f32) -> f32 {
 /// transform binding's rotation and scale and for the reason section 4 gives
 /// about scale: a scale that accumulated by addition would have `0` for *no
 /// change*, and a composed `-1` would reverse the link.
-fn compose_joints(puppet: &Puppet, resolved: &Resolved, pose: &mut Pose) {
+fn compose_joints(puppet: &Puppet, resolved: &Resolved, pose: &mut Pose, counters: &mut Counters) {
     for binding_at in &resolved.joint_bindings {
         let binding = &resolved.bindings[*binding_at];
         if binding.stale {
@@ -196,6 +202,11 @@ fn compose_joints(puppet: &Puppet, resolved: &Resolved, pose: &mut Pose) {
         if corners.used == 0 {
             continue;
         }
+        // **One binding evaluated**: stage 3 is about to interpolate this
+        // binding against its parameter's current value. Counted after every
+        // guard above, each of which is a binding the pass computes nothing
+        // for.
+        counters.binding_evaluations += 1;
         let contribution = joint_at(values, grid, &corners, binding.fill.as_ref());
         if let Some(composed) = pose.joint_mut(joint) {
             composed.angle += contribution.angle;
@@ -230,6 +241,7 @@ fn compose_node(
     pose: &mut Pose,
     handle: NodeHandle,
     node: &ResolvedNode,
+    counters: &mut Counters,
 ) {
     for binding_at in &node.bindings {
         let binding = &resolved.bindings[*binding_at];
@@ -252,6 +264,12 @@ fn compose_node(
             continue;
         }
 
+        // **One binding evaluated**, whatever it drives and however many
+        // vertices a deformation binding's contribution then covers: the
+        // quantity counts bindings read, which is what `CNT-3` asserts it
+        // moves with. A `joint` binding is on no node's list and is counted in
+        // [`compose_joints`].
+        counters.binding_evaluations += 1;
         match &puppet.bindings[binding.stored].values {
             // The stored values decide which of the two a binding drives.
             // `Binding::kind` says the same thing and the decoder reads the
@@ -702,6 +720,15 @@ mod tests {
     /// Runs stages 3 and 4 over a puppet with the parameters held at stated
     /// values, and returns the pose.
     fn evaluate(puppet: &Puppet, held: &[(u64, Vec<f32>)]) -> Pose {
+        counted(puppet, held).0
+    }
+
+    /// The same, with what the pass counted.
+    ///
+    /// Apart from [`evaluate`] because almost nothing here is about the
+    /// counters, and a pair returned to every caller would be noise in the
+    /// tests that are about the arithmetic.
+    fn counted(puppet: &Puppet, held: &[(u64, Vec<f32>)]) -> (Pose, Counters) {
         let resolved = Resolved::of(puppet).0;
         let mut pose = Pose::at_rest(&resolved);
         for (parameter, value) in held {
@@ -710,8 +737,9 @@ mod tests {
                 .expect("the parameter resolves");
             pose.parameter_mut(handle).copy_from_slice(value);
         }
-        composing(puppet, &resolved, &mut pose);
-        pose
+        let mut counters = Counters::default();
+        composing(puppet, &resolved, &mut pose, &mut counters);
+        (pose, counters)
     }
 
     fn node_of(puppet: &Puppet) -> NodeHandle {
@@ -1120,6 +1148,71 @@ mod tests {
         assert_eq!(composed.scale, [1.0, 1.0]);
     }
 
+    /// **`CNT-7`, hand-derived: *binding evaluations*.** One per binding
+    /// whose contribution stage 3 computed.
+    ///
+    /// Derived from `docs/runtime.md`'s definition and from the fixture:
+    /// `subject` carries no binding at all, so adding two gives **two**,
+    /// whatever either of them drives and however many vertices a deformation
+    /// binding then covers. **It is not the binding count** — the stale one
+    /// below is in the file and is never evaluated.
+    #[test]
+    fn binding_evaluations_is_one_per_binding_the_pass_evaluated() {
+        let mut puppet = subject();
+        puppet.bindings.push(transform_binding(
+            300,
+            ONE_AXIS,
+            vec![
+                transform(-4.0, 0.0, 1.0),
+                transform(0.0, 0.0, 1.0),
+                transform(4.0, 0.0, 2.0),
+            ],
+            false,
+        ));
+        puppet.bindings.push(deformation_binding(
+            301,
+            ONE_AXIS,
+            vec![
+                vec![[0.0, 0.0], [0.0, 0.0]],
+                vec![[0.0, 0.0], [0.0, 0.0]],
+                vec![[4.0, 0.0], [0.0, 0.0]],
+            ],
+        ));
+        let (_, counters) = counted(&puppet, &[(ONE_AXIS, vec![1.0])]);
+        assert_eq!(
+            counters.binding_evaluations, 2,
+            "two bindings read is two evaluations, and a deformation binding's \
+             two vertices are one evaluation rather than two"
+        );
+    }
+
+    /// **`CNT-3`: *binding evaluations* follows what the pass read, not what
+    /// the file holds.**
+    ///
+    /// A stale binding contributes nothing — the puppet renders as though it
+    /// were absent — so the pass computes nothing for it and it costs no
+    /// evaluation. A counter taken from `puppet.bindings.len()` would report
+    /// one.
+    #[test]
+    fn a_stale_binding_costs_no_evaluation() {
+        let mut puppet = subject();
+        puppet.bindings.push(transform_binding(
+            300,
+            ONE_AXIS,
+            vec![
+                transform(-4.0, 0.0, 1.0),
+                transform(0.0, 0.0, 1.0),
+                transform(4.0, 0.0, 2.0),
+            ],
+            true,
+        ));
+        let (_, counters) = counted(&puppet, &[(ONE_AXIS, vec![1.0])]);
+        assert_eq!(
+            counters.binding_evaluations, 0,
+            "the one binding in the file is stale, and a stale binding is not evaluated"
+        );
+    }
+
     /// `docs/evaluation.md` section 4: the bindings on one node are summed in
     /// **ascending binding identifier**, and summation is commutative but not
     /// associative — so an order fixed by anything else gives a different
@@ -1306,7 +1399,7 @@ mod tests {
         let mut pose = Pose::at_rest(&resolved);
         assert_eq!(pose.parameter(handle), [0.0], "the neutral keypoint");
         pose.parameter_mut(handle)[0] = -0.25;
-        composing(&puppet, &resolved, &mut pose);
+        composing(&puppet, &resolved, &mut pose, &mut Counters::default());
         assert_eq!(pose.composed_transform(node).translation, [99.0, 0.0]);
     }
 }

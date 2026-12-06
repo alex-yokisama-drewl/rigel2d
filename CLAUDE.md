@@ -86,7 +86,7 @@ incompatible.
 | **Texture** | An image, an entity in its own right. Many parts may reference one |
 | **Physics** | A node kind. Reads its own previous-frame transform, displaces that node's transform, may drive one parameter. Contains only physics |
 | **Parameter** | A puppet's own named axis with keypoints. **Not** an input channel |
-| **Binding** | Maps a parameter to one thing that changes — a node transform, a deformation, or one joint's angle and length. Edited in Studio |
+| **Binding** | Maps a parameter to one thing that changes — a node transform, a deformation, one joint's angle and length, or a node's **opacity**. Edited in Studio |
 | **Channel mapping** | Maps a channel to a parameter. Puppet data, edited in Live |
 | **Track** | The part of an animation that drives one parameter. Never a "lane" |
 | **Deformation** | Offsets on the points a node owns — a mesh's vertices, or a cage's grid points. Not a transform, which moves a whole node. Not what a deformer does to what is beneath it |

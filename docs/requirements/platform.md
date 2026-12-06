@@ -116,8 +116,12 @@ the corpus median; the stress sits above the largest rig measured on every dimen
 | Parameters | 42 | 150 | |
 | Bindings | 260 | 780 | **Understated.** See below |
 | Masks and composites | 11 | 80 | Measured as mask references in the corpus, which is a narrower unit |
-| Offscreen passes per frame | 11 | 80 | Follows the row above, though a mask and an offscreen pass are not the same thing |
-| Shaded pixels per frame | 3 M | 9 M | Not derivable from a file; belongs to the runtime counters |
+| Masked composites | 2 | 20 | **Provisional**, below. The share of the row above whose mask restricts a **composite** rather than a part. Drives the row below, because a mask is one of the things that stops install flattening a group |
+| Non-normal blend modes | 7 | 30 | **Provisional**, below. Nodes — parts or composites — carrying `multiply` or `screen` rather than `normal` |
+| Opacity bindings | 45 | 160 | **Provisional**, below. Bindings of kind `opacity`, a share of the Bindings row rather than additional to it |
+| Largest selector group | 0 | 24 | Options under one parent, all fully transparent but the selected one, each visible at its own keypoint. **Not a corpus figure** — below |
+| Offscreen passes per frame | 4 | 40 | **Corrected 2026-12-06**, and no longer follows the mask row. An offscreen pass is opened for a **composite install could not flatten** and never for a mask — below |
+| Shaded pixels per frame | 3 M | 9 M | **Declared here and reached by nothing** — the generated workloads measure 29 M and 87 M, about ten times over. See below |
 | Physics nodes | 12 | 40 | Tree entries too, and **additional to the Nodes row rather than part of it**. Load limits derived from a node count must use the sum |
 | Animations | 8 | 32 | The one row comfortably above the corpus at both ends |
 | Tracks per animation | 42 | 150 | **Equal to the Parameters row, and cannot exceed it**: a track drives one parameter and two tracks on one parameter is a validation failure ([format.md](../format.md)). Corrected 2026-11-29 from 54 and 200, which counted every Cubism curve — including `PartOpacity` and `Model` targets, which are not tracks in this vocabulary — and so described a puppet that cannot exist. **Per-frame animation cost is this row**, one curve evaluation per playing track |
@@ -154,11 +158,103 @@ one deformer in eight is the fraction chosen to say so. The nesting depth is the
 chain beneath it. The stress column is above the reference column on every one of them, because
 no row of that column may fall back — not because anything measured a larger rig.
 
+**The configuration rows were added for S6, and not one of them is a measurement either.** They
+are marked in the table and stated here together, as the deformer rows are. They exist because
+the table had no row for a blend mode or an opacity at all, so `reference` and `stress` carried
+neither — and `WARM-1`, which asks for a window driving every parameter to both ends *including
+opacity-driving parameters*, ran over workloads that had none to drive. A warm-up criterion over
+a configuration space the workloads cannot enter is a criterion asserting nothing.
+
+**What stands behind each.** The corpus pass counted mask references and did not break out what
+they restrict, nor blend modes, nor binding kinds, so none of these could be read off it.
+
+- **Masked composites.** Cubism cannot supply this figure in either direction: a mask there is a
+  property of an ArtMesh through its Clipping ID, and the manual gives no mechanism for masking a
+  group as a group ([2026-12-06-cubism-model.md](../research/2026-12-06-cubism-model.md)). So the
+  Cubism half of the row above is entirely part-on-part, and only the inochi2d rigs can carry
+  this at all. Reference takes a fifth of the corpus median; stress a quarter of its own row.
+  **Replaced by** a pass over inochi2d rigs counting masks by what they restrict.
+- **Non-normal blend modes.** Roughly one drawn node in twelve, which is the highlight and shade
+  work a rig reaches for `multiply` and `screen` to do — eye shine, blush, hair highlight, rim
+  light — and their mirrored pairs. Cubism's older set is normal, additive and multiplicative and
+  older content uses it *routinely*, so the kind is ordinary rather than exotic; what nothing
+  measured is how much of a rig carries it. **Replaced by** a corpus pass counting blend modes per
+  drawable.
+- **Opacity bindings.** About one binding in six. The Bindings row already contains these without
+  separating them, and its own note says why the separation is hard: one Cubism keyform set
+  carries deformation, opacity and draw order together where inochi2d counts three bindings. An
+  opacity accompanying a deformation is therefore ordinary. The figure is a share of that row and
+  is **not** added to it. **Replaced by** the same pass, counting opacity targets.
+- **Largest selector group.** Not derived from the corpus at all, and the one row here that is
+  not: the owner named the workload, a garment with dozens of print options every one of which is
+  fully transparent but the selected one. Reference carries **none**, because the median rig has
+  none and a reference puppet that invented one would overstate what a budget is measured
+  against. Stress carries one, because it is the only pattern that makes per-frame culling worth
+  anything — each option is visible at its own keypoint, so it is reachable, so the install-time
+  *invisible at every keypoint* test never fires on it — and nothing else in this table can
+  exhibit it. See [plan.md](../wip/plan.md), the culling row.
+
+**What an offscreen pass actually is, and the measurement that settles it.** The question
+[plan.md](../wip/plan.md) recorded as due before the subsystem that commits the ceilings is
+closed here, and the answer is worse than the question supposed. **Measured on 2026-12-06:
+`reference` and `stress` each produce zero offscreen passes**, against the 11 and 80 this row
+declared. One of the three dominant costs named at the top of this section is exercised by
+neither workload the budgets are measured against.
+
+The quantity had three readings and nothing reconciled them:
+
+- **This table** called it *offscreen passes per frame* and gave it the mask-reference figure.
+- **`crates/rigel-workload`** reads the row as the **composite count** and emits that many
+  composites, which is what `TOOL-1` checks — structurally, against the tree.
+- **The runtime** opens a pass for a composite **install could not flatten**, and flattens one
+  that can reach no mask, no blend mode but `normal`, and no opacity below one or drivable
+  ([evaluation.md](../evaluation.md), *A composite is flattened at install, or never*). The
+  generator emits plain composites, so every one of them flattens.
+
+So the row was satisfied as a tree shape and was never satisfied as a cost. A mask opens no pass
+at all — a restriction is evaluated inside the draw — which is why the figure it was copied from
+could not have been right in any reading.
+
+**What the row now counts** is unflattened composites, and it is driven by the three rows above
+it: a composite is kept open by a mask on it, by a blend mode, or by an opacity below one or
+drivable. The reference figure is the masked-composites row plus the few composites a blend mode
+or an opacity keeps open. **The stress figure is deliberately above the sum of its own rows**,
+because offscreen passes are a dominant cost and the stress column exists to sit above what a rig
+reaches rather than to be arithmetic over the rows beside it.
+
+***Shaded pixels per frame* is the third row of this table that nothing satisfies, and the only
+one still open.** Measured on 2026-12-06: the generated `reference` shades **29,177,309** pixels
+against the 3 M declared here, and `stress` **87,124,972** against 9 M — an order of magnitude in
+both columns. `rigel-workload` has no field for it and targets it in no way; nothing compares it
+to a frame; and the ceiling gate 3 commits is the **measured** figure, so the fill-rate budget is
+tracked against a workload shading ten times what this row says it shades.
+
+**Why it is left standing rather than quietly adjusted.** Which figure is wrong is a question
+about what the workload is *for*, and that is the owner's. Either the declared row is right and
+the generator lays its artwork out with far more overdraw than a rigger would — the measured
+figure sits almost exactly on *Source artwork*, which is what drawing every part once at full
+size would give — or the row is a corpus estimate that never described this workload. **The
+two readings differ by what a build has to do to be too slow**, and fill rate is named at the top
+of this section as a dominant cost on the reference machine. The same shape as the offscreen row
+below, found the same way and not yet settled the same way.
+
+**This row is an outcome, not an input, and that is what went wrong before.** A generator cannot
+emit an offscreen pass directly: it emits composites and the things that keep one unflattened,
+and the pass count is what the runtime then produces. So the row is **asserted against a recorded
+frame** rather than reproduced structurally — which is the distinction `TOOL-1` could not make,
+and why this row read as satisfied for as long as it has existed. The composite count the
+generator works from is the *Masks and composites* row, which names them; how many of those
+stay unflattened follows from the masked-composite, blend-mode and opacity rows.
+
 **These rows matter to the counters and not to the format.** A stored puppet only has to
 round-trip, and these figures do not bound what one may contain — the limits do, and
 [format.md](../format.md) sets those from memory and from how long a load may take rather than
-from here. What reads these is the per-frame deformer counter work, point-passes above all, and
-the measurement is owed before that work commits a ceiling against these files.
+from here. What reads these is the per-frame deformer counter work — **`vertices_deformed`**, which has a
+committed ceiling in the baseline and a driving dimension under `CNT-8`. This paragraph said
+*point-passes above all, and the measurement is owed* until 2026-12-06; a point-pass is an
+**install** charge bounded by the load limit on `Basis::Work`, there is no per-frame point-pass
+counter, and reading this would have left somebody waiting for a measurement that had already
+been taken on a different quantity.
 
 **Bindings are understated.** One Cubism keyform set carries deformation, opacity and draw
 order together where inochi2d counts three bindings, so the corpus measurement undercounts the
@@ -206,13 +302,18 @@ in the puppet rather than for an average of them. The extreme therefore lives in
 fixture and `crates/rigel-workload` generates. Long animations are ordinary, and Studio must
 author them ([authoring.md](authoring.md#the-timeline-proposed)).
 
-**The *Masks and composites* and *Offscreen passes per frame* rows carry one measurement in two
-units, and each is read in the unit it is stated in.** The figure was measured as mask
-references; the row beneath it is composites, and the two carry the same number only because
-nothing measured composites separately. A workload satisfies them by taking mask references from
-the first row and composites from the second, not by splitting one count between them — the sum
-is what the *Nodes* row has to hold. **Neither row is evidence about the other**, and the first
-thing a corpus that measured composites would do is pull them apart.
+***Masks and composites* carries one measurement in two units, and a generator takes both from
+it.** The figure was measured as mask references, and the composites are unmeasured — the two
+carry the same number only because nothing counted composites separately. A workload satisfies
+the row by taking mask references **and** composites from it, not by splitting one count between
+them; the sum is what the *Nodes* row has to hold. The first thing a corpus that measured
+composites would do is pull them apart.
+
+**This paragraph used to send a generator to the *Offscreen passes per frame* row for its
+composite count**, and that instruction was the defect corrected on 2026-12-06: that row is an
+outcome rather than an input, so a generator reading it as a composite count emitted plain
+composites, every one of which install flattened. Neither row was ever evidence about the
+other.
 
 **Tracks per animation is a property of the rig rather than of the animation**, in this corpus:
 a Cubism motion is exported against the model's whole parameter list, so most rigs ship clips
@@ -306,13 +407,43 @@ nobody sees is a defect, not speed.
 ### Cost grows no worse than linearly **[proposed]**
 
 Each per-frame counter, measured on the stress puppet, is no more than its reference value
-multiplied by the growth in **the workload dimension that drives it** — vertices for
-deformation work, parts for draw calls, masks for offscreen passes. Stated per dimension rather
-than as one figure, because the table above does not scale uniformly: masks grow by observation
-and the rest by a multiple.
+multiplied by the growth in **the workload dimension that drives it** — vertices for deformation
+work, parts for draw calls, **masked composites** for offscreen passes. Stated per dimension
+rather than as one figure, because the table above does not scale uniformly.
 
-This is what catches accidental quadratic behaviour in deformation composition and physics,
-which is the failure mode that makes a tool pleasant on small rigs and useless on real ones.
+**The offscreen example said *masks* until 2026-12-06**, which is the reading the table above was
+corrected away from on the same day: a mask opens no offscreen pass, and the row that does is
+*Masked composites*. The section stating this claim was giving the reading its own table no
+longer holds.
+
+This is what catches accidental quadratic behaviour in **deformation composition**, which is the
+failure mode that makes a tool pleasant on small rigs and useless on real ones. **Not in
+physics** — no counted quantity measures physics work, so quadratic physics passes;
+[concerns/performance.md](../concerns/performance.md) carries that and the rest of what the
+ratios are weak evidence for.
+
+**The measurement, taken 2026-12-06 when `CNT-8` was first asserted.** Maxima over a window on
+both workloads, which is the statistic the criterion uses because a ceiling is a maximum.
+
+| Quantity | Reference | Stress | Driven by | Of its allowance |
+|---|---|---|---|---|
+| Offscreen passes | 4 | 40 | Masked composites | 100% |
+| Binding evaluations | 260 | 780 | Bindings | 100% |
+| Estimated shaded pixels | 29,177,309 | 87,124,972 | Source artwork | 99.5% |
+| Draw calls | 78 | 260 | Parts | 94% |
+| Vertices deformed | 6,662 | 18,240 | Vertices | 91% |
+
+**Every one passes, and the three at the top of the table have no usable margin.** Draw calls and
+vertices deformed sit lower and the table shows it; *no slack* said flatly would overstate what
+these figures hold. That is a property of the
+declaration rather than a problem in the runtime: *binding evaluations* sits at its dimension
+because a correct build evaluates each binding exactly once a frame, and *offscreen passes* sits
+at twice its row because the generator pairs one composite kept open with every masked one.
+Neither equality is the test comparing a number with itself — both counters are read off a frame,
+and a build doing the work twice reports twice and fails. What the figures mean is that **a
+ceiling set at a measured maximum has no headroom**, so the subsystem that commits one is
+choosing between a gate that fires on any legitimate change and a figure above what was
+measured, with its reason.
 
 ## How this is verified **[proposed]**
 
@@ -330,11 +461,30 @@ runtime's at all.
 
 | Counted from | Needs | Per frame | Per operation |
 |---|---|---|---|
-| The **command stream** | Nothing — no backend, no device | Draw calls, state changes, offscreen passes, estimated shaded pixels, vertices deformed, binding evaluations, name resolutions (**must be zero**) | Puppet load steps and bytes read |
-| The **backend** | A backend in the process; **never a real GPU** — the noop device closes this | GPU resource creations, bytes uploaded | Bytes written per save |
+| The **stream, the pass and the loader** | Nothing — no backend, no device | Draw calls, state changes, offscreen passes, estimated shaded pixels, vertices deformed, binding evaluations, name resolutions (**must be zero**) | Puppet load steps, bytes read, bytes written per save |
+| The **backend** | A backend in the process; **never a real GPU** — the noop device closes this | GPU resource creations, bytes uploaded | |
 | The **test binary's global allocator** | A binary that registers one. `#[global_allocator]` is a property of a binary and **the runtime must not know one exists** | Heap allocations | Bytes retained per undo step, peak bytes during PSD import |
 
-Each counter has a ceiling in a **committed baseline file**. CI fails on any counter above its
+**Two corrections to this table, 2026-12-06, both found by transcribing it into code.** It said
+*the command stream* where three of that row's per-frame quantities come from the **evaluation
+pass** and both of its per-operation quantities come from the **loader** — the row was right,
+since what each needs present is nothing, and only the heading overstated. And *bytes written per
+save* sat in the backend's row while a save is `rigel-format`'s and nothing graphical is on its
+path; by this table's own grouping it belongs where it now is. The backend's per-operation cell
+is empty rather than removed, because a backend quantity measured per operation is a shape
+nothing forbids.
+
+**Each counter has a ceiling, or the baseline states why it has none**, and the file is where to
+read which — it carries an `absent` row and its reason for every quantity without one, generated
+from the counted set rather than written by hand, so one cannot go missing quietly. The reasons
+are of three kinds: a criterion asserts the quantity's **zero** outright, which is stronger than
+a ceiling, since a ceiling is a figure a stated reason may raise; an arrangement drives it rather
+than a row of the dimension table, so no reference-to-stress ratio exists (see `CNT-3`); or
+nothing performs the operation it is measured over, Studio having neither undo nor an importer. **This paragraph said
+*each counter has a ceiling* flatly until 2026-12-06**, which was never true of the file it
+describes.
+
+CI fails on any counter above its
 baseline unless the baseline changes in the same commit with a stated reason. This is the
 primary gate, and it is exact.
 

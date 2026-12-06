@@ -54,6 +54,15 @@ pub struct SaveOutcome {
     /// `None` for every save that is not an upgrade, which is what lets `FILE-2`
     /// assert the directory afterwards holds the puppet and nothing else.
     pub backup: Option<PathBuf>,
+    /// What this save cost, per operation and attributed to it.
+    ///
+    /// On the outcome rather than anywhere accumulated, for the reason
+    /// [`crate::Loaded`] carries its own: the quantity is per operation and
+    /// `CNT-6` asks for it attributed to the one that produced it. A **refused**
+    /// save has no outcome and so no figure, which is the honest shape — under
+    /// [I7](../../../docs/invariants.md) it has also left nothing behind to
+    /// count.
+    pub counters: crate::counters::SaveCounters,
 }
 
 /// Why a save was refused.
@@ -217,6 +226,11 @@ fn write_file(
     let directory = path.parent().unwrap_or_else(|| Path::new("."));
     let upgrading = upgrade_from(path, version);
 
+    // **Bytes written per save**: what this save puts on disk, the
+    // version-upgrade backup included. `docs/runtime.md`'s definition table
+    // owns the quantity and the reason the backup is in it.
+    let mut bytes_written: u64 = 0;
+
     // Step 1: the previous bytes, before anything else begins.
     let mut backup: Option<PathBuf> = None;
     let mut backup_is_ours = false;
@@ -239,6 +253,7 @@ fn write_file(
             // Through a temporary of its own, so that a half-written backup
             // never stands in for the file it exists to preserve.
             put(directory, &sibling, &previous, None)?;
+            bytes_written += previous.len() as u64;
             backup = Some(sibling);
         }
     }
@@ -255,6 +270,9 @@ fn write_file(
         Ok(()) => Ok(SaveOutcome {
             path: path.to_path_buf(),
             backup,
+            counters: crate::counters::SaveCounters {
+                bytes_written: bytes_written + bytes.len() as u64,
+            },
         }),
         Err(error) => Err(undo(error)),
     }
@@ -1715,6 +1733,84 @@ mod tests {
 
     fn ids(puppet: &Puppet) -> Vec<u64> {
         puppet.nodes.iter().map(|node| node.id.0).collect()
+    }
+
+    /// A directory outside the repository, removed however the test leaves.
+    fn scratch(label: &str) -> PathBuf {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "rigel2d-save-counters-{}-{}-{label}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed),
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("a scratch directory");
+        dir
+    }
+
+    /// **`CNT-7`, hand-derived: *bytes written per save*.**
+    ///
+    /// `docs/runtime.md`'s definition is what a save puts on disk, so the
+    /// figure is derivable without running the writer: it is the **size of the
+    /// file afterwards**. Asserted as an equality, which it can be — unlike
+    /// *bytes read*, nothing here is anybody else's read pattern.
+    ///
+    /// **The route this closes** is a counter taken from a buffer length
+    /// somewhere upstream of the write: it agrees with the file for as long as
+    /// the two are the same bytes, and stops agreeing the first time a save
+    /// writes anything the buffer does not hold — which is exactly what the
+    /// version-upgrade backup is.
+    #[test]
+    fn bytes_written_is_what_the_save_left_on_disk() {
+        let dir = scratch("plain");
+        let path = dir.join("subject.rigel2d");
+        let outcome = save(&subject(), &path).expect("the subject saves");
+        let on_disk = fs::metadata(&path).expect("the file is there").len();
+        assert_eq!(
+            outcome.counters.bytes_written, on_disk,
+            "the figure is not the size of the file the save produced"
+        );
+        assert!(
+            outcome.backup.is_none(),
+            "this save is not an upgrade, so nothing else was written"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// **The backup is in the figure**, which is the clause of the definition
+    /// an ordinary save never reaches.
+    ///
+    /// A save that upgrades a file's minor version writes the previous bytes
+    /// to a sibling first (`VER-4`), and those bytes are bytes the save wrote.
+    /// A counter taken from the archive buffer agrees with the file on every
+    /// other save and understates this one by the whole of the old file.
+    ///
+    /// **The previous file is built here rather than taken from the corpus**,
+    /// because the corpus carries nothing below the current minor — every
+    /// fixture declares the current version unless its name says otherwise,
+    /// and the ones that say otherwise are all *later*.
+    #[test]
+    fn an_upgrade_counts_the_backup_it_wrote() {
+        let dir = scratch("upgrade");
+        let path = dir.join("subject.rigel2d");
+        let subject = subject();
+        let behind = FormatVersion {
+            major: FormatVersion::CURRENT.major,
+            minor: FormatVersion::CURRENT.minor - 1,
+        };
+        let previous = archive(&canonicalise(&subject), behind).expect("the older archive");
+        fs::write(&path, &previous).expect("the previous file is written");
+
+        let outcome = save(&subject, &path).expect("the subject saves over it");
+        let backup = outcome.backup.clone().expect("an upgrade writes a backup");
+        let written = fs::metadata(&path).expect("the file is there").len();
+        let kept = fs::metadata(&backup).expect("the backup is there").len();
+        assert_eq!(
+            outcome.counters.bytes_written,
+            written + kept,
+            "the figure leaves out the backup the save wrote"
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 
     /// A node of a kind this build cannot read is written back **where it

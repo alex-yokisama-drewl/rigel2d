@@ -1267,7 +1267,12 @@ mod tests {
         let mut simulation = Simulation::at_rest(&resolved, pose.accumulated());
         let parameter = resolved.parameter(BEND).expect("the parameter resolves");
         pose.parameter_mut(parameter)[0] = held;
-        composing::composing(puppet, &resolved, &mut pose);
+        composing::composing(
+            puppet,
+            &resolved,
+            &mut pose,
+            &mut crate::counters::Counters::default(),
+        );
         displace(&resolved, &mut simulation, &mut pose);
         tree::tree_transform(&resolved, &mut pose);
         anchors(&resolved, &pose, &mut simulation);

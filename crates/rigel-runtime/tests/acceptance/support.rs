@@ -1,4 +1,8 @@
-//! Scaffolding the acceptance suite shares.
+//! Scaffolding the acceptance suite shares — **and, since gate 3 was wired,
+//! the counters suite beside it**, which reaches this file by `#[path]` rather
+//! than copying it. A second copy would be a second thing to keep in step, for
+//! the reason the counting allocator is included rather than copied one crate
+//! over. Nothing here asserts anything, so sharing it carries nothing across.
 //!
 //! Nothing here asserts anything. Two rules it follows, both taken from
 //! `crates/rigel-format/tests/acceptance/support.rs`, which is the suite this
@@ -535,6 +539,48 @@ impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
+}
+
+/// A generated workload, written into a scratch directory and **not loaded**.
+///
+/// The half [`workload`] is built on, split out for `CNT-6`: the quantities
+/// that criterion is about are a *load's*, so the test has to be the one that
+/// performs the load and takes the counters off the call that did the work.
+/// Everything else wants the puppet and reaches it through [`workload`].
+pub fn workload_file(declared: rigel_workload::Dimensions, label: &str) -> (PathBuf, Scratch) {
+    let built = rigel_workload::build(&declared).unwrap_or_else(|problems| {
+        let reasons: Vec<String> = problems.iter().map(|problem| problem.to_string()).collect();
+        panic!(
+            "the {label} declaration cannot be built:\n  {}",
+            reasons.join("\n  ")
+        )
+    });
+    let scratch = Scratch::new(label);
+    let path = built
+        .write_into(scratch.path())
+        .expect("the workload is written");
+    (path, scratch)
+}
+
+/// A generated workload, written into a scratch directory, loaded and
+/// installed.
+///
+/// `reference` and `stress` are generated rather than committed — three
+/// hundred megabytes is why a generator is committed instead — so a criterion
+/// naming one reaches it this way. The generator shares no code with this
+/// crate, which is what makes the file one from outside rather than one of
+/// ours.
+///
+/// **Scaffolding, here rather than in a criteria module**, because two of them
+/// need it: `render.rs` for the counter criteria and `workload_dimensions.rs`
+/// for the dimension-table row that only a recorded frame can check.
+pub fn workload(declared: rigel_workload::Dimensions, label: &str) -> (Runtime, Scratch) {
+    let (path, scratch) = workload_file(declared, label);
+    let puppet = match rigel_format::load(&path) {
+        Ok(loaded) => loaded.puppet,
+        Err(rejection) => panic!("{label} does not load: {rejection}"),
+    };
+    (Runtime::install(puppet), scratch)
 }
 
 /// Saves a puppet into a scratch directory and returns its bytes.

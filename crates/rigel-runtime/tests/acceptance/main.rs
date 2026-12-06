@@ -67,3 +67,4 @@ mod mapping;
 mod opacity;
 mod physics;
 mod render;
+mod workload_dimensions;

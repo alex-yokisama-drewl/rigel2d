@@ -1,11 +1,19 @@
-//! The counters this feature owes.
+//! What the evaluation pass counts.
 //!
 //! `docs/runtime.md`: counters are the requirement, because there is no
 //! reference machine for routine testing and wall-clock figures are targets
-//! nothing checks day to day. **The counter set and its committed baseline are
-//! S6's** (`docs/wip/plan.md`), and this struct is deliberately not that set.
+//! nothing checks day to day.
 //!
-//! What is here is not a performance measurement. Identifiers resolve to
+//! **Two of these are budget quantities and the rest are not**, which is why
+//! this struct reads as two things at once. [`Counters::vertices_deformed`]
+//! and [`Counters::binding_evaluations`] are rows of
+//! `docs/requirements/platform.md`'s *How this is verified*, counted here
+//! because the evaluation pass is the only honest source for either — the
+//! command stream carries placed geometry and says nothing about how many
+//! points a deformer moved to place it. The counted set as a whole is
+//! [`crate::counted`], and the ceilings are S6's (`docs/wip/plan.md`).
+//!
+//! The rest is not a performance measurement. Identifiers resolve to
 //! handles once, at load and at source connection, and influence is derived
 //! once, at install, from rest geometry — so for both of those **a non-zero
 //! count across a frame is a defect rather than a regression**. The first is
@@ -24,10 +32,19 @@
 
 /// What the runtime has counted since it was installed.
 ///
-/// A snapshot, taken by [`crate::Runtime::counters`]. S6 adds the rest —
-/// draw calls, offscreen passes, allocations, track evaluations — and this
-/// struct is non-exhaustive in spirit rather than in attribute: a field added
-/// here later is not a breaking change nobody wants.
+/// A snapshot, taken by [`crate::Runtime::counters`]. This struct is
+/// non-exhaustive in spirit rather than in attribute: a field added here later
+/// is not a breaking change nobody wants.
+///
+/// **The two the table names are now here.** *Vertices deformed* and *binding
+/// evaluations* are per-frame quantities of
+/// `docs/requirements/platform.md`'s *How this is verified*, and the
+/// evaluation pass is where they can honestly come from — the command stream
+/// carries placed geometry and says nothing about how many points a deformer
+/// moved to place it. Draw calls, state changes, offscreen passes and
+/// estimated shaded pixels are read from the stream and live in
+/// [`crate::render::FrameCounters`]; heap allocations are the **test
+/// binary's** global allocator's and are deliberately in no struct here.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Counters {
     /// How many times a name has been resolved to a handle.
@@ -101,4 +118,46 @@ pub struct Counters {
     /// is what tells the two apart, because the geometry of a three-joint
     /// chain does not.
     pub joint_contributions: u64,
+    /// How many **vertices** a deformer has displaced: one per vertex per
+    /// enclosing deformer that contributed to it.
+    ///
+    /// **`docs/runtime.md`'s definition table owns what this counts**, and
+    /// this comment defers to it rather than restating a second test. It is
+    /// one of the per-frame quantities
+    /// `docs/requirements/platform.md`'s *How this is verified* names, and
+    /// unlike the counters above it a non-zero figure is the ordinary case:
+    /// what is asserted is the **difference** across
+    /// [`crate::Runtime::advance`], and `CNT-3` asserts that difference moves
+    /// with the vertices beneath deformers and not with the texture count.
+    ///
+    /// Apart from [`Self::influence_derivations`], which counts the same
+    /// point-passes **at install**: one says what deriving cost once, this
+    /// says what a frame pays for it. A single number would make the per-frame
+    /// figure unreadable, since install would have already banked a whole
+    /// pass's worth.
+    ///
+    /// **Install's own pass is in it**, because stage 6 runs over the rest
+    /// state so that the installed pose is the one the first `advance`
+    /// reproduces. So this starts at one frame's worth, exactly as
+    /// [`Self::joint_walks`] starts at the chain count.
+    pub vertices_deformed: u64,
+    /// How many bindings have been evaluated against their parameter's
+    /// current value.
+    ///
+    /// **`docs/runtime.md`'s definition table owns what this counts.** One
+    /// per binding whose contribution stage 3 computed, so a stale binding, a
+    /// binding reading no parameter and a binding over a parameter with no
+    /// grid to interpolate over are each **not** evaluated and not counted —
+    /// the pass computes nothing for them.
+    ///
+    /// A per-frame quantity like [`Self::vertices_deformed`], read as a
+    /// difference across [`crate::Runtime::advance`]. `CNT-3` asserts it moves
+    /// with the bindings read and **not** with tree depth: one binding costs
+    /// one evaluation wherever in the tree its node sits, and a build that
+    /// re-evaluated a binding per ancestor would show it here and nowhere
+    /// else.
+    ///
+    /// **Install does not evaluate bindings**, so this starts at zero: stages
+    /// 3 and 4 run in [`crate::Runtime::advance`] alone.
+    pub binding_evaluations: u64,
 }

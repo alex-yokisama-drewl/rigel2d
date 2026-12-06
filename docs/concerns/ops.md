@@ -17,6 +17,9 @@ what it is doing.
 
 ### Deployment
 
+- **Every check the documentation calls a gate is invoked by a workflow** — `script`
+  `scripts/documented-gates-run.sh`, with a `--self-test`, run as a gate-5 step. Compares every `scripts/*.sh` named in `docs/stack.md` against every script a workflow actually invokes. *Catches:* a named check that executes nowhere — which reads exactly like one that runs and passes, so nothing else in the project can tell the two apart. **Found twice before it bought a check**: `scripts/no-outbound.sh` during S1, and `scripts/every-creation-is-counted.sh` during S6, the second described at length in `stack.md`, recorded in a feature document as *run as a gate-5 step*, and present in no workflow for four tasks while guarding the counter [I5](../invariants.md) is asserted on and gate 3's baseline rests on. It was found only because an unrelated task went looking at the workflow for another reason.
+  Harvested at the S6 baseline work, 2026-12-06, under *a bug found twice is a process failure*.
 - **A deploy is repeatable from a clean checkout** — `judgment`
 - **A deploy can be rolled back** — `judgment`
   And the step that cannot — usually a migration — is known in advance. Cross-reference
@@ -258,7 +261,7 @@ application open a connection, so it does not touch the rule in
 ### Observability with no operator
 
 - **Both applications keep a local log that is bounded, rotated, and never written synchronously or allocated for inside the frame loop** — `judgment`
-  → `test`: the soak asserts log bytes stay bounded, and the counter gate asserts zero frame-loop
+  → `test` **in part**: the counter gate asserts zero frame-loop allocation and the soak asserts counters and resident bytes flat over four simulated hours. **The log half is not asserted and cannot be**: nothing writes a log — [platform.md](../requirements/platform.md)'s *Local log and diagnostics report* is `[proposed]` — so *the soak asserts log bytes stay bounded* described a check over a file that does not exist. Corrected 2026-12-06. The soak also runs only when somebody runs it; see [performance.md](performance.md). Originally: the soak asserts log bytes stay bounded, and the counter gate asserts zero frame-loop
   heap allocations with logging at its default level. The log is required because
   [analytics.md](analytics.md) and [decisions.md](../decisions.md) both depend on one, and it is
   specified in [platform.md](../requirements/platform.md) — *Local log and diagnostics report*,

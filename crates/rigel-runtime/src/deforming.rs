@@ -234,7 +234,7 @@ pub(crate) fn deforming(
         }
         match &deformer.influences {
             Influences::Cage { columns, points } => {
-                cage(pose, deformer, *columns, points, &through);
+                cage(pose, deformer, *columns, points, &through, counters);
                 cage_origins(pose, deformer, *columns, points, &through);
             }
             Influences::Chain { chain, points } => {
@@ -384,6 +384,11 @@ fn chain(
                 continue;
             };
             counters.joint_contributions += 2;
+            // One **vertex deformed**: this chain contributed to this vertex.
+            // Counted here rather than at the top of the loop, because a point
+            // the chain derived nothing for takes nothing from it and is work
+            // the pass did not do.
+            counters.vertices_deformed += 1;
             let moved = posing.through.linear_at(blended);
             let placed = [vertex[0] + moved[0], vertex[1] + moved[1]];
             // **A vertex that overflows falls back to the node's origin**
@@ -550,6 +555,7 @@ fn cage(
     columns: u64,
     points: &[Option<CageInfluence>],
     through: &AccumulatedTransform,
+    counters: &mut Counters,
 ) {
     // A grid wide enough to overflow a `usize` cannot be held in memory, and
     // the pass may not panic on a puppet claiming to be one: that cage moves
@@ -558,7 +564,7 @@ fn cage(
         return;
     };
     for run in &deformer.beneath {
-        displace(pose, deformer, run, columns, points, through);
+        displace(pose, deformer, run, columns, points, through, counters);
     }
 }
 
@@ -570,6 +576,7 @@ fn displace(
     columns: usize,
     points: &[Option<CageInfluence>],
     through: &AccumulatedTransform,
+    counters: &mut Counters,
 ) {
     let origin = pose.transform(run.node).translation;
     // The cage's own grid points move by the deformation bindings on it,
@@ -586,6 +593,10 @@ fn displace(
         let Some(offset) = reconstruct(grid, columns, influence) else {
             continue;
         };
+        // One **vertex deformed**, on the same reading the chain half takes:
+        // after the two guards, so the count is of displacements made rather
+        // than of points walked past.
+        counters.vertices_deformed += 1;
         let moved = through.linear_at(offset);
         let placed = [vertex[0] + moved[0], vertex[1] + moved[1]];
         // **A vertex that overflows falls back to the node's origin**
@@ -816,11 +827,11 @@ mod tests {
             .parameter(Id(PARAMETER))
             .expect("the parameter resolves");
         pose.parameter_mut(parameter)[0] = held;
-        composing::composing(puppet, &resolved, &mut pose);
+        let mut counters = Counters::default();
+        composing::composing(puppet, &resolved, &mut pose, &mut counters);
         tree::tree_transform(&resolved, &mut pose);
         tree::geometry(&resolved, &mut pose);
         let mut frames = vec![JointFrame::default(); resolved.joints];
-        let mut counters = Counters::default();
         deforming(&resolved, &mut pose, &mut frames, &mut counters);
         (resolved, pose, counters)
     }
@@ -895,6 +906,57 @@ mod tests {
             ],
             "a vertex beneath the cage is not its rest position plus the moved \
              corner's bilinear weight times that corner's displacement"
+        );
+    }
+
+    /// **`CNT-7`, hand-derived: *vertices deformed*.** One per vertex per
+    /// enclosing deformer that contributed to it.
+    ///
+    /// The fixture is one cage over one part of five vertices, so the figure
+    /// is **five** — derived from `docs/runtime.md`'s definition and from the
+    /// fixture, not recorded from a run. It does **not** move with the number
+    /// of grid points the cage carries, and it counts no node origin: the
+    /// part's own origin passes through the cage's map too, and that is
+    /// [`Counters::origin_derivations`]' subject rather than this one.
+    #[test]
+    fn vertices_deformed_is_one_per_vertex_per_enclosing_deformer() {
+        let subject = one_cell(vec![
+            [-1.0, -1.0],
+            [0.0, 0.0],
+            [0.0, 1.0],
+            [-0.5, 0.0],
+            [1.0, 1.0],
+        ]);
+        let (_, _, counters) = evaluate(&subject, 1.0);
+        assert_eq!(
+            counters.vertices_deformed, 5,
+            "one cage over a part of five vertices displaces five vertices"
+        );
+    }
+
+    /// **`CNT-3`: *vertices deformed* moves with the vertices beneath
+    /// deformers and not with what encloses nothing.**
+    ///
+    /// A deformer whose own transform is not invertible is inert (`DEG-2`) and
+    /// contributes exactly zero to everything beneath it — so it displaces
+    /// nothing, and a counter wired to the **tree** rather than to the work
+    /// would report five all the same.
+    #[test]
+    fn an_inert_deformer_deforms_no_vertices() {
+        let mut subject = one_cell(vec![
+            [-1.0, -1.0],
+            [0.0, 0.0],
+            [0.0, 1.0],
+            [-0.5, 0.0],
+            [1.0, 1.0],
+        ]);
+        // A collapsed axis on the cage's own transform, which is what makes it
+        // inert. The file is still one a validator accepts.
+        subject.nodes[0].transform.scale = [0.0, 1.0];
+        let (_, _, counters) = evaluate(&subject, 1.0);
+        assert_eq!(
+            counters.vertices_deformed, 0,
+            "an inert deformer displaces nothing, and the counter follows the work"
         );
     }
 

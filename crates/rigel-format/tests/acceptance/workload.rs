@@ -59,7 +59,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use rigel_format::{EndBehaviour, Id, NodeBody, Puppet};
+use rigel_format::{BindingValues, BlendMode, EndBehaviour, Id, NodeBody, Puppet};
 use rigel_workload::{
     AnimationShape, Dimensions, EndBehaviour as DeclaredEnd, KeyframeShape, Textures,
 };
@@ -177,6 +177,8 @@ fn compare(declared: &Dimensions, loaded: &Puppet) {
         nodes: declared_nodes,
         composites: declared_composites,
         mask_references: declared_mask_references,
+        masked_composites: declared_masked_composites,
+        non_normal_blend_modes: declared_blend_modes,
         physics_nodes: declared_physics_nodes,
         chain_deformers: declared_chain_deformers,
         deformer_nesting: declared_deformer_nesting,
@@ -188,6 +190,8 @@ fn compare(declared: &Dimensions, loaded: &Puppet) {
         parameters: declared_parameters,
         two_dimensional_parameters: declared_two_dimensional,
         bindings: declared_bindings,
+        opacity_bindings: declared_opacity_bindings,
+        selector_group: declared_selector_group,
         channel_mappings: declared_channel_mappings,
         physics_outputs: declared_physics_outputs,
         animations: declared_animations,
@@ -261,12 +265,31 @@ fn compare(declared: &Dimensions, loaded: &Puppet) {
         &join(&joint_counts(loaded)),
     );
 
+    // **Every kind that may be masked, not the part alone.** The row is mask
+    // references over the whole puppet, and a composite carries them too — the
+    // row below is the share of these that restricts one, and counting only
+    // parts here would make the two rows contradict each other.
     row(
         "mask references",
         declared_mask_references,
-        &count_nodes(loaded, |body| match body {
-            NodeBody::Part(part) => !part.masks.is_empty(),
-            _ => false,
+        &count_nodes(loaded, |body| !body.masks().is_empty()),
+    );
+    row(
+        "masked composites",
+        declared_masked_composites,
+        &count_nodes(loaded, |body| {
+            matches!(body, NodeBody::Composite(_)) && !body.masks().is_empty()
+        }),
+    );
+    // *Non-normal blend modes*, over every node that draws. `blend_mode()`
+    // answers `None` for a kind that carries none at all, which is the
+    // distinction the row rests on: a cage has no blend mode rather than a
+    // normal one.
+    row(
+        "non-normal blend modes",
+        declared_blend_modes,
+        &count_nodes(loaded, |body| {
+            !matches!(body.blend_mode(), None | Some(BlendMode::Normal))
         }),
     );
     row(
@@ -293,6 +316,30 @@ fn compare(declared: &Dimensions, loaded: &Puppet) {
             .count(),
     );
     row("bindings", declared_bindings, &loaded.bindings.len());
+    // *Opacity bindings*, **a share of the row above and not an addition to
+    // it** — which the two rows together are what assert: a generator that
+    // appended them would reproduce this row and overshoot the one above.
+    row(
+        "opacity bindings",
+        declared_opacity_bindings,
+        &loaded
+            .bindings
+            .iter()
+            .filter(|binding| matches!(binding.values, BindingValues::Opacity(_)))
+            .count(),
+    );
+    // *Largest selector group*, derived here from what the loaded puppet does
+    // rather than from where the generator put it: sibling parts driven by one
+    // parameter, each fully transparent at every keypoint but one, and no two
+    // of them visible at the same keypoint. **The last clause is the row's
+    // point** — each option reachable is what makes an install-time *invisible
+    // at every keypoint* test unable to help, and a group whose options were
+    // all invisible would satisfy a count and not the row.
+    row(
+        "largest selector group",
+        declared_selector_group,
+        &largest_selector_group(loaded),
+    );
     row(
         "channel mappings",
         declared_channel_mappings,
@@ -656,6 +703,72 @@ fn joint_counts(loaded: &Puppet) -> BTreeSet<String> {
             _ => None,
         })
         .collect()
+}
+
+/// The largest selector group the loaded puppet carries.
+///
+/// A **selector group** is options under one parent, all fully transparent but
+/// the selected one, each visible at its own keypoint. Read back as: parts that
+/// share a parent, each carrying an `opacity` binding on **one** parameter
+/// whose values are zero at every keypoint but one — and with no two of them
+/// claiming the same keypoint, which is what *each visible at its own keypoint*
+/// means and the only clause that distinguishes a group from a pile of hidden
+/// parts.
+///
+/// Zero where there is none, which is what `platform.md` declares for the
+/// reference column.
+fn largest_selector_group(loaded: &Puppet) -> i128 {
+    // Each node's opacity bindings, as (parameter, the one keypoint it is
+    // visible at) — only for the one-hot ones, which are the only shape this
+    // row is about.
+    let mut selected: BTreeMap<Id, Vec<(Id, usize)>> = BTreeMap::new();
+    for binding in &loaded.bindings {
+        let BindingValues::Opacity(values) = &binding.values else {
+            continue;
+        };
+        let visible: Vec<usize> = values
+            .iter()
+            .enumerate()
+            .filter(|(_, value)| **value > 0.0)
+            .map(|(at, _)| at)
+            .collect();
+        if let [at] = visible.as_slice() {
+            selected
+                .entry(binding.target)
+                .or_default()
+                .push((binding.parameter, *at));
+        }
+    }
+
+    let parents: BTreeMap<Id, Id> = loaded
+        .nodes
+        .iter()
+        .map(|node| (node.id, node.parent))
+        .collect();
+    // (parent, parameter) -> the keypoints its options are visible at.
+    let mut groups: BTreeMap<(Id, Id), BTreeSet<usize>> = BTreeMap::new();
+    let mut members: BTreeMap<(Id, Id), i128> = BTreeMap::new();
+    for (node, drives) in &selected {
+        // One option is driven by one parameter: a part carrying two one-hot
+        // opacity bindings is in no group this row describes.
+        let [(parameter, at)] = drives.as_slice() else {
+            continue;
+        };
+        let Some(parent) = parents.get(node) else {
+            continue;
+        };
+        let key = (*parent, *parameter);
+        groups.entry(key).or_default().insert(*at);
+        *members.entry(key).or_default() += 1;
+    }
+
+    members
+        .iter()
+        // No two options visible at the same keypoint.
+        .filter(|(key, count)| groups[key].len() as i128 == **count)
+        .map(|(_, count)| *count)
+        .max()
+        .unwrap_or(0)
 }
 
 fn count_nodes(loaded: &Puppet, mut matching: impl FnMut(&NodeBody) -> bool) -> i128 {

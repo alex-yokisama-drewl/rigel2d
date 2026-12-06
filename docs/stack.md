@@ -216,7 +216,11 @@ beginner will not find the per-user directory. The checks are in [ops.md](concer
 
 ## On push **[proposed]**
 
-In order, each blocking a merge. They run as GitHub Actions, in
+In order, each blocking a merge **except gate 3**, which runs and blocks nothing: the owner chose
+on 2026-12-06 to let the counter baseline run advisory first, so `gate 3 — the counter baseline`
+is not among the required status checks on `master`. Stated here because an absent requirement
+that does not explain itself is indistinguishable from one nobody got round to. They run as
+GitHub Actions, in
 `.github/workflows/push-gates.yml`: one ordered job for the Linux gates, and a separate matrix job
 for the Windows and macOS builds.
 
@@ -248,14 +252,41 @@ check under a required name.
 |---|---|
 | 1 | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings` |
 | 2 | `cargo test --workspace --locked` — unit and acceptance tests, and the structural UI assertions — run through `scripts/test-record.sh`, then `scripts/tests-ran.sh`, `scripts/fixtures-check.sh` and `scripts/workloads-check.sh` |
-| 3 | The per-frame counters against their committed baseline, on the reference and stress puppets |
+| 3 | `scripts/counter-baseline.sh` — every counter against its committed baseline, on the reference and stress puppets. A job of its own |
 | 4 | `scripts/docs-check.sh` |
-| 5 | `scripts/no-outbound.sh` over our own code, `scripts/locked-graph.sh` over the dependency graph, `scripts/actions-pinned.sh` over the workflow files, `scripts/allocation-bounded.sh` over the decoding path, `scripts/no-backend-in-the-runtime.sh` and `scripts/recording-only-through-begin-frame.sh` over the render stage |
+| 5 | `scripts/no-outbound.sh` over our own code, `scripts/locked-graph.sh` over the dependency graph, `scripts/actions-pinned.sh` over the workflow files, `scripts/allocation-bounded.sh` over the decoding path, `scripts/no-backend-in-the-runtime.sh` and `scripts/recording-only-through-begin-frame.sh` over the render stage, `scripts/every-creation-is-counted.sh` over the wgpu backend, `scripts/documented-gates-run.sh` over this table, `scripts/one-write-path.sh` over the product crates |
 
-Gate 3 is the one that carries the frame budget, and it runs without a GPU — see
-[runtime.md](runtime.md#counters-are-the-requirement-proposed). **It is not wired**, and the
-reason does not depend on schedule: the runtime produces a command stream, but no committed
-counter baseline exists yet to compare against. The others run. Gates 1, 2, 4 and 5
+**This table is itself checked.** `scripts/documented-gates-run.sh` compares every
+`scripts/*.sh` named anywhere in this document against every script a workflow actually invokes,
+and fails on one that is named and run by nothing. It exists because this repository has produced
+two of those — `scripts/no-outbound.sh` during S1, and `scripts/every-creation-is-counted.sh`
+during S6, the latter described at length here, recorded in a feature document as *run as a
+gate-5 step*, and present in no workflow file for four tasks while guarding the counter
+[I5](invariants.md) is asserted on. A named check nobody runs reads exactly like one that runs
+and passes, which is why the second occurrence bought a check rather than another fix.
+
+Gate 3 is the one that carries the frame budget, and it runs without a GPU. **It is advisory**:
+see the opener above — it runs on every push and is required by nothing, by the owner's choice.
+See
+[runtime.md](runtime.md#counters-are-the-requirement-proposed). **It went live on 2026-12-06**,
+when S6 committed the first baseline;
+`crates/rigel-runtime/tests/counters/baseline.txt` is the file it reads, and that file carries
+every counted quantity — with a measured ceiling, or with the reason it has none. It runs
+without a GPU in a stronger sense than the others need: every quantity it commits a ceiling for
+is counted with **no backend in the process at all** and no global allocator registered, so the
+gate establishes every condition its own figures are read under.
+
+**Two rules, because the requirement is two rules.** No counter above its row, and a change that
+moves a figure moves a stated reason with it in the same commit
+([platform.md](requirements/platform.md#how-this-is-verified-proposed)). The second is checked
+rather than honoured: the script reads the commit that last touched the baseline and fails if a
+`ceiling` row moved and no `# reason:` line did. That needs history, which is why gate 3's job
+checks out at full depth — and the script fails rather than passing when the history it needs is
+not there, a check it cannot make being the one thing it must not report as clean. The figures
+carry **no margin**, which is the design: a baseline is a tripwire rather than a budget, so any
+increase stops and asks a person to say why.
+
+The others run too. Gates 1, 2, 4 and 5
 run on Linux; the build is additionally exercised on Windows and on a hosted macOS runner, which
 can say that it builds and that structural assertions pass and nothing more
 ([platform.md](requirements/platform.md) is explicit that no stronger macOS claim is founded).
@@ -291,6 +322,13 @@ surface permits the required order — where a crate that holds no backend canno
 frame at all. `scripts/recording-only-through-begin-frame.sh` compiles, from outside the crate,
 the shapes that would record into a frame other than through what `begin_frame` returns, and
 requires each to fail for the error it was written for — the code half of `SURF-7`.
+`scripts/every-creation-is-counted.sh` refuses a wgpu creation call written anywhere in
+`rigel-wgpu` but the one file that counts for it, and a `wgpu::Device` reaching anywhere that
+could make one — because `resource_creations` is what [I5](invariants.md) is asserted on and
+gate 3's baseline rests on that, so a creation the counter cannot see is a ceiling asserting
+nothing. Its subject owns the device rather than naming a rule about it, which is why the gate
+is short: every method of `CountingDevice` is named for what it makes, leaving `create_` to mean
+a raw call and nothing else.
 
 **Each of these self-tests before it scans.** A lint that has never been seen to fail is not
 known to work, and this set has already produced one that could not: an awk reserved word made
@@ -300,6 +338,40 @@ the scanner a syntax error, and a scanner that emits nothing reads as a clean tr
 and each allowed form and asserting the verdict. A deny-list verified only on the day it was
 written will one day be green for the wrong reason; on its first run `no-outbound.sh`'s self-test
 caught a live bug in the script's own pattern table.
+
+### What runs off the push path **[proposed]**
+
+One thing does, and it is deliberately not a gate.
+
+| | Check | Runs |
+|---|---|---|
+| The soak | `scripts/soak.sh` — counters, resident bytes and the playing set **flat** over four hours of simulated stream, on the reference puppet | **Nothing yet. By hand.** A nightly workflow is the owner's call and has not been made |
+
+**Nothing schedules it, and that is a decision waiting rather than a thing forgotten.** The soak
+exists, passes, and is run with `scripts/soak.sh`; what does not exist is a workflow that runs it
+without being asked. Adding one to this repository is the owner's, and until it is added **a leak
+is found when somebody runs the soak and not before**.
+
+**It could not become a gate anyway.** A scheduled workflow runs on the default branch and
+attaches its check runs to no pull request, so such a context can never be required and nothing
+there would block a merge. [platform.md](requirements/platform.md) says why a gate is the wrong
+shape for it: four hours at sixty
+frames a second is upward of eight hundred thousand advances, and a push gate that slow is a push
+gate somebody switches off. What that costs is that a leak introduced on a branch is found the
+next morning rather than on its pull request, and the alternative was a gate nobody would keep.
+
+**It is a different claim from gate 3's**, which is why it is a separate run rather than more rows
+in the baseline. Gate 3 asks whether a counter is above a committed ceiling; the soak asks whether
+it moved at all, against another segment of the same run. A ceiling passes a ramp that stays
+beneath it; flatness does not. [testing.md](testing.md) owns the shape and the warm-up rule.
+
+**Trap, for whoever schedules it: a schedule GitHub disabled is a check that still looks
+present.** A repository with sixty days of no commits has its scheduled workflows disabled
+silently, and the workflow file, this table and `scripts/documented-gates-run.sh` would all go on
+agreeing that the soak runs nightly — because the file is there and it names the script. That
+check reads the tree, and the tree is not where this one fails. Any scheduled workflow added here
+wants `workflow_dispatch` beside the schedule, so the soak can still be run by hand, which is what
+*before a release* means today.
 
 **Trap: branch protection on `master` requires the CI checks by name, as strings.** Renaming a
 workflow job fails nothing — protection simply stops covering it, and the check quietly stops

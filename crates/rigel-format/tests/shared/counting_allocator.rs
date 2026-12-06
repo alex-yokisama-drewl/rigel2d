@@ -135,6 +135,25 @@ pub fn peak_bytes(f: impl FnOnce()) -> u64 {
     peak_bytes_during(f).1
 }
 
+/// Bytes this thread currently holds, net, relative to where the innermost
+/// measured region started.
+///
+/// **Resident, not peak.** [`peak_bytes_during`] answers *how much did this
+/// call hold at its worst*, which is the question a load limit asks; this one
+/// answers *how much is still held*, which is the question a soak asks. A leak
+/// is invisible to the first — a region that allocates and frees the same
+/// block a million times has the peak of one block — and is the whole of what
+/// the second reports.
+///
+/// Signed, for the same reason [`LIVE`] is: a region may free something
+/// allocated before it began. A caller measuring growth takes two readings and
+/// subtracts, so the origin does not matter; what matters is that no region
+/// boundary falls between them, because [`peak_bytes_during`] rebases this
+/// value.
+pub fn live_bytes() -> i64 {
+    LIVE.with(Cell::get)
+}
+
 /// The allocator's own tests, which run in **every binary that includes this
 /// file** — which is the point. A `#[global_allocator]` that a binary forgot to
 /// register reports a peak of zero, and a peak of zero passes every bound in
@@ -231,6 +250,33 @@ mod tests {
             "a {BIG}-byte allocation on another thread showed up as {peak} bytes \
              here: the counters are not per thread, and every measurement in this \
              suite is reporting whatever the tests beside it were doing"
+        );
+    }
+
+    /// **What a soak reads.** A peak is a high-water mark and says nothing
+    /// about what survived, so a build that allocates and frees the same block
+    /// forever has a flat peak and a flat live figure alike — and a build that
+    /// keeps every block has a flat peak and a live figure that climbs. This
+    /// is the reading that separates them.
+    #[test]
+    fn live_bytes_reports_what_is_still_held_and_not_the_high_water_mark() {
+        let before = live_bytes();
+        let held = vec![0u8; BIG];
+        std::hint::black_box(&held);
+        let during = live_bytes();
+        assert!(
+            during - before >= BIG as i64,
+            "a {BIG}-byte block that is still held showed as {} bytes live: the \
+             allocator is not registered in this binary, and every soak asserted \
+             against it is flat vacuously",
+            during - before
+        );
+        drop(held);
+        let after = live_bytes();
+        assert!(
+            (after - before).abs() < 4096,
+            "a released block left {} bytes live",
+            after - before
         );
     }
 
