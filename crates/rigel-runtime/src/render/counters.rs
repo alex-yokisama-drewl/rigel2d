@@ -160,15 +160,24 @@ struct Bound {
 /// onward.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct DeviceCounters {
-    /// How many GPU resources have been created: textures, buffers, render
-    /// passes, framebuffers — every object the device allocates.
+    /// How many **durable** GPU resources have been created: a texture, a
+    /// buffer, a sampler, a bind group, a pipeline, an offscreen target.
+    ///
+    /// **`docs/runtime.md`'s definition table owns what this counts**, and this
+    /// comment defers to it rather than restating a second test. The test there
+    /// is whether the object outlives the submission that used it. A command
+    /// encoder and its command buffer therefore are **not** counted — a backend
+    /// must make one per submission and no design avoids it, so a counter
+    /// including them would make zero unreachable and the invariant
+    /// unassertable. This comment used to say *every object the device
+    /// allocates* and to name render passes and framebuffers, which that test
+    /// excludes; where lazily-created passes show instead is
+    /// [`Self::pipelines_prepared`].
     ///
     /// **Zero from the first presented frame onward**, which is
-    /// [I5](../../../../docs/invariants.md) as stated and `WARM-1` as asserted.
-    /// It counts the cheap metadata objects too: wgpu creates render passes and
-    /// framebuffers lazily, on first use, and one of those on frame one is a
-    /// non-zero counter and the hitch the invariant is about
-    /// (`docs/runtime.md`, *What the stack settled*).
+    /// [I5](../../../../docs/invariants.md) as stated and `WARM-1` as
+    /// asserted — on the offscreen path. See `docs/concerns/performance.md`
+    /// for what that leaves unasserted on the presenting one.
     pub resource_creations: u64,
     /// How many render states have been prepared: pipelines compiled, and the
     /// attachment-and-load-op configurations begun.

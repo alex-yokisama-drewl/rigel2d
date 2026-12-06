@@ -899,11 +899,18 @@ fn cnt_7_one_part_pins_every_per_frame_counter_by_hand() {
     );
 }
 
-/// `CNT-5`, `LOOP-1`: recording a frame allocates nothing.
+/// `CNT-5`: recording a frame allocates nothing.
 ///
-/// The narrower form, over `rigged` rather than over `render-variety`, which
-/// is not built. The buffers are sized at install and written over each frame,
-/// so no frame grows a collection.
+/// The narrower form, over `rigged` rather than over `render-variety`. The
+/// buffers are sized at install and written over each frame, so no frame grows
+/// a collection.
+///
+/// **This does not cover `LOOP-1`**, which it used to cite. That row claims
+/// per-frame render work follows what *draws* — equal draw calls, offscreen
+/// passes and bytes uploaded between `rigged` and a bulked variant — and it
+/// names `rigged:inert-bulk`, which is not built. Allocation is a different
+/// quantity, so nothing here fails if per-frame work starts following tree
+/// entries. See `docs/wip/plan.md`.
 #[test]
 fn loop_1_recording_a_frame_allocates_nothing() {
     let mut rendering = rendering("rigged");
@@ -2260,12 +2267,15 @@ fn draw_12_masking_a_composite_is_not_masking_each_member() {
     );
 }
 
-/// `LOOP-1`, the whole-variety form: recording a frame allocates nothing over a
-/// fixture exercising every path at once.
+/// `CNT-5`, the whole-variety form: recording a frame allocates nothing over a
+/// fixture exercising every **render** path at once.
 ///
-/// `concerns/performance.md` carries the entry this answers to, and it exists
-/// because the per-stage assertions each cover one path and never combine
-/// them. `render-variety` puts a composite inside a composite, a masked part
+/// **Not `LOOP-1`**, which it used to cite: that row is about per-frame work
+/// following what draws, not about allocation. And the
+/// `concerns/performance.md` entry about a fixture exercising every stage at
+/// once asks for a Bézier track, a release blend, a blend-in, a physics chain,
+/// a mapped channel and a clamp — `render-variety` carries none of them. This
+/// is the render stage's version of that entry and does not close it. `render-variety` puts a composite inside a composite, a masked part
 /// inside the inner one, every blend mode, a driven opacity, two parts sharing
 /// a texture, an **inert** deformer and a node whose composed transform
 /// overflows into one frame.

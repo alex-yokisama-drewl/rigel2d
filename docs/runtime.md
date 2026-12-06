@@ -154,7 +154,7 @@ rules rather than merely numbers:
 
 - **Name resolutions must be zero.** Identifiers resolve to handles once, at install and at source
   connection. A non-zero count is a defect, not a regression.
-**Three of the counted quantities need a definition before any figure means anything**, and they
+**Some counted quantities need a definition before any figure means anything**, and they
 are here rather than in [platform.md](requirements/platform.md) because what a quantity *is*
 follows from how the stream is built. Each is written so a fixture's expected count can be derived
 **by hand**, which is what stops a ceiling from enshrining whatever the first build happened to
@@ -176,7 +176,7 @@ into composites.
   [I5](invariants.md), and it is asserted as *no first-use work*: every render state any puppet
   can reach is prepared during load.
 
-The last one has a sharp edge worth stating. *Every state a puppet can reach* means every
+That rule has a sharp edge worth stating. *Every state a puppet can reach* means every
 combination of blend mode, mask and composite the loaded puppet actually uses, **enumerated from
 the puppet during load** rather than discovered when something first needs it.
 
@@ -310,8 +310,9 @@ invariants are for cliffs.
 and compiles shaders when asked, which is why it satisfies [I5](invariants.md) at all — but it
 creates render passes and framebuffers lazily, on first use, which lands inside the frame loop
 on the first frame that reaches a given configuration. They are cheap metadata objects and not
-shader compiles, and a non-zero resource-creation counter from the first presented frame onward is still I5 violated
-as stated. So the load path must begin every attachment-and-load-op configuration the loaded
-puppet can reach, and *every state a puppet can reach* has the sharp edge named above: it is
-enumerated from puppet data, not discovered when a parameter first moves far enough to reveal a
-part that was hidden.
+shader compiles, and they are **not** counted as GPU resource creations, which the definition
+table above owns; the warm-up still has to begin every attachment-and-load-op configuration the
+loaded puppet can reach, and the pipelines-prepared count is where that shows. So the load path
+must begin every such configuration, and *every state a puppet can reach* has the sharp edge
+named above: it is enumerated from puppet data **before** the first presented frame, not
+discovered by the frames that reach it.

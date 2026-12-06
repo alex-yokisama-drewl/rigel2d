@@ -9,10 +9,11 @@
 //! therefore reachable with no implementation of this trait in the process at
 //! all; what an implementation adds is pixels.
 //!
-//! `rigel-runtime` names no graphics library here. The wgpu implementation is a
-//! later task of `docs/wip/s5-render-stage.md` and the noop device is what it
-//! uses headlessly, so the load path and the resource-creation counter exercise
-//! real code without a GPU.
+//! `rigel-runtime` names no graphics library here. The wgpu implementation is
+//! `rigel-wgpu`, kept out of this crate by
+//! `scripts/no-backend-in-the-runtime.sh`, and the noop device is what it uses
+//! headlessly, so the load path and the resource-creation counter exercise real
+//! code without a GPU.
 //!
 //! # What a backend is not given
 //!

@@ -6,10 +6,11 @@
 //! where a node draws; and an opacity and a blend mode reach the draw from the
 //! node that carries them.
 //!
-//! # This is a declared surface, not an implementation
+//! # The surface was declared before it was implemented
 //!
-//! Every body in this module and its children is `unimplemented!()`. The types
-//! and signatures were derived from
+//! Every body in this module and its children was `unimplemented!()` when the
+//! surface was declared, and none is now. That order is why the shape is what
+//! it is: the types and signatures were derived from
 //! `docs/requirements/platform-acceptance.md` — the `DRAW-`, `CNT-`, `WARM-`,
 //! `LOOP-`, `SURF-` and `CONV-` criteria, written design-blind before any of
 //! this existed — and the acceptance suite is written against this surface by
