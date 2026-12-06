@@ -15,7 +15,7 @@ than builds, which is why its first work is making the things it measures worth 
 
 ## Status
 
-**Current task:** 4, `CNT-4` and `CNT-6`.
+**Current task:** 4, the counter set the table names exists.
 **Blocked on:** nothing.
 
 **Task 1 found that `reference` and `stress` produced zero offscreen passes**, against a table
@@ -266,28 +266,53 @@ private and offers the creation calls this backend makes; each counts as it crea
 **Every figure the old tally claimed was correct** — see *Built*, which records what was
 measured against what was claimed.
 
-### 4. `CNT-4` and `CNT-6` — `todo`
+### 4. The counter set the table names exists — `todo`
 
-The two owed criteria that are not about growth. `CNT-4`: name resolutions are zero across a
-window containing a source connecting, channel values arriving, a trigger firing, an animation
-reaching its end behaviour, the source dropping, and a second puppet loading alongside — zero as
-the assertion, not as a ceiling. `CNT-6`: per-operation quantities reported per operation and
-attributed to it, table-driven over `platform.md`'s per-operation column.
+**Added 2026-12-06, and the reason is a discovery rather than a plan.** Reading `CNT-4` and
+`CNT-6` to write their tests found that most of what
+[platform.md](../requirements/platform.md)'s *How this is verified* table names **has no
+counter at all**. Present: draw calls, state changes, offscreen passes, estimated shaded pixels,
+name resolutions, GPU resource creations, bytes uploaded, heap allocations. Absent: **vertices
+deformed**, **binding evaluations**, **puppet load steps**, **bytes read**, **bytes written per
+save**. `rigel-format` has no counters of any kind.
+
+**`CNT-1` was supposed to make this impossible.** It requires every counted quantity to be
+reported, *enumerated from that table rather than from a list kept here, so a quantity added to
+the table and not to the code fails*. Its test is a hand-written list of assertions over the
+four draw-side quantities, so the table grew a column the code never gained and nothing said so.
+
+Build the absent counters, and make `CNT-1` enumerate rather than list.
+
+**Done when:** every quantity in the table has a counter; `CNT-1`'s test is driven by an
+enumeration such that a quantity in the table with no counter **fails**, demonstrated by adding
+one to the table and watching it fail; and the two quantities that have no operation to measure
+— bytes retained per undo step, peak bytes during import — are recorded in *Criteria not
+written* as the import row already is, rather than left looking covered. No gate.
+
+### 5. `CNT-4` and `CNT-6` — `todo`
+
+The two owed criteria that are not about growth, now that task 4 has given `CNT-6` something to
+measure. `CNT-4`: name resolutions are zero across a window containing a source connecting,
+channel values arriving, a trigger firing, an animation reaching its end behaviour, the source
+dropping, and a second puppet loading alongside — zero as the assertion, not as a ceiling.
+`CNT-6`: per-operation quantities reported per operation and attributed to it — a load's steps
+and bytes read against **that load and against no frame**, and bytes written against a save.
 
 **Done when:** both have tests enumerated from the tables rather than from a list kept in the
 test, so a quantity added to a table and not to the code fails. No gate.
 
-### 5. `CNT-8`: growth per dimension — `todo`
+### 6. `CNT-8`: growth per dimension — `todo`
 
 The subsystem's central claim. Each per-frame counter on `stress` is no more than its `reference`
 value times the growth in **the dimension that drives it**, asserted per dimension rather than in
-aggregate.
+aggregate. Task 4 widens what this covers: a counter that did not exist could not be grown
+against anything.
 
 **Done when:** the assertion is table-driven from
 [the dimension table](../requirements/platform.md), fails when a counter is made to grow
 superlinearly, and that failure has been demonstrated rather than assumed. No gate.
 
-### 6. The baseline file and gate 3 — `todo`
+### 7. The baseline file and gate 3 — `todo`
 
 `tests/counters/`, which [platform-acceptance.md](../requirements/platform-acceptance.md) records
 as not existing. A committed baseline per counted quantity, CI failing above it, and a baseline
@@ -299,7 +324,7 @@ one nobody got round to. [stack.md](../stack.md)'s gate 3 becomes live.
 state-change ceiling is stated in the baseline file and in `stack.md`. No gate — the planted
 regression is the evidence.
 
-### 7. The soak — `todo`
+### 8. The soak — `todo`
 
 `tests/soak/`. Counters and resident bytes flat over the stream length
 [platform.md](../requirements/platform.md) states. Catches what no steady-state test does: a
