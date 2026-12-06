@@ -320,16 +320,31 @@ to be measured across the whole frame — input delivered, then the advance — 
 names as wrong resolves inside `set_channel`, which a caller runs between advances. Each test's
 failure was demonstrated rather than assumed; see *Built*.
 
-### 6. `CNT-8`: growth per dimension — `todo`
+### 6. The driver mapping, `CNT-3` and `CNT-8` — `todo`
 
-The subsystem's central claim. Each per-frame counter on `stress` is no more than its `reference`
-value times the growth in **the dimension that drives it**, asserted per dimension rather than in
-aggregate. Task 4 widens what this covers: a counter that did not exist could not be grown
-against anything.
+**Widened 2026-12-06, before dispatch.** `CNT-8` needs, per counted quantity, **the workload
+dimension that drives it**. So does `CNT-3`, whose row already says *table-driven, a row per
+counted quantity, each naming the workload dimension that drives it and a second dimension it
+must be independent of* — and whose test is a hand-written list over three quantities, carrying
+no mapping at all. That is the defect task 4 removed from `CNT-1`, in a second row. Building the
+mapping twice is the defect with extra steps, so one task builds it and both criteria use it.
 
-**Done when:** the assertion is table-driven from
-[the dimension table](../requirements/platform.md), fails when a counter is made to grow
-superlinearly, and that failure has been demonstrated rather than assumed. No gate.
+The subsystem's central claim is `CNT-8`: each per-frame counter on `stress` is no more than its
+`reference` value times the growth in the dimension that drives it, **asserted per dimension
+rather than in aggregate**.
+
+**The statistic has to be chosen and stated.** A per-frame counter is not the same on every
+frame — task 5 measured `estimated_shaded_pixels` moving on every frame of `reference`, because
+physics moves the bounding boxes it is the area of, while draw calls and vertices deformed hold
+still. *Its `reference` value* is therefore undefined until someone says over what window and by
+what statistic, and a growth ratio taken between two single frames is a ratio between two
+arbitrary moments.
+
+**Done when:** every counted quantity names its driving dimension and one it must be independent
+of, in the counted set rather than in a test; `CNT-3` and `CNT-8` are both driven by that mapping
+so a quantity with no driver fails; `CNT-8` asserts growth per dimension; the statistic is stated
+with its reason; and a counter made to grow superlinearly **fails**, demonstrated rather than
+assumed. No gate.
 
 ### 7. The baseline file and gate 3 — `todo`
 
