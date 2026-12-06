@@ -311,6 +311,16 @@ Every node carries an identifier, a name and a local transform; a **part** and a
 also carry an opacity, a blend mode and any masks that restrict them — all three below. What
 separates the kinds is what each draws and what each may contain.
 
+**Every angle in a puppet file is in radians** — a node transform's `rotation` and a `joint`
+binding's `angle` alike. Settled 2026-12-05, after the render stage found that no document said
+so and that the runtime and a test had each picked a different answer.
+
+**Because every angle the runtime already carries is one**, and because the alternative is not a
+preference but a reinterpretation: degrees would change what every file already written means,
+silently, by a factor of about fifty-seven. A reader who finds radians in a hand-editable file
+surprising is reading the right field — the file is a wire format with a canonical writer, not a
+place to author numbers by hand, and a friendlier unit at the boundary is Studio's to offer.
+
 **What a kind may contain is a property of the kind, declared in one table**, and the validator
 reads that table rather than carrying rules that name kinds.
 

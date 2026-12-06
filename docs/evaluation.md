@@ -761,11 +761,31 @@ It is in the pose because this stage reads the pose and must not reach back into
 
 **What a mask may restrict, what several of them do, whether one may be inverted, and whether the
 masking part is itself drawn are in
-[requirements/puppet.md](requirements/puppet.md#a-mask-restricts-a-node-by-another-parts-evaluated-geometry-decided)**,
+[requirements/puppet.md](requirements/puppet.md#a-mask-restricts-a-node-by-another-parts-evaluated-geometry-and-its-artworks-alpha-decided)**,
 which owns those rules; they are not restated here. The same document carries a node's
 **opacity**, which this stage applies, and its **blend mode**, which selects the render state
 this stage draws with — and which [I5](invariants.md) requires to exist before the first
 presented frame.
+
+**Nothing is culled.** A part outside the visible extent, a part entirely covered by another, and
+a part at zero opacity are all drawn. Settled 2026-12-05.
+
+**Because a draw has to be a function of the puppet rather than of the pose.** The per-frame
+counters carry the whole of the frame budget ([platform.md](requirements/platform.md)), and a
+ceiling over a pose-dependent quantity is a ceiling over whichever pose the baseline happened to
+capture. Zero opacity is the tempting case and the worst of the three: a fade passes **through**
+zero on every rig that has one, so the counter would flicker frame to frame along with the work.
+This is a decision to revisit on measurement, not on instinct — and the measurement that would
+reopen it is a profile showing covered or off-extent geometry dominating a real rig.
+
+**A composite is flattened at install, or never.** One that can reach no mask, no blend mode but
+`normal`, and no opacity but fully opaque has nothing for an offscreen pass to do, and skipping it
+removes the dominant cost on the reference machine.
+
+**The test is what the puppet can reach, never what a frame holds.** A composite's opacity is
+drivable, so deciding per frame would make the offscreen-pass counter pose-dependent — the same
+defect as culling, arriving by a different route. *Can reach* is read from the puppet at install,
+the way the warm-up pass reads the configurations it prepares.
 
 Offscreen passes are the dominant cost on the reference machine's integrated graphics, which is
 why they are a counted quantity rather than an implementation detail —

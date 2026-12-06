@@ -266,6 +266,18 @@ impl Runtime {
         self.resolved.animation(id)
     }
 
+    /// Everything this install resolved, for the stages that read it.
+    ///
+    /// Crate-internal, and it must stay so: a public route to the resolved
+    /// form would be a public route to the indices
+    /// [I3](../../../docs/invariants.md) exists to keep out of a file. What
+    /// reads it from outside this module is [`crate::render`], which builds
+    /// its draw plan from the tree, the masks and the textures as they were
+    /// resolved here rather than resolving them a second time.
+    pub(crate) fn resolved(&self) -> &Resolved {
+        &self.resolved
+    }
+
     /// The identifier a node handle resolved from.
     ///
     /// For a report or a message, which names an entity by identifier and

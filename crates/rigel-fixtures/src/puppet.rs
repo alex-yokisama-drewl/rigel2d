@@ -1738,3 +1738,972 @@ pub fn superseded_blend_duration() -> Doc {
     );
     Doc::new(Value::Object(root))
 }
+
+// ------------------------------------------------- the render stage's corpus
+
+/// Identifiers the render fixtures use, in a block of their own.
+pub const NR_ROOT: u64 = 1700;
+pub const NR_A: u64 = 1701;
+pub const NR_B: u64 = 1702;
+pub const NR_C: u64 = 1703;
+pub const NR_TARGET: u64 = 1704;
+pub const NR_VEIL: u64 = 1705;
+pub const NR_VEIL_TWO: u64 = 1706;
+pub const NR_CONTROL: u64 = 1707;
+pub const NR_PARENT: u64 = 1708;
+pub const NR_CHILD: u64 = 1709;
+pub const PR_REVEAL: u64 = 1720;
+pub const KR_NEUTRAL: u64 = 1721;
+pub const KR_FAR: u64 = 1722;
+pub const BR_VEIL: u64 = 1723;
+
+/// How far `masked`'s veil moves along x between its two keypoints.
+///
+/// A whole-number shift so that the committed sample points are exact, and
+/// large enough that the veil's rest region and its driven region are
+/// **disjoint** in x — a build resolving the mask against rest geometry then
+/// disagrees at every one of them rather than at a few.
+pub const VEIL_SHIFT: f64 = 60.0;
+
+/// The side of a veil's square region, and of the masked part's.
+pub const VEIL_SIDE: f64 = 40.0;
+pub const TARGET_SIDE: f64 = 100.0;
+
+fn render_root(name: &str, id: u64, nodes: Value, textures: Value) -> Doc {
+    let mut root = Map::new();
+    root.insert("composition_mode".into(), json!("sum"));
+    root.insert("high_water_mark".into(), json!(HIGH_WATER_MARK));
+    root.insert("id".into(), json!(id));
+    root.insert("name".into(), json!(name));
+    root.insert("nodes".into(), nodes);
+    root.insert("root".into(), json!(NR_ROOT));
+    root.insert("textures".into(), textures);
+    Doc::new(Value::Object(root))
+}
+
+/// One texture record, cropped to its whole authored rectangle.
+fn whole_texture(id: u64, name: &str, width: u64, height: u64) -> Value {
+    json!({
+        "authored_size": [width, height],
+        "crop": [0, 0, width, height],
+        "id": id,
+        "name": name,
+    })
+}
+
+/// A part at a stated position, with a rectangular mesh of a stated size.
+///
+/// The mesh's `uvs` span the same rectangle as its vertices, so the texture a
+/// part of this shape references is authored at exactly this size and is drawn
+/// once across it.
+fn rect_part(
+    id: u64,
+    name: &str,
+    parent: u64,
+    at: [f64; 2],
+    size: [f64; 2],
+    texture: u64,
+) -> Value {
+    let mut value = node(
+        id,
+        "part",
+        name,
+        parent,
+        transform(at[0], at[1], 0.0, 1.0, 1.0),
+    );
+    {
+        let object = value.as_object_mut().expect("a node is an object");
+        object.insert("texture".into(), json!(texture));
+        object.insert("mesh".into(), quad(size[0], size[1]));
+    }
+    value
+}
+
+/// A part at a stated position, with a square mesh of a stated side.
+fn square_part(id: u64, name: &str, parent: u64, at: [f64; 2], side: f64, texture: u64) -> Value {
+    rect_part(id, name, parent, at, [side, side], texture)
+}
+
+/// `y-pair`: two parts with identical meshes, one translated from the other by
+/// a **positive `y`** in puppet space.
+///
+/// Puppet space has `+y` downward (`docs/evaluation.md`, *The axis
+/// convention*), and the render stage introduces no flip of its own — any flip
+/// in a frame is in the transform the application supplied (`CONV-3`,
+/// `CONV-8`).
+///
+/// **Which wrong build this separates:** one that flips `y` inside the stage.
+/// Every other structural assertion in `platform-acceptance.md` passes
+/// unchanged under a vertical flip, which is what this fixture exists to stop.
+/// The two parts are otherwise identical, so a difference in the frame can only
+/// be the translation.
+pub fn y_pair() -> Doc {
+    let nodes = json!([
+        node(NR_ROOT, "composite", "root", 0, identity()),
+        square_part(NR_A, "upper", NR_ROOT, [0.0, 0.0], 32.0, T_FACE),
+        square_part(NR_B, "lower", NR_ROOT, [0.0, 64.0], 32.0, T_FACE),
+    ]);
+    render_root(
+        "y-pair",
+        3100,
+        nodes,
+        json!([whole_texture(T_FACE, "face", 32, 32)]),
+    )
+}
+
+/// `transform-chain`: a rotated, **non-uniformly scaled** parent over a
+/// translated, rotated child, with a part whose vertices sit at known
+/// positions.
+///
+/// **Which wrong builds this separates.** A child's accumulated transform is
+/// `above * own` with a **column-major** linear part (`docs/evaluation.md`,
+/// *5–6*). Three plausible readings disagree here and agree on a simpler
+/// fixture:
+///
+/// - the **other multiplication order**, which agrees wherever the ancestor is
+///   unrotated or its scale uniform — so the parent is rotated **and** scaled
+///   non-uniformly;
+/// - a **transposed linear part**, which agrees for every symmetric matrix — so
+///   the composed linear part has to be asymmetric, which a rotation under a
+///   non-uniform scale makes it;
+/// - a build composing a **translation-rotation-scale triple** rather than a
+///   matrix product, which cannot represent the shear an ancestor with
+///   non-uniform scale and a rotated descendant produce.
+///
+/// **The angles are radians**, which is what `docs/format.md` states for every
+/// angle in a puppet file — a node transform's `rotation` and a joint's
+/// `angle` alike. This fixture was authored before that was written down and
+/// carried degrees; nothing in the file says which, which is why the rule
+/// needed stating rather than inferring.
+///
+/// **The expected vertices are not committed here, and the row that said they
+/// would be was wrong.** A rotation's sine and cosine are not exact in `f32`
+/// — `90°` in radians has a cosine of about `−4.4e−8` rather than `0` — so a
+/// committed vertex list would be a committed rounding, and an equality against
+/// it would fail a correct build. What is committed is the **inputs**: the
+/// angles, the scales and the translations, in the expectation block. The
+/// criterion derives the expectation from the stated composition rule, which is
+/// the thing under test, using the same precision the pass evaluates in.
+pub fn transform_chain() -> Doc {
+    let parent = node(
+        NR_PARENT,
+        "composite",
+        "parent",
+        NR_ROOT,
+        transform(10.0, -20.0, 0.5, 2.0, 0.5),
+    );
+    let child = node(
+        NR_CHILD,
+        "composite",
+        "child",
+        NR_PARENT,
+        transform(40.0, 0.0, 0.25, 1.0, 1.0),
+    );
+    let mut part = square_part(NR_A, "art", NR_CHILD, [0.0, 0.0], 16.0, T_FACE);
+    part.as_object_mut()
+        .expect("a node is an object")
+        .insert("transform".into(), identity());
+
+    render_root(
+        "transform-chain",
+        3101,
+        json!([
+            node(NR_ROOT, "composite", "root", 0, identity()),
+            parent,
+            child,
+            part,
+        ]),
+        json!([whole_texture(T_FACE, "face", 16, 16)]),
+    )
+}
+
+/// `textures-few` and `textures-many`: equal part counts, equal meshes, equal
+/// tree shape, differing only in how many **distinct** textures the parts
+/// reference.
+///
+/// **Which wrong build the pair separates:** one that scans the texture list or
+/// the prepared set per part, which is free on a fixture with one texture and
+/// linear in the rig (`LOOP-2`). The counter asserted is **iterations**, not
+/// evaluations, and the assertion is an equality between the two fixtures
+/// rather than a number — a per-part scan makes `textures-many` cost more than
+/// `textures-few` while every per-frame work assertion passes.
+pub fn texture_pair(name: &str, id: u64, distinct: bool) -> Doc {
+    let references = if distinct {
+        [T_FACE, T_HAIR, T_MASK]
+    } else {
+        [T_FACE, T_FACE, T_FACE]
+    };
+    let nodes = json!([
+        node(NR_ROOT, "composite", "root", 0, identity()),
+        square_part(NR_A, "one", NR_ROOT, [0.0, 0.0], 24.0, references[0]),
+        square_part(NR_B, "two", NR_ROOT, [32.0, 0.0], 24.0, references[1]),
+        square_part(NR_C, "three", NR_ROOT, [64.0, 0.0], 24.0, references[2]),
+    ]);
+    // Only the textures a part references are carried: an unreferenced one is
+    // valid but would make the two fixtures differ in a second way.
+    let mut textures = vec![whole_texture(T_FACE, "face", 24, 24)];
+    if distinct {
+        textures.push(whole_texture(T_HAIR, "hair", 24, 24));
+        textures.push(whole_texture(T_MASK, "veil", 24, 24));
+    }
+    render_root(name, id, nodes, Value::Array(textures))
+}
+
+/// The payloads `textures` needs, for whichever of the two it is.
+pub fn texture_payloads_for(distinct: bool) -> Vec<(u64, Vec<u8>)> {
+    let all = texture_payloads();
+    if distinct { all } else { vec![all[0].clone()] }
+}
+
+/// `masked`: a part masked by a second part whose **evaluated** geometry moves
+/// while its rest geometry does not, and a third, unmasked part covering the
+/// same extent as a control.
+///
+/// **Which wrong build this separates:** one that resolves a mask against
+/// **rest** geometry. The two readings agree at the neutral keypoint and
+/// nowhere else, which is the failure a rigger sees only in motion — so a
+/// fixture whose mask never moves cannot fail the criterion at all.
+///
+/// **The veil moves by a deformation binding, not beneath a driven cage.** The
+/// row specified a cage; building it showed the cage buys nothing the criterion
+/// needs. What `DRAW-6` separates is *evaluated* from *rest*, and a deformation
+/// binding moves evaluated geometry while leaving rest geometry alone exactly
+/// as a cage does — with an offset per vertex that is hand-derivable in one
+/// line, where a cage's bilinear weights are not. A fixture whose expectation
+/// needs a derivation nobody can check is a fixture whose expectation nobody
+/// checks.
+///
+/// # The regions, and the committed points
+///
+/// The veil is a square of side `40` at the origin, shifted `+60` in x at the
+/// far keypoint, so its rest region and its driven region are **disjoint**:
+///
+/// ```text
+/// neutral   veil covers [0, 40] × [0, 40]
+/// driven    veil covers [60, 100] × [0, 40]
+/// ```
+///
+/// Three sample points, in target pixels under an identity framing:
+///
+/// | Point | At the neutral keypoint | Driven |
+/// |---|---|---|
+/// | `(10, 10)` | admitted | excluded |
+/// | `(30, 30)` | admitted | excluded |
+/// | `(80, 10)` | excluded | admitted |
+///
+/// The third is what the row did not ask for and is worth having: two points
+/// that both go from admitted to excluded are also satisfied by a build whose
+/// mask merely **shrinks**, and the third one fails that build.
+pub fn masked() -> Doc {
+    let target = square_part(
+        NR_TARGET,
+        "target",
+        NR_ROOT,
+        [0.0, 0.0],
+        TARGET_SIDE,
+        T_FACE,
+    );
+    let mut target = target;
+    target
+        .as_object_mut()
+        .expect("a node is an object")
+        .insert("masks".into(), json!([{"source": NR_VEIL}]));
+
+    let nodes = json!([
+        node(NR_ROOT, "composite", "root", 0, identity()),
+        target,
+        square_part(NR_VEIL, "veil", NR_ROOT, [0.0, 0.0], VEIL_SIDE, T_MASK),
+        square_part(
+            NR_CONTROL,
+            "control",
+            NR_ROOT,
+            [0.0, 0.0],
+            TARGET_SIDE,
+            T_FACE
+        ),
+    ]);
+
+    let mut doc = render_root(
+        "masked",
+        3102,
+        nodes,
+        json!([
+            whole_texture(T_FACE, "face", 100, 100),
+            whole_texture(T_MASK, "veil", 40, 40),
+        ]),
+    );
+    doc.obj().insert(
+        "parameters".into(),
+        json!([{
+            "axes": [{"polarity": "unipolar", "range": [0.0, 1.0]}],
+            "id": PR_REVEAL,
+            "keypoints": [
+                {"id": KR_NEUTRAL, "neutral": true, "position": [0.0]},
+                {"id": KR_FAR, "position": [1.0]},
+            ],
+            "name": "reveal",
+        }]),
+    );
+    doc.obj().insert(
+        "bindings".into(),
+        json!([{
+            "id": BR_VEIL,
+            "kind": "deformation",
+            "parameter": PR_REVEAL,
+            "target": NR_VEIL,
+            "values": [
+                [[0.0, 0.0], [0.0, 0.0], [0.0, 0.0], [0.0, 0.0]],
+                [
+                    [VEIL_SHIFT, 0.0],
+                    [VEIL_SHIFT, 0.0],
+                    [VEIL_SHIFT, 0.0],
+                    [VEIL_SHIFT, 0.0],
+                ],
+            ],
+        }]),
+    );
+    doc
+}
+
+/// `masked:two`: a node carrying **two** masks whose hard-edged regions overlap
+/// partially, with four committed sample points.
+///
+/// **Which wrong builds this separates.** Several masks on one node **union**
+/// (`DRAW-10`), and the four points are chosen so that each candidate rule
+/// answers differently somewhere:
+///
+/// ```text
+/// veil   covers [0, 40]  × [0, 40]
+/// second covers [20, 60] × [20, 60]
+/// ```
+///
+/// | Point | Union | Intersection | Last mask only |
+/// |---|---|---|---|
+/// | `(30, 30)` — inside both | admitted | admitted | admitted |
+/// | `(10, 10)` — inside the first | admitted | **excluded** | **excluded** |
+/// | `(50, 50)` — inside the second | admitted | **excluded** | admitted |
+/// | `(80, 80)` — outside both | excluded | excluded | excluded |
+///
+/// Intersecting is the other obvious reading and looks correct on every fixture
+/// carrying one mask; keeping only the last mask read agrees with the union
+/// wherever the masks nest, which is why neither region contains the other.
+pub fn masked_two() -> Doc {
+    let mut target = square_part(
+        NR_TARGET,
+        "target",
+        NR_ROOT,
+        [0.0, 0.0],
+        TARGET_SIDE,
+        T_FACE,
+    );
+    target.as_object_mut().expect("a node is an object").insert(
+        "masks".into(),
+        json!([{"source": NR_VEIL}, {"source": NR_VEIL_TWO}]),
+    );
+
+    let nodes = json!([
+        node(NR_ROOT, "composite", "root", 0, identity()),
+        target,
+        square_part(NR_VEIL, "veil", NR_ROOT, [0.0, 0.0], VEIL_SIDE, T_MASK),
+        square_part(
+            NR_VEIL_TWO,
+            "second",
+            NR_ROOT,
+            [20.0, 20.0],
+            VEIL_SIDE,
+            T_MASK
+        ),
+    ]);
+
+    let mut doc = render_root(
+        "masked-two",
+        3103,
+        nodes,
+        json!([
+            whole_texture(T_FACE, "face", 100, 100),
+            whole_texture(T_MASK, "veil", 40, 40),
+        ]),
+    );
+    doc.obj().insert("name".into(), json!("masked:two"));
+    doc
+}
+
+pub const NR_GROUP: u64 = 1710;
+pub const NR_INNER: u64 = 1711;
+pub const NR_SINGULAR: u64 = 1712;
+pub const NR_DEEP_A: u64 = 1713;
+pub const NR_DEEP_B: u64 = 1714;
+pub const NR_DEEP_C: u64 = 1715;
+pub const NR_SHARED: u64 = 1716;
+pub const PR_FADE: u64 = 1730;
+pub const KR_FADE_HALF: u64 = 1731;
+pub const KR_FADE_FULL: u64 = 1732;
+pub const BR_FADE: u64 = 1733;
+
+/// The opacity a group carries at its neutral keypoint.
+pub const GROUP_OPACITY: f64 = 0.5;
+
+/// A parameter with two keypoints: the neutral one, and one at **exactly
+/// one**.
+///
+/// The far keypoint is `1.0` deliberately. `DRAW-16`'s clause that matters is
+/// that driving a composite's opacity **to exactly one** leaves its offscreen
+/// pass in place — flattening is decided from what the puppet *can reach* and
+/// never from what a frame holds — and a parameter that stops short of one
+/// cannot exercise it.
+fn fade_parameter() -> Value {
+    json!({
+        "axes": [{"polarity": "unipolar", "range": [0.0, 1.0]}],
+        "id": PR_FADE,
+        "keypoints": [
+            {"id": KR_FADE_HALF, "neutral": true, "position": [0.0]},
+            {"id": KR_FADE_FULL, "position": [1.0]},
+        ],
+        "name": "fade",
+    })
+}
+
+/// An `opacity` binding whose contributions are [`GROUP_OPACITY`] and one.
+///
+/// **Contributions, not values the node takes.** An opacity binding multiplies
+/// the node's stored opacity rather than replacing it, so a node storing one
+/// composes to `GROUP_OPACITY` at the near keypoint and to **exactly one** at
+/// the far one — which is what `DRAW-16` needs and what a node storing
+/// `GROUP_OPACITY` could never reach.
+fn fade_binding(target: u64) -> Value {
+    json!({
+        "id": BR_FADE,
+        "kind": "opacity",
+        "parameter": PR_FADE,
+        "target": target,
+        "values": [GROUP_OPACITY, 1.0],
+    })
+}
+
+/// `grouped`: a cage root holding a **composite at an opacity below one**,
+/// which holds two fully opaque parts whose meshes overlap.
+///
+/// **Which wrong builds this separates, and why `rigged` cannot.** `rigged`'s
+/// root composite carries `screen` **and** an opacity below one, so it is
+/// non-flattenable for two independent reasons and nothing drives its opacity.
+/// A test that drove every parameter on `rigged` therefore never moves that
+/// composite's opacity at all, and would still see a pass if it did — because
+/// of the blend mode. This composite carries **`normal`, no mask, and an
+/// opacity that is the only reason it is not flattened**, driven to **exactly
+/// one**: the single case in which a build deciding flattening per frame
+/// differs from one deciding it at install.
+///
+/// The group's opacity is also what makes the grouping observable at all:
+/// composed once, the overlap shows the upper part at that opacity; composed
+/// per member, it shows one semi-transparent part through another. That is
+/// `DRAW-5`, whose structural half is the pass and whose picture half is a
+/// gate.
+pub fn grouped() -> Doc {
+    // **The stored opacity is one and the binding is what goes below it.** An
+    // `opacity` binding **multiplies** the stored value (`docs/evaluation.md`
+    // stage 4), so a group storing `0.5` and binding `[0.5, 1.0]` composes to
+    // `0.5` at both ends and never reaches one — which is the clause `DRAW-16`
+    // turns on. Storing one instead also makes the fixture harder: the stored
+    // value alone would flatten this composite, and only what the binding can
+    // **reach** keeps its pass.
+    let group = node(NR_GROUP, "composite", "group", NR_ROOT, identity());
+
+    let nodes = json!([
+        cage_node(NR_ROOT, "root", 0, CAGE_ROWS, CAGE_COLUMNS, CAGE_EXTENT),
+        group,
+        square_part(NR_A, "under", NR_GROUP, [0.0, 0.0], 60.0, T_FACE),
+        square_part(NR_B, "over", NR_GROUP, [30.0, 30.0], 60.0, T_FACE),
+    ]);
+    let mut doc = render_root(
+        "grouped",
+        3106,
+        nodes,
+        json!([whole_texture(T_FACE, "face", 60, 60)]),
+    );
+    doc.obj()
+        .insert("parameters".into(), json!([fade_parameter()]));
+    doc.obj()
+        .insert("bindings".into(), json!([fade_binding(NR_GROUP)]));
+    doc
+}
+
+/// `grouped:flat`: the same cage root, the same two parts, the same overlap,
+/// with **no composite** — the two parts carrying the group's opacity each
+/// instead.
+///
+/// One structural difference from [`grouped`] and no other, chosen so that a
+/// build treating a composite as a plain container produces this file's
+/// picture from that one's.
+pub fn grouped_flat() -> Doc {
+    let mut under = square_part(NR_A, "under", NR_ROOT, [0.0, 0.0], 60.0, T_FACE);
+    let mut over = square_part(NR_B, "over", NR_ROOT, [30.0, 30.0], 60.0, T_FACE);
+    for part in [&mut under, &mut over] {
+        part.as_object_mut()
+            .expect("a node is an object")
+            .insert("opacity".into(), json!(GROUP_OPACITY));
+    }
+    let nodes = json!([
+        cage_node(NR_ROOT, "root", 0, CAGE_ROWS, CAGE_COLUMNS, CAGE_EXTENT),
+        under,
+        over,
+    ]);
+    render_root(
+        "grouped-flat",
+        3107,
+        nodes,
+        json!([whole_texture(T_FACE, "face", 60, 60)]),
+    )
+}
+
+/// `masked:composite`: a **composite** masked by one part, holding two opaque
+/// parts whose meshes overlap.
+///
+/// **Which wrong build this separates:** one that expands a mask on a composite
+/// into a mask on each of its members. The two are not equivalent — where the
+/// mask has soft edges and the group's parts overlap, masking the members
+/// separately applies the mask's partial alpha twice and leaves a seam
+/// (`docs/requirements/puppet.md`). The structural half is assertable and is
+/// what this pair is for: the composite's restriction is carried on the
+/// **composition back**, after its members have composed, and the members'
+/// own draws carry none. The seam itself is a claim about values and is a gate.
+pub fn masked_composite(on_members: bool) -> Doc {
+    let mut group = node(NR_GROUP, "composite", "group", NR_ROOT, identity());
+    group
+        .as_object_mut()
+        .expect("a node is an object")
+        .insert("opacity".into(), json!(GROUP_OPACITY));
+    let mut under = square_part(NR_A, "under", NR_GROUP, [0.0, 0.0], 60.0, T_FACE);
+    let mut over = square_part(NR_B, "over", NR_GROUP, [30.0, 30.0], 60.0, T_FACE);
+
+    let entry = json!([{"source": NR_VEIL}]);
+    if on_members {
+        for part in [&mut under, &mut over] {
+            part.as_object_mut()
+                .expect("a node is an object")
+                .insert("masks".into(), entry.clone());
+        }
+    } else {
+        group
+            .as_object_mut()
+            .expect("a node is an object")
+            .insert("masks".into(), entry);
+    }
+
+    let nodes = json!([
+        cage_node(NR_ROOT, "root", 0, CAGE_ROWS, CAGE_COLUMNS, CAGE_EXTENT),
+        group,
+        under,
+        over,
+        square_part(NR_VEIL, "veil", NR_ROOT, [0.0, 0.0], VEIL_SIDE, T_MASK),
+    ]);
+    let (name, id) = if on_members {
+        ("masked-members", 3109)
+    } else {
+        ("masked-composite", 3108)
+    };
+    render_root(
+        name,
+        id,
+        nodes,
+        json!([
+            whole_texture(T_FACE, "face", 60, 60),
+            whole_texture(T_MASK, "veil", 40, 40),
+        ]),
+    )
+}
+
+/// `render-variety`: one puppet exercising the render stage's whole variety at
+/// once.
+///
+/// **Which wrong build this separates:** one that allocates on a path the
+/// per-stage tests never combine. `concerns/performance.md` carries the entry
+/// this answers to, and it exists precisely because the existing assertions
+/// each cover one path and a release blend, a Bézier segment and a physics node
+/// had never run together. The same argument reaches the render stage: a
+/// composite inside a composite, a masked part inside the inner one, every
+/// blend mode, a driven opacity, two parts sharing a texture, an **inert**
+/// deformer and a node whose composed transform is **not finite** have never
+/// been recorded in one frame.
+///
+/// The non-finite transform is reached by **nesting finite scales that
+/// overflow when they compose** — each stored value is finite and the file is
+/// valid, which a stored infinity would not be (`VAL-6`, `VAL-18`). The inert
+/// deformer is a cage whose own transform has a zero scale on one axis, which
+/// `rigged:cage-singular` already establishes is **valid and inert** rather
+/// than refused (`DEG-2`).
+pub fn render_variety() -> Doc {
+    let mut group = node(NR_GROUP, "composite", "group", NR_ROOT, identity());
+    group
+        .as_object_mut()
+        .expect("a node is an object")
+        .insert("opacity".into(), json!(GROUP_OPACITY));
+
+    let mut inner = node(NR_INNER, "composite", "inner", NR_GROUP, identity());
+    {
+        let object = inner.as_object_mut().expect("a node is an object");
+        object.insert("blend_mode".into(), json!("multiply"));
+        object.insert("opacity".into(), json!(0.75));
+    }
+
+    // A masked part inside the inner composite, and the part that masks it.
+    let mut masked_part = square_part(NR_TARGET, "masked", NR_INNER, [0.0, 0.0], 48.0, T_FACE);
+    masked_part
+        .as_object_mut()
+        .expect("a node is an object")
+        .insert("masks".into(), json!([{"source": NR_VEIL}]));
+
+    // Every blend mode, each used by something: `multiply` on the inner
+    // composite above, `screen` here, `normal` by absence on the rest.
+    let mut screened = square_part(NR_C, "screened", NR_INNER, [12.0, 12.0], 48.0, T_HAIR);
+    screened
+        .as_object_mut()
+        .expect("a node is an object")
+        .insert("blend_mode".into(), json!("screen"));
+
+    // Two parts sharing one texture.
+    let shared = square_part(NR_SHARED, "shared", NR_GROUP, [60.0, 0.0], 48.0, T_HAIR);
+
+    // A cage whose own transform is singular: inert, and valid.
+    let mut singular = cage_node(
+        NR_SINGULAR,
+        "singular",
+        NR_ROOT,
+        CAGE_ROWS,
+        CAGE_COLUMNS,
+        CAGE_EXTENT,
+    );
+    singular
+        .as_object_mut()
+        .expect("a node is an object")
+        .insert("transform".into(), transform(0.0, 0.0, 0.0, 0.0, 1.0));
+    let under_singular = square_part(NR_A, "inert", NR_SINGULAR, [0.0, 0.0], 24.0, T_FACE);
+
+    // Three nested scales, each finite and each representable, whose product
+    // leaves `f32`: the composed transform is not finite and the tree stage's
+    // fallback fires.
+    let huge = transform(0.0, 0.0, 0.0, 1.0e30, 1.0e30);
+    let deep_a = node(NR_DEEP_A, "composite", "deep-a", NR_ROOT, huge.clone());
+    let deep_b = node(NR_DEEP_B, "composite", "deep-b", NR_DEEP_A, huge.clone());
+    let deep_c = node(NR_DEEP_C, "composite", "deep-c", NR_DEEP_B, huge);
+    let overflowed = square_part(NR_B, "overflowed", NR_DEEP_C, [0.0, 0.0], 24.0, T_FACE);
+
+    let nodes = json!([
+        cage_node(NR_ROOT, "root", 0, CAGE_ROWS, CAGE_COLUMNS, CAGE_EXTENT),
+        group,
+        inner,
+        masked_part,
+        screened,
+        shared,
+        square_part(NR_VEIL, "veil", NR_ROOT, [0.0, 0.0], VEIL_SIDE, T_MASK),
+        singular,
+        under_singular,
+        deep_a,
+        deep_b,
+        deep_c,
+        overflowed,
+    ]);
+
+    let mut doc = render_root(
+        "render-variety",
+        3110,
+        nodes,
+        json!([
+            whole_texture(T_FACE, "face", 48, 48),
+            whole_texture(T_HAIR, "hair", 48, 48),
+            whole_texture(T_MASK, "veil", 40, 40),
+        ]),
+    );
+    doc.obj()
+        .insert("parameters".into(), json!([fade_parameter()]));
+    doc.obj()
+        .insert("bindings".into(), json!([fade_binding(NR_TARGET)]));
+    doc
+}
+
+/// A plain part for the fixtures that need bulk: a square of a fixed side,
+/// stepped along x so that no two share a position.
+pub fn spare_part(id: u64, parent: u64, step: u64) -> Value {
+    square_part(id, "spare", parent, [8.0 * step as f64, 120.0], 8.0, T_FACE)
+}
+
+// ----------------------------------------------------- `legible`, for a person
+
+// The gate fixture's own identifiers. A separate block from the render
+// corpus's `NR_`/`PR_` names above because nothing is shared with it: this
+// puppet is read by a person and by no criterion.
+pub const NL_BACK: u64 = 1740;
+pub const NL_MIDDLE: u64 = 1741;
+pub const NL_FRONT: u64 = 1742;
+/// The disc whose mask entry is **not** inverted: it keeps only what the mask
+/// covers.
+pub const NL_RESTRICTED: u64 = 1743;
+pub const NL_RESTRICTED_CORNER: u64 = 1744;
+/// The disc whose mask entry **is** inverted: it keeps everything the mask
+/// does not cover.
+pub const NL_COMPLEMENT: u64 = 1745;
+pub const NL_COMPLEMENT_CORNER: u64 = 1746;
+pub const NL_BACKDROP: u64 = 1747;
+pub const NL_GROUP: u64 = 1748;
+pub const NL_UNDER: u64 = 1749;
+pub const NL_OVER: u64 = 1750;
+
+pub const TL_CYAN: u64 = 1760;
+pub const TL_YELLOW: u64 = 1761;
+pub const TL_MAGENTA: u64 = 1762;
+pub const TL_RED_DISC: u64 = 1763;
+pub const TL_BLUE_DISC: u64 = 1764;
+pub const TL_BLUE: u64 = 1765;
+pub const TL_CORNER: u64 = 1766;
+pub const TL_BACKDROP: u64 = 1767;
+
+/// The side of every square and every disc in `legible`, in puppet space and
+/// in its texture's authored pixels — the two are equal, so a part's artwork
+/// is drawn at its authored scale and a shape's edge is the mesh's edge.
+pub const LEGIBLE_SIDE: u64 = 80;
+/// The side of the square region each mask part covers: **a quarter of a
+/// disc's bounding box**, placed over its top-left quadrant.
+///
+/// A quarter rather than a half because the two readings then produce shapes
+/// that cannot be mistaken for one another — a wedge, and a disc with a square
+/// bite out of it — where two half-discs differ only in which way they face.
+pub const LEGIBLE_CORNER: u64 = LEGIBLE_SIDE / 2;
+/// The backdrop behind the group: wide enough to sit under both members with
+/// a margin, so every texel of the overlap is composed over one known colour.
+pub const LEGIBLE_BACKDROP: [u64; 2] = [220, 110];
+/// The opacity the group reaches, as a composite in `legible` and as a value
+/// on each member in `legible:flat`.
+pub const LEGIBLE_GROUP_OPACITY: f64 = 0.5;
+
+/// Where each of `legible`'s parts sits, in puppet space with **`+y`
+/// downward**.
+///
+/// Three clusters, far enough apart that a part is identified on its own and
+/// overlapped enough inside a cluster that order is observable — which is the
+/// tension this layout exists to resolve.
+const LEGIBLE_BACK: [f64; 2] = [0.0, 0.0];
+const LEGIBLE_MIDDLE: [f64; 2] = [55.0, 10.0];
+const LEGIBLE_FRONT: [f64; 2] = [110.0, 20.0];
+const LEGIBLE_RESTRICTED: [f64; 2] = [240.0, 0.0];
+const LEGIBLE_COMPLEMENT: [f64; 2] = [350.0, 0.0];
+const LEGIBLE_BACKDROP_AT: [f64; 2] = [105.0, 180.0];
+const LEGIBLE_UNDER: [f64; 2] = [125.0, 195.0];
+const LEGIBLE_OVER: [f64; 2] = [175.0, 195.0];
+
+/// The colours `legible`'s parts carry, as straight-alpha sRGB.
+///
+/// **Every channel is `0` or `255`, deliberately.** The viewer presents a
+/// linear-light frame and an X11 compositor reads it as encoded
+/// (`docs/runtime.md`, *The frame has one convention*), which darkens every
+/// intermediate value and leaves those two alone. A colour built from them is
+/// the colour on the desktop that it is in the file, so what a person is asked
+/// to name is the puppet rather than the capture route.
+///
+/// **No distinction here is red against green.** The pairs that actually touch
+/// are blue-ish against yellow-ish, which is the axis the common colour-vision
+/// deficiencies leave intact; where two colours could still be confused, the
+/// parts carrying them do not overlap and their shapes differ.
+pub const CYAN: [u8; 3] = [0, 255, 255];
+pub const YELLOW: [u8; 3] = [255, 255, 0];
+pub const MAGENTA: [u8; 3] = [255, 0, 255];
+pub const RED: [u8; 3] = [255, 0, 0];
+pub const BLUE: [u8; 3] = [0, 0, 255];
+pub const WHITE: [u8; 3] = [255, 255, 255];
+
+/// `legible`: the fixture built to be **looked at**, and the only one that is.
+///
+/// **Why it exists.** S5's gate asks a person to confirm draw order, a
+/// restriction and a group composited as a group from captures, and the corpus
+/// made that impossible rather than merely hard. Every other fixture's texture
+/// is one pattern — a checkerboard whose red and green ramp by position and
+/// seed — so two parts differ by a colour offset; and in `rigged` the three
+/// parts whose stacking the gate turns on reference **one texture**, at nearly
+/// one position. Telling those apart by eye is not difficult, it is
+/// impossible, and no amount of looking fixes it.
+///
+/// So: one flat colour and one plain shape per part, and three clusters a
+/// sentence can name.
+///
+/// | Cluster | Parts | What a person reads off it |
+/// |---|---|---|
+/// | Draw order | `back` cyan square, `middle` yellow square, `front` magenta square, cascading | Each square is over the one before it. Nothing else in the picture is cyan, yellow or magenta |
+/// | The restriction | `restricted` red disc, `complement` blue disc, each with one mask over its **top-left quarter** | The red one keeps that quarter and nothing else; the blue one keeps everything **but** it. Side by side the two shapes make a whole disc |
+/// | The group | `backdrop` white rectangle, with `under` yellow and `over` blue overlapping above it | The right of `over` lies on the backdrop and the left of it lies on `under`. In this file those two read alike; in `legible:flat` they do not |
+///
+/// **The mask parts are not drawn** (`DRAW-9`), so neither appears: what a
+/// person sees of a mask is the shape of what survives it.
+///
+/// `grouped` is **not what this cluster carries**, and the difference matters.
+/// That fixture's opacity is driven by a parameter to exactly one, because
+/// `DRAW-16` turns on what a composite can *reach*. Here the opacity is
+/// stored, reached at rest, and driven by nothing — a gate fixture whose
+/// picture depends on a parameter sitting where the viewer left it is a gate
+/// that can fail for a reason the person looking cannot see.
+pub fn legible(grouped: bool) -> Doc {
+    let side = LEGIBLE_SIDE as f64;
+    let corner = LEGIBLE_CORNER as f64;
+
+    // The draw-order cluster: three squares, each stepped right and down so
+    // that it covers a corner of the one before it. The two overlaps are
+    // cyan-on-yellow and yellow-on-magenta, never one bluish colour on
+    // another.
+    let back = square_part(NL_BACK, "back", NR_ROOT, LEGIBLE_BACK, side, TL_CYAN);
+    let middle = square_part(
+        NL_MIDDLE,
+        "middle",
+        NR_ROOT,
+        LEGIBLE_MIDDLE,
+        side,
+        TL_YELLOW,
+    );
+    let front = square_part(NL_FRONT, "front", NR_ROOT, LEGIBLE_FRONT, side, TL_MAGENTA);
+
+    // The restriction cluster. Each disc carries one mask entry over its own
+    // top-left quadrant; the entries differ in nothing but `invert`, so the
+    // two pictures are each other's complement and a build that applied
+    // neither, or both, is visible at a glance.
+    let mut restricted = square_part(
+        NL_RESTRICTED,
+        "restricted",
+        NR_ROOT,
+        LEGIBLE_RESTRICTED,
+        side,
+        TL_RED_DISC,
+    );
+    restricted
+        .as_object_mut()
+        .expect("a node is an object")
+        .insert("masks".into(), json!([{"source": NL_RESTRICTED_CORNER}]));
+    let restricted_corner = square_part(
+        NL_RESTRICTED_CORNER,
+        "restricted_corner",
+        NR_ROOT,
+        LEGIBLE_RESTRICTED,
+        corner,
+        TL_CORNER,
+    );
+
+    let mut complement = square_part(
+        NL_COMPLEMENT,
+        "complement",
+        NR_ROOT,
+        LEGIBLE_COMPLEMENT,
+        side,
+        TL_BLUE_DISC,
+    );
+    complement
+        .as_object_mut()
+        .expect("a node is an object")
+        .insert(
+            "masks".into(),
+            json!([{"invert": true, "source": NL_COMPLEMENT_CORNER}]),
+        );
+    let complement_corner = square_part(
+        NL_COMPLEMENT_CORNER,
+        "complement_corner",
+        NR_ROOT,
+        LEGIBLE_COMPLEMENT,
+        corner,
+        TL_CORNER,
+    );
+
+    // The group cluster. The backdrop is opaque and is **not** in the group:
+    // what the two members fade over is then one known colour rather than
+    // whatever a viewer shows for transparency, which is the difference
+    // between a comparison a person can make and one they cannot.
+    let backdrop = rect_part(
+        NL_BACKDROP,
+        "backdrop",
+        NR_ROOT,
+        LEGIBLE_BACKDROP_AT,
+        [LEGIBLE_BACKDROP[0] as f64, LEGIBLE_BACKDROP[1] as f64],
+        TL_BACKDROP,
+    );
+
+    let members = if grouped { NL_GROUP } else { NR_ROOT };
+    let mut under = square_part(NL_UNDER, "under", members, LEGIBLE_UNDER, side, TL_YELLOW);
+    let mut over = square_part(NL_OVER, "over", members, LEGIBLE_OVER, side, TL_BLUE);
+
+    let mut nodes = vec![
+        node(NR_ROOT, "composite", "root", 0, identity()),
+        back,
+        middle,
+        front,
+        restricted,
+        restricted_corner,
+        complement,
+        complement_corner,
+        backdrop,
+    ];
+    if grouped {
+        let mut group = node(NL_GROUP, "composite", "group", NR_ROOT, identity());
+        group
+            .as_object_mut()
+            .expect("a node is an object")
+            .insert("opacity".into(), json!(LEGIBLE_GROUP_OPACITY));
+        nodes.push(group);
+    } else {
+        for part in [&mut under, &mut over] {
+            part.as_object_mut()
+                .expect("a node is an object")
+                .insert("opacity".into(), json!(LEGIBLE_GROUP_OPACITY));
+        }
+    }
+    nodes.push(under);
+    nodes.push(over);
+
+    let (name, id) = if grouped {
+        ("legible", 3111)
+    } else {
+        ("legible:flat", 3112)
+    };
+    render_root(
+        name,
+        id,
+        Value::Array(nodes),
+        json!([
+            whole_texture(TL_CYAN, "cyan_block", LEGIBLE_SIDE, LEGIBLE_SIDE),
+            whole_texture(TL_YELLOW, "yellow_block", LEGIBLE_SIDE, LEGIBLE_SIDE),
+            whole_texture(TL_MAGENTA, "magenta_block", LEGIBLE_SIDE, LEGIBLE_SIDE),
+            whole_texture(TL_RED_DISC, "red_disc", LEGIBLE_SIDE, LEGIBLE_SIDE),
+            whole_texture(TL_BLUE_DISC, "blue_disc", LEGIBLE_SIDE, LEGIBLE_SIDE),
+            whole_texture(TL_BLUE, "blue_block", LEGIBLE_SIDE, LEGIBLE_SIDE),
+            whole_texture(TL_CORNER, "corner_block", LEGIBLE_CORNER, LEGIBLE_CORNER),
+            whole_texture(
+                TL_BACKDROP,
+                "backdrop_block",
+                LEGIBLE_BACKDROP[0],
+                LEGIBLE_BACKDROP[1]
+            ),
+        ]),
+    )
+}
+
+/// The payloads `legible` and `legible:flat` both need.
+///
+/// One per texture record and in the same order, each a flat colour: a block
+/// fills its rectangle, a disc fills the ellipse inscribed in it and is
+/// transparent outside.
+pub fn legible_payloads() -> Vec<(u64, Vec<u8>)> {
+    let side = LEGIBLE_SIDE as u32;
+    let corner = LEGIBLE_CORNER as u32;
+    vec![
+        (TL_CYAN, crate::image::block_payload(side, side, CYAN)),
+        (TL_YELLOW, crate::image::block_payload(side, side, YELLOW)),
+        (TL_MAGENTA, crate::image::block_payload(side, side, MAGENTA)),
+        (TL_RED_DISC, crate::image::disc_payload(side, side, RED)),
+        (TL_BLUE_DISC, crate::image::disc_payload(side, side, BLUE)),
+        (TL_BLUE, crate::image::block_payload(side, side, BLUE)),
+        (
+            TL_CORNER,
+            crate::image::block_payload(corner, corner, WHITE),
+        ),
+        (
+            TL_BACKDROP,
+            crate::image::block_payload(
+                LEGIBLE_BACKDROP[0] as u32,
+                LEGIBLE_BACKDROP[1] as u32,
+                WHITE,
+            ),
+        ),
+    ]
+}

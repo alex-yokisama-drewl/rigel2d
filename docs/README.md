@@ -4,8 +4,11 @@ Every document in the project is listed here. If it is not on this list, it does
 see [documentation.md](documentation.md).
 
 **Status: the workspace builds and the push gates run; `rigel-format` carries production code,
-and `rigel-runtime` evaluates a puppet through stage 5 — the pass installs, drives, binds,
-composes and poses the tree, with physics and animation over time.** Requirements cover every area listed
+`rigel-runtime` evaluates a puppet through stage 5 — the pass installs, drives, binds, composes
+and poses the tree, with physics and animation over time — and **a puppet is drawn**: the render
+stage turns a posed tree into an explicit command stream that is counted with no device present,
+and `rigel-wgpu` submits it to a real one. A throwaway viewer puts a puppet in a window, and the
+first human gate has been answered against it.** Requirements cover every area listed
 below, with the gaps that gate the next subsystem recorded in [wip/plan.md](wip/plan.md), and
 technical design has settled the format, the evaluation pass, the deformation model, the scene,
 the runtime's boundaries and the stack. A phase plan exists in `docs/wip/`. The S0 spike's
@@ -96,6 +99,8 @@ written is Live's design around it.
 | [research/2026-11-27-physics-parameterisation.md](research/2026-11-27-physics-parameterisation.md) | What simulation constants should one physics node store? |
 | [research/2026-11-28-animation-dimensions.md](research/2026-11-28-animation-dimensions.md) | How many tracks does an animation drive, and how many keyframes does a track hold? |
 | [research/2026-12-05-stock-window-capture-and-the-tether.md](research/2026-12-05-stock-window-capture-and-the-tether.md) | Does a stock OBS window capture carry our alpha on Linux, and can the render window be made comfortable to live with? |
+| [research/2026-12-06-cubism-model.md](research/2026-12-06-cubism-model.md) | What does a Live2D Cubism model contain, feature by feature, and what of it has no home in our format? |
+| [research/2026-12-06-cubism-licensing.md](research/2026-12-06-cubism-licensing.md) | May a free, open-source tool that ships no Live2D code read `.moc3` and convert it? |
 
 `docs/wip/` is **empty between phases**, which is the normal state rather than a missing file.
 A `plan.md` exists only while a phase is in flight and a `<feature>.md` only on its own branch

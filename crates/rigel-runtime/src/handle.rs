@@ -49,3 +49,17 @@ pub struct AnimationHandle(pub(crate) usize);
 /// carries this instead.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ChannelHandle(pub(crate) usize);
+
+/// One **texture** the installed puppet carries.
+///
+/// A part *references* a texture and never owns one (`docs/vocabulary.md`), and
+/// several parts may reference the same one — which is why this is a handle of
+/// its own rather than something read off a part. *One bind per distinct
+/// texture* is measurable only because two parts sharing artwork yield the same
+/// handle here (`docs/runtime.md`, *Textures reach the GPU however the counters
+/// say*; `LOOP-2`).
+///
+/// Opaque, for the reason every handle in this module is: a handle carrying a
+/// public index is one somebody can write into a file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct TextureHandle(pub(crate) usize);

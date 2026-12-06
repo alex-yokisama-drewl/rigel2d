@@ -14,6 +14,12 @@
 //! not fail; it fails to compile, and a compile error asserts nothing. S2 and
 //! S2b took the same shape — see `git show 26d05dc`.
 //!
+//! **Stage 7 is declared and not built.** [`render`] names the command stream,
+//! the counters read from it and the backend boundary, derived from
+//! `docs/requirements/platform-acceptance.md` the same way and for the same
+//! reason: no render API existed at all, so one had to be named before an
+//! acceptance test could call it (`docs/wip/s5-render-stage.md`, task 2).
+//!
 //! **It is a contract**, and the tasks of `docs/wip/s4-evaluation-pass.md`
 //! implement it one at a time rather than inventing one. What is behind it
 //! today is the resolution, the posed tree's storage, **stages 1 to 6** and
@@ -56,7 +62,7 @@
 //! | 4 | Composition | Each node's own composed transform, and one accumulated deformation per node |
 //! | 5 | Tree transform | Each node's final transform, an affine matrix composed from its ancestors' |
 //! | 6 | Deformer evaluation | Each deformer's displacement, applied beneath it — see [`crate::deforming`] |
-//! | 7 | Render | The frame — **S5's, and nothing here produces it** |
+//! | 7 | Render | The frame — [`render`], a **declared surface** whose every body is `unimplemented!()` |
 //!
 //! [`Runtime::advance`] runs stages 1 to 6 and yields a [`Pose`].
 //!
@@ -90,6 +96,7 @@ mod influence;
 pub mod input;
 mod physics;
 pub mod pose;
+pub mod render;
 mod resolve;
 pub mod runtime;
 mod tree;
@@ -97,7 +104,9 @@ mod tree;
 pub use clamp::{ClampPrediction, ClampReport, ClampState, predicted_clamps};
 pub use composing::{compose_opacity, opacity_factor};
 pub use counters::Counters;
+pub use handle::TextureHandle;
 pub use handle::{AnimationHandle, ChannelHandle, NodeHandle, ParameterHandle};
 pub use input::{InputRefused, SceneEvent, Timestep};
-pub use pose::{AccumulatedTransform, Pose, PosedTransform};
+pub use pose::{AccumulatedTransform, Pose, PosedTransform, PosedTree};
+pub use render::{Framing, PreparedPuppet, RenderStage};
 pub use runtime::{Embedding, Runtime};

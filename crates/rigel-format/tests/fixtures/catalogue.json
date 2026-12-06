@@ -62,6 +62,102 @@
     },
     {
       "expect": "accepted",
+      "file": "y-pair.rigel2d",
+      "name": "y-pair",
+      "note": "two parts with identical meshes, one translated from the other by a positive y in puppet space"
+    },
+    {
+      "expect": "accepted",
+      "file": "transform-chain.rigel2d",
+      "name": "transform-chain",
+      "note": "a rotated, non-uniformly scaled parent over a translated, rotated child, chosen so that the two multiplication orders and a transposed linear part each differ"
+    },
+    {
+      "expect": "accepted",
+      "file": "textures-few.rigel2d",
+      "name": "textures-few",
+      "note": "equal part counts, equal meshes and an equal tree, differing only in how many distinct textures the parts reference"
+    },
+    {
+      "expect": "accepted",
+      "file": "textures-many.rigel2d",
+      "name": "textures-many",
+      "note": "equal part counts, equal meshes and an equal tree, differing only in how many distinct textures the parts reference"
+    },
+    {
+      "expect": "accepted",
+      "file": "masked.rigel2d",
+      "name": "masked",
+      "note": "a part masked by a second whose evaluated geometry moves while its rest geometry does not, with a third unmasked part over the same extent as a control"
+    },
+    {
+      "expect": "accepted",
+      "file": "masked.reference-removed.rigel2d",
+      "name": "masked:reference-removed",
+      "note": "`masked` with the mask reference deleted and nothing else changed"
+    },
+    {
+      "expect": "accepted",
+      "file": "masked.many-parts.rigel2d",
+      "name": "masked:many-parts",
+      "note": "`masked` with many more parts and the same single masked node"
+    },
+    {
+      "expect": "accepted",
+      "file": "grouped.rigel2d",
+      "name": "grouped",
+      "note": "a composite whose opacity is the only reason it is not flattened, driven to exactly one, over two overlapping opaque parts"
+    },
+    {
+      "expect": "accepted",
+      "file": "grouped.flat.rigel2d",
+      "name": "grouped:flat",
+      "note": "the same two parts and the same overlap with no composite, each carrying the group's opacity instead"
+    },
+    {
+      "expect": "accepted",
+      "file": "masked.composite.rigel2d",
+      "name": "masked:composite",
+      "note": "a composite masked by one part, holding two overlapping opaque parts"
+    },
+    {
+      "expect": "accepted",
+      "file": "masked.members.rigel2d",
+      "name": "masked:members",
+      "note": "the same mask applied to each member of the group separately, the composite carrying none"
+    },
+    {
+      "expect": "accepted",
+      "file": "render-variety.rigel2d",
+      "name": "render-variety",
+      "note": "a composite inside a composite, a masked part inside the inner one, every blend mode, a driven opacity, two parts sharing a texture, an inert deformer and a composed transform that overflows"
+    },
+    {
+      "expect": "accepted",
+      "file": "masked.two.rigel2d",
+      "name": "masked:two",
+      "note": "a node carrying two masks whose hard-edged regions overlap partially, with four committed sample points"
+    },
+    {
+      "expect": "accepted",
+      "file": "masked.inverted.rigel2d",
+      "name": "masked:inverted",
+      "note": "`masked:two` with one of its two masks inverted and nothing else changed"
+    },
+    {
+      "expect": "accepted",
+      "file": "legible.rigel2d",
+      "name": "legible",
+      "note": "every part a flat colour and a plain shape, in three clusters a person can name: a cascade whose order is visible, a disc restricted to a mask beside one restricted to that mask's complement, and two overlapping members of a composite at half opacity over an opaque backdrop"
+    },
+    {
+      "expect": "accepted",
+      "file": "legible.flat.rigel2d",
+      "name": "legible:flat",
+      "note": "`legible` with the composite gone and its opacity carried by each of the two members instead, which is the one structural difference the group cluster is read for"
+    },
+    {
+      "expect": "accepted",
       "file": "rigged.future-minor.rigel2d",
       "name": "rigged:future-minor",
       "note": "a later minor version, licensing an unmarked core field, an unknown node kind and an unfamiliar enumerated value"

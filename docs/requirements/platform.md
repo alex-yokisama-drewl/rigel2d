@@ -324,13 +324,15 @@ recorded half gates nothing.
 without a GPU present. This is a requirement on the runtime's design and not an afterthought: it
 is what lets hosted CI, which has no real GPU, assert the things that cause the timing problems.
 
-| Counted per frame | Counted per operation |
-|---|---|
-| Draw calls, state changes, offscreen passes | Puppet load steps and bytes read |
-| Vertices deformed, binding evaluations | Bytes written per save |
-| Bytes uploaded, estimated shaded pixels | Bytes retained per undo step |
-| Heap allocations, GPU resource creations | Peak bytes during PSD import |
-| Name resolutions — must be zero | |
+**Grouped by what has to be present to count it**, because that is what decides where each one
+can be asserted — and grouping them by *when* they are counted hid that two of them are not the
+runtime's at all.
+
+| Counted from | Needs | Per frame | Per operation |
+|---|---|---|---|
+| The **command stream** | Nothing — no backend, no device | Draw calls, state changes, offscreen passes, estimated shaded pixels, vertices deformed, binding evaluations, name resolutions (**must be zero**) | Puppet load steps and bytes read |
+| The **backend** | A backend in the process; **never a real GPU** — the noop device closes this | GPU resource creations, bytes uploaded | Bytes written per save |
+| The **test binary's global allocator** | A binary that registers one. `#[global_allocator]` is a property of a binary and **the runtime must not know one exists** | Heap allocations | Bytes retained per undo step, peak bytes during PSD import |
 
 Each counter has a ceiling in a **committed baseline file**. CI fails on any counter above its
 baseline unless the baseline changes in the same commit with a stated reason. This is the

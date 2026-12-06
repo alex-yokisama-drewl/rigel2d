@@ -189,7 +189,8 @@ fi
 
 # ---------------------------------------------------------- fixture catalogue completeness
 # Every fixture the builder produces has a row in puppet-acceptance.md's catalogue, or in
-# deformation-acceptance.md's. Reported by four separate tasks before this check existed, which
+# deformation-acceptance.md's, or in platform-acceptance.md's — the third was added when the
+# render corpus landed, and its absence is why those fixtures were invisible to this walk. Reported by four separate tasks before this check existed, which
 # is what "a bug found twice is a process failure" means in docs/testing.md: the corpus grows
 # every task and nothing made the prose keep up.
 section "Fixture catalogue"
@@ -206,7 +207,8 @@ else
     # shorthand the criteria tables use (`:part-with-child`). Both count.
     short=":${name#*:}"
     found=0
-    for doc in docs/requirements/puppet-acceptance.md docs/requirements/deformation-acceptance.md; do
+    for doc in docs/requirements/puppet-acceptance.md docs/requirements/deformation-acceptance.md \
+               docs/requirements/platform-acceptance.md; do
       [ -f "$doc" ] || continue
       if grep -qF "\`$name\`" "$doc" 2>/dev/null; then found=1; break; fi
       if [ "$short" != ":$name" ] && grep -qF "\`$short\`" "$doc" 2>/dev/null; then found=1; break; fi

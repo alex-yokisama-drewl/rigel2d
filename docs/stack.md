@@ -46,6 +46,16 @@ of it is a set of conditions:
   values still reach the surface unencoded — the colour space only tells the compositor how to
   read them — but anyone carrying over the older two-field mental model will miss it.
 
+  **What it is pinned to: `Bgra8Unorm`, with the colour space stated rather than inherited.** The
+  value is the one the spike ran under; what the pin buys is that it is *stated*, so no wgpu
+  default can move it. **It is not a claim that our values are sRGB-encoded** — they are linear
+  and premultiplied ([decisions.md](decisions.md)), and the colour space only tells the
+  compositor how to read them. **The desktop path's colour correctness is therefore unmeasured**,
+  which is the compositor row that has been Studio's since the spike: a capture route is handed
+  our buffer, while a compositor blends it against a background we never see. Settled 2026-12-05,
+  and the one place to change it is the surface requirements the runtime refuses a surface
+  against.
+
 **What is affected is the editor's preview on Windows**, which cannot be transparent on the
 desktop. That is a platform difference in Studio and it is not yet designed for; it belongs to
 the Studio cycle.
@@ -107,7 +117,8 @@ carries the mechanism that worked and what Windows would do differently.
 | Crate | Owns |
 |---|---|
 | `rigel-format` | Parsing, validation, canonical writing. No GPU, no window, no toolkit |
-| `rigel-runtime` | Evaluation and render, on `rigel-format`. See [runtime.md](runtime.md) |
+| `rigel-runtime` | Evaluation and the render stage, on `rigel-format`. **Names no graphics library** — it produces a command stream and the counters read from it, which is what lets CI count a frame with no device. See [runtime.md](runtime.md) |
+| `rigel-wgpu` | The `Backend` implementation: the device, texture upload, pipelines, and submission of a recorded frame. **The only crate that names wgpu**, which is what keeps the sentence above true of what is *linked* and not merely of what is called — `scripts/no-backend-in-the-runtime.sh` is the gate on it |
 | `rigel-studio` | The editor |
 | `rigel-live` | The player |
 
@@ -144,6 +155,19 @@ cargo run -p rigel-studio
 cargo run -p rigel-live
 ```
 
+**To see a puppet actually drawn**, before either application does anything:
+
+```
+cargo run -p rigel-wgpu --example viewer -- [<puppet file>]
+```
+
+A decoration-free window, defaulting to the `rigged` fixture, Escape to close. It is scaffolding
+that Studio and Live delete, and it exists for the human gates. **It will look dark on an X11
+desktop, and that is correct** — the frame is linear light and a desktop compositor reads encoded
+values, which [runtime.md](runtime.md) *The frame has one convention* names as the one consumer
+the conversion cannot reach. Nothing in it converts, because the point of looking is to see what
+Live will emit.
+
 rustup installs the pinned toolchain itself on the first `cargo` command, so no version is named
 here and none goes stale.
 
@@ -155,9 +179,10 @@ runs `cargo`. The container has no `sudo`, so the walk supplied a shim that exec
 and the text above ran unmodified.
 
 **That package list is a floor and it will grow.** It was established against a workspace whose
-crates have no dependencies at all. The Wayland or X11 development headers and the Vulkan loader
-are pulled in by the windowing and GPU dependencies, which do not exist yet; whichever subsystem
-adds them establishes their packages the same way and extends the list here.
+crates had no dependencies at all, and **the bare-container walk has not been repeated since**
+`rigel-wgpu` took wgpu and winit. The Wayland or X11 development headers and the Vulkan loader
+are pulled in by those dependencies, so the list may already be short; whoever repeats the walk
+establishes the packages the same way and extends the list here.
 
 **A container is not a desktop.** The walk establishes that the build and these commands work
 from nothing. It says nothing about a display server, a GPU driver or a compositor — which is
@@ -225,12 +250,12 @@ check under a required name.
 | 2 | `cargo test --workspace --locked` — unit and acceptance tests, and the structural UI assertions — run through `scripts/test-record.sh`, then `scripts/tests-ran.sh`, `scripts/fixtures-check.sh` and `scripts/workloads-check.sh` |
 | 3 | The per-frame counters against their committed baseline, on the reference and stress puppets |
 | 4 | `scripts/docs-check.sh` |
-| 5 | `scripts/no-outbound.sh` over our own code, `scripts/locked-graph.sh` over the dependency graph, `scripts/actions-pinned.sh` over the workflow files, `scripts/allocation-bounded.sh` over the decoding path |
+| 5 | `scripts/no-outbound.sh` over our own code, `scripts/locked-graph.sh` over the dependency graph, `scripts/actions-pinned.sh` over the workflow files, `scripts/allocation-bounded.sh` over the decoding path, `scripts/no-backend-in-the-runtime.sh` and `scripts/recording-only-through-begin-frame.sh` over the render stage |
 
 Gate 3 is the one that carries the frame budget, and it runs without a GPU — see
 [runtime.md](runtime.md#counters-are-the-requirement-proposed). **It is not wired**, and the
-reason does not depend on schedule: it has no subject until the runtime produces a command stream
-and a committed counter baseline exists to compare against. The others run. Gates 1, 2, 4 and 5
+reason does not depend on schedule: the runtime produces a command stream, but no committed
+counter baseline exists yet to compare against. The others run. Gates 1, 2, 4 and 5
 run on Linux; the build is additionally exercised on Windows and on a hosted macOS runner, which
 can say that it builds and that structural assertions pass and nothing more
 ([platform.md](requirements/platform.md) is explicit that no stronger macOS claim is founded).
@@ -258,6 +283,14 @@ somebody else's repository and one `@v4` would otherwise pass every gate here.
 no load limit checked on that length first — the check
 [security.md](concerns/security.md) had described for two subsystems without implementing, and
 which found an unbounded reservation on its first run.
+`scripts/no-backend-in-the-runtime.sh` refuses a `Backend` held anywhere in `rigel-runtime` that
+a non-test path can reach, which is the code half of `WARM-4` and `WARM-5`
+([platform-acceptance.md](requirements/platform-acceptance.md)): both criteria are orderings the
+host application issues, so a test has to sequence the calls itself and can only show that the
+surface permits the required order — where a crate that holds no backend cannot call one from a
+frame at all. `scripts/recording-only-through-begin-frame.sh` compiles, from outside the crate,
+the shapes that would record into a frame other than through what `begin_frame` returns, and
+requires each to fail for the error it was written for — the code half of `SURF-7`.
 
 **Each of these self-tests before it scans.** A lint that has never been seen to fail is not
 known to work, and this set has already produced one that could not: an awk reserved word made

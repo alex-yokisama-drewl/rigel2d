@@ -1,0 +1,70 @@
+[package]
+name = "rigel-wgpu"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+rigel-format.workspace = true
+rigel-runtime.workspace = true
+
+wgpu = { version = "30.0.2", default-features = false, features = [
+    "std",
+    "parking_lot",
+    "wgsl",
+    "noop",
+    "vulkan",
+    "gles",
+    "dx12",
+    "metal",
+] }
+png = { version = "0.18.0", default-features = false }
+
+[dev-dependencies]
+# The reference and the stress workloads are generated rather than committed,
+# which is what `WARM-1` is asserted over here.
+rigel-workload = { path = "../rigel-workload" }
+# The fixture catalogue is JSON, and this is the version every other suite in
+# the workspace locks, so the graph gains nothing.
+serde_json = "1.0.154"
+# `tests/adapter.rs` copies the offscreen target back to the host, which is
+# wgpu's API rather than this crate's. Same version and features as above, so
+# the locked graph gains nothing.
+wgpu = { version = "30.0.2", default-features = false, features = [
+    "std",
+    "parking_lot",
+    "wgsl",
+    "noop",
+    "vulkan",
+    "gles",
+    "dx12",
+    "metal",
+] }
+
+# **The throwaway viewer's window, and nothing else's.** A dev-dependency
+# because the viewer is scaffolding that Studio and Live delete
+# (`docs/wip/s5-render-stage.md`, task 10): nothing this crate ships names a
+# windowing library, and the runtime is handed a surface rather than owning one
+# (`docs/runtime.md`, *The render surface boundary*).
+#
+# Default features off, and the two that are dropped are dropped on purpose:
+# `wayland-csd-adwaita` draws client-side decorations, which a decoration-free
+# window has none of and which would put a toolkit's font rasteriser in the
+# graph `scripts/locked-graph.sh` reads.
+winit = { version = "0.30.13", default-features = false, features = [
+    "rwh_06",
+    "x11",
+    "wayland",
+    "wayland-dlopen",
+] }
+
+# The viewer carries unit tests over the two things it decides for itself —
+# what it asks the window system for, and the framing it supplies — and over
+# its resize path, which is what keeps a frame from being refused. `test = true`
+# is what makes `cargo test --workspace` run them; without it they would
+# compile and never be checked, which reads exactly like a passing suite.
+[[example]]
+name = "viewer"
+test = true

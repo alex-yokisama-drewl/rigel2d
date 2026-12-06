@@ -154,16 +154,40 @@ rules rather than merely numbers:
 
 - **Name resolutions must be zero.** Identifiers resolve to handles once, at install and at source
   connection. A non-zero count is a defect, not a regression.
+**Some counted quantities need a definition before any figure means anything**, and they
+are here rather than in [platform.md](requirements/platform.md) because what a quantity *is*
+follows from how the stream is built. Each is written so a fixture's expected count can be derived
+**by hand**, which is what stops a ceiling from enshrining whatever the first build happened to
+count.
+
+| Quantity | Counts |
+|---|---|
+| **State changes** | Taking a frame's draws in stream order, each of the **pipeline**, the **bound texture** and the **render target** that differs from the preceding draw's; the first draw of a frame counts all three. **Compositing an offscreen pass back is a draw** for this and for the draw-call counter — it binds a pipeline, a texture and a target exactly as any other does, and a counter that omitted it would fall as a rig moved work into composites, which is the direction the budget most needs to see. A run of draws sharing a pipeline and a texture therefore costs nothing, and interleaving two textures costs one per draw — which is what makes *one bind per distinct texture* a measurable claim rather than a hope |
+| **Estimated shaded pixels** | Per draw, the area in target pixels of the axis-aligned bounding box of the geometry it submits, after the transform that places it — **plus an offscreen target's used region, once, when that pass is composited back** — *used* meaning the bounding box of what was drawn into it, not the extent it was allocated at, so the figure follows the work rather than an allocation strategy. It is an estimate and says so: an exact per-triangle area would cost more to compute than the draw it describes, and the figure's job is to move with the work rather than to be true |
+| **GPU resource creations** | Every **durable** device object a backend creates: a texture, a buffer, a sampler, a bind group, a pipeline, an offscreen target. **A command encoder and its command buffer are not durable and are not counted** — a backend must make one per submission and no design avoids it, so a counter including them would make zero unreachable and [I5](invariants.md) unassertable. The test is whether the object outlives the submission that used it; what the invariant forbids is first-use work that stalls a frame, which is the durable kind |
+| **Puppet load steps** | One unit of work on the path from file to puppet: an archive entry read, a payload decoded, or an entity constructed — a node, texture, parameter, binding, animation, track or mask. **Install derivations are not load steps**; install is bounded separately, by `Basis::Work`. The list is exhaustive, and work added to the load path without a line here is the defect this definition exists to make visible |
+
+**Why an offscreen pass contributes its target's area.** Offscreen passes are the dominant cost on
+the reference machine's integrated graphics. An estimate counting only the draws inside a pass
+would understate precisely what the budget exists to bound, and would *fall* as a rig moved work
+into composites.
+
 - **GPU resource creations must be zero from the first presented frame onward.** This is
   [I5](invariants.md), and it is asserted as *no first-use work*: every render state any puppet
   can reach is prepared during load.
 
-The last one has a sharp edge worth stating. *Every state a puppet can reach* means every
-combination of blend mode, mask and composite the loaded puppet actually uses — enumerated from
-the puppet during load, not discovered when a parameter first moves far enough to show a part
-that was hidden. A puppet whose rarely-used expression needs a pipeline nobody compiled is
-exactly the hitch I5 exists to prevent, and it appears minutes into a stream rather than at
-load.
+That rule has a sharp edge worth stating. *Every state a puppet can reach* means every
+combination of blend mode, mask and composite the loaded puppet actually uses, **enumerated from
+the puppet during load** rather than discovered when something first needs it.
+
+**Two decisions on 2026-12-05 made that obligation easier to keep and easier to catch**, and the
+example this paragraph used to carry is now unreachable. With [nothing
+culled](evaluation.md#7-render-proposed) and a composite flattened at install or never, every
+configuration the puppet can reach **is reached on the first presented frame** — so there is no
+rarely-used expression that first needs a pipeline minutes into a stream. The rule is unchanged
+and the guarantee is stronger: a build that prepares lazily now hitches on frame one, where a
+test sees it, instead of on a frame nobody is measuring. What the warm-up still has to do, and
+what no other rule covers, is prepare the set **before** that frame rather than during it.
 
 ## Textures reach the GPU however the counters say **[proposed]**
 
@@ -176,6 +200,17 @@ by measurement costs nothing.
 
 ## The render surface boundary **[proposed]**
 
+**Puppet space reaches the surface through a transform the application supplies**, together with
+the extent it is drawing into. The runtime owns no camera: it does not decide where the origin
+sits, what part of the puppet is visible, or how a pan or a zoom works. Settled 2026-12-05.
+
+**Because framing is a product decision, and the runtime is embedded in two applications that
+frame differently.** [scene.md](scene.md) already makes *where each puppet sits* Live's, and
+Studio's viewport is its own; a camera inside the library would put one answer inside both. It
+also makes the mapping **data rather than convention**, which is what lets a test assert that a
+known puppet point lands on a known surface point — without it, every structural assertion about
+a frame passes unchanged if the puppet renders upside down.
+
 The runtime draws puppet content and nothing else, into a surface it is handed. It has no
 capability to draw anything else — that is the runtime's half of making [I2](invariants.md)
 structural rather than observed. The other half is that the window itself belongs to no UI
@@ -183,6 +218,61 @@ toolkit, which is [stack.md](stack.md)'s and not restated here.
 
 Studio's gizmos are drawn by Studio, outside the render surface, over a viewport that contains
 the same rendered content Live would produce.
+
+**A non-finite framing transform is refused, and the frame is not begun.** Settled 2026-12-05.
+The evaluation pass guarantees finite vertices, so a transform the application supplies is the
+only remaining route by which a non-finite value can reach a command. The runtime neither trusts
+one nor substitutes an identity for it: a substitution would present the puppet at a framing
+nobody asked for, silently, which is a rule invented rather than a rule followed — the same
+objection this document makes to a fallback surface format.
+
+Two things are at stake, and the second is the one that is easy to miss:
+
+- **[I2](invariants.md).** A non-finite transform places every vertex nowhere, and what reaches
+  the render surface on that path is not rendered puppet content.
+- **It poisons the counters, and a NaN poisons them silently.** The bounding box an offscreen
+  target's *used region* is defined over accumulates placed vertices, so a non-finite framing
+  makes that box non-finite. *Estimated shaded pixels* is an integer taken from it, and **the
+  cast saturates**: a NaN becomes **zero** and an infinity becomes the integer's maximum. So the
+  two cases are not symmetric and the dangerous one is the NaN — it reports *nothing was shaded*,
+  every ceiling holds, and a reader sees a healthy figure rather than a poisoned one. The
+  infinity fails loudly and is the harmless case. A counter gate built to catch growth therefore
+  passes rather than fails exactly where it is least able to notice.
+
+**A refusal costs the application a frame, never the one on screen.** Nothing is cleared and the
+frame number does not advance, so what was last recorded stays whole and presentable. That is
+[I4](invariants.md)'s shape applied to a frame rather than to a load, and for the same reason:
+what is already displayed is rendered puppet content, and something that cannot be recorded
+correctly must not replace it.
+
+**And a frame cannot be recorded into except through what beginning it returns**, which is what
+makes the paragraph above true of every caller rather than of a careful one. Stated as behaviour
+alone it was satisfiable by a refusal nobody read, and that is not a hypothetical: while
+recording was a second call on the stage, a discarded refusal followed by an ordinary recording
+**appended to the frame that was supposed to stay whole** — six commands became twelve on the
+reference rig — under a version of this paragraph that was already written and already correct.
+So the rule is structural: beginning a frame yields the only thing that can record into one, and
+it borrows the stage, so it cannot be kept across a later refusal and used again. A build that
+simplifies back to a bare refusal passes every behavioural test in the suite, which is why
+`SURF-7` is a script and why this sentence is here rather than only in the code.
+
+**A frame number frozen by repeated refusals is the application failing, not an error state of
+the runtime's**, so it does not contradict *a frozen stream and a wrong stream are different
+failures*. The framing is a value the application computed and handed in; the runtime holds no
+error state, raises no dialog and keeps the last good frame presentable. A build whose framing is
+non-finite every frame has a bug in its own arithmetic, and the counter standing still is how
+that becomes visible rather than something the runtime should paper over.
+
+**Keeping the last finite framing was considered and rejected.** It is not open to the objection
+that a substituted identity is — that framing is one somebody did ask for — and it would keep the
+stream moving. It is still wrong, because the runtime would then hold framing state across
+frames, which is a camera by another name, and a camera inside a library embedded in two
+applications that frame differently is what this whole section exists to prevent.
+
+**The extent is not checked with it**, and that question is not settled here. A zero dimension
+poisons nothing. It does not make the frame empty, though — nothing is culled, so the stream
+still carries every draw and still reports shaded pixels for geometry placed outside the
+surface.
 
 ## The input boundary **[proposed]**
 
@@ -220,8 +310,9 @@ invariants are for cliffs.
 and compiles shaders when asked, which is why it satisfies [I5](invariants.md) at all — but it
 creates render passes and framebuffers lazily, on first use, which lands inside the frame loop
 on the first frame that reaches a given configuration. They are cheap metadata objects and not
-shader compiles, and a non-zero resource-creation counter from the first presented frame onward is still I5 violated
-as stated. So the load path must begin every attachment-and-load-op configuration the loaded
-puppet can reach, and *every state a puppet can reach* has the sharp edge named above: it is
-enumerated from puppet data, not discovered when a parameter first moves far enough to reveal a
-part that was hidden.
+shader compiles, and they are **not** counted as GPU resource creations, which the definition
+table above owns; the warm-up still has to begin every attachment-and-load-op configuration the
+loaded puppet can reach, and the pipelines-prepared count is where that shows. So the load path
+must begin every such configuration, and *every state a puppet can reach* has the sharp edge
+named above: it is enumerated from puppet data **before** the first presented frame, not
+discovered by the frames that reach it.

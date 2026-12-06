@@ -688,7 +688,7 @@ read off a build.
 ## T. Opacity, blend mode and masks are stored data **[proposed]**
 
 Traces to [A part carries an opacity and a blend mode](puppet.md#a-part-carries-an-opacity-and-a-blend-mode-decided)
-and [A mask restricts a node by another part's evaluated geometry](puppet.md#a-mask-restricts-a-node-by-another-parts-evaluated-geometry-decided),
+and [A mask restricts a node by another part's evaluated geometry and its artwork's alpha](puppet.md#a-mask-restricts-a-node-by-another-parts-evaluated-geometry-and-its-artworks-alpha-decided),
 both `[decided]`, and to the stored form those produced at minor **3.2** —
 [Opacity and blend mode](../format.md#opacity-and-blend-mode-proposed) and
 [Masks](../format.md#masks-proposed).

@@ -1840,3 +1840,341 @@ fn the_sparse_grid_fixture_is_sparse_and_its_three_answers_differ() {
         }
     }
 }
+
+// ------------------------------------------------- `legible`, read as a picture
+
+/// The axis-aligned box a part occupies in puppet space.
+///
+/// Every part in `legible` carries an unrotated, unit-scaled transform, so the
+/// box is the translation plus the mesh's own extent and nothing composes.
+fn part_box(puppet: &Value, id: u64) -> ([f64; 2], [f64; 2]) {
+    let part = node_by_id(puppet, id);
+    let at = &part["transform"]["translation"];
+    assert_eq!(
+        part["transform"]["rotation"].as_f64(),
+        Some(0.0),
+        "node {id} is rotated, so its box is not its mesh's"
+    );
+    assert_eq!(
+        part["transform"]["scale"],
+        json!([1.0, 1.0]),
+        "node {id} is scaled, so its box is not its mesh's"
+    );
+    let origin = [
+        at[0].as_f64().expect("a translation is numeric"),
+        at[1].as_f64().expect("a translation is numeric"),
+    ];
+    let mut min = [f64::INFINITY; 2];
+    let mut max = [f64::NEG_INFINITY; 2];
+    for vertex in array(&part["mesh"], "vertices") {
+        for axis in 0..2 {
+            let value = origin[axis] + vertex[axis].as_f64().expect("a vertex is numeric");
+            min[axis] = min[axis].min(value);
+            max[axis] = max[axis].max(value);
+        }
+    }
+    (min, max)
+}
+
+fn overlaps(a: ([f64; 2], [f64; 2]), b: ([f64; 2], [f64; 2])) -> bool {
+    (0..2).all(|axis| a.0[axis] < b.1[axis] && b.0[axis] < a.1[axis])
+}
+
+/// Every texel of a payload, as RGBA8.
+fn decoded(payload: &[u8]) -> (u32, u32, Vec<u8>) {
+    let decoder = png::Decoder::new(Cursor::new(payload));
+    let mut reader = decoder.read_info().expect("a payload is a readable PNG");
+    let mut pixels = vec![0u8; reader.output_buffer_size().expect("a bounded buffer")];
+    let info = reader.next_frame(&mut pixels).expect("a payload decodes");
+    assert_eq!(info.color_type, png::ColorType::Rgba);
+    pixels.truncate(info.buffer_size());
+    (info.width, info.height, pixels)
+}
+
+/// Each payload `legible` carries is **one colour**, which is the whole of why
+/// the fixture exists.
+///
+/// The corpus's other payloads are a checkerboard whose red and green ramp
+/// with position, so two parts are told apart by reading a texel's value — and
+/// a person looking at a capture cannot. Asserted over the payload rather than
+/// the builder's argument so that a shape function that tinted its edge, or an
+/// encoder that resampled, is caught here rather than at the gate.
+#[test]
+fn every_legible_payload_carries_exactly_one_colour() {
+    for (id, payload) in puppet::legible_payloads() {
+        let (width, height, pixels) = decoded(&payload);
+        let mut seen: BTreeSet<[u8; 3]> = BTreeSet::new();
+        for texel in pixels.chunks_exact(4) {
+            if texel[3] == 0 {
+                continue;
+            }
+            seen.insert([texel[0], texel[1], texel[2]]);
+        }
+        assert_eq!(
+            seen.len(),
+            1,
+            "texture {id} carries {} colours, so a person cannot name it",
+            seen.len()
+        );
+        let colour = *seen.iter().next().unwrap();
+        for channel in colour {
+            // The viewer presents linear light that the desktop reads as
+            // encoded, which moves every value but these two.
+            assert!(
+                channel == 0 || channel == 255,
+                "texture {id} carries {channel}, which the capture route will shift"
+            );
+        }
+        assert_eq!(pixels.len() as u32, width * height * 4);
+    }
+}
+
+/// A disc payload is a shape: opaque at the centre, absent at the corners, and
+/// partly covered at its edge.
+#[test]
+fn a_disc_payload_is_round() {
+    let side = LEGIBLE_SIDE as u32;
+    let payload = crate::image::disc_payload(side, side, RED);
+    let (width, height, pixels) = decoded(&payload);
+    let alpha_at = |x: u32, y: u32| pixels[((y * width + x) * 4 + 3) as usize];
+
+    assert_eq!(alpha_at(width / 2, height / 2), 255, "the centre is filled");
+    for corner in [
+        (0, 0),
+        (width - 1, 0),
+        (0, height - 1),
+        (width - 1, height - 1),
+    ] {
+        assert_eq!(
+            alpha_at(corner.0, corner.1),
+            0,
+            "a corner of a disc's crop is outside the shape"
+        );
+    }
+    // Analytically covered rather than thresholded: without it the shape reads
+    // as a staircase at the magnification the viewer uses.
+    assert!(
+        pixels
+            .chunks_exact(4)
+            .any(|texel| texel[3] > 0 && texel[3] < 255),
+        "no texel is partly covered, so the edge is hard"
+    );
+}
+
+/// A block payload fills its whole rectangle.
+#[test]
+fn a_block_payload_is_opaque_everywhere() {
+    let payload = crate::image::block_payload(LEGIBLE_BACKDROP[0] as u32, 4, WHITE);
+    let (_, _, pixels) = decoded(&payload);
+    assert!(pixels.chunks_exact(4).all(|texel| texel[3] == 255));
+}
+
+/// No two parts a person has to tell apart share a texture.
+///
+/// This is the defect the fixture was built against, stated as an assertion:
+/// `rigged` draws `hair`, `hair_highlight` and `hair_back` from **one**
+/// texture at nearly one position, so the gate that turns on their order
+/// cannot be answered by looking. The deliberate share is `middle` and
+/// `under`, which are in different clusters and never touch.
+#[test]
+fn legible_gives_each_part_a_texture_of_its_own_within_its_cluster() {
+    let puppet = parsed("legible");
+    for cluster in [
+        vec![NL_BACK, NL_MIDDLE, NL_FRONT],
+        vec![NL_RESTRICTED, NL_COMPLEMENT],
+        vec![NL_BACKDROP, NL_UNDER, NL_OVER],
+    ] {
+        let textures: BTreeSet<u64> = cluster
+            .iter()
+            .map(|id| {
+                node_by_id(&puppet, *id)["texture"]
+                    .as_u64()
+                    .expect("a part names a texture")
+            })
+            .collect();
+        assert_eq!(
+            textures.len(),
+            cluster.len(),
+            "two parts of one cluster draw the same picture: {cluster:?}"
+        );
+    }
+    assert_eq!(
+        node_by_id(&puppet, NL_MIDDLE)["texture"],
+        node_by_id(&puppet, NL_UNDER)["texture"],
+        "the one deliberate share has gone, and with it the case for two parts to one texture"
+    );
+}
+
+/// The layout holds the tension the fixture exists to resolve: overlapped
+/// enough inside a cluster that order is observable, separated enough between
+/// clusters that a part is identified on its own.
+#[test]
+fn legible_overlaps_within_a_cluster_and_nowhere_else() {
+    let puppet = parsed("legible");
+    let at = |id| part_box(&puppet, id);
+
+    // Within the draw-order cascade: each square covers a corner of the one
+    // before it, and the first and the last do not touch — so every overlap in
+    // that cluster is one bluish colour against one yellowish one.
+    assert!(overlaps(at(NL_BACK), at(NL_MIDDLE)));
+    assert!(overlaps(at(NL_MIDDLE), at(NL_FRONT)));
+    assert!(!overlaps(at(NL_BACK), at(NL_FRONT)));
+
+    // Within the group: `over` lies partly on `under` and partly on the
+    // backdrop alone, which is what puts the whole comparison inside one
+    // square.
+    assert!(overlaps(at(NL_UNDER), at(NL_OVER)));
+    assert!(
+        at(NL_OVER).1[0] > at(NL_UNDER).1[0],
+        "`over` reaches past `under`"
+    );
+    for member in [NL_UNDER, NL_OVER] {
+        let (member_min, member_max) = at(member);
+        let (backdrop_min, backdrop_max) = at(NL_BACKDROP);
+        for axis in 0..2 {
+            assert!(
+                backdrop_min[axis] < member_min[axis] && member_max[axis] < backdrop_max[axis],
+                "a group member reaches past the backdrop, so part of the overlap is composed \
+                 over whatever a viewer shows for transparency"
+            );
+        }
+    }
+
+    // Between clusters: nothing from one touches anything from another.
+    let clusters = [
+        vec![NL_BACK, NL_MIDDLE, NL_FRONT],
+        vec![NL_RESTRICTED, NL_COMPLEMENT],
+        vec![NL_BACKDROP, NL_UNDER, NL_OVER],
+    ];
+    for (first, second) in [(0, 1), (0, 2), (1, 2)] {
+        for a in &clusters[first] {
+            for b in &clusters[second] {
+                assert!(!overlaps(at(*a), at(*b)), "clusters touch at {a} and {b}");
+            }
+        }
+    }
+    assert!(
+        !overlaps(at(NL_RESTRICTED), at(NL_COMPLEMENT)),
+        "the two discs touch, so neither shape can be read on its own"
+    );
+}
+
+/// The two mask entries differ in `invert` and in nothing else, and each mask
+/// covers a quarter of its own disc.
+///
+/// The complement is only obvious if the two masks are the same shape in the
+/// same place on their parts: a pair differing in position as well would leave
+/// a person comparing two unrelated pictures.
+#[test]
+fn legible_puts_one_mask_over_each_disc_and_inverts_exactly_one() {
+    let puppet = parsed("legible");
+    assert_eq!(
+        node_by_id(&puppet, NL_RESTRICTED)["masks"],
+        json!([{"source": NL_RESTRICTED_CORNER}])
+    );
+    assert_eq!(
+        node_by_id(&puppet, NL_COMPLEMENT)["masks"],
+        json!([{"invert": true, "source": NL_COMPLEMENT_CORNER}])
+    );
+
+    for (disc, mask) in [
+        (NL_RESTRICTED, NL_RESTRICTED_CORNER),
+        (NL_COMPLEMENT, NL_COMPLEMENT_CORNER),
+    ] {
+        assert_eq!(node_by_id(&puppet, mask)["kind"], "part");
+        let (disc_min, disc_max) = part_box(&puppet, disc);
+        let (mask_min, mask_max) = part_box(&puppet, mask);
+        assert_eq!(
+            mask_min, disc_min,
+            "a mask does not start at its disc's corner"
+        );
+        for axis in 0..2 {
+            assert_eq!(
+                mask_max[axis] - mask_min[axis],
+                (disc_max[axis] - disc_min[axis]) / 2.0,
+                "a mask is not a quarter of its disc's box"
+            );
+        }
+    }
+}
+
+/// `legible:flat` differs from `legible` in the composite and in nothing else.
+///
+/// The gate compares two pictures, so a second difference anywhere would make
+/// the comparison answer a question nobody asked.
+#[test]
+fn legible_flat_differs_from_legible_only_in_where_the_opacity_sits() {
+    let grouped = parsed("legible");
+    let flat = parsed("legible:flat");
+
+    assert_eq!(grouped["textures"], flat["textures"]);
+    assert!(
+        grouped.get("parameters").is_none(),
+        "a gate fixture is driven by nothing"
+    );
+    assert!(
+        grouped.get("bindings").is_none(),
+        "a gate fixture is driven by nothing"
+    );
+
+    let group = node_by_id(&grouped, NL_GROUP);
+    assert_eq!(group["kind"], "composite");
+    assert_eq!(group["opacity"].as_f64(), Some(LEGIBLE_GROUP_OPACITY));
+    assert!(
+        !array(&flat, "nodes")
+            .iter()
+            .any(|n| n["id"].as_u64() == Some(NL_GROUP)),
+        "`legible:flat` still carries the composite"
+    );
+
+    for member in [NL_UNDER, NL_OVER] {
+        let inside = node_by_id(&grouped, member);
+        let loose = node_by_id(&flat, member);
+        assert_eq!(inside["parent"].as_u64(), Some(NL_GROUP));
+        assert_eq!(loose["parent"].as_u64(), Some(NR_ROOT));
+        assert!(
+            inside.get("opacity").is_none(),
+            "a member of the group carries none"
+        );
+        assert_eq!(loose["opacity"].as_f64(), Some(LEGIBLE_GROUP_OPACITY));
+        assert_eq!(inside["transform"], loose["transform"]);
+        assert_eq!(inside["mesh"], loose["mesh"]);
+        assert_eq!(inside["texture"], loose["texture"]);
+    }
+
+    // Everything outside the group cluster is the same node.
+    for id in [
+        NL_BACK,
+        NL_MIDDLE,
+        NL_FRONT,
+        NL_RESTRICTED,
+        NL_RESTRICTED_CORNER,
+        NL_COMPLEMENT,
+        NL_COMPLEMENT_CORNER,
+        NL_BACKDROP,
+    ] {
+        assert_eq!(
+            node_by_id(&grouped, id),
+            node_by_id(&flat, id),
+            "node {id} differs"
+        );
+    }
+}
+
+/// Neither gate fixture carries a blend mode.
+///
+/// `multiply` and `screen` are arithmetic a person would have to reason about
+/// to answer the three questions this fixture is for, and the modes are read
+/// elsewhere — `render-variety` uses all three.
+#[test]
+fn legible_carries_no_blend_mode() {
+    for name in ["legible", "legible:flat"] {
+        for node in array(&parsed(name), "nodes") {
+            assert!(
+                node.get("blend_mode").is_none(),
+                "{name}: node {} carries a blend mode",
+                node["id"]
+            );
+        }
+    }
+}
