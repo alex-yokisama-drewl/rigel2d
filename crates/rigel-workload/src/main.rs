@@ -60,6 +60,24 @@ fn main() -> ExitCode {
                         "  deformers: {} cages and {} chain deformers, nesting {} deep",
                         achieved.cages, achieved.chain_deformers, achieved.deformer_nesting,
                     );
+                    println!(
+                        "  drawing: {} mask references ({} on a composite), \
+                         {} non-normal blend modes, {} opacity bindings, \
+                         selector group of {}",
+                        achieved.mask_references,
+                        achieved.masked_composites,
+                        achieved.non_normal_blend_modes,
+                        achieved.opacity_bindings,
+                        achieved.selector_group,
+                    );
+                    // **An outcome, and the builder's own reading of it.** What
+                    // a frame actually performs is asserted in
+                    // crates/rigel-runtime/tests/acceptance/, which is the only
+                    // place a frame exists.
+                    println!(
+                        "  {} composites install cannot flatten",
+                        achieved.unflattened_composites,
+                    );
                     for (at, animation) in achieved.animations.iter().enumerate() {
                         println!(
                             "  animation {at}: {} tracks, {} keyframes, \

@@ -14,9 +14,11 @@
 //! |---|---|
 //! | **Nodes** | [`Dimensions::nodes`], which excludes physics exactly as the row does. Tree entries in total are this plus [`Dimensions::physics_nodes`], and the generator emits that sum |
 //! | **Chain deformers** | [`Dimensions::chain_deformers`]. **Cages** is the residue — [`Dimensions::cages`] — because the Nodes row already fixes how many deformers there are and only the split between the two kinds is free |
-//! | **Masks and composites** | [`Dimensions::composites`] and [`Dimensions::mask_references`], **separately**. The row is measured as mask references, and the *Offscreen passes per frame* row that follows it is composites. One number cannot reproduce both, so the declaration apportions it |
+//! | **Masks and composites** | [`Dimensions::composites`] and [`Dimensions::mask_references`], **separately**. The row names both and is measured as mask references, so one number has to be read twice — as how many composites there are, and as how many nodes carry a mask |
+//! | **Masked composites** | [`Dimensions::masked_composites`], a **share** of [`Dimensions::mask_references`] rather than additional to it: these are the mask references whose target is a composite |
+//! | **Opacity bindings** | [`Dimensions::opacity_bindings`], a **share** of [`Dimensions::bindings`] rather than additional to it |
 //! | **Keyframes per track** / **per animation** | [`KeyframeShape`], per animation. The two rows do not multiply and neither derives from the other, so a shape carries both ends |
-//! | **Shaded pixels per frame**, **Offscreen passes per frame** | absent. `platform.md` says of the first that it is *not derivable from a file*; both are runtime counters measured against a loaded puppet, not quantities a writer emits |
+//! | **Shaded pixels per frame**, **Offscreen passes per frame** | absent. `platform.md` says of the first that it is *not derivable from a file*; both are runtime counters measured against a loaded puppet, not quantities a writer emits. The second is an **outcome** of the three rows above — see [`Dimensions::unflattened_composites`] |
 //!
 //! **GPU-resident texture bytes** is not a field either, because it is not
 //! independent: at RGBA8 and with no texture cropped it is exactly four times
@@ -49,11 +51,36 @@ pub struct Dimensions {
     pub nodes: usize,
     /// Composite nodes, **including the root**, which the format requires to be
     /// a kind that contains. Part of [`Dimensions::nodes`].
+    ///
+    /// `platform.md`'s *Masks and composites* row, read as composites. **Not
+    /// the *Offscreen passes per frame* row**, which this field's comment used
+    /// to name: that row is an outcome of what keeps a composite unflattened
+    /// and not a count a writer emits — see
+    /// [`Dimensions::unflattened_composites`].
     pub composites: usize,
-    /// Parts carrying a `mask` reference to another part.
+    /// Nodes carrying a mask. `platform.md`'s *Masks and composites* row, read
+    /// as mask references, which is the unit it was measured in.
     pub mask_references: usize,
+    /// How many of [`Dimensions::mask_references`] restrict a **composite**
+    /// rather than a part. `platform.md`'s *Masked composites* row, which is
+    /// **provisional** and is a share of the row above rather than additional
+    /// to it.
+    ///
+    /// A mask is one of the three things that keeps install from flattening a
+    /// composite, so this row drives *Offscreen passes per frame* —
+    /// [`Dimensions::unflattened_composites`].
+    pub masked_composites: usize,
     /// Physics nodes. Additional to [`Dimensions::nodes`].
     pub physics_nodes: usize,
+
+    /// Nodes that draw — parts or composites — carrying `multiply` or `screen`
+    /// rather than `normal`. `platform.md`'s *Non-normal blend modes* row,
+    /// also **provisional**.
+    ///
+    /// The other two kinds cannot carry one: `docs/format.md` puts a blend mode
+    /// on a part and a composite alone, and the validator refuses it on a kind
+    /// that draws nothing of its own.
+    pub non_normal_blend_modes: usize,
 
     /// Chain deformers. `platform.md`'s *Chain deformers* row, which is
     /// **provisional**: nothing measured counts them. Part of
@@ -91,6 +118,25 @@ pub struct Dimensions {
     pub two_dimensional_parameters: usize,
     /// Bindings.
     pub bindings: usize,
+    /// How many of [`Dimensions::bindings`] are of kind `opacity`.
+    /// `platform.md`'s *Opacity bindings* row, **provisional**, and a **share
+    /// of the row above rather than additional to it** — the row says so in
+    /// those words, because one Cubism keyform set carries deformation and
+    /// opacity together where this format counts two bindings.
+    pub opacity_bindings: usize,
+    /// Options under one parent, all fully transparent but the selected one,
+    /// **each visible at its own keypoint**. `platform.md`'s *Largest selector
+    /// group* row, which is not a corpus figure at all.
+    ///
+    /// The last clause is the whole of the fixture. A group whose options were
+    /// invisible at every keypoint would be removed by an install-time test
+    /// that reads what a puppet can reach, so only per-frame culling could ever
+    /// help with this one — which is what the row exists to make measurable.
+    /// `platform.md` gives the reference column **none**, because the median
+    /// rig has none.
+    ///
+    /// Zero is *no selector group*, not a degenerate one.
+    pub selector_group: usize,
     /// Channel mappings. Each takes a parameter no physics node drives.
     pub channel_mappings: usize,
     /// How many physics nodes drive a parameter.
@@ -242,6 +288,30 @@ pub enum Problem {
     },
     /// More mask references than there are parts to carry them, or to name.
     MasksExceedParts { masks: usize, parts: usize },
+    /// A row `platform.md` states as a **share** of another declared above the
+    /// row it is a share of. Four rows are shares and none of them is
+    /// additional to what it divides, so each is arithmetic over two declared
+    /// figures and is refused here rather than emitted as a puppet that
+    /// reproduces neither.
+    ShareExceedsItsRow {
+        share: &'static str,
+        declared: usize,
+        row: &'static str,
+        total: usize,
+    },
+    /// A row that has to supply a reason for a composite to stay unflattened,
+    /// and does not leave enough to go round.
+    ///
+    /// *Offscreen passes per frame* is an **outcome**: a composite is kept open
+    /// by a mask, by a blend mode or by an opacity, and
+    /// [`Dimensions::unflattened_composites`] is what those three rows come to.
+    /// A declaration whose blend-mode or opacity row cannot cover its share is
+    /// one whose offscreen figure no generator could reach.
+    ShortOfWhatKeepsACompositeOpen {
+        what: &'static str,
+        declared: usize,
+        wanted: usize,
+    },
     /// Fewer vertices than the parts need to carry a mesh at all.
     TooFewVertices { vertices: usize, parts: usize },
     /// More triangles than a mesh of that many vertices can hold.
@@ -332,6 +402,26 @@ impl fmt::Display for Problem {
                 "{masks} mask references against {parts} parts: a part masks another part, so \
                  there must be at least two parts and no more masks than parts"
             ),
+            Problem::ShareExceedsItsRow {
+                share,
+                declared,
+                row,
+                total,
+            } => write!(
+                f,
+                "{declared} {share} against {total} {row}: that row is a share of this one \
+                 rather than additional to it, so it cannot be the larger of the two"
+            ),
+            Problem::ShortOfWhatKeepsACompositeOpen {
+                what,
+                declared,
+                wanted,
+            } => write!(
+                f,
+                "{declared} {what} against {wanted} needed to keep the declared composites \
+                 unflattened: a composite stays open for a mask, a blend mode or an opacity, \
+                 and the offscreen-pass row is what those three come to"
+            ),
             Problem::TooFewVertices { vertices, parts } => write!(
                 f,
                 "{vertices} vertices over {parts} parts: a mesh needs at least three"
@@ -399,8 +489,14 @@ impl Dimensions {
             seed: DEFAULT_SEED,
             parts: 6,
             nodes: 12,
-            composites: 2,
+            // Three composites rather than two, because *every kind of entity
+            // present* now includes a composite install cannot flatten, and
+            // one masked composite needs one kept open beside it — see
+            // `unflattened_composites`. The root is neither.
+            composites: 3,
             mask_references: 2,
+            masked_composites: 1,
+            non_normal_blend_modes: 2,
             physics_nodes: 3,
             // One chain among four deformers, nesting as shallowly as nesting
             // can be seen at all: a chain beneath a cage. The grid and the
@@ -416,6 +512,13 @@ impl Dimensions {
             parameters: 8,
             two_dimensional_parameters: 2,
             bindings: 14,
+            opacity_bindings: 5,
+            // Small, and a group all the same: three options, one visible at
+            // each of the selector parameter's three keypoints. `platform.md`
+            // declares one for `stress` alone, but a shape the generator can
+            // only exercise on a three-hundred-megabyte workload is a shape no
+            // unit test reaches.
+            selector_group: 3,
             channel_mappings: 2,
             physics_outputs: 1,
             animations: vec![
@@ -456,10 +559,18 @@ impl Dimensions {
             seed: DEFAULT_SEED,
             parts: 85,
             nodes: 190,
-            // `Offscreen passes per frame`, which is composites.
+            // `Masks and composites`, read twice: as composites, and as the
+            // mask references the row was measured in. **Not the offscreen row
+            // beneath it**, which this line named until 2026-12-06 and which is
+            // an outcome rather than a count — `platform.md`, *This row is an
+            // outcome, not an input, and that is what went wrong before*.
             composites: 11,
-            // `Masks and composites`, which is measured as mask references.
             mask_references: 11,
+            // The three configuration rows, every one of them **provisional**
+            // in the same sense the deformer rows are: `platform.md` states
+            // what each rests on and none of them rests on a measurement.
+            masked_composites: 2,
+            non_normal_blend_modes: 7,
             physics_nodes: 12,
             // The four deformer rows, every one of them **provisional**: see
             // `platform.md`, which states the reason in the rows themselves.
@@ -475,6 +586,11 @@ impl Dimensions {
             parameters: 42,
             two_dimensional_parameters: 6,
             bindings: 260,
+            opacity_bindings: 45,
+            // The reference column carries **no** selector group: the median
+            // rig has none, and a reference puppet that invented one would
+            // overstate what a budget is measured against.
+            selector_group: 0,
             channel_mappings: 16,
             physics_outputs: 6,
             animations: corpus_animations(8, 42, 284, 21, 3),
@@ -499,6 +615,8 @@ impl Dimensions {
             nodes: 500,
             composites: 80,
             mask_references: 80,
+            masked_composites: 20,
+            non_normal_blend_modes: 30,
             physics_nodes: 40,
             // Provisional, as the reference column's four are, and each above
             // its reference figure because no row of this column may fall back.
@@ -514,6 +632,10 @@ impl Dimensions {
             parameters: 150,
             two_dimensional_parameters: 21,
             bindings: 780,
+            opacity_bindings: 160,
+            // The owner's own named workload: a garment with dozens of print
+            // options, every one fully transparent but the selected one.
+            selector_group: 24,
             channel_mappings: 50,
             physics_outputs: 20,
             animations: corpus_animations(32, 150, 1_000, 100, 5),
@@ -603,6 +725,91 @@ impl Dimensions {
         self.nodes + self.physics_nodes
     }
 
+    /// Mask references whose target is a **part**: the row less the share of it
+    /// that restricts a composite.
+    pub fn part_mask_references(&self) -> usize {
+        self.mask_references.saturating_sub(self.masked_composites)
+    }
+
+    /// How many composites are kept unflattened by a **blend mode**.
+    ///
+    /// Half of what [`Dimensions::composites_kept_open_without_a_mask`] comes
+    /// to, the other half being kept open by an opacity.
+    pub fn blend_mode_composites(&self) -> usize {
+        self.composites_kept_open_without_a_mask() / 2
+    }
+
+    /// How many composites are kept unflattened by an **opacity binding**.
+    pub fn opacity_composites(&self) -> usize {
+        self.composites_kept_open_without_a_mask() - self.blend_mode_composites()
+    }
+
+    /// How many composites are kept open by something other than a mask.
+    ///
+    /// **One for every masked composite**, which is the only thing here that
+    /// `platform.md` does not state. The table gives *Masked composites* and
+    /// *Offscreen passes per frame*, and derives the second as *the
+    /// masked-composites row plus the few composites a blend mode or an opacity
+    /// keeps open*; what it does not say is how few. Pairing them one for one
+    /// is the choice made here, so that neither reason dominates the cost the
+    /// row is measured for, and it is what reaches the figure the table
+    /// declares in both columns.
+    ///
+    /// Changing this moves an **outcome** rather than a declared row, so the
+    /// assertion that notices is the one in
+    /// `crates/rigel-runtime/tests/acceptance/render.rs` that records a frame —
+    /// never `TOOL-1`, which reads structure and cannot see a pass.
+    pub fn composites_kept_open_without_a_mask(&self) -> usize {
+        self.masked_composites
+    }
+
+    /// Composites install cannot flatten, which is what `platform.md`'s
+    /// *Offscreen passes per frame* row counts.
+    ///
+    /// **An outcome, not an input.** It is stated here because the generator
+    /// has to build to it, not because a declaration carries it: a composite
+    /// that can reach no mask, no blend mode but `normal` and no opacity below
+    /// one or drivable is flattened at install
+    /// (`docs/evaluation.md`, *A composite is flattened at install, or never*),
+    /// so the three configuration rows are what decide this and the row itself
+    /// is asserted against a recorded frame.
+    pub fn unflattened_composites(&self) -> usize {
+        self.masked_composites + self.composites_kept_open_without_a_mask()
+    }
+
+    /// Parts carrying a non-normal blend mode: the row less the composites'
+    /// share of it.
+    pub fn part_blend_modes(&self) -> usize {
+        self.non_normal_blend_modes
+            .saturating_sub(self.blend_mode_composites())
+    }
+
+    /// Opacity bindings left over once the selector group and the composites
+    /// kept open by an opacity have taken theirs. These target ordinary parts.
+    pub fn part_opacity_bindings(&self) -> usize {
+        self.opacity_bindings
+            .saturating_sub(self.selector_group)
+            .saturating_sub(self.opacity_composites())
+    }
+
+    /// Parts that are not an option of the selector group.
+    pub fn ordinary_parts(&self) -> usize {
+        self.parts.saturating_sub(self.selector_group)
+    }
+
+    /// Which parameter the selector group's options are driven by, as an index
+    /// into the parameter list — `None` where there is no group.
+    ///
+    /// **The last parameter no physics node drives.** A parameter carries at
+    /// most one base driver, and a group whose selection moved with a
+    /// simulation would be a fixture about physics.
+    pub fn selector_parameter(&self) -> Option<usize> {
+        if self.selector_group == 0 {
+            return None;
+        }
+        self.parameters.checked_sub(self.physics_outputs + 1)
+    }
+
     /// Every way this declaration cannot be built, in the order they are
     /// checked. Empty means the generator will produce it.
     ///
@@ -674,11 +881,88 @@ impl Dimensions {
                 });
             }
         }
-        if self.mask_references > 0 && (self.parts < 2 || self.mask_references > self.parts) {
+        // **Against the parts a selector group has not taken**, and counting
+        // only the masks that restrict a part: a mask naming a part is drawn
+        // from the ordinary parts, and a masked composite takes a source from
+        // the same pool.
+        if self.mask_references > 0
+            && (self.ordinary_parts() < 2 || self.part_mask_references() > self.ordinary_parts())
+        {
             found.push(Problem::MasksExceedParts {
-                masks: self.mask_references,
-                parts: self.parts,
+                masks: self.part_mask_references(),
+                parts: self.ordinary_parts(),
             });
+        }
+        // The rows `platform.md` states as a **share** of another row. None is
+        // additional to what it divides, so each is a comparison between two
+        // declared figures and not a judgement.
+        //
+        // The last is the one that is not a row: the composites install cannot
+        // flatten have to fit among the composites declared, and the root is
+        // not one of them — a mask on the root restricts the whole puppet,
+        // which no rig does.
+        for (share, declared, row, total) in [
+            (
+                "masked composites",
+                self.masked_composites,
+                "mask references",
+                self.mask_references,
+            ),
+            (
+                "opacity bindings",
+                self.opacity_bindings,
+                "bindings",
+                self.bindings,
+            ),
+            (
+                "nodes with a non-normal blend mode",
+                self.non_normal_blend_modes,
+                "nodes that draw",
+                self.parts + self.composites,
+            ),
+            (
+                "selector-group options",
+                self.selector_group,
+                "parts",
+                self.parts,
+            ),
+            (
+                "composites install cannot flatten, beside the root",
+                self.unflattened_composites() + 1,
+                "composites",
+                self.composites,
+            ),
+        ] {
+            if declared > total {
+                found.push(Problem::ShareExceedsItsRow {
+                    share,
+                    declared,
+                    row,
+                    total,
+                });
+            }
+        }
+        // And the rows that have to leave enough behind to keep a composite
+        // open, once what they are a share of is taken out of them.
+        for (what, declared, wanted) in [
+            (
+                "nodes with a non-normal blend mode",
+                self.non_normal_blend_modes,
+                self.blend_mode_composites(),
+            ),
+            (
+                "opacity bindings",
+                self.opacity_bindings,
+                self.selector_group + self.opacity_composites(),
+            ),
+        ] {
+            if declared < wanted {
+                found.push(Problem::ShortOfWhatKeepsACompositeOpen {
+                    what,
+                    declared,
+                    wanted,
+                });
+            }
         }
         if self.parts > 0 && self.vertices < self.parts * crate::mesh::LEAST_VERTICES {
             found.push(Problem::TooFewVertices {

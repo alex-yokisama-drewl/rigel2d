@@ -166,22 +166,10 @@ impl Rendering {
 
 /// A generated workload, loaded and installed.
 ///
-/// `reference` and `stress` are generated rather than committed — three
-/// hundred megabytes is why a generator is committed instead — so a criterion
-/// naming one reaches it this way, as `animation.rs` reaches
-/// `long-animation`. The generator shares no code with this crate, which is
-/// what makes the file one from outside rather than one of ours.
+/// Moved to `support.rs` when a second module needed it, and left here as the
+/// name this module's tests already call. Nothing about what it does changed.
 fn workload(declared: rigel_workload::Dimensions, label: &str) -> (Runtime, support::Scratch) {
-    let built = rigel_workload::build(&declared).expect("the declaration builds");
-    let scratch = support::Scratch::new(label);
-    let path = built
-        .write_into(scratch.path())
-        .expect("the workload is written");
-    let puppet = match rigel_format::load(&path) {
-        Ok(loaded) => loaded.puppet,
-        Err(rejection) => panic!("{label} does not load: {rejection}"),
-    };
-    (Runtime::install(puppet), scratch)
+    support::workload(declared, label)
 }
 
 /// The same, as a [`Rendering`].

@@ -211,13 +211,36 @@ fn the_declared_dimensions_are_what_is_emitted() {
     );
     assert_eq!(nodes.len(), declared.tree_entries(), "tree entries");
 
+    // `masks`, the array, and never the single `mask` a 3.1 file spelled: the
+    // canonical writer emits only the array.
     assert_eq!(
         nodes
             .iter()
-            .filter(|node| node.get("mask").is_some())
+            .filter(|node| node.get("masks").is_some())
             .count(),
         declared.mask_references,
         "mask references"
+    );
+    assert!(
+        nodes.iter().all(|node| node.get("mask").is_none()),
+        "the single `mask` field is the 3.1 spelling and the writer emits only `masks`"
+    );
+    assert_eq!(
+        nodes
+            .iter()
+            .filter(|node| node["kind"] == Value::String("composite".into())
+                && node.get("masks").is_some())
+            .count(),
+        declared.masked_composites,
+        "masked composites"
+    );
+    assert_eq!(
+        nodes
+            .iter()
+            .filter(|node| node.get("blend_mode").is_some())
+            .count(),
+        declared.non_normal_blend_modes,
+        "non-normal blend modes"
     );
 
     let vertices: usize = nodes
@@ -235,6 +258,17 @@ fn the_declared_dimensions_are_what_is_emitted() {
 
     assert_eq!(array(&puppet, "parameters").len(), declared.parameters);
     assert_eq!(array(&puppet, "bindings").len(), declared.bindings);
+    // **A share of the row above rather than an addition to it**, which the two
+    // assertions together are what hold: a generator appending the opacity
+    // bindings would satisfy this one and overshoot the one before it.
+    assert_eq!(
+        array(&puppet, "bindings")
+            .iter()
+            .filter(|binding| binding["kind"] == Value::String("opacity".into()))
+            .count(),
+        declared.opacity_bindings,
+        "opacity bindings"
+    );
     assert_eq!(
         array(&puppet, "channel_mappings").len(),
         declared.channel_mappings
@@ -648,6 +682,201 @@ fn the_artwork_total_is_reproduced_exactly() {
     }
 }
 
+// ------------------------------------------------- the configuration rows
+
+/// Every blend mode emitted is one of the two tokens beside `normal`, and
+/// **both of them appear** — a workload carrying one would leave the other out
+/// of every figure measured against it.
+///
+/// `normal` is never written: it is the absent form, and absence is the one
+/// stored form of a default.
+#[test]
+fn every_blend_mode_is_a_token_the_format_lists_and_both_are_used() {
+    let built = crate::build(&Dimensions::reference()).expect("buildable");
+    let puppet = structure(&built.bytes);
+    let found: Vec<&str> = array(&puppet, "nodes")
+        .iter()
+        .filter_map(|node| node.get("blend_mode").and_then(Value::as_str))
+        .collect();
+    assert_eq!(
+        found.len(),
+        Dimensions::reference().non_normal_blend_modes,
+        "the non-normal blend-mode row"
+    );
+    assert!(
+        found
+            .iter()
+            .all(|mode| ["multiply", "screen"].contains(mode)),
+        "a blend mode outside what docs/format.md lists: {found:?}"
+    );
+    for wanted in ["multiply", "screen"] {
+        assert!(
+            found.contains(&wanted),
+            "no node carries {wanted}, so no figure measured here covers it"
+        );
+    }
+}
+
+/// None of the three members only a drawing node may carry appears on a kind
+/// that draws nothing of its own, which the validator refuses outright.
+#[test]
+fn only_a_part_or_a_composite_carries_a_blend_mode_or_a_mask() {
+    let built = crate::build(&Dimensions::probe()).expect("buildable");
+    let puppet = structure(&built.bytes);
+    for node in array(&puppet, "nodes") {
+        let kind = node["kind"].as_str().expect("a kind");
+        if kind == "part" || kind == "composite" {
+            continue;
+        }
+        for member in ["opacity", "blend_mode", "masks", "mask"] {
+            assert!(
+                node.get(member).is_none(),
+                "a {kind} carries {member}, which draws nothing of its own"
+            );
+        }
+    }
+}
+
+/// **The composites install cannot flatten**, counted out of the emitted file
+/// against the rule `docs/evaluation.md` states: a mask on it, a blend mode, or
+/// an opacity binding naming it.
+///
+/// *Offscreen passes per frame* is an outcome rather than a row a writer emits,
+/// so this is as far as this crate can go — the row itself is asserted against
+/// a recorded frame in `crates/rigel-runtime/tests/acceptance/`, which is the
+/// only place a frame exists.
+#[test]
+fn the_composites_kept_open_are_the_three_reasons_together() {
+    for declared in [
+        Dimensions::probe(),
+        Dimensions::reference(),
+        Dimensions::stress(),
+    ] {
+        let built = crate::build(&declared).expect("buildable");
+        let puppet = structure(&built.bytes);
+        let drivable: Vec<u64> = array(&puppet, "bindings")
+            .iter()
+            .filter(|binding| binding["kind"] == Value::String("opacity".into()))
+            .filter_map(|binding| binding["target"].as_u64())
+            .collect();
+        let open = array(&puppet, "nodes")
+            .iter()
+            .filter(|node| node["kind"] == Value::String("composite".into()))
+            .filter(|node| {
+                node.get("masks").is_some()
+                    || node.get("blend_mode").is_some()
+                    || node["id"].as_u64().is_some_and(|id| drivable.contains(&id))
+            })
+            .count();
+        assert_eq!(
+            open,
+            declared.unflattened_composites(),
+            "{}: composites install cannot flatten",
+            declared.name
+        );
+        assert_eq!(
+            built.achieved.unflattened_composites,
+            declared.unflattened_composites(),
+            "{}: what the builder reports it left open",
+            declared.name
+        );
+    }
+}
+
+/// **The selector group, and the clause that is the whole of it.** Options
+/// under one parent, every one fully transparent except the selected one, each
+/// visible at its own keypoint.
+///
+/// A group whose options were invisible at every keypoint would be removed by
+/// an install-time test that reads what a puppet can reach, and would make the
+/// row useless. So the assertion is not *they are mostly transparent* but *each
+/// one is opaque at a keypoint of its own, and no two share one*.
+#[test]
+fn every_selector_option_is_visible_at_a_keypoint_of_its_own() {
+    for declared in [Dimensions::probe(), Dimensions::stress()] {
+        let built = crate::build(&declared).expect("buildable");
+        let puppet = structure(&built.bytes);
+        let options = declared.selector_group;
+        assert!(options > 0, "{} declares no selector group", declared.name);
+
+        let selector = declared.selector_parameter().expect("a selector parameter");
+        let parameter = &array(&puppet, "parameters")[selector];
+        assert_eq!(
+            array(parameter, "keypoints").len(),
+            options,
+            "{}: one keypoint per option",
+            declared.name
+        );
+        let parameter_id = parameter["id"].as_u64().expect("an identifier");
+
+        let group: Vec<&Value> = array(&puppet, "bindings")
+            .iter()
+            .filter(|binding| {
+                binding["kind"] == Value::String("opacity".into())
+                    && binding["parameter"].as_u64() == Some(parameter_id)
+            })
+            .collect();
+        assert_eq!(
+            group.len(),
+            options,
+            "{}: one opacity binding per option",
+            declared.name
+        );
+
+        // One parent for the lot.
+        let targets: Vec<u64> = group
+            .iter()
+            .map(|binding| binding["target"].as_u64().expect("a target"))
+            .collect();
+        let parents: std::collections::BTreeSet<u64> = array(&puppet, "nodes")
+            .iter()
+            .filter(|node| node["id"].as_u64().is_some_and(|id| targets.contains(&id)))
+            .map(|node| node["parent"].as_u64().expect("a parent"))
+            .collect();
+        assert_eq!(
+            parents.len(),
+            1,
+            "{}: the options sit under {} parents",
+            declared.name,
+            parents.len()
+        );
+
+        // And each is opaque at exactly one keypoint, no two of them the same.
+        let mut visible_at: Vec<usize> = Vec::with_capacity(options);
+        for binding in &group {
+            let values = array(binding, "values");
+            assert_eq!(
+                values.len(),
+                options,
+                "{}: one value per keypoint",
+                declared.name
+            );
+            let opaque: Vec<usize> = values
+                .iter()
+                .enumerate()
+                .filter(|(_, value)| value.as_f64() != Some(0.0))
+                .map(|(at, _)| at)
+                .collect();
+            assert_eq!(
+                opaque.len(),
+                1,
+                "{}: an option visible at {} keypoints, and every option must be \
+                 reachable at exactly one",
+                declared.name,
+                opaque.len()
+            );
+            visible_at.push(opaque[0]);
+        }
+        let distinct: std::collections::BTreeSet<usize> = visible_at.iter().copied().collect();
+        assert_eq!(
+            distinct.len(),
+            options,
+            "{}: two options share a keypoint, so one of them is never the selected one",
+            declared.name
+        );
+    }
+}
+
 // ------------------------------------------------------------- deformers
 
 /// Every generated cage carries the declared grid, and nothing else that would
@@ -852,6 +1081,86 @@ fn a_deformer_split_leaving_no_cage_is_refused() {
     );
 }
 
+/// **A row stated as a share of another, declared above it.** Four rows of the
+/// table are shares and none is additional to what it divides, so each is
+/// arithmetic over two declared figures rather than a judgement — and a
+/// workload emitted from one would reproduce neither row.
+#[test]
+fn a_share_declared_above_the_row_it_divides_is_refused() {
+    let declarations = [
+        // More masked composites than mask references to be a share of.
+        Dimensions {
+            masked_composites: Dimensions::probe().mask_references + 1,
+            ..Dimensions::probe()
+        },
+        // More opacity bindings than bindings.
+        Dimensions {
+            opacity_bindings: Dimensions::probe().bindings + 1,
+            ..Dimensions::probe()
+        },
+        // More blend modes than nodes that may carry one.
+        Dimensions {
+            non_normal_blend_modes: 999,
+            ..Dimensions::probe()
+        },
+        // More selector options than parts.
+        Dimensions {
+            selector_group: Dimensions::probe().parts + 1,
+            ..Dimensions::probe()
+        },
+        // And the one that is not a row: more composites kept unflattened than
+        // there are composites to keep open.
+        Dimensions {
+            masked_composites: Dimensions::probe().mask_references,
+            mask_references: Dimensions::probe().mask_references,
+            composites: 2,
+            ..Dimensions::probe()
+        },
+    ];
+    for declared in declarations {
+        let problems = crate::build(&declared).err().expect("refused");
+        assert!(
+            problems
+                .iter()
+                .any(|problem| matches!(problem, Problem::ShareExceedsItsRow { .. })),
+            "not refused as a share above its row: {problems:?}"
+        );
+    }
+}
+
+/// A row that has to supply a reason for a composite to stay unflattened, and
+/// does not leave enough to go round once its other claims are taken out.
+///
+/// *Offscreen passes per frame* is an **outcome**, so a declaration whose
+/// opacity row is entirely spent on a selector group leaves nothing to keep a
+/// composite open and could not reach the figure the table states.
+#[test]
+fn a_row_too_small_to_keep_its_composites_open_is_refused() {
+    let probe = Dimensions::probe();
+    let declarations = [
+        // Every opacity binding spent on the selector group.
+        Dimensions {
+            opacity_bindings: probe.selector_group,
+            ..Dimensions::probe()
+        },
+        // No blend mode left for the composites that need one.
+        Dimensions {
+            masked_composites: 2,
+            non_normal_blend_modes: 0,
+            ..Dimensions::probe()
+        },
+    ];
+    for declared in declarations {
+        let problems = crate::build(&declared).err().expect("refused");
+        assert!(
+            problems
+                .iter()
+                .any(|problem| matches!(problem, Problem::ShortOfWhatKeepsACompositeOpen { .. })),
+            "not refused as short of what keeps a composite open: {problems:?}"
+        );
+    }
+}
+
 /// A nesting depth deeper than there are deformers to stack cannot be reached
 /// by any arrangement of them.
 #[test]
@@ -976,12 +1285,57 @@ fn the_committed_declarations_hold_the_tables_own_relations() {
             );
         }
 
-        // *Masks and composites* and *Offscreen passes per frame* carry the
-        // same figure in the table, in two units. The apportionment is that
-        // each row is satisfied in the unit it is stated in.
+        // *Masks and composites* names both and was measured in one of them,
+        // so one figure is read twice — as composites, and as mask references.
+        // **Not the offscreen row**, which this assertion's comment used to
+        // reach for: that row is an outcome and carries its own figures.
         assert_eq!(
             declared.mask_references, declared.composites,
             "{name} apportions the masks-and-composites figure unevenly"
+        );
+
+        // The four rows stated as a **share** of another, none of them
+        // additional to what it divides.
+        for (share, declared_share, row, total) in [
+            (
+                "masked composites",
+                declared.masked_composites,
+                "mask references",
+                declared.mask_references,
+            ),
+            (
+                "opacity bindings",
+                declared.opacity_bindings,
+                "bindings",
+                declared.bindings,
+            ),
+            (
+                "non-normal blend modes",
+                declared.non_normal_blend_modes,
+                "nodes that draw",
+                declared.parts + declared.composites,
+            ),
+            (
+                "selector-group options",
+                declared.selector_group,
+                "parts",
+                declared.parts,
+            ),
+        ] {
+            assert!(
+                declared_share <= total,
+                "{name} declares {declared_share} {share} against {total} {row}"
+            );
+        }
+
+        // *Offscreen passes per frame* is an outcome of the three rows above
+        // it, and the composites have to hold it — the root included, which
+        // carries none of the three.
+        assert!(
+            declared.unflattened_composites() < declared.composites,
+            "{name} cannot keep {} composites unflattened out of {}",
+            declared.unflattened_composites(),
+            declared.composites
         );
         assert!(
             declared.mask_references + declared.composites <= declared.nodes,
@@ -1030,6 +1384,16 @@ fn stress_is_above_reference_on_every_row() {
             stress.mask_references,
         ),
         (
+            "masked composites",
+            reference.masked_composites,
+            stress.masked_composites,
+        ),
+        (
+            "non-normal blend modes",
+            reference.non_normal_blend_modes,
+            stress.non_normal_blend_modes,
+        ),
+        (
             "physics nodes",
             reference.physics_nodes,
             stress.physics_nodes,
@@ -1064,6 +1428,16 @@ fn stress_is_above_reference_on_every_row() {
         ("triangles", reference.triangles, stress.triangles),
         ("parameters", reference.parameters, stress.parameters),
         ("bindings", reference.bindings, stress.bindings),
+        (
+            "opacity bindings",
+            reference.opacity_bindings,
+            stress.opacity_bindings,
+        ),
+        (
+            "largest selector group",
+            reference.selector_group,
+            stress.selector_group,
+        ),
         (
             "animations",
             reference.animations.len(),

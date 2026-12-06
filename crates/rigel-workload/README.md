@@ -66,7 +66,7 @@ They are chosen in two different places, and that decides what changing one cost
 | Chosen in | What |
 |---|---|
 | `Dimensions::reference` and `Dimensions::stress` | `channel_mappings`, `physics_outputs`, `two_dimensional_parameters`, the texture count, and each animation's `seconds`. None of these is a row of `platform.md`. Changing one is an edit to a declaration |
-| `src/puppet.rs`, hard-coded for every declaration alike | The split between bilateral and unipolar axes, keypoints per parameter, the composite tree's branching, the physics chain length, the mix of interpolation modes within a track, the response-curve point count, the channel names, a cage's extent and the spacing between two joints. Changing one is an edit to the **generator**, and it moves every workload at once |
+| `src/puppet.rs`, hard-coded for every declaration alike | The split between bilateral and unipolar axes, keypoints per parameter, the composite tree's branching, the physics chain length, the mix of interpolation modes within a track, the response-curve point count, the channel names, a cage's extent, the spacing between two joints, **which composite a selector group hangs from**, and **how many composites a blend mode or an opacity keeps open** — the last of these is below. Changing one is an edit to the **generator**, and it moves every workload at once |
 
 Either way it moves the digests, so `scripts/workloads-check.sh` names the change rather than
 letting it pass.
@@ -110,6 +110,48 @@ What is **not** a dimension is a cage's extent and the spacing between two joint
 quantity of work; the format asks only that an extent be positive and a link be above the floor,
 and both are far above it.
 
+## Offscreen passes are an outcome, and the generator builds to them sideways
+
+`platform.md`'s *Offscreen passes per frame* row is not a count a writer emits. A composite that
+can reach no mask, no blend mode but `normal` and no opacity below one or drivable is flattened
+at install ([`docs/evaluation.md`](../../docs/evaluation.md), *A composite is flattened at
+install, or never*), so what a generator emits is composites and the things that keep one open,
+and the pass count is what the runtime then produces.
+
+The row read as satisfied for as long as it existed and was never satisfied: this crate took it
+as the composite count, emitted that many plain composites, and `TOOL-1` counted them in the
+tree. Every one of them flattened. Measured on 2026-12-06, both workloads produced **zero**
+offscreen passes against a row declaring 11 and 80.
+
+So the composite count comes from the *Masks and composites* row, which names them, and how many
+stay unflattened follows from the *Masked composites*, *Non-normal blend modes* and *Opacity
+bindings* rows beside it. `Dimensions::unflattened_composites` is the arithmetic. One thing in it
+is the generator's choice and not the table's: **for every composite the table masks, one more is
+kept open without a mask** — half by a blend mode, half by an opacity binding — so that no single
+reason dominates the cost the row is measured for. That choice is what reaches the figure the
+table declares in both columns.
+
+**A dimension row named *per frame* wants an assertion that records a frame.** `TOOL-1` checks
+structure and cannot see a pass, so this row is asserted in
+[`crates/rigel-runtime/tests/acceptance/workload_dimensions.rs`](../rigel-runtime/tests/acceptance/workload_dimensions.rs),
+the only place in the repository where a frame exists.
+
+## The selector group
+
+`platform.md` declares one for `stress` and none for `reference`, and `Dimensions::probe` carries
+a small one so that the shape is reachable without generating three hundred megabytes.
+
+The options are the last parts of the list, all under one composite — deliberately not one of the
+composites kept unflattened, because a group's parent is where the options hang rather than a
+reason for a pass. Each option carries an `opacity` binding on one parameter that has **a keypoint
+per option**, and its values are zero at every keypoint but its own.
+
+**That last clause is the whole fixture.** A group whose options were invisible at every keypoint
+would be removed by an install-time test reading what a puppet can reach, and the row would
+measure nothing; because every option is reachable, only per-frame culling could ever help with
+it. `every_selector_option_is_visible_at_a_keypoint_of_its_own` in `src/tests.rs` is what holds
+the generator to it.
+
 ## `long-animation` is a fixture rather than a budget
 
 `Dimensions::long_animation` is the one declaration here that reproduces no row of
@@ -144,3 +186,7 @@ design — that test is
 a third crate that may see both. What `src/tests.rs` holds instead is the writer's own contract: determinism, the
 canonical container, the dimensions as emitted into `puppet.json`, and the shape of the keyframe
 draw.
+
+Nor can `TOOL-1`: a row stated **per frame** needs a frame recorded, which neither of those
+crates can do. *Offscreen passes per frame* is the one such row, and it is asserted in
+`rigel-runtime`'s acceptance suite — see above.

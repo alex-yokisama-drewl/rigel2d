@@ -15,14 +15,13 @@ than builds, which is why its first work is making the things it measures worth 
 
 ## Status
 
-**Current task:** 2, the generator emits the new dimensions.
-**Blocked on:** nothing. Task 1 was approved on 2026-12-06 — *"my guess here is as good as
-yours, let's go with the suggested values"* — which is an approval **and** a finding about the
-gate. See *Caught at gate*.
+**Current task:** 3, `resource_creations` is observed rather than tallied.
+**Blocked on:** nothing.
 
-**Task 1 found that `reference` and `stress` produce zero offscreen passes**, against a table
-declaring 11 and 80. Measured, not reasoned. It is in *Contradicts docs* and it changes what
-task 2 has to build.
+**Task 1 found that `reference` and `stress` produced zero offscreen passes**, against a table
+declaring 11 and 80. Measured, not reasoned. Task 2 built what the row is about: the workloads
+now perform the passes the corrected row declares, and the figure is asserted against a recorded
+frame rather than against the tree.
 
 ---
 
@@ -202,7 +201,7 @@ produce **zero** offscreen passes today, so whatever figure this row carries, ta
 something that has never existed. If you think the stress figure should be much higher than 40,
 now is when it costs nothing to say.
 
-### 2. The generator emits the new dimensions — `todo`
+### 2. The generator emits the new dimensions — `done`
 
 `crates/rigel-workload` emits deformation and transform bindings only. Give it blend modes,
 opacity bindings including a **selector group**, and masked composites, driven by the table from
@@ -212,6 +211,10 @@ passing.
 **Done when:** `TOOL-1` reproduces every dimension declared for each workload including the new
 ones, gate 2's digest check passes, and `WARM-1` runs over workloads that carry a blend mode and
 a driven opacity. No gate.
+
+**Measured after the change**, by recording a frame of each and reading
+`FrameCounters::of(..).offscreen_passes`: `reference` **4**, `stress` **40** — the figures the
+corrected row declares, against the zero both produced before.
 
 ### 3. `resource_creations` is observed, not tallied — `todo`
 
@@ -277,12 +280,53 @@ than deleting it.
 
 **Built:**
 
+- **Task 1.** The dimension table's configuration rows, and the correction to *Offscreen passes
+  per frame*. [platform.md](../requirements/platform.md).
+- **Task 2.** `Dimensions` carries `masked_composites`, `non_normal_blend_modes`,
+  `opacity_bindings` and `selector_group`, each refused as arithmetic over the declared rows when
+  it contradicts the row it is a share of. `crates/rigel-workload` emits non-normal blend modes
+  over parts and composites, masks whose target is a composite, opacity bindings taken **out of**
+  the bindings row rather than added to it, and a selector group whose every option is visible at
+  its own keypoint. The generator moved from format 3.1 to 3.2 — see *Contradicts docs* — and the
+  committed digest manifest was re-recorded. `TOOL-1` reproduces every new row from the **loaded**
+  puppet, including a `largest_selector_group` derived from what the puppet does rather than from
+  where the generator put it. `crates/rigel-runtime/tests/acceptance/workload_dimensions.rs` is
+  new and asserts the offscreen row against a recorded frame.
+
 **Decisions made:**
+
+- **One composite is kept open without a mask for every composite the table masks** — half by a
+  blend mode, half by an opacity binding. *Agent's call.* [platform.md](../requirements/platform.md)
+  derives the reference figure as *the masked-composites row plus the few composites a blend mode
+  or an opacity keeps open* and does not say how few; this pairing is what reaches the declared
+  figure in **both** columns, and it keeps any one of the three reasons from dominating the cost
+  the row is measured for. It lives in `Dimensions::composites_kept_open_without_a_mask` with that
+  reason beside it.
+- **The offscreen row is asserted in a module of its own**, not in `render.rs`. *Agent's call.*
+  `render.rs` is written blind from the render criteria and says so in its header; this is a claim
+  about the **workloads** rather than about the stage, and the only reason it is in `rigel-runtime`
+  at all is that a frame exists nowhere else. `support::workload` moved out of `render.rs` so both
+  modules can reach it; nothing that module asserts was touched.
+- **`Dimensions::probe` carries a small selector group and a third composite.** *Agent's call.*
+  `platform.md` declares a selector group for `stress` alone, and a shape the generator can only
+  exercise on a three-hundred-megabyte workload is a shape no unit test reaches. Two composites
+  cannot hold a masked composite and one kept open beside it, which is why the third.
+- **A composite is kept open by an opacity *binding*, never by a stored rest opacity below one.**
+  *Agent's call.* The row `platform.md` declares is bindings; a rest opacity would be a second
+  choice nothing states, and the drivable case is the one `flattened()` reasons about.
+- **Opacity bindings are spread evenly through the binding list** rather than emitted as a block.
+  *Agent's call.* A rig whose opacity bindings all sit on the last few parameters is not the shape
+  the row describes, and the even spread costs one line of arithmetic.
 
 **Contradicts docs:**
 
 | What was wrong | Where it went |
 |---|---|
+| **`crates/rigel-workload` wrote format version 3.1** while [format.md](../format.md) has stated 3.2 as the current version since S5 — and the constant's own comment said *it must be the current one*. `opacity`, `blend_mode` and the `masks` array that replaced the single `mask` all arrived at 3.2, so the stale minor was also the thing standing between the generator and this task. The symptom it predicted — *the workload does not validate*, rather than *the generator's version is stale* — is what would have been seen | Raised to 3.2 in `src/puppet.rs`, with the date and the reason on the constant. Nothing in `docs/` claims 3.1; the drift was code against document |
+| **[platform.md](../requirements/platform.md)'s paragraph *The Masks and composites and Offscreen passes per frame rows carry one measurement in two units*** survived task 1's correction unchanged and now contradicts it. It says *the row beneath it is composites* and *a workload satisfies them by taking mask references from the first row and composites from the second* — while the same section's *This row is an outcome, not an input* says the composite count comes from the **Masks and composites** row and that the offscreen row is asserted against a frame. The figures are unaffected, because both rows carried 11 and 80; the instruction to a generator is what is now wrong | **Not fixed** — a figure in `platform.md` was out of scope and this is prose beside one. Owed: that paragraph should say the one row is read twice, and drop the second row from the apportionment |
+| **`TOOL-1`'s *mask references* row counted parts only** — `NodeBody::Part(part) => !part.masks.is_empty()` — while [format.md](../format.md) has let a composite be masked since 3.2 and [I3](../invariants.md) names *a mask, which references a part from a part or a composite*. With no masked composite anywhere in the corpus it never showed; the first one made the row read nine against a declared eleven | Fixed in `crates/rigel-format/tests/acceptance/workload.rs`: the row counts every kind that may be masked, and the *masked composites* row beside it is the share that restricts one |
+| **`CLAUDE.md`'s vocabulary summary omits opacity from what a binding may target.** It reads *a node transform, a deformation, or one joint's angle and length*; [vocabulary.md](../vocabulary.md), which governs, reads *a node transform, a deformation, **one joint's** angle and length scale, or a node's **opacity***. An agent briefed from `CLAUDE.md` alone would not know an opacity binding exists — which is most of what this task emits | **Not fixed** — `CLAUDE.md` is outside this task's scope. The summary needs the fourth target |
+| **[format.md](../format.md)'s load-limits section still asks which dimension row the mask limits are a multiple of**, and offers *Masks and composites* and *Offscreen passes per frame* as the candidates. The second is no longer a candidate in any reading: it counts unflattened composites and never masks | **Not fixed.** The open question can now be narrowed to one row, and the *Masked composites* row did not exist when it was written |
 | **`platform.md` declared 11 and 80 offscreen passes per frame, and both workloads produce zero.** Measured 2026-12-06 by recording a frame of each and reading `FrameCounters::of`. The quantity had three readings that nothing reconciled: the table gave it the mask-reference figure; `crates/rigel-workload` reads the row as the **composite count** and emits that many, which is what `TOOL-1` checks structurally; and the runtime opens a pass only for a composite **install could not flatten**. The generator emits plain composites, so every one flattens. The row was satisfied as a tree shape and never as a cost | Task 1. The row now counts unflattened composites, is driven by the masked-composite, blend-mode and opacity rows beside it, and the paragraph deriving it carries the measurement. Task 2 is what makes a generated workload reach it |
 | **A mask opens no offscreen pass**, so the figure the row was copied from could not have been right under any reading. A restriction is evaluated inside the draw | Stated in the same paragraph, because *a mask and an offscreen pass are not the same thing* was already in the row and had not been followed through |
 
@@ -293,9 +337,52 @@ than deleting it.
   mask references — and a dimension whose name is a **per-frame cost** is not checked against a
   frame. The offscreen row passed `TOOL-1` for as long as it has existed while producing none.
   Any dimension row named *per frame* wants an assertion that records a frame.
+- **The compiler catches the new field and not the stale row beside it.** `TOOL-1` destructures
+  `Dimensions` with no `..`, so adding a field stops it building until somebody decides whether
+  the loaded puppet must reproduce it — which worked. What it cannot catch is a row already in
+  that function whose reading the new field invalidates: the *mask references* row counted parts
+  only, and the first masked composite made a passing row wrong. The compile error points at the
+  new fields; that one was found by running.
+- **Nothing in the declaration can be tuned to the offscreen figure directly**, because it is an
+  outcome. What lands on 4 and 40 is the pairing rule in
+  `Dimensions::composites_kept_open_without_a_mask`. Changing either figure in `platform.md`
+  without changing that rule fails `workload_dimensions.rs` and nothing else — which is the
+  intended place to find out, and worth knowing before reading the failure as a build defect.
+- **A mask source is not itself drawn (`DRAW-9`)**, so a blend mode spent on one is spent on a
+  node no frame draws, and a selector option that is a mask source is not an option. The
+  generator excludes both, and the exclusions are invisible until a declaration is small enough
+  for the pools to collide — which `probe` is.
 
 **Assumptions:**
 
+- **The pairing rule is a reading of `platform.md`, not a quotation of it.** The table derives the
+  reference figure as the masked-composites row plus *the few* composites a blend mode or an
+  opacity keeps open, and *few* is the word doing the work. One per masked composite is what
+  reaches the declared figure in both columns; nothing measured says it is the right ratio, and
+  the row is provisional at both ends anyway.
+- **Where the selector group hangs, and what drives it**, are the generator's and are stated
+  nowhere: the last composite, and the last parameter no physics node drives. Both are recorded
+  in `crates/rigel-workload/README.md` under *what the declaration chooses that the table does
+  not state*.
+- **A blend mode goes to `multiply` and `screen` alternately**, so a workload carries both. No row
+  states the split between them.
+
 **Deferred:**
 
+- **A stored `opacity` below one on a node.** No row declares one — `platform.md` declares opacity
+  **bindings** — and emitting one would be a second unstated choice keeping composites open.
+- **Inverted masks.** `invert` is never written, because no row declares an inverted mask and the
+  absent form is the stored form of *not inverted*.
+- **The three documents named in *Contradicts docs* that were not edited.** `platform.md`'s stale
+  two-units paragraph, `CLAUDE.md`'s binding summary, and `format.md`'s mask-limit open question
+  are all outside this task's scope and are the main session's to route.
+
 **Tried and rejected:**
+
+- **Declaring *Offscreen passes per frame* as a field of `Dimensions`.** It is an outcome: a
+  generator emits composites and the things that keep one open, never a pass. Reading it as an
+  input is the defect task 1 corrected, and a field would have reinstated it one level down.
+- **Asserting the offscreen figure against `Dimensions::unflattened_composites`.** That is the
+  generator's own arithmetic over its own rows, so the assertion would have established only that
+  it agrees with itself — which is how the row went wrong the first time. The expected side in
+  `workload_dimensions.rs` is the literal the table states.

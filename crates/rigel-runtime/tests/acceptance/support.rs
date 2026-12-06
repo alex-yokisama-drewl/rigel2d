@@ -537,6 +537,37 @@ impl Drop for Scratch {
     }
 }
 
+/// A generated workload, written into a scratch directory, loaded and
+/// installed.
+///
+/// `reference` and `stress` are generated rather than committed — three
+/// hundred megabytes is why a generator is committed instead — so a criterion
+/// naming one reaches it this way. The generator shares no code with this
+/// crate, which is what makes the file one from outside rather than one of
+/// ours.
+///
+/// **Scaffolding, here rather than in a criteria module**, because two of them
+/// need it: `render.rs` for the counter criteria and `workload_dimensions.rs`
+/// for the dimension-table row that only a recorded frame can check.
+pub fn workload(declared: rigel_workload::Dimensions, label: &str) -> (Runtime, Scratch) {
+    let built = rigel_workload::build(&declared).unwrap_or_else(|problems| {
+        let reasons: Vec<String> = problems.iter().map(|problem| problem.to_string()).collect();
+        panic!(
+            "the {label} declaration cannot be built:\n  {}",
+            reasons.join("\n  ")
+        )
+    });
+    let scratch = Scratch::new(label);
+    let path = built
+        .write_into(scratch.path())
+        .expect("the workload is written");
+    let puppet = match rigel_format::load(&path) {
+        Ok(loaded) => loaded.puppet,
+        Err(rejection) => panic!("{label} does not load: {rejection}"),
+    };
+    (Runtime::install(puppet), scratch)
+}
+
 /// Saves a puppet into a scratch directory and returns its bytes.
 pub fn saved_bytes(puppet: &Puppet, scratch: &Scratch, name: &str) -> Vec<u8> {
     let path = scratch.join(name);
