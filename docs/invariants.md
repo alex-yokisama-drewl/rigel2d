@@ -165,6 +165,9 @@ file is indistinguishable from a corrupt one at the next load, and the loss is d
 by someone who cannot undo it.
 **Violation looks like:** a write to a puppet, scene or autosave path that does not go through
 the atomic-write function; a file truncated or half-written after a failure mid-save.
-**Checked by:** script — every write goes through one function, failing on any write outside it;
-plus a test injecting failure at each step and asserting the prior file is intact.
+**Checked by:** `scripts/one-write-path.sh`, which fails on any filesystem write in a product
+crate's `src/` outside `rigel-format`'s atomic path, with a `--self-test`; plus a test injecting
+failure at each step and asserting the prior file is intact. **The script half was claimed here
+and did not exist until 2026-12-06**, when the Phase 1 whole-set review went looking — the test
+half had always been real.
 `docs/concerns/data.md`.

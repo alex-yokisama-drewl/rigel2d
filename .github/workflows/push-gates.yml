@@ -157,6 +157,13 @@ jobs:
       - name: Gate 5 — every documented gate is actually run
         run: ./scripts/documented-gates-run.sh
 
+      # I7's script half. invariants.md, runtime.md and data.md all said this
+      # rule was checked by a script; the Phase 1 whole-set review found there
+      # was none. An invariant claiming a check it does not have is the shape
+      # this phase found seven times in smaller places.
+      - name: Gate 5 — every write goes through the atomic path
+        run: ./scripts/one-write-path.sh
+
   # Gate 3. Its own job, for the reason at the top of this file.
   #
   # docs/requirements/platform.md: "Each counter has a ceiling in a committed

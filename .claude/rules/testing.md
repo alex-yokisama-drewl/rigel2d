@@ -96,6 +96,15 @@ Rules:
   what you already ran, or by owning hardware they do not have, it is not a gate — it is a round
   trip, and the evidence you already hold is the answer. Say what remains genuinely unverified
   instead, and gate it on someone who can verify it.
+- **A figure nobody has measured does not need a gate.** The sharper form of the rule above, and
+  S6 found it by breaking it: a gate asked the owner to review workload figures that were marked
+  **provisional** precisely because nothing measured them, and the answer was *"my guess here is
+  as good as yours."* That is an approval and a defect in the gate — the owner was asked to check
+  numbers against evidence that existed on neither side. **A provisional tag with its replacement
+  named is already the honest mechanism** for an unmeasured figure and carries it without a gate.
+  Gate the figures that come from the owner's own knowledge — the one row in that batch worth
+  asking about came from a workload they had named themselves — and announce the rest as the
+  technical calls they are.
 - **A gate is not for approving a technical choice.** Those are the agent's (`CLAUDE.md`,
   *Who decides what*) and are reported, not submitted.
 - **Every catch at a gate becomes a checklist entry before the phase closes.** This is the rule
