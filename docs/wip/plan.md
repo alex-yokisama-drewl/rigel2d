@@ -378,6 +378,18 @@ pass over every document in `docs/` against `crates/` and `scripts/`. **They are
 from the repository** — re-deriving them means paying for that pass again. Each is written so it
 can be routed without re-reading the source.
 
+### Where the work physically is
+
+**On `feature/s6-counter-gate`, not on `master`.** Pull request **#30** is open and carries S6
+*and* the `finish-cycle` work done so far — including `scripts/one-write-path.sh`, which is I7's
+missing script half. **First thing to do: check #30's CI and merge it.** It was `CLEAN` before
+the last two commits and the gates had all passed, including gate 3 on a real pull request; the
+final push had not finished its run when the session ended.
+
+`scripts/test-record.sh` recorded 915 tests passing with a clean tree against the branch head.
+Gate 3 is **advisory** — not a required status check — by the owner's choice, so a green #30 is
+not by itself evidence gate 3 ran; read its job.
+
 ### Steps done
 
 | Step | State |
