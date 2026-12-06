@@ -250,7 +250,16 @@ check under a required name.
 | 2 | `cargo test --workspace --locked` — unit and acceptance tests, and the structural UI assertions — run through `scripts/test-record.sh`, then `scripts/tests-ran.sh`, `scripts/fixtures-check.sh` and `scripts/workloads-check.sh` |
 | 3 | `scripts/counter-baseline.sh` — every counter against its committed baseline, on the reference and stress puppets. A job of its own |
 | 4 | `scripts/docs-check.sh` |
-| 5 | `scripts/no-outbound.sh` over our own code, `scripts/locked-graph.sh` over the dependency graph, `scripts/actions-pinned.sh` over the workflow files, `scripts/allocation-bounded.sh` over the decoding path, `scripts/no-backend-in-the-runtime.sh` and `scripts/recording-only-through-begin-frame.sh` over the render stage, `scripts/every-creation-is-counted.sh` over the wgpu backend |
+| 5 | `scripts/no-outbound.sh` over our own code, `scripts/locked-graph.sh` over the dependency graph, `scripts/actions-pinned.sh` over the workflow files, `scripts/allocation-bounded.sh` over the decoding path, `scripts/no-backend-in-the-runtime.sh` and `scripts/recording-only-through-begin-frame.sh` over the render stage, `scripts/every-creation-is-counted.sh` over the wgpu backend, `scripts/documented-gates-run.sh` over this table |
+
+**This table is itself checked.** `scripts/documented-gates-run.sh` compares every
+`scripts/*.sh` named anywhere in this document against every script a workflow actually invokes,
+and fails on one that is named and run by nothing. It exists because this repository has produced
+two of those — `scripts/no-outbound.sh` during S1, and `scripts/every-creation-is-counted.sh`
+during S6, the latter described at length here, recorded in a feature document as *run as a
+gate-5 step*, and present in no workflow file for four tasks while guarding the counter
+[I5](invariants.md) is asserted on. A named check nobody runs reads exactly like one that runs
+and passes, which is why the second occurrence bought a check rather than another fix.
 
 Gate 3 is the one that carries the frame budget, and it runs without a GPU — see
 [runtime.md](runtime.md#counters-are-the-requirement-proposed). **It went live on 2026-12-06**,

@@ -17,6 +17,9 @@ what it is doing.
 
 ### Deployment
 
+- **Every check the documentation calls a gate is invoked by a workflow** — `script`
+  `scripts/documented-gates-run.sh`, with a `--self-test`, run as a gate-5 step. Compares every `scripts/*.sh` named in `docs/stack.md` against every script a workflow actually invokes. *Catches:* a named check that executes nowhere — which reads exactly like one that runs and passes, so nothing else in the project can tell the two apart. **Found twice before it bought a check**: `scripts/no-outbound.sh` during S1, and `scripts/every-creation-is-counted.sh` during S6, the second described at length in `stack.md`, recorded in a feature document as *run as a gate-5 step*, and present in no workflow for four tasks while guarding the counter [I5](../invariants.md) is asserted on and gate 3's baseline rests on. It was found only because an unrelated task went looking at the workflow for another reason.
+  Harvested at the S6 baseline work, 2026-12-06, under *a bug found twice is a process failure*.
 - **A deploy is repeatable from a clean checkout** — `judgment`
 - **A deploy can be rolled back** — `judgment`
   And the step that cannot — usually a migration — is known in advance. Cross-reference

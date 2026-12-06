@@ -28,7 +28,7 @@ is the claim and not the test: where a row says a fixture is not built, or a hal
 uncovered, nothing asserts that part. Each is written to the point where the test that implements it is
 obvious: a fixture, an operation on it, and an assertion. The location is
 [testing.md](../testing.md#harness-proposed)'s — `tests/acceptance/` for what a frame must
-contain, and `tests/counters/` for the counted quantities, which does not exist yet.
+contain, and `tests/counters/` for the counted quantities, which S6 built on 2026-12-06: it holds the committed baseline, enumerated from the counted set rather than listed by hand, and gate 3 fails on any counter above its ceiling.
 
 **No criterion here sets a number.** Counter ceilings, the committed baseline and the CI gate
 that fails above it belong to the subsystem that calibrates them; the soak belongs there too.

@@ -15,7 +15,7 @@ specific to this one:** the harness, the idioms, and what is deliberately not te
 | Acceptance | `cargo test`, workspace | `tests/acceptance/`, written from the requirements by `acceptance-planner` |
 | Structural UI | `egui_kittest`, headless | `tests/ui/` in `rigel-studio` and `rigel-live` |
 | Counters | The generated workloads against a committed baseline | `tests/counters/` in `rigel-runtime`, with the baseline beside it. The measurement is **ignored by default** and run by `scripts/counter-baseline.sh`; what stays in the ordinary suite is that every counted quantity is in the file |
-| Growth | The same counters on the stress workload, against the dimension that drives each | **Owed, to S6**, beside the baseline gate |
+| Growth | The same counters on the stress workload, against the dimension that drives each | **Built 2026-12-06** as `CNT-8`, beside the baseline gate. One assertion per quantity naming its own dimension, over maxima on both workloads; every quantity passes with almost no margin, and [platform.md](requirements/platform.md) carries the figures |
 | Soak | Accelerated time, headless, synthetic input, over four hours of simulated stream | **Owed, to S6.** Intended for `tests/soak/` in `rigel-runtime`, and **ignored by default** — see below |
 
 **Trap: a bare nested test directory is silently skipped.** Cargo auto-discovers `tests/*.rs` and

@@ -151,6 +151,12 @@ jobs:
       - name: Gate 5 — every wgpu creation is counted
         run: ./scripts/every-creation-is-counted.sh
 
+      # The step above was named in docs/stack.md and run by nothing, which is
+      # the second time this repository has produced a documented check that
+      # never executed. This one compares the two, so there is no third.
+      - name: Gate 5 — every documented gate is actually run
+        run: ./scripts/documented-gates-run.sh
+
   # Gate 3. Its own job, for the reason at the top of this file.
   #
   # docs/requirements/platform.md: "Each counter has a ceiling in a committed
