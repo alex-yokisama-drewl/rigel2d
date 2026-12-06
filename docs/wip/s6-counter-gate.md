@@ -15,8 +15,10 @@ than builds, which is why its first work is making the things it measures worth 
 
 ## Status
 
-**Current task:** 1, the dimension table — **`awaiting approval`**.
-**Blocked on:** the owner's review of the figures. What to look at is in the task.
+**Current task:** 2, the generator emits the new dimensions.
+**Blocked on:** nothing. Task 1 was approved on 2026-12-06 — *"my guess here is as good as
+yours, let's go with the suggested values"* — which is an approval **and** a finding about the
+gate. See *Caught at gate*.
 
 **Task 1 found that `reference` and `stress` produce zero offscreen passes**, against a table
 declaring 11 and 80. Measured, not reasoned. It is in *Contradicts docs* and it changes what
@@ -146,7 +148,22 @@ deferrals do not belong there, and an `[open]` tag already records them.
 
 ## Caught at gate
 
-*(Nothing yet.)*
+- **The gate was answerable only by guess, and the owner said so.** Approved on 2026-12-06 with
+  *"my guess here is as good as yours."* That is an approval of the figures and a defect in the
+  gate: every new row is marked **provisional** precisely because nothing measured it, so the
+  owner was asked to review numbers against evidence that does not exist on either side.
+  [testing.md](../testing.md) names this shape — *gate only what a person can actually settle*,
+  and a gate the owner can answer only by re-running what the agent already ran is a defect in
+  the gate. The variant here is sharper, because there was nothing to re-run at all.
+  **What should have happened:** the provisional tag and the named replacement are already the
+  honest mechanism for a figure nobody has measured, and they carry it without a gate. The row
+  that was genuinely the owner's is the **selector group**, which came from their own named
+  workload and from no corpus — that one was worth asking about, and the rest were an agent's
+  technical call to announce.
+  **Dimension:** process rather than one of the `docs/concerns/` dimensions, so it is harvested
+  into [testing.md](../testing.md)'s human-gate rules rather than into a checklist. The rule it
+  adds: *a figure marked provisional, with its replacement named, does not need a gate — gate
+  the figures that come from the owner's own knowledge, and announce the rest.*
 
 ---
 
@@ -154,7 +171,7 @@ deferrals do not belong there, and an `[open]` tag already records them.
 
 One commit each. Status: `todo` / `awaiting approval` / `done`.
 
-### 1. The dimension table gains blend mode, opacity and masked composite — `awaiting approval`
+### 1. The dimension table gains blend mode, opacity and masked composite — `done`
 
 [platform.md](../requirements/platform.md)'s *The reference puppet and the stress puppet* has no
 row for a blend mode or an opacity, which is why `reference` and `stress` carry neither and why
