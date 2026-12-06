@@ -15,8 +15,17 @@ than builds, which is why its first work is making the things it measures worth 
 
 ## Status
 
-**Current task:** 8, the soak.
+**Current task:** 8, the soak — **done**. Every task of S6 is done, and with it Phase 1's last
+subsystem.
 **Blocked on:** nothing.
+
+**Task 8 built the soak and it is flat.** Four simulated hours of the reference workload —
+864,000 advances, every animation playing, looping, holding, releasing and re-triggered, channel
+values on every mapped channel, the source dropping and coming back — leave every per-frame
+counter, resident bytes and the playing set **exactly** equal segment to segment, with no
+tolerance anywhere. *The assumption tasks 6 and 7 both recorded is answered: no counter exceeded
+its task-7 baseline once animations play*, and *Built* carries the figures beside the committed
+ceilings.
 
 **Task 7 committed the baseline and made gate 3 live**, and found that
 `scripts/every-creation-is-counted.sh` — task 3's gate, named in [stack.md](../stack.md) and in
@@ -396,7 +405,7 @@ reasoning is in *Decisions made*. Both halves fire: see *Built*. **One thing rem
 an agent's to do** — the new job is not yet a required status check on `master`, so gate 3 runs
 and cannot yet block a merge.
 
-### 8. The soak — `todo`
+### 8. The soak — `done`
 
 `tests/soak/`. Counters and resident bytes flat over the stream length
 [platform.md](../requirements/platform.md) states. Catches what no steady-state test does: a
@@ -405,6 +414,12 @@ grows with elapsed time.
 
 **Done when:** the soak runs, is not in the ordinary suite's path, and its flatness assertion
 fails against a deliberately leaking build. No gate.
+
+**Done.** [`crates/rigel-runtime/tests/soak/`](../../crates/rigel-runtime/tests/soak/) is the
+subject and `scripts/soak.sh` runs it, nightly from `.github/workflows/soak.yml` and on request.
+**What it asserts is equality between segments of the stream, with no tolerance at all** — the
+shape, and why that shape, is in *Decisions made*. Four failures were planted and each was caught
+naming the series that moved; see *Built*.
 
 ---
 
@@ -637,6 +652,66 @@ than deleting it.
   workload and both figures. Raising a committed figure by hand and leaving the reason alone
   failed the second rule, naming the commit and what it had not changed.
 
+- **Task 8.** The soak: `crates/rigel-runtime/tests/soak/`, `scripts/soak.sh`,
+  `.github/workflows/soak.yml`, and a `live_bytes` reading on the shared counting allocator.
+
+  **What it runs.** 864,000 advances of the reference workload — four hours at the rate
+  [platform.md](../requirements/platform.md) states its budgets at — each one advanced, recorded
+  into a frame and read. Every animation is played at the start; one is stopped and started again
+  at each twelve-second cycle, round-robin, so `play` does real work rather than returning early
+  on an animation already playing; `on_load` and `source_lost` are raised each cycle; channel
+  values arrive on every mapped channel for three quarters of each cycle and then the source
+  drops. The whole stimulus repeats every 5,760 frames and a segment is six of those rounds,
+  which is what zero tolerance rests on.
+
+  **What it asserts, in the order a failure reads best**: every playhead inside what its own
+  stored end behaviour allows; the stream was not frozen, by a wrap count derived from the
+  animations' own lengths; and every series flat. The flatness rule lives in `series.rs`, takes
+  series and returns findings rather than asserting, and is exercised in the **ordinary suite**
+  over synthetic series — a ramp, a sawtooth that returns to where it began, a floor that drops,
+  a series flat at zero, a flat non-zero allocation. `scripts/soak.sh` runs those first, before
+  it measures anything.
+
+  **Four planted failures, each caught naming the series that moved.**
+
+  | Planted | What the soak said |
+  |---|---|
+  | `EndBehaviour::Loop`'s `rem_euclid` removed — the playhead accumulates | `animation Id(761) (Loop): its playhead reached 95.99999999999584 and its end behaviour allows below 2`, and the same for the other two looping animations |
+  | A `Vec` pushed once per `advance` and never cleared | `heap allocations: segment 0 (the warm-up) reached 524288 and its correct value on every frame is zero`, then `resident bytes: the highest value moved — 102655587 in the first measured segment, 109995619 in segment 24` |
+  | Playback state accumulating per `play`, charged one binding evaluation per frame | `binding evaluations: the highest value moved — 364 in the first measured segment, 412 in segment 2` and climbing to segment 24 |
+  | A **sawtooth**: seven extra binding evaluations per frame between frames 300,000 and 500,000, and none before or after | `binding evaluations: … 260 in the first measured segment, 267 in segment 8`, flagged in segments 8 to 14 and nowhere else — the excursion that a first-frame-against-last-frame soak passes |
+
+  The arithmetic tying the segments to four hours is a `const` block rather than a test, which is
+  the rung above: a segment count that does not divide the stream stops the build. Demonstrated
+  by setting it to 26 — `evaluation panicked: the stream does not divide into whole segments`.
+
+  **The measurement, taken 2026-12-06 over the four simulated hours.** Steady-state range per
+  frame, reference workload, animations playing:
+
+  | Quantity | Soak, low … high | Task 7's committed reference ceiling |
+  |---|---|---|
+  | Draw calls | 78 … 78 | 78 |
+  | State changes | 107 … 107 | none, by the owner's ruling |
+  | Offscreen passes | 4 … 4 | 4 |
+  | Estimated shaded pixels | 27,612,233 … 28,906,845 | 29,177,309 |
+  | Vertices deformed | 6,662 … 6,662 | 6,662 |
+  | Binding evaluations | 260 … 260 | 260 |
+  | Name resolutions | 0 … 0 | zero outright |
+  | Heap allocations per frame | 0 … 0 | zero outright |
+  | Resident bytes | 101,607,011 … 101,607,011 | not a counted quantity |
+  | Playing animations | 6 … 7 | not a counted quantity |
+
+  Playheads wrapped 13,647 times. **Nothing exceeded its baseline**, which is the answer to the
+  assumption tasks 6 and 7 both recorded — see *Assumptions* for what that does and does not
+  settle.
+
+  **Resident bytes is a figure nothing in this repository had before.** 101.6 MB for a loaded,
+  installed, running `reference`, against [platform.md](../requirements/platform.md)'s 700 MB
+  player budget — and it does not move by one byte over four hours. It is the measuring thread's
+  net allocation rather than process RSS, and it carries no GPU-side bytes, because the soak
+  holds no backend.
+
+
 **Decisions made:**
 
 - **One composite is kept open without a mask for every composite the table masks** — half by a
@@ -836,6 +911,46 @@ than deleting it.
   save's figure carries the backup's bytes as well, so a ceiling has to name the operation it
   means.
 
+- **The soak asserts equality between segments, not a bound over them.** *Agent's call, task 8.*
+  A ceiling passes a sawtooth and passes a ramp that stays beneath it, and both are accumulation —
+  which is the whole of what a soak is for and exactly what gate 3 already covers from the other
+  side. The series is therefore the **high and low of each segment of the stream**, and every
+  measured segment must equal the first measured one **exactly**. Zero tolerance is affordable
+  because every figure is compared against another figure from the same run, the same build and
+  the same machine; what it costs is that the stimulus has to be periodic and a segment has to
+  hold a whole number of its periods, which a `const` block holds. Measured: every series is
+  bit-identical across all twenty-four measured segments, `estimated shaded pixels` included,
+  which is the one nobody would have predicted.
+- **The first segment is a warm-up and is excluded from the comparison.** *Agent's call, task 8.*
+  The stream starts from rest: physics has not reached its limit cycle, every animation's
+  blend-in runs once, and the released animations have not yet stopped. Measured against it, the
+  comparison would be against the transient — and worse, a warm-up spike would raise the
+  reference figures and make the whole run pass vacuously. The playing-animation series is where
+  it shows: 6…8 in the warm-up and 6…7 in every segment after it.
+- **The soak runs `reference` and not `stress`.** *Agent's call, task 8.* Its subject is elapsed
+  time; scale is gate 3's and `CNT-8`'s, and both already measure `stress`. Running it here would
+  roughly triple what a nightly costs to assert the same shape over the same code. What that
+  leaves unmeasured is in *Deferred*.
+- **It builds release, and `scripts/soak.sh` is what knows that.** *Agent's call, task 8.*
+  Accelerated time means the timestep is simulated, not that the work is skipped — the frames
+  really happen. Measured: about a minute optimised against about twenty unoptimised, for the
+  same counters and the same verdict, and nothing the soak asserts is a wall-clock figure. It is
+  therefore not run through `scripts/test-record.sh` either, which records the ordinary suite's
+  outcome by commit and is not what this is.
+- **The soak is named in [stack.md](../stack.md) under a heading of its own rather than in the
+  gate table.** *Agent's call, task 8.* It is not a gate and must not read as one: a scheduled
+  workflow runs on the default branch and attaches its checks to no pull request, so the context
+  can never be required. Naming it there also puts it under
+  `scripts/documented-gates-run.sh`, which is what makes the nightly workflow's existence a
+  checked fact rather than a sentence.
+- **`live_bytes` was added to the shared counting allocator rather than a second allocator
+  written.** *Agent's call, task 8.* A peak is a high-water mark and says nothing about what
+  survived — a build that allocates and frees the same block a million times has the peak of one
+  block — so the soak needs a *resident* reading and the existing file had only a peak. One
+  function, one unit test that fails when no allocator is registered, in the file
+  `rigel-format`'s suite and `rigel-runtime`'s two suites already share.
+
+
 **Contradicts docs:**
 
 | What was wrong | Where it went |
@@ -872,6 +987,11 @@ than deleting it.
 | **[testing.md](../testing.md)'s harness table still marks the *Growth* row **Owed, to S6**.** Task 6 built it: `CNT-8` asserts growth per dimension over maxima on both workloads | **Not fixed** — task 6's to close, and the row beside it (*Counters*) was task 7's and is updated. Owed: the growth row should name `CNT-8` |
 | **[platform-acceptance.md](../requirements/platform-acceptance.md) and [deformation-acceptance.md](../requirements/deformation-acceptance.md) both say `tests/counters/` does not exist**, and [plan.md](plan.md) says it twice — once as *Gate 3 waits for a counter baseline* in the S1 row, once in the Phase 1 state. All four are now false | **Not fixed** — requirements documents, and `plan.md` closes at the end of the subsystem rather than mid-task |
 | **[concerns/performance.md](../concerns/performance.md)'s deformation entry promises *a counter ceiling in the committed baseline* for *point-passes per frame*, and there is no such counted quantity.** [platform.md](../requirements/platform.md)'s verification table has no row for it, so it is not in `Counted` and the baseline cannot carry it. Same shape as task 6's finding about *prepared render state*: a document promising a ceiling over a quantity the counted set cannot see | **Not fixed.** Owed: either the verification table gains the row, or the entry says what it is asserted against instead |
+| **[testing.md](../testing.md)'s harness table marked the *Soak* row **Owed, to S6**, and [plan.md](plan.md) says in two places that `tests/soak/` does not exist.** Both were true until task 8 | **Fixed in [testing.md](../testing.md)**, which is where the soak's running is specified and which the task was asked to name it in. `plan.md` closes at the end of the subsystem rather than mid-task |
+| **[concerns/ops.md](../concerns/ops.md) says *the soak asserts log bytes stay bounded*.** There is no log: [platform.md](../requirements/platform.md)'s *Local log and diagnostics report* is `[proposed]` and nothing writes one, so the soak asserts nothing about log bytes and cannot | **Not fixed** — a checklist entry is the main session's to route. The entry is tagged `judgment` and names the test it wants, so it is not claiming to be covered; what is now wrong is that the soak exists and still does not carry that half. Owed: the entry should say the soak is built and this clause is not in it |
+| **[platform-acceptance.md](../requirements/platform-acceptance.md)'s `WARM-5` says the two-resident peak *is observable only in the soak*, and the soak does not observe it.** The soak never replaces a puppet: it installs one and advances it for four hours. Nothing in it reaches the moment `WARM-5` is about | **Not fixed** — an acceptance criterion is the one thing an implementer must not edit. Owed: either the soak grows a replace, which is a different measurement from the one it makes, or the sentence names what would actually observe it. **It is the only sentence in the documentation that promises something of the soak which the soak does not do**, and it was worth the whole of this slot to find |
+| **[concerns/performance.md](../concerns/performance.md)'s *The frame loop allocates nothing over a fixture exercising every stage at once* says the fixture is still owed**, and the soak is now substantially that fixture: 864,000 frames of `reference` under the counting allocator, with physics, cages, chain deformers, mapped channels, opacity bindings, masked composites and animations in all three end behaviours blending in and out, at **zero** heap allocations on every frame including the warm-up | **Not fixed**, and deliberately not claimed closed: that entry names a Bézier track and an active clamp specifically, and nothing here checked that `reference` carries either. Owed: somebody should decide whether the soak discharges it or whether the narrow fixture is still wanted |
+| **`Runtime::playhead` returns `None` for an animation that is not playing**, which is right, and means there is no route to the playhead of a stopped one. Nothing documents that a soak therefore cannot see a playhead accumulating while stopped | **Not fixed, and probably should not be.** A stopped animation's playhead is not read by anything, so an accumulation there is invisible by construction rather than unasserted. Recorded because the soak's bound check looks exhaustive and is not |
 
 **Traps:**
 
@@ -993,6 +1113,37 @@ than deleting it.
   frames, and a longer window can only ever find a larger one — so changing `measure::WINDOW`
   changes what every row of the baseline means and is a baseline change like any other. The file
   states the window beside the figures for that reason.
+- **A soak measures its own harness.** The first draft kept a map of extremes per segment and
+  built each segment's map as it reached it, so resident bytes climbed by exactly 576 bytes a
+  segment — perfectly linear, entirely the test's. The measurement is a thread-local counter and
+  the harness runs on the thread it measures, so **anything the loop allocates is reported as the
+  runtime's**. Every container the soak writes into is sized before the first frame and the two
+  `SceneEvent`s are built outside the loop for the same reason. Checked by bracketing `advance`
+  and the recording separately and finding both at zero while the total still climbed, which is
+  what pointed at the harness.
+- **A periodic stimulus is what makes zero tolerance work, and nothing about it is obvious from
+  the assertion.** The animations' lengths are 2, 3, 4 and 6 seconds, so a cycle is 12; the
+  restart is round-robin over 8 animations, so a round is 8 cycles; a segment is 6 rounds. Change
+  any of those without changing the others and segments start at different phases — and the soak
+  then reports the phase difference as accumulation, which is a failure that looks exactly like
+  the one it exists to find. The `const` block refuses the arithmetic, not the physics.
+- **`estimated shaded pixels` is bit-identical across four hours and nobody should have expected
+  it.** It moves on every frame — physics moves the bounding boxes it is the area of — so the
+  honest prediction was a few units of drift between segments and a tolerance to argue about.
+  Measured: the same 27,612,233 … 28,906,845 in all twenty-four. Physics under a periodic forcing
+  converges on its limit cycle and then stays on it to the last bit. Worth knowing before anyone
+  weakens the rule to a tolerance for a failure they have not seen.
+- **Four hours of simulated stream is a minute of real time, and the first instinct is to assume
+  it is not.** The whole soak, generation and all, is about 65 seconds in a release build. The
+  cost that would have mattered is the debug build, at about twenty minutes — which is why the
+  script chooses the profile rather than leaving it to whoever runs it.
+- **The wrap count and the playhead bound fire together, and only one of them says what is
+  wrong.** With the loop wrap removed, the first draft failed on *the playheads wrapped 899 times
+  and should have wrapped at least 2,400* — true, and a symptom. The bound check names the
+  defect, so it is checked first although it is the more expensive claim to write.
+- **`Counted` is not `Ord`** — already a trap from task 7, and it bites again: the soak indexes
+  its segments by position in `watched()` rather than by a map, which it wanted to do anyway
+  because a map allocates.
 
 **Assumptions:**
 
@@ -1066,6 +1217,37 @@ than deleting it.
   one has to arrive with the gate establishing its condition. If *bytes uploaded* ever wants a
   ceiling, that is the work, and it is not a line in the baseline file.
 
+- **The assumption tasks 6 and 7 both recorded — *the maxima measured are the maxima, and the
+  soak is where an animation-driven move would show* — is answered, and the answer is no move.**
+  Over four hours with every animation playing and channel values arriving, four of the five
+  quantities carrying a ceiling sat **exactly** at it and the fifth sat 0.9% below. See *Built*
+  for the figures. **What that does not settle:** the soak's stimulus is one shape of stream, not
+  a search for a maximum, and it runs `reference` only. Three of the four equalities are also
+  bounded above by something structural that the ceiling already equals — *binding evaluations*
+  is one per binding and the ceiling is the binding count; *draw calls* and *offscreen passes*
+  come out of the draw plan built at prepare time, and nothing culls by opacity, so a parameter
+  value cannot remove or add a draw. The counter where an animation genuinely could have moved a
+  figure is *estimated shaded pixels*, and it did not.
+- **That the playing set being flat is what *held animations have a stated ceiling* can be
+  asserted as.** [concerns/performance.md](../concerns/performance.md) wants held animations not
+  to accumulate; with a fixed puppet the playing set is bounded by the animation count whatever
+  happens, so the honest observable is that it does not **move**, and the per-frame cost of it
+  does not either. A build that accumulated per-start state unboundedly is what the planted third
+  failure is, and the counter series is what caught it — not the census.
+- **That a wrap is a playhead reading lower than it did last frame.** It is also what a stop and
+  restart looks like, and the stimulus restarts one animation per cycle, so the count is a little
+  above the true number of loops. It is used only as a floor — *the stream was not frozen* — and
+  a floor derived from the animations' own lengths is well under it either way.
+- **That four hours is the length to run and not longer.** It is the figure
+  [platform.md](../requirements/platform.md) states, and a longer run costs linearly and asserts
+  the same shape. A leak too slow to move a figure in four hours is also too slow to move one in
+  a four-hour stream, which is the thing being protected.
+- **That the soak needs no committed figures at all.** Nothing in it is compared against a file.
+  That is deliberate — the figures it prints are a different window under a different stimulus
+  from gate 3's and committing them would put two baselines in the repository for somebody to
+  confuse — but it means a change that moved every segment **together** would pass. Gate 3 is the
+  half that catches that, which is why the two are separate runs rather than one.
+
 **Deferred:**
 
 - **A stored `opacity` below one on a node.** No row declares one — `platform.md` declares opacity
@@ -1136,6 +1318,32 @@ than deleting it.
   move; the edit is the main session's to route.
 - **Every absolute figure.** `CNT-8` compares two workloads and nothing else; the maxima in
   *Built* are reported as a measurement and are committed nowhere. Task 7's.
+
+- **Soaking `stress`.** The soak's subject is elapsed time rather than scale, and running the
+  larger workload would roughly triple a nightly to assert the same shape over the same code.
+  What it leaves unmeasured is the selector group, which only `stress` carries: the one
+  configuration the dimension table gained because parameter-driven visibility is the interesting
+  case. Nothing culls by opacity today, so no structural counter could move there either — but
+  *estimated shaded pixels* on `stress` under animation is unmeasured and would be the reason to
+  do it.
+- **A replace, a second puppet, and a save inside the soak.** Each is an operation rather than a
+  frame, and `WARM-5`'s two-resident peak is the one that is actually owed — see
+  *Contradicts docs*.
+- **Log bytes.** [concerns/ops.md](../concerns/ops.md) wants the soak to bound them. Nothing
+  writes a log.
+- **A committed figure for resident bytes.** The soak measures 101.6 MB for `reference` and
+  compares it against nothing. A ceiling would be gate 3's shape and would need the same two
+  rules; the budget it would be set against — 700 MB for the player — is a whole-process figure
+  that a thread-local net allocation is not.
+- **Moving [concerns/performance.md](../concerns/performance.md)'s soak and playhead entries from
+  `judgment` to `test`, and the *advanced over the reference and stress workloads under the
+  counting allocator* entry to half-closed.** The edits are the main session's to route; the
+  reference half of that last one is now 864,000 frames rather than none, and the stress half is
+  still none.
+- **Making the nightly soak visible when GitHub disables its schedule.** Sixty days of no commits
+  disables a scheduled workflow silently, and every check in this repository would go on agreeing
+  that the soak runs. `scripts/documented-gates-run.sh` reads the tree and the tree is right.
+  Nothing here can see the account's state, so it is reported rather than solved.
 
 **Tried and rejected:**
 
@@ -1234,6 +1442,28 @@ than deleting it.
   prose nobody parses. The reason lives in the file, beside the figures, and the check is a diff.
 
 ---
+
+- **A tolerance on the flatness comparison.** Written first, because a counter that is an area
+  over floating-point bounding boxes looked certain to drift. Measured instead, and every series
+  is bit-identical across four hours — so the tolerance would have been a number with no basis
+  hiding the smallest real accumulation, which is exactly what the counter baseline's own header
+  says about margin. Ruled out by measurement rather than by argument, and that is the reason to
+  distrust re-proposing it.
+- **Comparing the first frame against the last.** The cheap soak, and the one the planted
+  sawtooth exists to refuse: seven extra binding evaluations per frame through the middle two
+  hours and none at either end is a build accumulating and releasing, and that comparison passes
+  it.
+- **Asserting a ceiling over the soak's figures instead of flatness.** It would have been a
+  second baseline beside gate 3's, over a different window under a different stimulus, and the
+  two would be compared by somebody who did not know that. The figures are printed and committed
+  nowhere.
+- **Running the soak inside `cargo test --workspace`, even ignored, through
+  `scripts/test-record.sh`.** That script records the ordinary suite's outcome keyed by commit;
+  a release-profile run of one ignored test is not that suite, and putting it there would make
+  the record mean two things.
+- **Making the soak a push gate.** Out of scope by the brief, and it would not survive contact
+  with a working day: `platform.md` says plainly that a suite that slow is one somebody switches
+  off.
 
 ## Routed after task 2
 

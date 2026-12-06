@@ -333,6 +333,33 @@ and each allowed form and asserting the verdict. A deny-list verified only on th
 written will one day be green for the wrong reason; on its first run `no-outbound.sh`'s self-test
 caught a live bug in the script's own pattern table.
 
+### What runs off the push path **[proposed]**
+
+One thing does, and it is deliberately not a gate.
+
+| | Check | Runs |
+|---|---|---|
+| The soak | `scripts/soak.sh` — counters, resident bytes and the playing set **flat** over four hours of simulated stream, on the reference puppet | `.github/workflows/soak.yml`, nightly and on request |
+
+**Not a gate, and it cannot become one by accident.** A scheduled workflow runs on the default
+branch and attaches its check runs to no pull request, so the context can never be required and
+nothing here blocks a merge. [platform.md](requirements/platform.md) says why: four hours at sixty
+frames a second is upward of eight hundred thousand advances, and a push gate that slow is a push
+gate somebody switches off. What that costs is that a leak introduced on a branch is found the
+next morning rather than on its pull request, and the alternative was a gate nobody would keep.
+
+**It is a different claim from gate 3's**, which is why it is a separate run rather than more rows
+in the baseline. Gate 3 asks whether a counter is above a committed ceiling; the soak asks whether
+it moved at all, against another segment of the same run. A ceiling passes a ramp that stays
+beneath it; flatness does not. [testing.md](testing.md) owns the shape and the warm-up rule.
+
+**Trap: a schedule GitHub disabled is a check that still looks present.** A repository with sixty
+days of no commits has its scheduled workflows disabled silently, and the workflow file, this
+table and `scripts/documented-gates-run.sh` all go on agreeing that the soak runs nightly —
+because the file is there and it names the script. That check reads the tree, and the tree is not
+where this one fails. `workflow_dispatch` is on the workflow so the soak can be run by hand, which
+is also what *before a release* means today.
+
 **Trap: branch protection on `master` requires the CI checks by name, as strings.** Renaming a
 workflow job fails nothing — protection simply stops covering it, and the check quietly stops
 being required while every run still shows green. The matrix job's names embed the runner labels,

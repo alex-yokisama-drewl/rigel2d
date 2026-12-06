@@ -16,7 +16,7 @@ specific to this one:** the harness, the idioms, and what is deliberately not te
 | Structural UI | `egui_kittest`, headless | `tests/ui/` in `rigel-studio` and `rigel-live` |
 | Counters | The generated workloads against a committed baseline | `tests/counters/` in `rigel-runtime`, with the baseline beside it. The measurement is **ignored by default** and run by `scripts/counter-baseline.sh`; what stays in the ordinary suite is that every counted quantity is in the file |
 | Growth | The same counters on the stress workload, against the dimension that drives each | **Built 2026-12-06** as `CNT-8`, beside the baseline gate. One assertion per quantity naming its own dimension, over maxima on both workloads; every quantity passes with almost no margin, and [platform.md](requirements/platform.md) carries the figures |
-| Soak | Accelerated time, headless, synthetic input, over four hours of simulated stream | **Owed, to S6.** Intended for `tests/soak/` in `rigel-runtime`, and **ignored by default** — see below |
+| Soak | Accelerated time, headless, synthetic input, over four hours of simulated stream | **Built 2026-12-06.** `tests/soak/` in `rigel-runtime`, **ignored by default**, run by `scripts/soak.sh` — see below |
 
 **Trap: a bare nested test directory is silently skipped.** Cargo auto-discovers `tests/*.rs` and
 `tests/<dir>/main.rs` only, so `tests/acceptance/` or `tests/counters/` holding other files is not
@@ -30,9 +30,39 @@ compares against a committed baseline rather than passing or failing on its own 
 whole frame budget.
 
 **The soak is its own job too, and is excluded from the default run.** It is marked ignored by
-default and run on its own schedule — nightly, and before a release.
-[platform.md](requirements/platform.md) sets the length, and carries the arithmetic for why a
-suite that slow would simply be switched off.
+default and run on its own schedule — nightly by `.github/workflows/soak.yml`, and before a
+release. [platform.md](requirements/platform.md) sets the length, and carries the arithmetic for
+why a suite that slow would simply be switched off.
+
+**What it asserts is *flat*, and that is a different claim from the counter gate's.** A ceiling
+passes a sawtooth and passes a ramp that stays beneath it, and both are accumulation; so the soak
+compares **the extremes of each segment of the stream** and requires each to equal the first
+measured segment's **exactly**. How long a segment is and how many there are live in
+`crates/rigel-runtime/tests/soak/stream.rs`, beside the arithmetic tying them to four hours, and a
+test in that directory holds them to it. Zero tolerance is affordable because every figure is
+compared against another figure from the same run, the same build and the same machine, which is
+what a committed ceiling can never do. The price is that the
+synthetic input must be periodic and a segment must hold a whole number of its periods; the soak
+asserts that about itself.
+
+**The first segment is a warm-up and is excluded**: the stream starts from rest, physics has not
+reached its limit cycle and every animation's blend-in runs once. Measured against it, the
+comparison would be against the transient.
+
+**It runs in a release build, and `scripts/soak.sh` is what knows that.** Accelerated time means
+the timestep is simulated rather than the work skipped — 864,000 advances really happen — which is
+about a minute optimised and about twenty unoptimised, for the same counters and the same verdict.
+Nothing the soak asserts is a wall-clock figure. It is therefore **not** run through
+`scripts/test-record.sh`, which records the ordinary suite's outcome by commit and is not what this
+is.
+
+**The soak's share of the ordinary suite is everything that needs no measurement**, in the idiom
+gate 3 uses: that the flatness rule can be seen to fail — over a ramp, a sawtooth that returns to
+where it began, a floor that drops, a series flat at zero — that the stated length is the length
+[platform.md](requirements/platform.md) names, and that every per-frame counted quantity is watched
+or excluded for the one reason that excludes any. `scripts/soak.sh --self-test` is the same checks
+run first, before the measurement: four hours resting on a rule nobody has seen fail is four hours
+of nothing.
 
 The growth row is the one that catches accidental quadratic behaviour in deformation
 composition and physics — the failure that makes a tool pleasant on small rigs and useless on
