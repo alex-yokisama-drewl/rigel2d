@@ -61,6 +61,33 @@ pub(crate) struct Decoded {
     /// Every extension namespace in the file, in namespace order. This build
     /// implements none, so every one of them is unrecognised.
     pub unrecognised_extensions: Vec<ExtensionNotice>,
+    /// The **entity** share of this load's step count: one per node, texture,
+    /// parameter, binding, animation, track and mask constructed.
+    ///
+    /// The archive entries read and the payloads decoded are
+    /// [`crate::load::read_file`]'s, because they happen outside the decoder.
+    /// `docs/runtime.md`'s definition table owns the list and this is one of
+    /// the two halves that add up to it.
+    pub entity_steps: u64,
+}
+
+/// One kind of entity a decode constructs, as `docs/runtime.md`'s definition
+/// of a **puppet load step** enumerates them.
+///
+/// Here so that each call site says which entity it constructed, and so the
+/// definition's list can be read against the call sites by looking for this
+/// name. **The list is exhaustive**: an entity kind the format gains later is a
+/// variant here and a line in that table, or the step count silently stops
+/// describing the load.
+#[derive(Clone, Copy, Debug)]
+enum Entity {
+    Node,
+    Texture,
+    Parameter,
+    Binding,
+    Animation,
+    Track,
+    Mask,
 }
 
 /// Parses the structure entry into a puppet.
@@ -80,6 +107,7 @@ pub(crate) fn decode(
         keyframes_seen: 0,
         cage_points_seen: 0,
         masks_seen: 0,
+        entity_steps: 0,
         preserved: Preserved::default(),
         stale_bindings: Vec::new(),
         notices: Vec::new(),
@@ -101,6 +129,7 @@ pub(crate) fn decode(
         violations: decoder.violations,
         stale_bindings: decoder.stale_bindings,
         unrecognised_extensions: decoder.notices,
+        entity_steps: decoder.entity_steps,
     })
 }
 
@@ -135,6 +164,8 @@ struct Decoder {
     /// running total for the reason [`Self::cage_points_seen`] is: a check over
     /// a finished collection has already been paid for.
     masks_seen: u64,
+    /// Entities constructed so far, for [`Decoded::entity_steps`].
+    entity_steps: u64,
     preserved: Preserved,
     stale_bindings: Vec<Id>,
     notices: Vec<ExtensionNotice>,
@@ -278,6 +309,16 @@ fn nested_too_deep(limit: u64) -> Rejection {
 }
 
 impl Decoder {
+    /// One entity constructed: one **puppet load step**, by
+    /// `docs/runtime.md`'s definition.
+    ///
+    /// Takes the kind so that a call site says what it made, and ignores it
+    /// because the quantity is one number. A per-kind breakdown would be a
+    /// second counted set with no row in `platform.md`'s table.
+    fn constructed(&mut self, _entity: Entity) {
+        self.entity_steps += 1;
+    }
+
     fn violate(&mut self, rule: Rule, offenders: Vec<Id>, field: Option<&str>, detail: String) {
         if self.violations.len() >= MAX_VIOLATIONS {
             return;
@@ -812,6 +853,12 @@ impl Decoder {
                     continue;
                 }
                 let parent = self.identifier_or_none(fields, "parent")?;
+                // **A node of an unfamiliar kind is a node for the step
+                // count.** It is not a *reported entity* — `EXT-7` and
+                // `docs/format.md` settle that phrase as what the puppet
+                // contains — but a load step is what the load *did*, and
+                // this one was read, parsed and kept like any other entry.
+                self.constructed(Entity::Node);
                 self.preserved.opaque_nodes.push(OpaqueNode {
                     id,
                     parent,
@@ -823,6 +870,7 @@ impl Decoder {
             }
 
             let node = self.node(id, &kind, fields)?;
+            self.constructed(Entity::Node);
             *typed_siblings.entry(node.parent).or_default() += 1;
             nodes.push(node);
         }
@@ -1018,6 +1066,7 @@ impl Decoder {
                 self.masks_seen,
                 "masks over the whole puppet",
             )?;
+            self.constructed(Entity::Mask);
             return Ok(vec![Mask {
                 source,
                 invert: false,
@@ -1073,6 +1122,7 @@ impl Decoder {
             let path = ["masks", key.as_str()];
             self.extensions_preserved(owner, &path, entry)?;
             self.sweep(owner, &path, entry, MASK_KEYS);
+            self.constructed(Entity::Mask);
             out.push(Mask {
                 source,
                 invert: self.flag_or(entry, "invert", false)?,
@@ -1562,6 +1612,7 @@ impl Decoder {
             };
             let mappable = self.flag_or(fields, "mappable", true)?;
 
+            self.constructed(Entity::Parameter);
             out.push(Parameter {
                 order,
                 mappable,
@@ -1684,6 +1735,7 @@ impl Decoder {
                     );
                     continue;
                 }
+                self.constructed(Entity::Binding);
                 self.preserved.opaque_bindings.push(OpaqueBinding {
                     id,
                     kind: token,
@@ -1709,6 +1761,7 @@ impl Decoder {
                 None => None,
             };
 
+            self.constructed(Entity::Binding);
             out.push(Binding {
                 id,
                 kind,
@@ -1888,8 +1941,10 @@ impl Decoder {
 
             let mut tracks = Vec::with_capacity(track_items.len());
             for track in track_items {
+                self.constructed(Entity::Track);
                 tracks.push(self.track(track)?);
             }
+            self.constructed(Entity::Animation);
             out.push(Animation {
                 id,
                 name,
@@ -2256,6 +2311,7 @@ impl Decoder {
                     .map_err(|_| malformed("a crop rectangle does not fit a pixel count"))?;
             }
 
+            self.constructed(Entity::Texture);
             out.push(TextureRecord {
                 id,
                 name: self.text(

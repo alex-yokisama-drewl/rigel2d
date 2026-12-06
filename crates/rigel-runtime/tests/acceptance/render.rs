@@ -62,6 +62,7 @@
 use std::collections::HashMap;
 
 use rigel_format::{BlendMode, Id, Puppet};
+use rigel_runtime::counted::{Condition, Counted, Reading, Readings};
 use rigel_runtime::render::{
     AlphaMode, Backend, BackendRefused, ColourSpace, Command, DeviceCounters, Extent,
     FrameCounters, Framing, FramingRefused, PreparedPuppet, RenderStage, SurfaceFormat,
@@ -265,10 +266,25 @@ impl Backend for Recording {
     fn prepare(
         &mut self,
         prepared: &PreparedPuppet,
-        _puppet: &Puppet,
+        puppet: &Puppet,
     ) -> Result<(), BackendRefused> {
         self.counters.pipelines_prepared += prepared.prepared().len() as u64;
         self.counters.resource_creations += prepared.prepared().len() as u64;
+        // **The payloads reach the device here**, which is what makes *bytes
+        // uploaded* a quantity this stub can report at all. Added when
+        // `CNT-1` became enumerated: the criterion asks for the figure under
+        // *a backend and never a real GPU*, and a stub that uploads nothing
+        // reports the zero the criterion's own wording calls wrong — *none
+        // reading zero merely because nothing was submitted*.
+        //
+        // One upload per **texture**, not per part: parts sharing one texture
+        // leave this unchanged (`docs/concerns/performance.md`, *Memory and
+        // loading*), which a sum over the payloads gets right by construction.
+        self.counters.bytes_uploaded += puppet
+            .textures
+            .iter()
+            .map(|texture| texture.payload.len() as u64)
+            .sum::<u64>();
         Ok(())
     }
 
@@ -692,12 +708,56 @@ fn draw_10_a_nodes_masks_reach_the_frame_as_entries_with_their_own_inversion() {
 
 // ---------------------------------------------- B. the counters
 
+/// Every quantity `platform.md`'s table names that is asserted under one
+/// condition.
+///
+/// **Enumerated from [`Counted::ALL`], never from a list kept here**, which is
+/// the whole of what `CNT-1` asks and the whole of what this module used to
+/// get wrong: its assertions were four hand-written lines over the draw-side
+/// quantities, and five rows the table grew had no counter anywhere with
+/// nothing to say so.
+fn under(condition: Condition) -> Vec<Counted> {
+    Counted::ALL
+        .iter()
+        .copied()
+        .filter(|quantity| quantity.condition() == condition)
+        .collect()
+}
+
+/// Asserts one quantity is reported, by what its [`Reading`] says it is.
+///
+/// A quantity reading [`Reading::NoOperationYet`] is **not** passed over
+/// quietly: `cnt_1_a_quantity_with_no_operation_is_recorded_as_not_written`
+/// holds every one of them against the document that records the gap.
+fn reported(quantity: Counted, readings: &Readings) {
+    match quantity.read(readings) {
+        Reading::Counted(value) => assert!(
+            value > 0,
+            "{} is absent, or reads zero merely because nothing was submitted",
+            quantity.name()
+        ),
+        Reading::MustBeZero(value) => assert_eq!(
+            value,
+            0,
+            "{} is non-zero, which is a defect rather than a regression",
+            quantity.name()
+        ),
+        Reading::NoOperationYet { .. } => {}
+    }
+}
+
 /// `CNT-1`: every per-frame quantity is reported, each under the condition it
 /// can actually meet — and the two conditions are not the same claim.
 ///
 /// The stream-derived group meets the stronger one: **no backend in the
-/// process at all**, since counting is reading the stream. This test
-/// constructs none.
+/// process at all**, since counting is reading what the pass and the stream
+/// already carry. This test constructs none.
+///
+/// **Table-driven, enumerated from the table rather than from a list kept
+/// here** — [`Counted`] is `platform.md`'s *How this is verified* transcribed,
+/// and a quantity added to it with no counter behind it does not compile. What
+/// this test adds on top of the compiler is that each one is **reported**: a
+/// counter wired to nothing reads zero and builds perfectly.
 ///
 /// **Wrong build:** a stream-derived counter populated only once a backend has
 /// run, so hosted CI reads zeros, every ceiling holds forever and the gate
@@ -706,35 +766,89 @@ fn draw_10_a_nodes_masks_reach_the_frame_as_entries_with_their_own_inversion() {
 fn cnt_1_the_stream_derived_quantities_need_no_backend_at_all() {
     let (mut rendering, _scratch) =
         workload_rendering(rigel_workload::Dimensions::reference(), "cnt-1-reference");
-    rendering.frame_at(plain_framing());
-    let counters = FrameCounters::of(&rendering.stage.frame());
 
-    assert!(counters.draw_calls > 0, "draw calls are reported");
-    assert!(
-        counters.state_changes > 0,
-        "state changes are reported — the first draw of a frame counts all three"
-    );
-    assert!(
-        counters.estimated_shaded_pixels > 0,
-        "estimated shaded pixels are reported, and do not read zero merely because nothing \
-         was submitted"
-    );
-    // Offscreen passes may legitimately be zero if every composite in the
-    // workload is flattened, so the assertion is that the quantity is a
-    // function of the stream rather than that it is non-zero.
-    let recounted = FrameCounters::of(&rendering.stage.frame());
+    // The per-frame half, as a difference across one advance: the runtime's
+    // counters are cumulative since install, and what a frame cost is what it
+    // added.
+    let before = rendering.runtime.counters();
+    rendering.frame_at(plain_framing());
+    let after = rendering.runtime.counters();
+
+    // The per-operation half. A load and a save of a committed fixture, which
+    // is a different operation from the frame above — and that is the point:
+    // `CNT-6` asks for a load's work against **that load and against no
+    // frame**.
+    let scratch = support::Scratch::new("cnt-1-operations");
+    let loaded = rigel_format::load(&support::fixture("rigged")).expect("rigged loads");
+    let saved =
+        rigel_format::save(&loaded.puppet, &scratch.join("rigged.rigel2d")).expect("rigged saves");
+
+    let readings = Readings {
+        frame: FrameCounters::of(&rendering.stage.frame()),
+        advance: delta(before, after),
+        load: loaded.counters,
+        save: saved.counters,
+        ..Readings::default()
+    };
+
+    for quantity in under(Condition::NoBackendAtAll) {
+        reported(quantity, &readings);
+    }
+
+    // And reading the stream twice gives the same answer: nothing is consumed
+    // by counting.
     assert_eq!(
-        counters, recounted,
+        FrameCounters::of(&rendering.stage.frame()),
+        readings.frame,
         "reading the stream twice gives the same answer; nothing is consumed by counting"
     );
+}
+
+/// What one advance added to the runtime's cumulative counters.
+///
+/// The per-frame figure, which is what the table's *Per frame* column means
+/// for a quantity the pass accumulates. Written out field by field rather than
+/// with a wildcard, so that a counter added to [`rigel_runtime::Counters`]
+/// stops this compiling until somebody decides whether a frame's share of it
+/// is what the table wants.
+fn delta(
+    before: rigel_runtime::Counters,
+    after: rigel_runtime::Counters,
+) -> rigel_runtime::Counters {
+    let rigel_runtime::Counters {
+        name_resolutions,
+        influence_derivations,
+        origin_derivations,
+        points_outside_a_cage,
+        joint_walks,
+        joint_contributions,
+        vertices_deformed,
+        binding_evaluations,
+    } = after;
+    rigel_runtime::Counters {
+        name_resolutions: name_resolutions - before.name_resolutions,
+        influence_derivations: influence_derivations - before.influence_derivations,
+        origin_derivations: origin_derivations - before.origin_derivations,
+        points_outside_a_cage: points_outside_a_cage - before.points_outside_a_cage,
+        joint_walks: joint_walks - before.joint_walks,
+        joint_contributions: joint_contributions - before.joint_contributions,
+        vertices_deformed: vertices_deformed - before.vertices_deformed,
+        binding_evaluations: binding_evaluations - before.binding_evaluations,
+    }
 }
 
 /// `CNT-1`, the backend's half: *GPU resource creations* and *bytes uploaded*
 /// are the backend's, so they are asserted against a backend with no real GPU
 /// rather than against no backend at all.
 ///
-/// **Wrong test:** reading *no GPU* as *no backend* for these two, which sends
-/// an implementer to put a counter where the design says one must not be.
+/// Enumerated from the same table as its sibling. **Wrong test:** reading *no
+/// GPU* as *no backend* for these two, which sends an implementer to put a
+/// counter where the design says one must not be.
+///
+/// **What the backend reports here is the load's work**, not a frame's: a
+/// prepared puppet is where the pipelines are compiled, and the figure a frame
+/// is entitled to is zero (`WARM-1`). So *bytes uploaded* is read after a
+/// submission, which is the moment a payload reaches the device.
 #[test]
 fn cnt_1_the_backends_quantities_need_a_backend_but_never_a_device() {
     let runtime = support::installed("rigged");
@@ -746,15 +860,84 @@ fn cnt_1_the_backends_quantities_need_a_backend_but_never_a_device() {
     backend
         .prepare(&prepared, runtime.puppet())
         .expect("preparing needs no device");
-    let counters = backend.counters();
+
+    let readings = Readings {
+        device: backend.counters(),
+        ..Readings::default()
+    };
+    for quantity in under(Condition::ABackendButNeverARealDevice) {
+        reported(quantity, &readings);
+    }
     assert!(
-        counters.pipelines_prepared > 0,
+        readings.device.pipelines_prepared > 0,
         "the prepared set rises during load, with no real GPU anywhere"
     );
-    assert_eq!(
-        counters.bytes_uploaded, 0,
-        "bytes uploaded is reported by the backend, and is zero before anything is uploaded"
-    );
+}
+
+/// `CNT-1`, the allocator's half: *heap allocations* are the **test binary's**
+/// global allocator's, so a row demanding the runtime report one would be
+/// demanding a defect.
+///
+/// Zero across the frame loop is the figure (`CNT-5`), so what proves the
+/// counter is wired cannot be the figure itself — it is the allocator's own
+/// self-test, which runs in every binary that includes it precisely because a
+/// peak of zero passes every bound vacuously when nobody registered one. This
+/// test names that dependency and asserts the zero.
+#[test]
+fn cnt_1_the_allocators_quantities_are_the_binarys_and_not_the_runtimes() {
+    let mut rendering = rendering("rigged");
+    rendering.frame_at(plain_framing());
+
+    let allocated = crate::counting::peak_bytes(|| {
+        rendering.frame_at(plain_framing());
+    });
+    let readings = Readings {
+        heap_allocations: allocated,
+        ..Readings::default()
+    };
+    for quantity in under(Condition::TheTestBinarysGlobalAllocator) {
+        reported(quantity, &readings);
+    }
+}
+
+/// `CNT-1`, `CNT-6`: a quantity with **no operation to measure** is recorded
+/// as a criterion not written, rather than left looking covered.
+///
+/// The two are *bytes retained per undo step* and *peak bytes during an
+/// import*, and Studio exists in neither form. They are variants of
+/// [`Counted`] like any other — leaving them out of the enumeration would be
+/// the same defect one level down, an enumeration that is the table minus the
+/// inconvenient rows — and each names the phrase under which
+/// `platform-acceptance.md`'s *Criteria not written* carries it. **This test
+/// is what makes that name a link rather than a note**: a future quantity
+/// declared unmeasurable with nothing recorded against it fails here.
+#[test]
+fn cnt_1_a_quantity_with_no_operation_is_recorded_as_not_written() {
+    let document = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("docs")
+            .join("requirements")
+            .join("platform-acceptance.md"),
+    )
+    .expect("platform-acceptance.md reads");
+    let (_, not_written) = document
+        .split_once("| What could not be written | What it needs |")
+        .expect("the Criteria not written table");
+
+    let readings = Readings::default();
+    for quantity in Counted::ALL {
+        let Reading::NoOperationYet { recorded_as } = quantity.read(&readings) else {
+            continue;
+        };
+        assert!(
+            not_written.contains(recorded_as),
+            "{} has no counter and no row in Criteria not written: the table it is \
+             in looks finished and is not. Expected a row naming {recorded_as:?}",
+            quantity.name()
+        );
+    }
 }
 
 /// `CNT-2`: counting is exact, repeatable across runs and processes, and

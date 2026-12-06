@@ -25,11 +25,56 @@
 //! (`EXEC-5`).
 
 use std::fs::File;
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::limits::LimitKind;
 use crate::load::{ArchiveFault, Rejection};
+
+/// A reader that counts what it hands over, for *bytes read*.
+///
+/// **Observed rather than tallied**, which is the shape `CountingDevice` set
+/// for GPU resource creations in `crates/rigel-wgpu/src/device.rs`: the figure
+/// is taken where the bytes leave the file, so a read added to the load path
+/// arrives counted and there is no increment for anybody to forget. The
+/// container is the only thing that opens a puppet, and this wraps the file it
+/// opens, so *every* byte the load takes off disk passes through here —
+/// including the ones the zip reader spends on the central directory and the
+/// local headers, which are as much of the load's cost as a payload is.
+///
+/// `docs/runtime.md`'s definition table owns what the quantity counts; this
+/// comment defers to it rather than stating a second test.
+pub(crate) struct Reading<R> {
+    inner: R,
+    /// Shared with the [`Container`], which is handed the reader and so cannot
+    /// reach into it afterwards.
+    read: Arc<AtomicU64>,
+}
+
+impl<R> Reading<R> {
+    fn new(inner: R) -> Reading<R> {
+        Reading {
+            inner,
+            read: Arc::new(AtomicU64::new(0)),
+        }
+    }
+}
+
+impl<R: Read> Read for Reading<R> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let taken = self.inner.read(buffer)?;
+        self.read.fetch_add(taken as u64, Ordering::Relaxed);
+        Ok(taken)
+    }
+}
+
+impl<R: Seek> Seek for Reading<R> {
+    fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+        self.inner.seek(to)
+    }
+}
 
 /// The entry carrying the format version, and nothing a reader must interpret.
 pub(crate) const MANIFEST: &str = "rigel2d.json";
@@ -62,10 +107,12 @@ pub(crate) struct Entry {
 
 /// An archive whose container has already been refused or accepted whole.
 pub(crate) struct Container {
-    archive: zip::ZipArchive<File>,
+    archive: zip::ZipArchive<Reading<File>>,
     entries: Vec<Entry>,
     /// Bytes decompressed so far, against [`LimitKind::TotalLoadMemory`].
     spent: u64,
+    /// Bytes taken off disk so far, shared with the reader that counts them.
+    read: Arc<AtomicU64>,
 }
 
 /// The figure for a limit, or a refusal.
@@ -130,7 +177,11 @@ pub(crate) fn open(path: &Path) -> Result<Container, Rejection> {
             ));
         }
     }
-    let archive = zip::ZipArchive::new(file).map_err(|e| {
+    // Counted from here on, which is before the central directory is walked:
+    // the directory is part of what a load reads.
+    let counting = Reading::new(file);
+    let read = Arc::clone(&counting.read);
+    let archive = zip::ZipArchive::new(counting).map_err(|e| {
         fault(
             ArchiveFault::NotAnArchive,
             format!("not a zip archive: {e}"),
@@ -232,6 +283,7 @@ pub(crate) fn open(path: &Path) -> Result<Container, Rejection> {
         archive,
         entries,
         spent: 0,
+        read,
     })
 }
 
@@ -274,7 +326,7 @@ fn role_of(name: &str) -> Option<Role> {
 /// Computed from the central directory alone, and **conservatively**: the local
 /// header's extra field is not recorded there, so a region's end is taken as the
 /// smallest it could be. An overlap found this way is therefore always real.
-fn refuse_overlap(archive: &zip::ZipArchive<File>) -> Result<(), Rejection> {
+fn refuse_overlap(archive: &zip::ZipArchive<Reading<File>>) -> Result<(), Rejection> {
     /// A local file header is a fixed 30 bytes, then the name, then the extra
     /// field (PKWARE APPNOTE, 4.3.7).
     const LOCAL_HEADER_FIXED: u64 = 30;
@@ -401,6 +453,11 @@ impl Container {
     /// The entry with this role, if the archive carries one.
     pub(crate) fn find(&self, role: Role) -> Option<&Entry> {
         self.entries.iter().find(|entry| entry.role == role)
+    }
+
+    /// Bytes this load has taken off disk so far.
+    pub(crate) fn bytes_read(&self) -> u64 {
+        self.read.load(Ordering::Relaxed)
     }
 
     /// One entry's bytes, under the payload limits.

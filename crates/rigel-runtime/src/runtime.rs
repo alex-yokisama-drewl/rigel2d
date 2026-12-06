@@ -163,6 +163,13 @@ impl Runtime {
             points_outside_a_cage: resolved.influence.outside,
             joint_walks: 0,
             joint_contributions: 0,
+            // Install's pass over the rest state fills this below, exactly as
+            // it fills `joint_walks`: stage 6 runs here so that the installed
+            // pose is the one the first `advance` reproduces.
+            vertices_deformed: 0,
+            // Stages 3 and 4 do not run at install, so no binding has been
+            // evaluated yet.
+            binding_evaluations: 0,
         };
         // The installed rest state is a **posed** tree, not a half-filled
         // buffer: stage 5 and the geometry it feeds run once here, so that
@@ -657,7 +664,12 @@ impl Runtime {
         // interpolated against its parameter's current value, and the
         // bindings on one node summed into that node's own composed transform
         // and its accumulated deformation, in ascending binding identifier.
-        composing::composing(&self.puppet, &self.resolved, &mut self.pose);
+        composing::composing(
+            &self.puppet,
+            &self.resolved,
+            &mut self.pose,
+            &mut self.counters,
+        );
 
         // The tail of stage 4: a physics node's own simulated displacement
         // joins the sum on its own node **after** the bindings, having no

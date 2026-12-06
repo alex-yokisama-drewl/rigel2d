@@ -88,6 +88,7 @@
 
 pub mod clamp;
 pub mod composing;
+pub mod counted;
 pub mod counters;
 mod deforming;
 mod driving;
@@ -103,6 +104,7 @@ mod tree;
 
 pub use clamp::{ClampPrediction, ClampReport, ClampState, predicted_clamps};
 pub use composing::{compose_opacity, opacity_factor};
+pub use counted::{Cadence, Condition, Counted, Group, Reading, Readings};
 pub use counters::Counters;
 pub use handle::TextureHandle;
 pub use handle::{AnimationHandle, ChannelHandle, NodeHandle, ParameterHandle};

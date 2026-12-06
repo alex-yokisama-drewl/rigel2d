@@ -15,13 +15,18 @@ than builds, which is why its first work is making the things it measures worth 
 
 ## Status
 
-**Current task:** 4, the counter set the table names exists.
+**Current task:** 5, `CNT-4` and `CNT-6`.
 **Blocked on:** nothing.
 
 **Task 1 found that `reference` and `stress` produced zero offscreen passes**, against a table
 declaring 11 and 80. Measured, not reasoned. Task 2 built what the row is about: the workloads
 now perform the passes the corrected row declares, and the figure is asserted against a recorded
 frame rather than against the tree.
+
+**Task 4 found the same shape one level up**: five quantities the verification table names had
+no counter anywhere, and `CNT-1` — the criterion whose whole job was to make that impossible —
+was a hand-written list. The counted set is now a type, `rigel_runtime::counted::Counted`, and
+a quantity added to it does not compile until a counter is behind it.
 
 ---
 
@@ -266,7 +271,7 @@ private and offers the creation calls this backend makes; each counts as it crea
 **Every figure the old tally claimed was correct** — see *Built*, which records what was
 measured against what was claimed.
 
-### 4. The counter set the table names exists — `todo`
+### 4. The counter set the table names exists — `done`
 
 **Added 2026-12-06, and the reason is a discovery rather than a plan.** Reading `CNT-4` and
 `CNT-6` to write their tests found that most of what
@@ -288,6 +293,11 @@ enumeration such that a quantity in the table with no counter **fails**, demonst
 one to the table and watching it fail; and the two quantities that have no operation to measure
 — bytes retained per undo step, peak bytes during import — are recorded in *Criteria not
 written* as the import row already is, rather than left looking covered. No gate.
+
+**Done.** Every quantity in the table has a counter; `CNT-1` is enumerated from
+[`counted.rs`](../../crates/rigel-runtime/src/counted.rs), which is the table transcribed; the
+undo row is in *Criteria not written* beside the import one, and a test holds both against that
+document rather than against a comment. The demonstration is in *Built*.
 
 ### 5. `CNT-4` and `CNT-6` — `todo`
 
@@ -378,6 +388,47 @@ than deleting it.
   where the generator put it. `crates/rigel-runtime/tests/acceptance/workload_dimensions.rs` is
   new and asserts the offscreen row against a recorded frame.
 
+- **Task 4.** The five absent counters, and `CNT-1` enumerated.
+
+  **The quantities.** `rigel_runtime::Counters` gains `vertices_deformed` and
+  `binding_evaluations`, raised in `deforming.rs` where a displacement lands on a vertex and in
+  `composing.rs` where stage 3 computes a contribution. `rigel-format` had no counter of any
+  kind and now has `crates/rigel-format/src/counters.rs`: `LoadCounters` on
+  [`Loaded`](../../crates/rigel-format/src/load.rs) carrying `load_steps` and `bytes_read`, and
+  `SaveCounters` on `SaveOutcome` carrying `bytes_written`. Each rides back on the call that did
+  the work and is accumulated nowhere, so there is no route by which a load's work reaches a
+  frame's counters — the build `CNT-6` names as wrong is unconstructible rather than avoided.
+
+  **`bytes_read` is observed, not tallied**, in task 3's idiom: `archive::Reading` wraps the
+  `File` the container opens and counts what it hands over, so the central directory and the
+  local headers are in the figure and a read added to the load path arrives counted.
+
+  **`CNT-1` enumerates.** [`crates/rigel-runtime/src/counted.rs`](../../crates/rigel-runtime/src/counted.rs)
+  is `platform.md`'s *How this is verified* transcribed: a `counted!` macro declares the enum,
+  `ALL` and each quantity's table name together — so a variant cannot exist outside the list —
+  and `group`, `condition`, `cadence` and `read` are hand-written exhaustive matches. `read` is
+  the gate: it returns the figure out of a counter, so **a quantity with no counter behind it
+  does not compile**.
+
+  **Demonstrated, both halves.** Planting a `TextureBindsPerFrame` row failed the build with
+  four non-exhaustive-match errors, the decisive one on `read`. Answering `read` with
+  `Reading::Counted(0)` — a quantity named and wired to nothing — then failed
+  `cnt_1_the_stream_derived_quantities_need_no_backend_at_all` with *texture binds per frame is
+  absent, or reads zero merely because nothing was submitted*. Both were removed.
+
+  **The two with no operation to measure** are variants like any other, reading
+  `Reading::NoOperationYet` with the phrase their row in
+  [platform-acceptance.md](../requirements/platform-acceptance.md)'s *Criteria not written*
+  carries. `cnt_1_a_quantity_with_no_operation_is_recorded_as_not_written` reads that document
+  and fails if the phrase is not there, which makes the name a link rather than a note. The undo
+  row is new; the import row was already there.
+
+  **Definitions** for the four quantities that needed one went into
+  [runtime.md](../runtime.md)'s table, which S5 made their single owner. Hand-derived unit tests
+  pin each: `vertices_deformed` and `binding_evaluations` in `deforming.rs` and `composing.rs`,
+  `load_steps` over `one-part`, `grouped` and `rigged` in `load.rs`, `bytes_written` over a plain
+  save and over an upgrade in `save.rs`.
+
 **Decisions made:**
 
 - **One composite is kept open without a mask for every composite the table masks** — half by a
@@ -403,6 +454,43 @@ than deleting it.
   *Agent's call.* A rig whose opacity bindings all sit on the last few parameters is not the shape
   the row describes, and the even spread costs one line of arithmetic.
 
+- **The counted set lives in `rigel-runtime`, as production code.** *Agent's call, task 4.* It
+  names quantities from three crates and a test binary, and the runtime is the only one that can
+  see them all — it depends on `rigel-format` and owns `DeviceCounters`. It is not test
+  scaffolding because tasks 5, 6 and 7 each need the same enumeration, and three transcriptions
+  of one table is the defect with extra steps.
+- **A quantity with no operation to measure is a variant, not an omission.** *Agent's call,
+  task 4.* An enumeration that is the table minus the inconvenient rows is a list again. It
+  reads as absent and names the row recording it, and the test holds that name against the
+  document.
+- **`vertices deformed` counts art and not node origins.** *Agent's call, task 4.* The pass
+  displaces both; `influence_derivations` and `origin_derivations` are already split for the
+  reason that applies here too — one grows with the art and the other with the tree, and one
+  number hides which moved. Stated in the definition.
+- **`binding evaluations` counts bindings the pass evaluated, not bindings in the file.**
+  *Agent's call, task 4.* A stale binding, a binding reading no parameter and a binding over a
+  parameter with no grid each contribute nothing and cost nothing, so counting them would make
+  the quantity a file statistic. `a_stale_binding_costs_no_evaluation` is the assertion.
+- **A node of an unfamiliar kind is a load step.** *Agent's call, task 4.* It was read, parsed
+  and kept like any other entry, and `EXT-7`'s *no reported entity* is settled elsewhere as what
+  the **puppet contains** rather than what the load said about it. One clause added to
+  [runtime.md](../runtime.md)'s existing row, which owns the definition; no second definition
+  anywhere.
+- **`bytes written per save` includes the version-upgrade backup.** *Agent's call, task 4.* They
+  are bytes the save wrote, and a figure taken from the archive buffer agrees with the file on
+  every save but that one. The consequence for task 7 is that an upgrade save's figure is not an
+  ordinary save's, and a ceiling must be set against the operation it means.
+- **`bytes read` is pinned as a band rather than an equality.** *Agent's call, task 4.* The
+  exact read pattern belongs to the `zip` crate; a figure fixed to it would fail on a version
+  bump for a reason that says nothing about this project. The band asserts the definition — the
+  file rather than the payload or a constant — and a second test asserts it grows with the file.
+- **`Recording`, the acceptance suite's stub backend, now reports bytes uploaded.** *Agent's
+  call, task 4,* and the one change to existing test scaffolding. `CNT-1` asks for the figure
+  under *a backend and never a real GPU*, and a stub that uploads nothing reports exactly the
+  zero the criterion's own wording calls wrong. It sums the puppet's texture payloads at
+  `prepare`, which is where a real backend uploads them and which gets *parts sharing one
+  texture leave this unchanged* right by construction.
+
 **Contradicts docs:**
 
 | What was wrong | Where it went |
@@ -418,6 +506,13 @@ than deleting it.
 | **[concerns/performance.md](../concerns/performance.md)'s frame-loop entry reads the opposite**, calling the per-frame view *a resource created inside the frame loop, exempt only by not being counted*, and naming *the cache that removes the per-frame view* as part of what closes the entry. That is a second test for a quantity S5 gave a single owner, and it disagrees with the owner | **Not fixed.** The two documents must be made to agree, and `runtime.md` is the one that governs. If the owner's reading prevails instead, the cache does not fix it either — see the next row |
 | **The justification the code carried for the exemption was false.** `backend.rs`'s header said *a swapchain image is handed over per frame and wgpu offers no way to view it once*. wgpu 30 implements `Eq`, `Ord` and `Hash` on `wgpu::Texture` (`src/api/texture.rs:19`, `impl_eq_ord_hash_proxy!(Texture => .inner)`), so a view **is** cacheable by the acquired image's identity, over the small fixed set a swapchain holds | Replaced. The exemption now rests on durability, which is the test `runtime.md` states, rather than on an API claim that is not true. **Note for whoever reads the cache as the fix:** an acquired texture exists only inside a frame, so a cache still creates a view on the first presented frame of each swapchain image — which is exactly what I5 forbids as tightened on 2026-12-05. A cache moves the creation, it does not remove it |
 | **`crates/rigel-wgpu/tests/frames.rs`'s zero-creation assertion never reaches the presenting path.** `nothing_is_created_from_the_first_presented_frame_onward` runs on `WgpuBackend::headless`, which has no surface, so `submit` never acquires a texture and never makes the view the whole question is about. [counters.rs](../../crates/rigel-runtime/src/render/counters.rs) and `performance.md` both already record that the zero is asserted offscreen only — what neither says is that the test's name reads as the general claim | **Fixed and routed 2026-12-06.** The test is now `nothing_is_created_from_the_first_frame_onward_on_the_offscreen_path` and its doc comment names the one object the presenting path adds. [runtime.md](../runtime.md) now exempts that object by name, and [concerns/performance.md](../concerns/performance.md) — which had asserted the opposite, making it a second owner of a definition S5 gave a single one — is corrected and carries the presenting-path zero as still owed |
+| **[platform.md](../requirements/platform.md)'s verification table puts *Bytes written per save* in the **backend's** row.** A save is `rigel-format`'s and nothing graphical is anywhere in its path, so by the table's own grouping — *what has to be present to count it* — it belongs in the row that needs nothing. [CNT-1](../requirements/platform-acceptance.md) already reads it that way: it names the backend's exceptions as *GPU resource creations*, *bytes uploaded* and *heap allocations*, which leaves bytes-written among the quantities asserted with no backend in the process at all. So the table and the criterion that is driven by it disagree | **Not fixed** — a requirements table is outside this task, and the row carries a figure nobody has measured either way. The code transcribes **both**: `Counted::group` says the backend's row and `Counted::condition` says no backend at all, with the disagreement on the variant where a reader will meet it. Owed: the row should move, or the table should say why it is where it is |
+| **The same table's first column calls that group *the command stream*, and three of its quantities are not in the stream.** *Name resolutions*, *vertices deformed* and *binding evaluations* come from the evaluation pass — the stream carries placed geometry and says nothing about how many points a deformer moved to place it, or how many bindings were read to move them. The **row** is right, because it is grouped by what has to be present and for all of them that is nothing; the column heading is what overstates. `crates/rigel-runtime/src/render/counters.rs` has carried the correct split in its own header since S5 and the table has not | **Not fixed**, same reason. The heading wants to be *what it is counted from* read loosely, or the row wants splitting. Nothing rests on it today because the *Needs* column beside it is the one that decides anything — but an implementer sent to read a vertex count out of a command stream will not find one |
+| **`crates/rigel-runtime/src/counters.rs` said S6 would add *draw calls, offscreen passes, allocations, track evaluations* to `Counters`.** Three of those are not that struct's: draw calls and offscreen passes are read from the stream into `FrameCounters`, and heap allocations are the test binary's allocator's and must not be in the library at all. *Track evaluations* is in no table anywhere | **Fixed in place** — the comment is this crate's own and now names what the struct gained and where the rest honestly live |
+| **[runtime.md](../runtime.md)'s definition table said its quantities are there *because what a quantity is follows from how the stream is built*.** That was already loose — *name resolutions* is in the same table and is not the stream's — and became false when a load's and a save's quantities needed definitions | **Fixed in place**, in the document that owns them. The preamble now says what the table is for and states outright that it is these definitions' single owner, which is the property S5 gave it and which nothing recorded |
+| **`CNT-7` asks for *every counted quantity* to have a definition and a fixture pinning it by hand, and its test pins the four stream quantities on `one-part`.** With five quantities now added, the gap between the criterion and its test is wider than it was | **Not fixed.** Extending an acceptance test is not an implementer's, and the per-operation half is task 5's subject anyway. What this task did instead is pin each new quantity by hand in a **unit** test beside the code, which is the other half of what `CNT-7` asks for and which no acceptance test duplicates |
+| **The corpus carries no file below the current format minor**, so the upgrade-and-backup path that `VER-4` is about has no fixture to run over: every fixture declares the current version unless its name says otherwise, and the ones that say otherwise all declare a **later** one | **Not fixed** — a fixture is `rigel-fixtures`' and outside this task. `an_upgrade_counts_the_backup_it_wrote` builds the previous file with this crate's own writer, which is weaker than a committed file from outside and is the only route available |
+| **[platform.md](../requirements/platform.md)'s table says *peak bytes during PSD import* where [platform-acceptance.md](../requirements/platform-acceptance.md)'s *Criteria not written* says *Peak bytes during an import*.** One names the importer this project has not built and the other does not | **Not fixed**, and it is the smaller half of the row above's family. The code uses the acceptance document's wording, because that is the document the test reads |
 
 **Traps:**
 
@@ -450,6 +545,26 @@ than deleting it.
   node no frame draws, and a selector option that is a mask source is not an option. The
   generator excludes both, and the exclusions are invisible until a declaration is small enough
   for the pools to collide — which `probe` is.
+- **The enumeration cannot notice a row nobody transcribed.** What it makes impossible is a
+  quantity transcribed into the type with no counter behind it — which is what happened, five
+  times over. A row added to `platform.md` and typed into nothing is still invisible, and nothing
+  in a repository can read a sentence added to a requirements table. Worth knowing before reading
+  `CNT-1` as closed rather than as fixed where it broke.
+- **`Counters` is cumulative and the table's column says *per frame*.** Every per-frame reading
+  of `vertices_deformed` or `binding_evaluations` is a **difference** across an advance, and a
+  test that reads the total has read install's pass as well — stage 6 runs over the rest state,
+  so `vertices_deformed` is already a frame's worth before the first `advance`. `delta` in
+  `render.rs` destructures with no `..`, so a counter added to the struct stops it compiling
+  until somebody decides whether a frame's share of it is wanted.
+- **A stub backend that uploads nothing reports the zero the criterion calls wrong.** The
+  acceptance suite's `Recording` tallied pipelines and creations and never a byte, so
+  *bytes uploaded* passed a *reported* assertion only because the old test asserted it was
+  **zero**. Any counter whose only backend is a stub has this shape, and the stub has to model
+  the thing before the criterion means anything.
+- **`archive::Reading` has to be installed before `ZipArchive::new`,** not after. The central
+  directory is read while the archive is opened, and a counter attached afterwards misses it and
+  then reports a figure that looks plausible — a little under the file's size, which is exactly
+  what a correct one looks like.
 
 **Assumptions:**
 
@@ -469,6 +584,18 @@ than deleting it.
   table names only the encoder, and `performance.md` reads the other way. The implementation
   takes the owner's test; if the owner's *list* was meant to be exhaustive instead, the view
   should count and `WARM-1` would need a presenting backend to be asserted on at all.
+- **That the table's *Counted from* row, and not `CNT-1`'s named exceptions, is what
+  `bytes written per save` should be grouped by.** Taken the criterion's way, because the
+  criterion wins where it and a derived surface disagree and because a save plainly needs no
+  backend. If the table is right and the criterion wrong, `Counted::condition` is the one line
+  that changes.
+- **That a load step is one unit whatever it is.** `runtime.md`'s definition lists seven kinds
+  of entity and gives them no weights, so a texture and a track cost the same. That is what the
+  definition says; whether it is a useful budget quantity is task 7's to find out when a ceiling
+  sits on it.
+- **That `bytes read` should be the file rather than what the load produced.** The
+  decompressed figure already exists inside the container as the total-load-memory limit's
+  running total, and nothing says which of the two the row means. *Read* is taken to mean read.
 
 **Deferred:**
 
@@ -485,6 +612,18 @@ than deleting it.
 - **The three documents named in *Contradicts docs* that were not edited.** `platform.md`'s stale
   two-units paragraph, `CLAUDE.md`'s binding summary, and `format.md`'s mask-limit open question
   are all outside this task's scope and are the main session's to route.
+- **Extending `CNT-7`'s acceptance test to the quantities this task added.** Acceptance tests
+  are written without sight of an implementation and an implementer is the one person who must
+  not edit one. The hand-derived pins live in unit tests beside the code instead.
+- **`CNT-6`'s own assertions.** Task 5's, and they now have something to measure.
+- **A ceiling or a baseline figure for any of these.** Task 7's, explicitly.
+- **Per-kind load-step counts.** The `Entity` enum in `decode.rs` makes every call site say what
+  it constructed, but the figure stays one number: a breakdown would be a counted set with no
+  row in `platform.md`'s table, which is the drift this task exists to close.
+- **`LOOP-2` and `LOOP-3`'s lookup counters.** Out of scope by the brief, and nothing here made
+  them better or worse: `StageCounters` is in no row of the verification table, so the
+  enumeration does not reach it and the deferred defect in
+  [concerns/performance.md](../concerns/performance.md) stands as recorded.
 
 **Tried and rejected:**
 
@@ -495,6 +634,21 @@ than deleting it.
   generator's own arithmetic over its own rows, so the assertion would have established only that
   it agrees with itself — which is how the row went wrong the first time. The expected side in
   `workload_dimensions.rs` is the literal the table states.
+
+- **Keeping `CNT-1` as a list and adding the five missing lines.** The defect, restated: the
+  list was already a list when the table had four rows and it stayed right until it did not.
+- **Reading the counted set out of the markdown table at test time.** It would have been
+  genuinely table-driven and it fails the rung above a test: a row read at run time is a string
+  nothing can be wired to, so the test would have had to map it back to a counter by name and a
+  typo would have read as a missing counter. The transcription is the cheap part; what was
+  missing was the compiler asking for a counter when one arrives.
+- **A `#[non_exhaustive]` enum, or a wildcard arm with a `todo!()`.** Both let a variant arrive
+  without a counter and fail at run time on a path nobody takes. The whole value here is the
+  build failing.
+- **Counting load steps from the loaded puppet's contents rather than at the construction
+  sites.** It would count what the file holds instead of what the load did, which is the wiring
+  `CNT-3` names as wrong for a frame counter and is no better for a load one — an opaque node,
+  a refused entity and a payload that would not decode are all work the puppet does not show.
 
 ---
 

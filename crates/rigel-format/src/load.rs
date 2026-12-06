@@ -47,6 +47,13 @@ use crate::version::FormatVersion;
 pub struct Loaded {
     pub puppet: Puppet,
     pub report: LoadReport,
+    /// What this load cost, per operation and attributed to it.
+    ///
+    /// Here rather than on the report, and never accumulated anywhere: a
+    /// load's work must land against **that load and against no frame**, which
+    /// is the build `CNT-6` names as wrong. A caller that wants the figure
+    /// takes it off the call that produced it.
+    pub counters: crate::counters::LoadCounters,
 }
 
 /// What the runtime reports about a load that succeeded.
@@ -402,6 +409,7 @@ pub fn load(path: &Path) -> Result<Loaded, Rejection> {
     Ok(Loaded {
         puppet: opened.puppet,
         report: opened.report,
+        counters: opened.counters,
     })
 }
 
@@ -415,17 +423,29 @@ pub(crate) struct Opened {
     pub puppet: Puppet,
     pub report: LoadReport,
     pub violations: Vec<Violation>,
+    pub counters: crate::counters::LoadCounters,
 }
 
 pub(crate) fn read_file(path: &Path) -> Result<Opened, Rejection> {
     let mut container = archive::open(path)?;
+    // **Puppet load steps**, as `docs/runtime.md`'s definition table lists
+    // them: an archive entry read, a payload decoded, or an entity
+    // constructed. The entities are the decoder's and arrive on
+    // `Decoded::entity_steps`; the two kinds this function performs are
+    // counted here, where they happen. **Install derivations are not load
+    // steps** and none of them is reached from here.
+    let mut load_steps: u64 = 0;
 
     // Step 2: the manifest, on its own, before anything else is decompressed.
     let manifest = container
         .find(Role::Manifest)
         .expect("archive::open refuses a file with no manifest")
         .clone();
-    let found = manifest_version(&container.read(&manifest)?)?;
+    // One entry read, then one payload decoded: the manifest's bytes become a
+    // version.
+    let manifest_bytes = container.read(&manifest)?;
+    load_steps += 2;
+    let found = manifest_version(&manifest_bytes)?;
     let known = FormatVersion::CURRENT;
     if found.major != known.major {
         return Err(Rejection::IncompatibleVersion { found, known });
@@ -438,8 +458,11 @@ pub(crate) fn read_file(path: &Path) -> Result<Opened, Rejection> {
         .expect("archive::open refuses a file with no structure entry")
         .clone();
     let bytes = container.read(&structure)?;
+    // The same pair again: the structure entry read, and its bytes parsed.
+    load_steps += 2;
     let document = json::parse(&bytes).map_err(|e| parse_rejection("puppet.json", e))?;
     let mut decoded = crate::decode::decode(&document, found)?;
+    load_steps += decoded.entity_steps;
 
     // The texture payloads, each under the same per-entry limit.
     let mut unreadable = Vec::new();
@@ -452,6 +475,10 @@ pub(crate) fn read_file(path: &Path) -> Result<Opened, Rejection> {
             })?
             .clone();
         record.payload = container.read(&entry)?;
+        // The payload entry read, and the payload decoded far enough to know
+        // what it is. A payload that does not decode is reported rather than
+        // refused, and the attempt is work the load did either way.
+        load_steps += 2;
         match png_dimensions(&record.payload) {
             Some([width, height]) => {
                 archive::within(LimitKind::TextureDimension, u64::from(width), "a payload")?;
@@ -505,6 +532,12 @@ pub(crate) fn read_file(path: &Path) -> Result<Opened, Rejection> {
     }
 
     Ok(Opened {
+        counters: crate::counters::LoadCounters {
+            load_steps,
+            // Read last, so it carries every byte the load took — the texture
+            // payloads included.
+            bytes_read: container.bytes_read(),
+        },
         puppet: decoded.puppet,
         report: LoadReport {
             version_gap,
@@ -701,6 +734,88 @@ mod tests {
             .iter()
             .find(|node| node.id == Id(id))
             .unwrap_or_else(|| panic!("no node {id}"))
+    }
+
+    // ------------------------------------------------- the counters
+
+    /// **`CNT-7`, hand-derived: *puppet load steps*.**
+    ///
+    /// Derived from `docs/runtime.md`'s definition and from what each fixture
+    /// contains, not recorded from a run. The definition is exhaustive — an
+    /// archive entry read, a payload decoded, or an entity constructed: a
+    /// node, texture, parameter, binding, animation, track or mask — and
+    /// **install derivations are not load steps**, none of which a load
+    /// performs anyway.
+    ///
+    /// | Fixture | Entries | Entities | Steps |
+    /// |---|---|---|---|
+    /// | `one-part` | 3, each read and then decoded | 2 nodes, 1 texture | 9 |
+    /// | `grouped` | 3 | 4 nodes, 1 texture, 1 parameter, 1 binding | 12 |
+    /// | `rigged` | 5 | 10 nodes, 3 textures, 4 parameters, 8 bindings, 1 animation, 2 tracks, 1 mask | 39 |
+    ///
+    /// **Both fixtures with a composite and one without**, because the figure
+    /// has to move with what the file holds rather than with the fact that it
+    /// was opened: a counter wired to the archive alone reports 6 for all
+    /// three.
+    #[test]
+    fn load_steps_are_the_entries_the_payloads_and_the_entities() {
+        for (file, expected) in [
+            ("one-part.rigel2d", 3 * 2 + 2 + 1),
+            ("grouped.rigel2d", 3 * 2 + 4 + 1 + 1 + 1),
+            ("rigged.rigel2d", 5 * 2 + 10 + 3 + 4 + 8 + 1 + 2 + 1),
+        ] {
+            let opened = opened(file);
+            assert_eq!(
+                opened.counters.load_steps, expected,
+                "{file}'s load steps are not what its contents and its entries derive"
+            );
+        }
+    }
+
+    /// **`CNT-7`, hand-derived: *bytes read*.**
+    ///
+    /// The quantity is what the load took **off disk**, counted where the
+    /// bytes leave the file rather than tallied — so the figure a fixture
+    /// produces is that fixture's own size, give or take what a zip reader
+    /// spends looking for the end of the central directory and re-reading the
+    /// local headers it has already seen.
+    ///
+    /// **Asserted as a band rather than as an equality**, deliberately. The
+    /// exact read pattern is the `zip` crate's and a figure pinned to it would
+    /// fail on a version bump for a reason that says nothing about this
+    /// project. What the band does assert is the definition: the figure is the
+    /// *file*, not the decompressed payload and not a constant — a load that
+    /// read nothing, or read the whole archive several times over, fails here.
+    #[test]
+    fn bytes_read_is_what_the_file_gave_up() {
+        for file in ["one-part.rigel2d", "grouped.rigel2d", "rigged.rigel2d"] {
+            let on_disk = std::fs::metadata(fixture(file))
+                .expect("the fixture is readable")
+                .len();
+            let read = opened(file).counters.bytes_read;
+            assert!(
+                read >= on_disk / 2 && read <= on_disk * 2,
+                "{file} is {on_disk} bytes on disk and the load reported reading {read}"
+            );
+        }
+    }
+
+    /// **`CNT-3`: *bytes read* follows the file and not the entity count.**
+    ///
+    /// `rigged` is the largest of the three by both measures, so the pair that
+    /// makes the claim is `one-part` against it: a counter returning a
+    /// constant, or one wired to the step count, is what this separates from
+    /// one that counts bytes.
+    #[test]
+    fn bytes_read_grows_with_the_file_rather_than_with_its_entities() {
+        let small = opened("one-part.rigel2d").counters;
+        let large = opened("rigged.rigel2d").counters;
+        assert!(
+            large.bytes_read > small.bytes_read,
+            "a larger file read no more bytes: {} against {}",
+            large.bytes_read,
+            small.bytes_read
+        );
     }
 
     // ------------------------------------------------- the whole corpus
