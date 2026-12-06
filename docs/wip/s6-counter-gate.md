@@ -386,3 +386,24 @@ than deleting it.
   generator's own arithmetic over its own rows, so the assertion would have established only that
   it agrees with itself — which is how the row went wrong the first time. The expected side in
   `workload_dimensions.rs` is the literal the table states.
+
+---
+
+## Routed after task 2
+
+The implementer's `Contradicts docs` slot carried findings it was right not to fix inside its
+scope. Each was verified against the repository before being applied.
+
+| What was wrong | Where it went |
+|---|---|
+| **`platform.md`'s *one measurement in two units* paragraph survived task 1's correction and then contradicted it**, still sending a generator to the *Offscreen passes per frame* row for a composite count. That instruction is the defect task 1 corrected, one screen further down the same section | Rewritten. The row a generator takes composites from is *Masks and composites*, which names them, and the paragraph now records what it used to say and why it was wrong |
+| **`format.md`'s open question on the mask limits' multiple offered *Offscreen passes per frame* as a candidate row.** It is no longer one in any reading, and *Masked composites* did not exist when the question was written | The question still stands — it is genuinely open — but its candidates are now the two rows that count masks. The withdrawn candidate is named so the next reader does not re-propose it |
+| **`CLAUDE.md`'s vocabulary summary omitted a node's opacity** from what a binding may target, where [vocabulary.md](../vocabulary.md), which governs, lists it. An agent briefed from `CLAUDE.md` alone would not know an opacity binding exists — and this subsystem's second task was to emit them | Corrected in the summary table. **The governing document was right**; only the summary had drifted |
+
+**One decision to flag rather than route.** The implementer paired every masked composite with one
+kept open by a blend mode or an opacity, because `platform.md` derives the reference figure as
+*the masked-composites row plus the few composites a blend mode or an opacity keeps open* and
+does not say how few. That ratio is the one place the implementation reads something into the
+table rather than off it. It reaches the declared figure in both columns, which is the thing that
+had to be true, and it lives in `Dimensions::composites_kept_open_without_a_mask` with its reason
+beside it.

@@ -282,13 +282,18 @@ in the puppet rather than for an average of them. The extreme therefore lives in
 fixture and `crates/rigel-workload` generates. Long animations are ordinary, and Studio must
 author them ([authoring.md](authoring.md#the-timeline-proposed)).
 
-**The *Masks and composites* and *Offscreen passes per frame* rows carry one measurement in two
-units, and each is read in the unit it is stated in.** The figure was measured as mask
-references; the row beneath it is composites, and the two carry the same number only because
-nothing measured composites separately. A workload satisfies them by taking mask references from
-the first row and composites from the second, not by splitting one count between them — the sum
-is what the *Nodes* row has to hold. **Neither row is evidence about the other**, and the first
-thing a corpus that measured composites would do is pull them apart.
+***Masks and composites* carries one measurement in two units, and a generator takes both from
+it.** The figure was measured as mask references, and the composites are unmeasured — the two
+carry the same number only because nothing counted composites separately. A workload satisfies
+the row by taking mask references **and** composites from it, not by splitting one count between
+them; the sum is what the *Nodes* row has to hold. The first thing a corpus that measured
+composites would do is pull them apart.
+
+**This paragraph used to send a generator to the *Offscreen passes per frame* row for its
+composite count**, and that instruction was the defect corrected on 2026-12-06: that row is an
+outcome rather than an input, so a generator reading it as a composite count emitted plain
+composites, every one of which install flattened. Neither row was ever evidence about the
+other.
 
 **Tracks per animation is a property of the rig rather than of the animation**, in this corpus:
 a Cubism motion is exported against the model's whole parameter list, so most rigs ship clips

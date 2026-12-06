@@ -1067,9 +1067,11 @@ describes — the same shape that made `TotalKeyframeCount` necessary beside `Ke
 Both figures live in `limits.rs`, and their basis is a multiple of the stress puppet rather than
 memory, because a mask is a reference rather than a payload. **Which row of the dimension table
 that multiple is taken from needs settling**: [platform.md](requirements/platform.md) carries
-*Masks and composites*, measured as mask references, and *Offscreen passes per frame*, and warns
-that neither row is evidence about the other — and neither counts masks per node, which is what
-is bounded here. **The aggregate is the one that
+*Masks and composites*, measured as mask references, and *Masked composites*, its share whose
+target is a group. Neither counts masks **per node**, which is what is bounded here.
+*Offscreen passes per frame* stood here as the second candidate until 2026-12-06 and is no
+longer one in any reading — it is an outcome of what keeps a composite unflattened, not a count
+of masks. **The aggregate is the one that
 decides whether a load can exhaust memory**, and the per-node one exists so a rejection names the
 node.
 
