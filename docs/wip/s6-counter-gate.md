@@ -206,6 +206,27 @@ deferrals do not belong there, and an `[open]` tag already records them.
   says nothing schedules it, and `scripts/documented-gates-run.sh` was scoped to the gate half of
   that document so a deliberately unscheduled check does not read as a missing one.
 
+- **The review found three more assertions narrower than their claim, and the worst was in gate 3
+  itself.** Fixed before landing, 2026-12-06.
+  - **`libtest` exits zero when a filter matches nothing**, so `scripts/counter-baseline.sh`
+    running its test was not evidence the test ran. Rename it, drop its `#[ignore]`, or move the
+    module, and gate 3 printed *every counter is within its committed ceiling* having measured
+    nothing — with no margin in any ceiling to catch what then landed. **This repository already
+    treats that exact shape as a defect one gate over**: `scripts/tests-ran.sh` guards it and says
+    why, and gate 3's job was added in the same commit without it. Both this script and
+    `scripts/soak.sh` now require `1 passed`; demonstrated by renaming the gate and watching it
+    fail.
+  - **The committed window was written and never read back.** `baseline.txt` states the window
+    every per-frame figure was taken over, and nothing compared it to the measurement. Cutting it
+    moves no row, so no reason is demanded, the gate passes and its coverage silently shrinks —
+    worst on `estimated shaded pixels`, whose maximum on `reference` is its **first** frame. Now
+    parsed and asserted; demonstrated by shortening it to 20 and watching the ordinary suite fail.
+  - **The soak measured the advance and not the recording.** A collection grown and dropped inside
+    `RenderStage::record` allocates and frees, so resident bytes never move and the allocation
+    series read zero on all 864,000 frames. The whole frame is inside the measurement now;
+    demonstrated by planting exactly that and watching the soak fail at 4,096 bytes. **The
+    recording half had never been soaked**, which is the half this subsystem built.
+
 ## Tried and rejected
 
 - **A script that greps for a `create_` call beside an increment.** The rung below, and

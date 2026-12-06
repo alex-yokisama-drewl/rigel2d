@@ -71,8 +71,17 @@ if ! "$0" --self-test; then
   exit 1
 fi
 
-if cargo test --release --quiet --locked -p rigel-runtime --test soak \
-  -- --ignored --exact "$SOAK"; then
+# A filter matching nothing exits zero — see scripts/counter-baseline.sh for
+# the same guard and the reason it is not optional.
+soaked="$(cargo test --release --quiet --locked -p rigel-runtime --test soak \
+  -- --ignored --exact "$SOAK" 2>&1)" && ran=0 || ran=$?
+echo "$soaked"
+if [[ "$ran" -eq 0 ]]; then
+  if ! grep -qE '^test result: ok\. 1 passed' <<<"$soaked"; then
+    echo "soak: ran no test — '$SOAK' matched nothing in the soak target." >&2
+    echo "  A renamed or moved test leaves this green and blind." >&2
+    exit 1
+  fi
   echo "  every counter, resident bytes and the playing set are flat across the stream"
   exit 0
 fi

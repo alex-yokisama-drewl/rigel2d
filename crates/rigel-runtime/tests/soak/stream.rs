@@ -383,16 +383,23 @@ pub fn run() -> Soak {
             );
 
             let before = runtime.counters();
+            // **The whole frame is inside the measurement, advance and
+            // recording both.** Until 2026-12-06 only the advance was, which
+            // left this series blind to exactly the defect the soak exists to
+            // outgrow: a collection grown and dropped inside `record` on every
+            // frame allocates and frees, so resident bytes never move and the
+            // allocation figure never saw it — zero on all 864,000 frames, and
+            // the soak green. `loop_1_recording_a_frame_allocates_nothing`
+            // measures both halves and is what caught the shape, over `rigged`
+            // for 200 frames rather than this workload for four hours.
             let allocated = counting::peak_bytes(|| {
                 runtime.advance(support::frame());
-            });
-            let after = runtime.counters();
-            {
                 let mut recorder = stage
                     .begin_frame(framing())
                     .expect("a finite framing begins a frame");
                 recorder.record(&prepared, runtime.pose().posed_tree());
-            }
+            });
+            let after = runtime.counters();
             let resident = counting::live_bytes();
 
             let readings = Readings {

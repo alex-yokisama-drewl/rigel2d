@@ -130,6 +130,16 @@ pub struct Baseline {
     pub reason: String,
     /// When the figures were taken.
     pub recorded: String,
+    /// The window the per-frame figures were taken over, read back off the
+    /// file.
+    ///
+    /// **Written and never read until 2026-12-06**, which left the one line
+    /// that says what every per-frame row *means* unchecked. A shorter window
+    /// can only find a smaller maximum, so cutting it moves no row, demands no
+    /// reason, passes the gate, and quietly drops the gate's coverage — worst
+    /// on `estimated shaded pixels`, whose maximum on `reference` is its first
+    /// frame. Held against [`crate::measure::WINDOW`] by the ordinary suite.
+    pub window: usize,
     pub rows: Vec<Row>,
 }
 
@@ -291,6 +301,14 @@ pub fn parse(text: &str) -> Result<Baseline, String> {
         }
         if let Some(rest) = line.strip_prefix("# recorded:") {
             out.recorded = rest.trim().to_owned();
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("# window:") {
+            out.window = rest
+                .trim()
+                .trim_end_matches(" frames")
+                .parse()
+                .unwrap_or_else(|_| panic!("line {number}: '{rest}' is not a frame count"));
             continue;
         }
         if line.is_empty() || line.starts_with('#') {

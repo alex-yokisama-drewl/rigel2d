@@ -96,6 +96,18 @@ fn committed() -> Baseline {
 #[test]
 fn the_baseline_carries_every_counted_quantity() {
     let committed = committed();
+    // The window is part of every per-frame figure, and until 2026-12-06 the
+    // file stated it and nothing read it back. A shorter one finds a smaller
+    // maximum, so cutting it moves no row, demands no reason under gate 3's
+    // second rule, and silently shrinks what the first rule covers.
+    assert_eq!(
+        committed.window,
+        measure::WINDOW,
+        "the committed baseline was taken over {} frames and the measurement now \
+         uses {} — the figures mean different things, so re-record with a reason",
+        committed.window,
+        measure::WINDOW,
+    );
     for quantity in Counted::ALL.iter().copied() {
         match baseline::standing(quantity) {
             Standing::Ceiling => {

@@ -234,10 +234,22 @@ fi
 # The measurement. Its own test target, ignored by default, so an ordinary
 # `cargo test --workspace` does not pay for two generated workloads and so a
 # counter above its ceiling fails this gate and nothing else.
-if cargo test --quiet --locked -p rigel-runtime --test counters -- --ignored --exact "$GATE"; then
-  note "every counter is within its committed ceiling"
-else
+# **A filter matching nothing exits zero**, so running the test is not evidence
+# the test ran: rename it, drop its `#[ignore]`, or move the module, and this
+# gate prints success having measured nothing — with no margin in any ceiling
+# to catch what then lands. `scripts/tests-ran.sh` guards the same shape one
+# gate over and says why; gate 3's job was added without it.
+measured="$(cargo test --quiet --locked -p rigel-runtime --test counters \
+  -- --ignored --exact "$GATE" 2>&1)" && ran=0 || ran=$?
+echo "$measured"
+if [[ "$ran" -ne 0 ]]; then
   problem "a counter is above its committed baseline — see the failure above"
+elif ! grep -qE '^test result: ok\. 1 passed' <<<"$measured"; then
+  problem "gate 3 ran no test: '$GATE' matched nothing in the counters target.
+  The name is a bash string here and a Rust symbol there, and nothing binds
+  them. A renamed, un-ignored or moved test leaves this gate green and blind."
+else
+  note "every counter is within its committed ceiling"
 fi
 
 exit "$fail"
