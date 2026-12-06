@@ -14,7 +14,7 @@ specific to this one:** the harness, the idioms, and what is deliberately not te
 | Integration | `cargo test`, workspace | `tests/` in each crate |
 | Acceptance | `cargo test`, workspace | `tests/acceptance/`, written from the requirements by `acceptance-planner` |
 | Structural UI | `egui_kittest`, headless | `tests/ui/` in `rigel-studio` and `rigel-live` |
-| Counters | The generated workloads against a committed baseline | **Owed, to S6.** Intended for `tests/counters/` in `rigel-runtime`, which does not exist yet |
+| Counters | The generated workloads against a committed baseline | `tests/counters/` in `rigel-runtime`, with the baseline beside it. The measurement is **ignored by default** and run by `scripts/counter-baseline.sh`; what stays in the ordinary suite is that every counted quantity is in the file |
 | Growth | The same counters on the stress workload, against the dimension that drives each | **Owed, to S6**, beside the baseline gate |
 | Soak | Accelerated time, headless, synthetic input, over four hours of simulated stream | **Owed, to S6.** Intended for `tests/soak/` in `rigel-runtime`, and **ignored by default** — see below |
 

@@ -248,14 +248,30 @@ check under a required name.
 |---|---|
 | 1 | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings` |
 | 2 | `cargo test --workspace --locked` — unit and acceptance tests, and the structural UI assertions — run through `scripts/test-record.sh`, then `scripts/tests-ran.sh`, `scripts/fixtures-check.sh` and `scripts/workloads-check.sh` |
-| 3 | The per-frame counters against their committed baseline, on the reference and stress puppets |
+| 3 | `scripts/counter-baseline.sh` — every counter against its committed baseline, on the reference and stress puppets. A job of its own |
 | 4 | `scripts/docs-check.sh` |
 | 5 | `scripts/no-outbound.sh` over our own code, `scripts/locked-graph.sh` over the dependency graph, `scripts/actions-pinned.sh` over the workflow files, `scripts/allocation-bounded.sh` over the decoding path, `scripts/no-backend-in-the-runtime.sh` and `scripts/recording-only-through-begin-frame.sh` over the render stage, `scripts/every-creation-is-counted.sh` over the wgpu backend |
 
 Gate 3 is the one that carries the frame budget, and it runs without a GPU — see
-[runtime.md](runtime.md#counters-are-the-requirement-proposed). **It is not wired**, and the
-reason does not depend on schedule: the runtime produces a command stream, but no committed
-counter baseline exists yet to compare against. The others run. Gates 1, 2, 4 and 5
+[runtime.md](runtime.md#counters-are-the-requirement-proposed). **It went live on 2026-12-06**,
+when S6 committed the first baseline;
+`crates/rigel-runtime/tests/counters/baseline.txt` is the file it reads, and that file carries
+every counted quantity — with a measured ceiling, or with the reason it has none. It runs
+without a GPU in a stronger sense than the others need: every quantity it commits a ceiling for
+is counted with **no backend in the process at all** and no global allocator registered, so the
+gate establishes every condition its own figures are read under.
+
+**Two rules, because the requirement is two rules.** No counter above its row, and a change that
+moves a figure moves a stated reason with it in the same commit
+([platform.md](requirements/platform.md#how-this-is-verified-proposed)). The second is checked
+rather than honoured: the script reads the commit that last touched the baseline and fails if a
+`ceiling` row moved and no `# reason:` line did. That needs history, which is why gate 3's job
+checks out at full depth — and the script fails rather than passing when the history it needs is
+not there, a check it cannot make being the one thing it must not report as clean. The figures
+carry **no margin**, which is the design: a baseline is a tripwire rather than a budget, so any
+increase stops and asks a person to say why.
+
+The others run too. Gates 1, 2, 4 and 5
 run on Linux; the build is additionally exercised on Windows and on a hosted macOS runner, which
 can say that it builds and that structural assertions pass and nothing more
 ([platform.md](requirements/platform.md) is explicit that no stronger macOS claim is founded).

@@ -15,8 +15,14 @@ than builds, which is why its first work is making the things it measures worth 
 
 ## Status
 
-**Current task:** 7, the baseline file and gate 3.
+**Current task:** 8, the soak.
 **Blocked on:** nothing.
+
+**Task 7 committed the baseline and made gate 3 live**, and found that
+`scripts/every-creation-is-counted.sh` — task 3's gate, named in [stack.md](../stack.md) and in
+this document as a gate-5 step since it was written — was in **no workflow file** and had never
+run in CI. Wired. *A gate named in a document and absent from the runner is the exact shape this
+subsystem exists to remove, one level up from the counters.*
 
 **Task 1 found that `reference` and `stress` produced zero offscreen passes**, against a table
 declaring 11 and 80. Measured, not reasoned. Task 2 built what the row is about: the workloads
@@ -360,7 +366,7 @@ sides**, with the reason beside `window_maxima`. **Two quantities turned out to 
 dimension at all** and say so rather than carrying an invented one — see *Contradicts docs*, where
 the criteria's own disagreement about what a dimension is is the finding.
 
-### 7. The baseline file and gate 3 — `todo`
+### 7. The baseline file and gate 3 — `done`
 
 `tests/counters/`, which [platform-acceptance.md](../requirements/platform-acceptance.md) records
 as not existing. A committed baseline per counted quantity, CI failing above it, and a baseline
@@ -371,6 +377,16 @@ one nobody got round to. [stack.md](../stack.md)'s gate 3 becomes live.
 **Done when:** gate 3 runs on `master`, fails on a planted regression, and the absence of the
 state-change ceiling is stated in the baseline file and in `stack.md`. No gate — the planted
 regression is the evidence.
+
+**Done.** [`crates/rigel-runtime/tests/counters/`](../../crates/rigel-runtime/tests/counters/)
+is the subject, [`baseline.txt`](../../crates/rigel-runtime/tests/counters/baseline.txt) the
+committed file and `scripts/counter-baseline.sh` the gate, which is now a job of its own in
+`.github/workflows/push-gates.yml`. **Every row is enumerated from `Counted::ALL` and every
+absence is read off `Counted::driver`**, so no quantity — state changes included — is in that
+file by hand. The figures carry no margin and the steer to leave them so was adopted; the
+reasoning is in *Decisions made*. Both halves fire: see *Built*. **One thing remains that is not
+an agent's to do** — the new job is not yet a required status check on `master`, so gate 3 runs
+and cannot yet block a merge.
 
 ### 8. The soak — `todo`
 
@@ -556,6 +572,63 @@ than deleting it.
   from 11 to 17 when Parts rose, and it must not move with that row at all*. Charging three state
   changes to every draw failed `CNT-3`'s state-change half at thirty-six against three.
 
+- **Task 7.** The committed baseline, and gate 3 live.
+
+  **The subject.** `crates/rigel-runtime/tests/counters/` is new — `main.rs`, `measure.rs`,
+  `baseline.rs` and the committed
+  [`baseline.txt`](../../crates/rigel-runtime/tests/counters/baseline.txt). `measure.rs` writes,
+  loads, saves and advances each workload; `baseline.rs` is the file's format, its reader and its
+  writer in one module. `support.rs` is **shared with the acceptance suite by `#[path]`** rather
+  than copied, which is the arrangement the counting allocator already had one directory over.
+  Nothing in `crates/rigel-runtime/src/` was touched.
+
+  **Every row is enumerated, and so is every absence.** `baseline::standing` maps `Counted::read`
+  and `Counted::driver` onto the row a quantity gets, so no quantity is classified by hand:
+  a `Grows` or `PerOperation` driver takes a measured ceiling on each workload, and the shapes of
+  absence come off the type — `Reading::NoOperationYet` (nothing performs the operation),
+  `Driver::ZeroOnEveryFrame` (a criterion asserts the zero outright, which a bumpable ceiling
+  would weaken) and `Driver::Arranged` (what drives it is no row of the dimension table).
+  **State changes fall out of the third**, so the owner's ruling is carried by the type that
+  already states the property rather than by a sentence somebody remembered to write. The absence
+  reasons are generated; `the_baseline_carries_every_counted_quantity` fails if the committed text
+  differs from what the counted set gives.
+
+  **The figures, maxima over a hundred and twenty frames, no margin:**
+
+  | Quantity | `reference` | `stress` |
+  |---|---|---|
+  | Draw calls | 78 | 260 |
+  | Offscreen passes | 4 | 40 |
+  | Estimated shaded pixels | 29,177,309 | 87,124,972 |
+  | Vertices deformed | 6,662 | 18,240 |
+  | Binding evaluations | 260 | 780 |
+  | Puppet load steps | 1,118 | 7,286 |
+  | Bytes read | 100,174,745 | 300,693,028 |
+  | Bytes written per save | 100,175,005 | 300,696,710 |
+
+  **The per-frame half reproduces task 6's measurement exactly**, which is a cross-check rather
+  than a copy: the figures in [platform.md](../requirements/platform.md)'s *Cost grows no worse
+  than linearly* came out of `render.rs`'s `window_maxima` and these came out of a second
+  measurement in a second test binary. **And recording twice gave a byte-identical file**, so
+  `CNT-2`'s repeatability holds for this measurement and an exact ceiling cannot flake.
+
+  **The gate is two rules, both checked.** `scripts/counter-baseline.sh` runs the measurement and,
+  separately, reads the diff of the commit that last touched the baseline and fails when a
+  `ceiling` row moved and no `# reason:` line did. The second rule carries a `--self-test` over
+  synthetic diffs, as the gate-5 lints do. Gate 3 is **its own job** in
+  `.github/workflows/push-gates.yml`, checked out at full depth because the reason rule needs
+  history — and the script **fails rather than passing** when the history it needs is not there.
+
+  **`scripts/every-creation-is-counted.sh` was in no workflow file.** Task 3 built it, and
+  [stack.md](../stack.md) and this document have both named it as a gate-5 step since; the step
+  itself was never added, so it had never run in CI. Added beside its siblings.
+
+  **Demonstrated, both halves, and both plants removed.** Counting an offscreen pass as a draw in
+  `FrameCounters::of` failed gate 3 with *draw calls on reference: 82, above its committed ceiling
+  of 78* and *draw calls on stress: 300, above its committed ceiling of 260* — the quantity, each
+  workload and both figures. Raising a committed figure by hand and leaving the reason alone
+  failed the second rule, naming the commit and what it had not changed.
+
 **Decisions made:**
 
 - **One composite is kept open without a mask for every composite the table masks** — half by a
@@ -701,6 +774,60 @@ than deleting it.
   deformer stands over art and moves it, and it carries composites to spare for the reason the
   *Built* slot gives.
 
+- **The ceilings carry no margin at all.** *Agent's call, task 7, and the decision the task turned
+  on.* Three quantities sit at or within half a per cent of what `CNT-8` allows, so a ceiling at
+  the measured maximum fires on any change that moves a counter — and that is the design rather
+  than a cost of it. **A baseline is a tripwire, not a budget.** The mechanism
+  [platform.md](../requirements/platform.md) states — *CI fails on any counter above its baseline
+  unless the baseline changes in the same commit with a stated reason* — is built for exactly zero
+  headroom: every increase stops and asks a person to say why, and the escape hatch is the
+  documented re-record. Margin would be a figure with no basis, and the first real regression
+  would hide beneath it. The alternative was never *a looser gate*; it was *a gate whose threshold
+  nobody could derive*.
+- **A quantity gets a ceiling exactly where `Counted::driver` says a figure can grow**, and every
+  other quantity is an `absent` row carrying its reason. *Agent's call, task 7.* The rule is read
+  off the type rather than written down here, which is what keeps the owner's state-change ruling
+  from being a special case somebody has to remember: *state changes* is `Driver::Arranged`, and
+  `Arranged` already says that a transition belongs to two adjacent draws rather than to a row of
+  the dimension table. A quantity added to the counted set arrives with its standing decided.
+- **The zero-asserted quantities get no ceiling of zero.** *Agent's call, task 7.* *Name
+  resolutions*, *GPU resource creations* and *heap allocations* are each asserted at zero by a
+  criterion that names a non-zero a **defect rather than a regression**, and a ceiling is the
+  weaker rule — a figure a stated reason may raise. `CNT-4` says so in its own words. *GPU
+  resource creations* and *heap allocations* would also have been read off a default `Readings`
+  in a gate that runs with no backend and no global allocator, which is the zero `CNT-1` calls
+  wrong.
+- **Gate 3 runs with no backend in the process and no global allocator**, and
+  `every_ceiling_is_read_under_a_condition_this_gate_establishes` is what holds it there. *Agent's
+  call, task 7.* A quantity whose `condition()` is not `NoBackendAtAll` must not carry a ceiling,
+  because the figure would be a zero meaning nothing was submitted — a ceiling no build could
+  exceed. If such a quantity should ever get one, the gate has to establish its condition first,
+  and that test is what says so.
+- **A baseline change is held to carrying a reason by a check, not by the honour system.** *Agent's
+  call, task 7.* `scripts/counter-baseline.sh` reads the diff of the commit that last touched the
+  baseline — or the uncommitted change, so the rule bites before the commit rather than after it —
+  and fails when a `ceiling` row moved and no `# reason:` line did. The reason lives **in the
+  file**, beside the figures, rather than in a commit message: a message is not read back at the
+  next failure, and git history is rewritable where a committed file is the thing being compared.
+- **Gate 3 is its own CI job, and its two measuring tests are `#[ignore]`d.** *Agent's call,
+  task 7.* [testing.md](../testing.md) already said the counter gate runs as its own job; what
+  makes it worth saying is that a counter above its ceiling then fails **gate 3 and nothing else**,
+  where a test inside gate 2 would have been hidden behind whatever else the suite reported. It
+  also keeps two generated workloads out of every ordinary `cargo test --workspace`. What stays in
+  the ordinary suite is everything that needs no measurement — that every counted quantity is in
+  the file, that every ceiling is readable under this gate's conditions, and that the file's reader
+  and writer agree.
+- **The recorder is a test in the same binary, `#[ignore]`d, and panics without its reason.**
+  *Agent's call, task 7.* One program is the writer and the reader, for the reason
+  `scripts/workloads-check.sh` carries `--record` rather than having a sibling. It takes the reason
+  and the date from the environment because libtest accepts no arguments of its own — and it
+  **refuses to run without them**, so somebody running `cargo test -- --ignored` by hand rewrites
+  nothing.
+- **The per-operation ceilings are set against an *ordinary* save**, asserted by
+  `backup.is_none()`. *Agent's call, task 7,* and the consequence task 4 predicted: an upgrade
+  save's figure carries the backup's bytes as well, so a ceiling has to name the operation it
+  means.
+
 **Contradicts docs:**
 
 | What was wrong | Where it went |
@@ -732,6 +859,11 @@ than deleting it.
 | **`CNT-3` and `CNT-8` do not mean the same thing by *dimension*, and two quantities fall in the gap.** `CNT-8` says the dimension is *taken from the dimension table*; `CNT-3` names, for **state changes**, *transitions between consecutive draws against the number of draws*, and for **bytes uploaded**, *texture content changing against frame number, and against opacity*. Neither half of either pair is a row of that table and neither has a reference and a stress figure, so no ratio can be formed for either quantity — and nothing in either criterion says so. The two readings agree everywhere else | **Not fixed**, and it is the most consequential finding of this task. The code carries both: `Arrangement` holds each pair in `CNT-3`'s own words and `CNT-8` forms no ratio for them, with the reason at the variant. **The ruling it touches is the owner's own:** *state changes* gets no committed ceiling because a parameter-driven draw order would make it pose-dependent, and that is the same property — a transition belongs to two adjacent draws rather than to a row, so two puppets agreeing on every row of the table can disagree on the count. Owed: `CNT-8` should say which quantities it cannot speak for, or `CNT-3` should say that two of its pairs are not dimensions |
 | **`CNT-3` names a pair for *prepared render state*, which is not a counted quantity.** *Distinct blend modes used against the number of parts carrying each* describes `DeviceCounters::pipelines_prepared`, and [platform.md](../requirements/platform.md)'s verification table carries no row for it — the backend's row is *GPU resource creations* and *bytes uploaded*. So one of `CNT-3`'s own rows is about a quantity `CNT-1`, `CNT-7` and `CNT-8` cannot see, and a reader enumerating `CNT-3`'s pairs finds one more than the counted set holds | **Not fixed.** The counted set is the verification table and nothing else, so the mapping has no variant for it. Owed: either the table gains the row — the quantity exists, is counted and `WARM-1` and `WARM-2` both assert over it — or `CNT-3` says it is describing something the table does not count |
 | **`CNT-3` names *texture count* as a dimension and the dimension table carries no such row.** The generator declares one and its own comment says the table does not: *Not a row in `platform.md` — the corpus measured it and the workload table does not carry it*. The nearest row is *Source artwork*, which is pixels rather than a count, and the two move independently — the same artwork split over twice as many textures is a different workload, and that difference is exactly what `CNT-3` holds *vertices deformed* against | **Not fixed.** `Dimension::Textures` names the declaration's own figure and says in its own comment that the table has no row for it. Owed: the table should carry the row, since two criteria now name it |
+| **`scripts/every-creation-is-counted.sh` was named in [stack.md](../stack.md)'s gate-5 list, described at length in the paragraph beneath it, and recorded in this document as *a new gate-5 step, named in stack.md beside its siblings* — and it was in no workflow file.** It had never run in CI. The gate it guards is the one gate 3's baseline rests on: `resource_creations` is what [I5](../invariants.md) is asserted on, so an uncounted creation would be a ceiling asserting nothing. **The document was the only thing that said the step existed**, which is the failure mode this subsystem exists to remove, one level up from the counters | **Fixed, task 7.** The step is in `.github/workflows/push-gates.yml` beside its siblings. Worth a checklist entry rather than only a fix: nothing in this repository compares `stack.md`'s gate table against the workflow that is supposed to run it, and this is the second place a named check turned out not to run |
+| **[platform.md](../requirements/platform.md)'s *How this is verified* says *Each counter has a ceiling in a committed baseline file*, and three counted quantities correctly have none** — *name resolutions*, *GPU resource creations* and *heap allocations* are each asserted at **zero** by a criterion that calls a non-zero a defect rather than a regression, which a ceiling would weaken into a figure a stated reason may raise. Two more are driven by the stream's arrangement rather than by a row of the dimension table and so have no workload figure a ceiling could come from, which is the owner's own reasoning about *state changes*. The sentence as written is false of the file its own next sentence requires | **Not fixed** — a requirements document is not an implementer's. The baseline carries every quantity either way, with a stated reason where there is no figure, and the reasons are generated from `Counted::driver` rather than written into the file. Owed: the sentence should read *a ceiling, or a stated reason it has none* |
+| **[testing.md](../testing.md)'s harness table still marks the *Growth* row **Owed, to S6**.** Task 6 built it: `CNT-8` asserts growth per dimension over maxima on both workloads | **Not fixed** — task 6's to close, and the row beside it (*Counters*) was task 7's and is updated. Owed: the growth row should name `CNT-8` |
+| **[platform-acceptance.md](../requirements/platform-acceptance.md) and [deformation-acceptance.md](../requirements/deformation-acceptance.md) both say `tests/counters/` does not exist**, and [plan.md](plan.md) says it twice — once as *Gate 3 waits for a counter baseline* in the S1 row, once in the Phase 1 state. All four are now false | **Not fixed** — requirements documents, and `plan.md` closes at the end of the subsystem rather than mid-task |
+| **[concerns/performance.md](../concerns/performance.md)'s deformation entry promises *a counter ceiling in the committed baseline* for *point-passes per frame*, and there is no such counted quantity.** [platform.md](../requirements/platform.md)'s verification table has no row for it, so it is not in `Counted` and the baseline cannot carry it. Same shape as task 6's finding about *prepared render state*: a document promising a ceiling over a quantity the counted set cannot see | **Not fixed.** Owed: either the verification table gains the row, or the entry says what it is asserted against instead |
 
 **Traps:**
 
@@ -829,6 +961,30 @@ than deleting it.
   is that the counter and the dimension are the same quantity measured twice. Before reading a
   comfortable pass here as evidence, check whether the dimension is the counter: *binding
   evaluations* against the *Bindings* row is linear by construction.
+- **A shell function that reports findings must not be called in a command substitution.** The
+  reason-rule half of `scripts/counter-baseline.sh` set `fail=1` inside `$( … )`, so the
+  assignment died with the subshell: the first run over a baseline it could not judge printed
+  nothing and exited zero. **A gate that cannot make its check and says nothing is
+  indistinguishable from a gate that passed**, and this one was that for one run. Any
+  `problem`-calling helper in these scripts has the same shape.
+- **A brand-new baseline passes the reason rule trivially**, and correctly: every line is an
+  addition, the `# reason:` line among them. The rule cannot be seen to fire until the file has
+  been committed once, so a green first run is not evidence that it works — which is why it
+  carries a `--self-test` over synthetic diffs and why the demonstration was taken after the
+  commit.
+- **A ceiling read off a default `Readings` is a zero that means nothing was submitted.** Gate 3
+  runs with no backend and no global allocator, so *GPU resource creations*, *bytes uploaded* and
+  *heap allocations* would each have recorded a flat 0 on both workloads — a ceiling no build
+  could ever exceed, in a file that would have looked complete.
+  `every_ceiling_is_read_under_a_condition_this_gate_establishes` is what makes that unwritable,
+  and it is worth more than the row it guards.
+- **`Counted` is `Hash + Eq` and not `Ord`**, so a `BTreeMap` keyed by it does not compile. The
+  measured figures are a `HashMap`, as `CNT-8`'s maxima are; ordering comes from `Counted::ALL`
+  wherever it matters, which is the right source anyway.
+- **The window is part of every per-frame figure.** Each is a maximum over a hundred and twenty
+  frames, and a longer window can only ever find a larger one — so changing `measure::WINDOW`
+  changes what every row of the baseline means and is a baseline change like any other. The file
+  states the window beside the figures for that reason.
 
 **Assumptions:**
 
@@ -891,6 +1047,16 @@ than deleting it.
   twice that row in both columns, and that rule is itself a reading of `platform.md` rather than
   a quotation of it (above). Change the pairing and this assertion moves from equality to a
   failure or to slack, with nothing about the runtime having changed.
+- **That a ceiling over *bytes read* is tolerable although task 4 pinned that quantity as a band
+  rather than an equality.** The exact read pattern belongs to the `zip` crate, so a version bump
+  that reads more fails gate 3 for a reason that says nothing about this project — answered by a
+  re-record whose reason names the bump, which is one line and leaves a trace. A ceiling is the
+  upper half of the band either way, and the alternative was a quantity with no committed figure
+  at all.
+- **That the ceilings being read with no backend present is a property worth keeping**, rather
+  than a limitation to lift. It is why gate 3 needs no device and why a future quantity needing
+  one has to arrive with the gate establishing its condition. If *bytes uploaded* ever wants a
+  ceiling, that is the work, and it is not a line in the baseline file.
 
 **Deferred:**
 
@@ -937,6 +1103,23 @@ than deleting it.
   steady-state window can assert. The opacity half needs a driven opacity and a backend together;
   `WARM-6` already asserts the render-state half of the same claim on `rigged:opacity-multi`, and
   the byte half belongs beside it rather than in a growth criterion.
+
+- **Making `gate 3 — the counter baseline` a required status check on `master`.** *Task 7, and
+  the one thing left of it.* The job runs; it cannot block a merge until the context is required,
+  and `master`'s protection today requires only the contexts that existed before this task —
+  `gates 1, 2, 4, 5` and the two `builds only` jobs. Changing branch protection is
+  an administrative action on the repository rather than a change to it, so it is reported rather
+  than done:
+  `gh api -X PATCH repos/<owner>/rigel2d/branches/master/protection/required_status_checks --input -`
+  with the existing contexts plus the new one. **Until that is done, gate 3 is a gate that
+  reports and does not stop anything.**
+- **A ceiling on *bytes uploaded* and on the backend's other quantities.** Each would need gate 3
+  to hold a backend, and the arrangement-driven one would need a dimension the table does not
+  carry. Both are recorded in the baseline file as the reason each row is absent.
+- **Re-recording the baseline on a reference machine.** [platform.md](../requirements/platform.md)
+  says the first baselines are provisional and that what a sitting on real hardware buys is the
+  counter-to-milliseconds relationship rather than the figures. The file says so in its own
+  header, with the date it was taken.
 - **A dimension for *state changes* and for *bytes uploaded*.** Not deferred so much as absent —
   see *Contradicts docs*. Neither has a row with a reference and a stress figure, so `CNT-8`
   speaks for neither, and inventing one would have produced a ratio nobody derived.
@@ -1017,6 +1200,30 @@ than deleting it.
   read per run, for a claim that is about direction rather than scale. The base is a small
   declaration of the same shape, and the thing that had to be true of it — that a deformer
   actually moves art — was measured rather than assumed.
+
+- **Margin above the measured maximum.** *Task 7.* Considered because three quantities pass
+  `CNT-8` with almost nothing to spare, so an exact ceiling fires on any change that moves a
+  counter. Rejected: the figure would have no basis — there is no measurement and no requirement
+  that says how much — and a real regression smaller than the margin would be invisible until it
+  grew. The mechanism the requirement already states is the one designed for zero headroom.
+- **A ceiling of zero for the quantities a criterion already asserts at zero.** It would have made
+  the file literally *a ceiling per counter*, and it would have made the rule weaker: a ceiling is
+  a figure a reason may raise, and `CNT-4` says in its own words that a non-zero here is a defect
+  rather than a regression. For *GPU resource creations* and *heap allocations* the zero would
+  also have been read off a default `Readings` under a gate that holds no backend and no
+  allocator, which is the reading `CNT-1` names as wrong.
+- **An environment variable that makes the gate test rewrite its own expectation.** It is one
+  program and one file format, which is what was wanted, and it is also a test that silently
+  becomes a recorder — so every ceiling would be the figure the last person to run the suite
+  happened to produce, and a variable set once in a CI file would have ended the gate. The
+  recorder is a separate `#[ignore]`d test instead, run by name, which refuses to run without the
+  reason it is being recorded with.
+- **A recorder binary beside the gate.** Rejected for the reason `scripts/workloads-check.sh`
+  gives for `--record` being a flag: the writer and the reader of a committed file have to agree
+  about its format, and one program is how they stay agreed.
+- **Holding a baseline change to carrying a reason by the commit message.** A message is not read
+  back at the next failure, git history is rewritable, and a rule over a message is a rule over
+  prose nobody parses. The reason lives in the file, beside the figures, and the check is a diff.
 
 ---
 

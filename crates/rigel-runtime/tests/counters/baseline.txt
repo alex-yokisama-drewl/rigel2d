@@ -1,0 +1,68 @@
+# The committed counter ceilings. Gate 3 is what reads them.
+#
+# Written and read by crates/rigel-runtime/tests/counters, through
+# scripts/counter-baseline.sh. Do not edit by hand: a figure edited to match a
+# changed runtime records nothing, and the script will refuse a change that
+# moves a figure without moving the reason below.
+#
+#   scripts/counter-baseline.sh                   check every counter against its row
+#   scripts/counter-baseline.sh --record REASON   re-measure and rewrite, with a reason
+#
+# WHAT A ROW SAYS
+#
+#   ceiling | <quantity> | <workload> | <figure>
+#
+# The largest figure that quantity reached, measured. CI fails on any counter
+# above it. A per-frame quantity's figure is its maximum over a fixed window of
+# frames; a per-operation quantity's is what one load or one ordinary save of
+# that workload returned.
+#
+#   absent | <quantity> | <why there is no ceiling>
+#
+# Every counted quantity is in this file. One with no figure carries the reason
+# instead of being left out, because an absence that does not explain itself is
+# indistinguishable from one nobody got round to. The reasons are generated from
+# the counted set, not written here, and a test fails if one is edited.
+#
+# THERE IS DELIBERATELY NO MARGIN
+#
+# Each figure is the measurement, exactly. A baseline is a tripwire and not a
+# budget: any increase stops and asks a person to say why, which is the mechanism
+# docs/requirements/platform.md states. Margin added here would be a number with
+# no basis, and a real regression would hide beneath it.
+#
+# PROVISIONAL, AND WHY
+#
+# docs/requirements/platform.md: the first baselines are set from a development
+# machine and are provisional, because no reference machine is available. What a
+# sitting on real hardware buys is not these figures but the relationship between
+# a counter and milliseconds — which is what stops the ceilings being arbitrary.
+# Until then these rows catch a change in work done and say nothing about time.
+#
+# recorded: 2026-12-06
+# window: 120 frames
+# reason: the first baselines — measured on a development machine, provisional until a sitting on real hardware
+#
+ceiling | draw calls                   | reference | 78
+ceiling | draw calls                   | stress    | 260
+absent  | state changes                | deliberately absent, by the owner's ruling of 2026-12-06 — state changes are counted in stream order, so a parameter-driven draw order (wanted, and open in docs/requirements/puppet.md) makes the quantity pose-dependent, and a ceiling over a pose-dependent quantity is a ceiling over the pose this baseline captured. CNT-3 asserts the direction; nothing asserts a scale
+ceiling | offscreen passes             | reference | 4
+ceiling | offscreen passes             | stress    | 40
+ceiling | estimated shaded pixels      | reference | 29177309
+ceiling | estimated shaded pixels      | stress    | 87124972
+ceiling | vertices deformed            | reference | 6662
+ceiling | vertices deformed            | stress    | 18240
+ceiling | binding evaluations          | reference | 260
+ceiling | binding evaluations          | stress    | 780
+absent  | name resolutions             | its correct value on every frame is zero, asserted outright by CNT-4 — a non-zero figure is a defect rather than a regression, so a ceiling here would be the weaker rule: a figure a stated reason may raise
+ceiling | puppet load steps            | reference | 1118
+ceiling | puppet load steps            | stress    | 7286
+ceiling | bytes read                   | reference | 100174745
+ceiling | bytes read                   | stress    | 300693028
+absent  | GPU resource creations       | its correct value on every frame is zero, asserted outright by WARM-1 — a non-zero figure is a defect rather than a regression, so a ceiling here would be the weaker rule: a figure a stated reason may raise
+absent  | bytes uploaded               | what drives it is texture content changing, which is no row of the dimension table — that table describes a puppet and this follows a stream — so there is no workload figure a ceiling could be set from. It is the backend's quantity besides, and this gate runs with no backend in the process at all
+ceiling | bytes written per save       | reference | 100175005
+ceiling | bytes written per save       | stress    | 300696710
+absent  | heap allocations             | its correct value on every frame is zero, asserted outright by CNT-5 — a non-zero figure is a defect rather than a regression, so a ceiling here would be the weaker rule: a figure a stated reason may raise
+absent  | bytes retained per undo step | nothing performs the operation — recorded in docs/requirements/platform-acceptance.md's Criteria not written as "Bytes retained per undo step"
+absent  | peak bytes during import     | nothing performs the operation — recorded in docs/requirements/platform-acceptance.md's Criteria not written as "Peak bytes during an import"

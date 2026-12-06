@@ -1,4 +1,8 @@
-//! Scaffolding the acceptance suite shares.
+//! Scaffolding the acceptance suite shares — **and, since gate 3 was wired,
+//! the counters suite beside it**, which reaches this file by `#[path]` rather
+//! than copying it. A second copy would be a second thing to keep in step, for
+//! the reason the counting allocator is included rather than copied one crate
+//! over. Nothing here asserts anything, so sharing it carries nothing across.
 //!
 //! Nothing here asserts anything. Two rules it follows, both taken from
 //! `crates/rigel-format/tests/acceptance/support.rs`, which is the suite this

@@ -1,13 +1,18 @@
 # The push gates in docs/stack.md's *On push* table, in the order it sets.
 #
-# One job, ordered steps, rather than parallel jobs: the ordering is the point.
-# .claude/rules/testing.md puts the cheapest and most reliable check first, so a
-# formatting mistake fails in seconds instead of after the suite. Any step failing
-# fails the job, which is the check that blocks a merge.
+# Gates 1, 2, 4 and 5 are one job with ordered steps, rather than parallel jobs:
+# the ordering is the point. .claude/rules/testing.md puts the cheapest and most
+# reliable check first, so a formatting mistake fails in seconds instead of after
+# the suite. Any step failing fails the job, which is the check that blocks a
+# merge.
 #
-# Gate 3, the per-frame counters, is absent deliberately. It has no subject until
-# the runtime produces a command stream and a committed counter baseline exists.
-# docs/stack.md's *On push* carries the reason.
+# Gate 3, the counter baseline, is a job of its own -- docs/testing.md: "the
+# counter gate runs as its own job". Two reasons, and both are about what a
+# failure says. It compares against a committed file rather than passing or
+# failing on its own terms, so a counter above its ceiling is a different kind of
+# news from a broken test; and its measurement is ignored by default in the
+# suite, so gate 2 cannot fail first and hide it. It became live in S6 task 7,
+# when the first baseline was committed.
 #
 # Third-party actions are pinned to a commit hash, not a tag, per the supply-chain
 # entry in docs/concerns/security.md. A tag can be moved; a hash cannot.
@@ -138,6 +143,43 @@ jobs:
       # must not be able to write. docs/requirements/platform-acceptance.md.
       - name: Gate 5 — recording is reachable only through begin_frame
         run: ./scripts/recording-only-through-begin-frame.sh
+
+      # resource_creations is what I5 is asserted on and what gate 3's baseline
+      # rests on, so a creation the counter cannot see is a ceiling asserting
+      # nothing. docs/stack.md has named this step since S6 task 3 built it; the
+      # step itself was missing until task 7 wired gate 3 and went looking.
+      - name: Gate 5 — every wgpu creation is counted
+        run: ./scripts/every-creation-is-counted.sh
+
+  # Gate 3. Its own job, for the reason at the top of this file.
+  #
+  # docs/requirements/platform.md: "Each counter has a ceiling in a committed
+  # baseline file. CI fails on any counter above its baseline unless the baseline
+  # changes in the same commit with a stated reason. This is the primary gate,
+  # and it is exact." The script is both halves of that sentence.
+  #
+  # No GPU, no backend and no global allocator: every quantity with a committed
+  # ceiling is one that is counted with nothing present at all, which is what
+  # lets hosted CI carry the frame budget.
+  counters:
+    name: gate 3 — the counter baseline
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    steps:
+      # Full history, because the second half of the gate reads the commit that
+      # last changed the baseline and asks whether it stated a reason. The
+      # default shallow checkout has no such commit to show, and the script
+      # fails saying so rather than passing over a check it could not make.
+      - name: Check out
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+
+      - name: Show the toolchain the pin selected
+        run: rustc --version && cargo --version
+
+      - name: Gate 3 — every counter is within its committed baseline
+        run: ./scripts/counter-baseline.sh
 
   # docs/stack.md: the build is additionally exercised on Windows and on a hosted
   # macOS runner, "which can say that it builds and that structural assertions pass

@@ -50,9 +50,9 @@ Universal entries reference them.
 
 ### The frame loop
 
-- **Every per-frame counter has a committed baseline ceiling** — `judgment`
-  → `script` once the runtime exposes headless counters, failing on any counter above baseline unless the baseline changes in the same commit with a reason.
-  Seeded at planning, 2026-11-26.
+- **Every per-frame counter has a committed baseline ceiling** — `script`
+  `scripts/counter-baseline.sh`, gate 3, over `crates/rigel-runtime/tests/counters/baseline.txt`. Failing on any counter above its row, and on a change that moves a figure without moving the file's stated reason — the second half checked rather than honoured, by reading the commit that last touched the file. **The file carries every counted quantity, enumerated from `Counted::ALL`**, and one with no figure carries the reason it has none. The reasons are read off `Counted::driver` rather than listed: a quantity whose correct value is zero and whose zero a criterion already asserts outright gets no ceiling, because a ceiling is the weaker rule; nor does one the stream's own arrangement drives rather than a row of the dimension table; nor does one nothing performs the operation for. **State changes are the arrangement-driven shape**, and their absence is the owner's ruling of 2026-12-06 rather than an omission. *Catches:* any per-frame work that grows — every one of which passes a steady-state test on a small fixture.
+  Seeded at planning, 2026-11-26. Became a script at the S6 baseline work, 2026-12-06.
 - **Per-frame counters scale no worse than linearly from the reference puppet to the stress puppet** — `test`
   `CNT-8`, one assertion per quantity naming the dimension that drives it, over maxima on both workloads. Catches accidental quadratic behaviour in deformation composition and physics. **Every quantity passes with almost no margin** — the figures are in [platform.md](../requirements/platform.md), *Cost grows no worse than linearly* — which is a property of the declaration and not a fault in the runtime, and is what the subsystem committing a ceiling has to reckon with.
   Seeded at planning, 2026-11-26. Became a test at the S6 growth work, 2026-12-06.
