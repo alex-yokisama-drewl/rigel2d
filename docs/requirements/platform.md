@@ -387,13 +387,38 @@ nobody sees is a defect, not speed.
 ### Cost grows no worse than linearly **[proposed]**
 
 Each per-frame counter, measured on the stress puppet, is no more than its reference value
-multiplied by the growth in **the workload dimension that drives it** — vertices for
-deformation work, parts for draw calls, masks for offscreen passes. Stated per dimension rather
-than as one figure, because the table above does not scale uniformly: masks grow by observation
-and the rest by a multiple.
+multiplied by the growth in **the workload dimension that drives it** — vertices for deformation
+work, parts for draw calls, **masked composites** for offscreen passes. Stated per dimension
+rather than as one figure, because the table above does not scale uniformly.
+
+**The offscreen example said *masks* until 2026-12-06**, which is the reading the table above was
+corrected away from on the same day: a mask opens no offscreen pass, and the row that does is
+*Masked composites*. The section stating this claim was giving the reading its own table no
+longer holds.
 
 This is what catches accidental quadratic behaviour in deformation composition and physics,
 which is the failure mode that makes a tool pleasant on small rigs and useless on real ones.
+
+**The measurement, taken 2026-12-06 when `CNT-8` was first asserted.** Maxima over a window on
+both workloads, which is the statistic the criterion uses because a ceiling is a maximum.
+
+| Quantity | Reference | Stress | Driven by | Of its allowance |
+|---|---|---|---|---|
+| Offscreen passes | 4 | 40 | Masked composites | 100% |
+| Binding evaluations | 260 | 780 | Bindings | 100% |
+| Estimated shaded pixels | 29,177,309 | 87,124,972 | Source artwork | 99.5% |
+| Draw calls | 78 | 260 | Parts | 94% |
+| Vertices deformed | 6,662 | 18,240 | Vertices | 91% |
+
+**Every one passes, and there is no slack in these workloads.** That is a property of the
+declaration rather than a problem in the runtime: *binding evaluations* sits at its dimension
+because a correct build evaluates each binding exactly once a frame, and *offscreen passes* sits
+at twice its row because the generator pairs one composite kept open with every masked one.
+Neither equality is the test comparing a number with itself — both counters are read off a frame,
+and a build doing the work twice reports twice and fails. What the figures mean is that **a
+ceiling set at a measured maximum has no headroom**, so the subsystem that commits one is
+choosing between a gate that fires on any legitimate change and a figure above what was
+measured, with its reason.
 
 ## How this is verified **[proposed]**
 

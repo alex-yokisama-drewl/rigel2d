@@ -53,9 +53,9 @@ Universal entries reference them.
 - **Every per-frame counter has a committed baseline ceiling** — `judgment`
   → `script` once the runtime exposes headless counters, failing on any counter above baseline unless the baseline changes in the same commit with a reason.
   Seeded at planning, 2026-11-26.
-- **Per-frame counters scale no worse than linearly from the reference puppet to the stress puppet** — `judgment`
-  → `test`. Catches accidental quadratic behaviour in deformation composition and physics.
-  Seeded at planning, 2026-11-26.
+- **Per-frame counters scale no worse than linearly from the reference puppet to the stress puppet** — `test`
+  `CNT-8`, one assertion per quantity naming the dimension that drives it, over maxima on both workloads. Catches accidental quadratic behaviour in deformation composition and physics. **Every quantity passes with almost no margin** — the figures are in [platform.md](../requirements/platform.md), *Cost grows no worse than linearly* — which is a property of the declaration and not a fault in the runtime, and is what the subsystem committing a ceiling has to reckon with.
+  Seeded at planning, 2026-11-26. Became a test at the S6 growth work, 2026-12-06.
 - **Nothing in the frame loop resolves by name or scans linearly** — `judgment`
   → `test`: the name-resolution counter is zero, and animation lookup is independent of animation length.
   **A frame spans the input delivered to it and the advance that consumes it**, and that clause is the whole of what this entry asserts: a packet arrives between advances, so a count taken across the advance alone reads zero under exactly the build that resolves a channel name per packet. This entry's own test did that until 2026-12-06 — it set one value *before* its window and none inside it — and was verified blind by planting the per-packet build and watching it stay green. `CNT-4` carries the claim in full; the test here now sends a packet on every frame of its window and fails under that build.
