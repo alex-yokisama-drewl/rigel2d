@@ -222,6 +222,14 @@ or an opacity keeps open. **The stress figure is deliberately above the sum of i
 because offscreen passes are a dominant cost and the stress column exists to sit above what a rig
 reaches rather than to be arithmetic over the rows beside it.
 
+**This row is an outcome, not an input, and that is what went wrong before.** A generator cannot
+emit an offscreen pass directly: it emits composites and the things that keep one unflattened,
+and the pass count is what the runtime then produces. So the row is **asserted against a recorded
+frame** rather than reproduced structurally — which is the distinction `TOOL-1` could not make,
+and why this row read as satisfied for as long as it has existed. The composite count the
+generator works from is the *Masks and composites* row, which names them; how many of those
+stay unflattened follows from the masked-composite, blend-mode and opacity rows.
+
 **These rows matter to the counters and not to the format.** A stored puppet only has to
 round-trip, and these figures do not bound what one may contain — the limits do, and
 [format.md](../format.md) sets those from memory and from how long a load may take rather than
