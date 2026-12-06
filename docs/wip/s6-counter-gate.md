@@ -178,6 +178,14 @@ deferrals do not belong there, and an `[open]` tag already records them.
   claim [concerns/performance.md](../concerns/performance.md) makes the other way round.** See
   *Contradicts docs*.
 
+- **Gate 3 runs but does not block a merge, and that is the owner's call, 2026-12-06.** The
+  required status checks on `master` are `gates 1, 2, 4, 5` and the two build jobs; `gate 3 — the
+  counter baseline` is not among them. Adding it is an administrative action on the repository
+  rather than a change to it, and the owner chose to let the gate run advisory first. **Recorded
+  rather than left absent** for the same reason the state-change ceiling is: a required check
+  that is missing and does not explain itself is indistinguishable from one nobody got round to.
+  The command is in *Deferred*.
+
 ## Tried and rejected
 
 - **A script that greps for a `create_` call beside an increment.** The rung below, and
