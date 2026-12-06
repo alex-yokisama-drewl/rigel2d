@@ -108,7 +108,25 @@ impl Bounds {
     }
 
     /// Grows this box to hold another.
+    ///
+    /// **An empty box is held by doing nothing**, and the obvious
+    /// implementation gets this exactly backwards. An empty box is the
+    /// infinities — `min` at `+∞`, `max` at `−∞` — so holding its two corners
+    /// sets the accumulator to `min = −∞, max = +∞`: the whole plane, from a
+    /// box that contained not one point. `settled` cannot rescue it, because
+    /// the result is no longer the empty sentinel it tests for.
+    ///
+    /// Reachable from an ordinary file: a composite that can reach no opacity
+    /// of one is not flattened, so a pass is opened for it, and if nothing
+    /// beneath it draws, the pass is composed back with an empty box. The
+    /// enclosing target then claims the plane, a `Compose` command carries
+    /// infinities where this module states none ever can, and *estimated
+    /// shaded pixels* saturates to the integer's maximum — a counter S6 is
+    /// about to commit a ceiling over, reporting a figure no ceiling can hold.
     pub(crate) fn merge(&mut self, other: Bounds) {
+        if other.min[0] > other.max[0] || other.min[1] > other.max[1] {
+            return;
+        }
         self.hold(other.min);
         self.hold(other.max);
     }
@@ -236,6 +254,20 @@ fn covers(point: [f32; 2], vertices: &[[f32; 2]], triangles: &[[u32; 3]]) -> boo
         let side = |a: [f32; 2], b: [f32; 2]| {
             (b[0] - a[0]) * (point[1] - a[1]) - (b[1] - a[1]) * (point[0] - a[0])
         };
+        // **A triangle with no area covers nothing**, and the sign test below
+        // says the opposite: with all three corners coincident every side is
+        // `0` for *every* point, no side is negative and none is positive, so
+        // the test admits the whole plane. A mask part scaled to zero — by its
+        // own transform or by an ordinary scale binding — would then admit
+        // everything where the rule says it restricts to nothing, and the GPU
+        // would disagree completely, because a zero-area triangle rasterises
+        // as no fragments at all. `Restriction::admits` is the oracle
+        // `DRAW-10` and `DRAW-11` are asserted through, so the two must agree.
+        let ab = [corners[1][0] - corners[0][0], corners[1][1] - corners[0][1]];
+        let ac = [corners[2][0] - corners[0][0], corners[2][1] - corners[0][1]];
+        if ab[0] * ac[1] - ab[1] * ac[0] == 0.0 {
+            return false;
+        }
         let sides = [
             side(corners[0], corners[1]),
             side(corners[1], corners[2]),

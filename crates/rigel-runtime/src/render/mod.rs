@@ -349,9 +349,13 @@ impl PreparedPuppet {
                         // A part that defines a region is not itself drawn
                         // (`DRAW-9`).
                         if part && !is_mask_source[node.0] {
-                            let state = prepared.state_for(runtime, node, target);
-                            let texture = prepared.texture_for(runtime, node);
+                            // **Masks first.** The render state records
+                            // whether this draw is masked, and that has to be
+                            // what the plan actually carries rather than what
+                            // the file asked for — see `state_for`.
                             let masks = prepared.plan_masks(runtime, node);
+                            let state = prepared.state_for(runtime, node, target, masks.len > 0);
+                            let texture = prepared.texture_for(runtime, node);
                             prepared.plan.push(Planned::Draw {
                                 node,
                                 target,
@@ -376,8 +380,8 @@ impl PreparedPuppet {
                     }
                 }
                 Step::Close { node, buffer, into } => {
-                    let state = prepared.state_for(runtime, node, into);
                     let masks = prepared.plan_masks(runtime, node);
+                    let state = prepared.state_for(runtime, node, into, masks.len > 0);
                     prepared.plan.push(Planned::Compose {
                         node,
                         source: buffer,
@@ -453,10 +457,29 @@ impl PreparedPuppet {
 
     /// The handle for one node's render configuration, adding it to the
     /// prepared set the first time that configuration is reached.
-    fn state_for(&mut self, runtime: &Runtime, node: NodeHandle, target: u16) -> RenderStateHandle {
+    /// `masked` is **what the plan carries, not what the file declares**, and
+    /// the two differ. A mask entry naming nothing at all is a loadable,
+    /// savable file — the validator leaves an unresolvable reference to the
+    /// reference pass, which skips the reserved identifier — and
+    /// [`PreparedPuppet::plan_masks`] drops such an entry, leaving the node
+    /// unmasked. Taking `masked` from the stored list instead produced a draw
+    /// declaring a masked configuration with **no** mask entries behind it:
+    /// the backend then bound a pipeline expecting a restriction's bind group
+    /// and never set one, and wgpu refused the submission — a file traded
+    /// between strangers taking the player's process down mid-frame, which is
+    /// what [I2](../../../docs/invariants.md) binds every failure path
+    /// against. It also kept a redundant state in the prepared set, which
+    /// `WARM-3`'s *no larger* forbids.
+    fn state_for(
+        &mut self,
+        runtime: &Runtime,
+        node: NodeHandle,
+        target: u16,
+        masked: bool,
+    ) -> RenderStateHandle {
         let state = RenderState {
             blend: runtime.resolved().blend_modes[node.0].clone(),
-            masked: !runtime.puppet().nodes[node.0].body.masks().is_empty(),
+            masked,
             target: if target == SURFACE {
                 TargetKind::Surface
             } else {

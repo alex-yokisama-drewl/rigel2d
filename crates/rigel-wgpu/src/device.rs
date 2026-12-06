@@ -104,7 +104,23 @@ pub fn acquire(
         // on a beginner's laptop; a feature asked for here is a machine the
         // toolkit refuses to start on.
         required_features: wgpu::Features::empty(),
-        required_limits: wgpu::Limits::downlevel_defaults(),
+        // **The floor is the downlevel set; the ceiling is what this adapter
+        // actually offers.** wgpu reports back the limits that were *asked
+        // for*, not the adapter's, so asking for the downlevel defaults and
+        // nothing more pinned `max_texture_dimension_2d` at 2048 — and that
+        // number is used for two things, both of which then broke on ordinary
+        // files and ordinary windows. A surface wider than 2048 was clamped
+        // and then refused on every frame, so a 2560×1440 or 4K window
+        // rendered nothing at all; and a 4096-square artwork, which this
+        // project's own format admits to 16384, became one transparent texel
+        // on every machine, silently.
+        //
+        // Taking the adapter's own limits keeps the floor — an adapter cannot
+        // offer less than it supports — while letting a machine that can do
+        // more actually do it. Nothing optional is requested either way: a
+        // *feature* asked for here is a machine the toolkit refuses to start
+        // on, and that is what the paragraph above is about.
+        required_limits: adapter.limits(),
         ..Default::default()
     }))
     .ok_or(BackendRefused::NoDevice)?
