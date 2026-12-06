@@ -15,13 +15,19 @@ than builds, which is why its first work is making the things it measures worth 
 
 ## Status
 
-**Current task:** 6, `CNT-8`.
+**Current task:** 7, the baseline file and gate 3.
 **Blocked on:** nothing.
 
 **Task 1 found that `reference` and `stress` produced zero offscreen passes**, against a table
 declaring 11 and 80. Measured, not reasoned. Task 2 built what the row is about: the workloads
 now perform the passes the corrected row declares, and the figure is asserted against a recorded
 frame rather than against the tree.
+
+**Task 6 measured the subsystem's central claim and it holds, with less room than
+anybody would have guessed.** Where a per-frame counter has a driving dimension at all, *Built*
+carries what it spends of that dimension's allowance, worst first — and the top of that column is
+equality. A ceiling set from these workloads is a ceiling with no slack in it, which is task 7's
+to know before it commits one.
 
 **Task 4 found the same shape one level up**: five quantities the verification table names had
 no counter anywhere, and `CNT-1` — the criterion whose whole job was to make that impossible —
@@ -320,7 +326,7 @@ to be measured across the whole frame — input delivered, then the advance — 
 names as wrong resolves inside `set_channel`, which a caller runs between advances. Each test's
 failure was demonstrated rather than assumed; see *Built*.
 
-### 6. The driver mapping, `CNT-3` and `CNT-8` — `todo`
+### 6. The driver mapping, `CNT-3` and `CNT-8` — `done`
 
 **Widened 2026-12-06, before dispatch.** `CNT-8` needs, per counted quantity, **the workload
 dimension that drives it**. So does `CNT-3`, whose row already says *table-driven, a row per
@@ -345,6 +351,14 @@ of, in the counted set rather than in a test; `CNT-3` and `CNT-8` are both drive
 so a quantity with no driver fails; `CNT-8` asserts growth per dimension; the statistic is stated
 with its reason; and a counter made to grow superlinearly **fails**, demonstrated rather than
 assumed. No gate.
+
+**Done.** [`Counted::driver`](../../crates/rigel-runtime/src/counted.rs) is the mapping, and it is
+the same exhaustive `match` with no wildcard arm that `read` is — a quantity added to the counted
+set does not compile until somebody has said what drives it. `CNT-3` and `CNT-8` are both
+enumerated from it. **The statistic is the maximum over a hundred and twenty frames, on both
+sides**, with the reason beside `window_maxima`. **Two quantities turned out to have no driving
+dimension at all** and say so rather than carrying an invented one — see *Contradicts docs*, where
+the criteria's own disagreement about what a dimension is is the finding.
 
 ### 7. The baseline file and gate 3 — `todo`
 
@@ -487,6 +501,61 @@ than deleting it.
   `cnt_6_a_load_and_a_save_land_on_no_frame`; and `Counted::PuppetLoadSteps` rewired to read
   partly off `from.frame.draw_calls` failed the *against no frame* half of its sibling.
 
+- **Task 6.** The driver mapping, and the two criteria that read it.
+
+  **The mapping.** [`counted.rs`](../../crates/rigel-runtime/src/counted.rs) gains `Dimension`,
+  `Independence`, `Arrangement`, `Driver` and `Counted::driver` — the second exhaustive `match`
+  with no wildcard arm, beside `read`. `Dimension` carries the **name** of a row of
+  `platform.md`'s dimension table and **no figure**, because `rigel_workload::Dimensions` is that
+  table transcribed already; the one place a row meets a figure is `declared` in
+  [`render.rs`](../../crates/rigel-runtime/tests/acceptance/render.rs), which is exhaustive too,
+  so a row added to the enum does not compile until it is read off a declaration.
+
+  **`CNT-3` is rebuilt on it**, from a hand-written run of three assertions carrying no mapping at
+  all. Each quantity whose driver names a dimension is asserted twice — the row it grows with is
+  raised and the counter must rise, the row it is independent of is raised and the counter must
+  not follow — against a base declaration raised one row at a time by `raising`, whose arms each
+  say what else has to move for that row to move and why. Every other driver is answered by the
+  `match` rather than passed over.
+
+  **The wrong build `CNT-3` names is caught by the raise itself.** The base carries composites to
+  spare, so raising *Masked composites* moves the masks and leaves the composite count in the
+  tree where it was: a counter reporting composites rather than passes reports no change and
+  fails. That is the one thing the old test's stream-derived assertion carried, and it is now
+  carried by the table-driven half instead of beside it.
+
+  **`CNT-8` is new.** `window_maxima` takes every per-frame quantity's largest figure over a
+  hundred and twenty frames of a workload; the criterion then asserts, **per quantity and naming
+  its own dimension**, that the stress figure is no more than the reference figure times that
+  dimension's growth. Cross-multiplied rather than divided, so the comparison is exact. No
+  ceiling and no absolute figure is anywhere in it.
+
+  **What was measured**, maxima over the window, with each quantity against the dimension that
+  drives it:
+
+  | Of its allowance | Quantity | Reference | Stress | Dimension | Reference | Stress |
+  |---|---|---|---|---|---|---|
+  | **100%** | Offscreen passes | 4 | 40 | Masked composites | 2 | 20 |
+  | **100%** | Binding evaluations | 260 | 780 | Bindings | 260 | 780 |
+  | **99.5%** | Estimated shaded pixels | 29,177,309 | 87,124,972 | Source artwork | 25,000,000 | 75,000,000 |
+  | 94% | Draw calls | 78 | 260 | Parts | 85 | 300 |
+  | 91% | Vertices deformed | 6,662 | 18,240 | Vertices | 3,200 | 9,600 |
+
+  **Every one of them passes, and how narrowly is as much a finding as a failure would have
+  been.** The two at equality are at equality by construction rather than by measurement:
+  *binding evaluations* **is** its dimension, since every binding the file carries is evaluated on
+  every frame, so the row it is compared against is the row it counts; and *offscreen passes* is
+  twice its row in both columns, because the generator pairs one composite kept open with every
+  masked one. *Estimated shaded pixels* is the one near the top whose margin was measured, and it
+  has half a per cent of it.
+
+  **Demonstrated, and every plant removed.** Counting a pass as a draw call in
+  `FrameCounters::of` — a counter that grows with composites where it should grow with parts —
+  failed `CNT-8` with *draw calls grew from 82 to 300 — faster than Parts, which grew from 85 to
+  300*. Reading *offscreen passes* off `draw_calls` failed `CNT-3` with *offscreen passes moved
+  from 11 to 17 when Parts rose, and it must not move with that row at all*. Charging three state
+  changes to every draw failed `CNT-3`'s state-change half at thirty-six against three.
+
 **Decisions made:**
 
 - **One composite is kept open without a mask for every composite the table masks** — half by a
@@ -580,6 +649,58 @@ than deleting it.
   test that did not pin which operation it meant would pin a figure whose meaning depends on
   what happened to be at the path.
 
+- **The statistic is the maximum over a fixed window, on both sides.** *Agent's call, task 6,*
+  and the one this task was told to make and announce. *Its `reference` value* is undefined as
+  written, and a ratio between two single frames is a ratio between two arbitrary moments —
+  measured on `reference`, *estimated shaded pixels* moves on every frame while physics moves the
+  bounding boxes it is the area of. These counters exist to carry a budget and task 7 commits
+  ceilings out of the same measurement; a ceiling is a maximum, so the figure that stands for a
+  workload is its **worst** frame, and a growth claim a bad frame can slip past is the failure
+  mode this row exists to catch. Taking the maximum on both sides compares two figures of the
+  same kind — a maximum against a mean is a ratio between two different statistics whose value
+  drifts as the window grows. **The choice is not load-bearing today and the measurement says so:**
+  across two hundred and forty frames of either workload the whole spread of the one quantity
+  that moves is under a fifth of one per cent, and every other per-frame quantity is a constant.
+- **The window is a hundred and twenty frames**, two seconds at the rate the budgets are stated
+  at. *Agent's call, task 6.* Long enough to hold the frame the physics transient sits on —
+  `reference`'s largest shaded-pixel figure is its **first** frame — and measured not to move
+  again over twice that.
+- **Offscreen passes are driven by *Masked composites*, not by *Masks and composites*.**
+  *Agent's call, task 6.* `platform.md` derives the offscreen row from the masked-composite,
+  blend-mode and opacity rows and the generator pairs one composite kept open with every masked
+  one, so the pass count is twice that row in both columns. Taken against the wider *Masks and
+  composites* row the claim fails — 40 against an allowance of 29 — and the reason is that the
+  **share** of composites that stay open is higher in the stress column, which is a property of
+  the declared table rather than of the runtime. The narrower row is what the quantity follows.
+- **Estimated shaded pixels is driven by *Source artwork*.** *Agent's call, task 6.* `CNT-3` says
+  *drawn area*, which is not a row; the area the parts are drawn over is the artwork row, and the
+  measured ratio sits inside it by half a per cent.
+- **A quantity that must be zero on every frame is driven by nothing, and names the criterion
+  that asserts its zero.** *Agent's call, task 6,* following `Reading::NoOperationYet`'s
+  precedent: zero times any growth is zero, so a dimension against it would be a ratio no build
+  could fail, and an excuse with nothing anywhere asserting it is a gap wearing an answer's
+  clothes. `CNT-3` holds each named criterion against `platform-acceptance.md`, so the name is a
+  link rather than a note.
+- **The two quantities whose `CNT-3` pair is not a dimension are a variant of their own rather
+  than an omission.** *Agent's call, task 6,* and it touches the owner's 2026-12-06 ruling on the
+  state-change ceiling — see *Contradicts docs*. `Arrangement` carries the pair in `CNT-3`'s own
+  words, and `CNT-3` dispatches on it exhaustively, so a third one stops the test compiling
+  until it has an assertion too. What this costs is that `CNT-8` asserts nothing about *state
+  changes* or *bytes uploaded*; what it buys is that the gap is named at the quantity instead of
+  being a weak ratio against a row nobody derived.
+- **One of `CNT-3`'s independence claims is asserted in a weaker form, and the mapping says
+  which and why.** *Agent's call, task 6.* *Estimated shaded pixels against vertex count* cannot
+  be shown by holding the counter still: a generated mesh is a disc whose outer ring is a polygon
+  inscribed in its texture's rectangle, so a finer one covers more of that rectangle and the drawn
+  area genuinely rises. `Independence::DoesNotScaleWith` asserts the claim the criterion is
+  actually about — the counter rises strictly slower than the row, where a build wired to the row
+  would rise with it one for one — and carries the reason at the variant.
+- **`CNT-3`'s base declaration is not `Dimensions::probe`.** *Agent's call, task 6.* Measured:
+  `probe`'s per-frame *vertices deformed* is **zero**, so every independence claim over it would
+  have been a comparison of zero with zero. The base is the same shape, large enough that a
+  deformer stands over art and moves it, and it carries composites to spare for the reason the
+  *Built* slot gives.
+
 **Contradicts docs:**
 
 | What was wrong | Where it went |
@@ -606,6 +727,11 @@ than deleting it.
 | **`concerns.rs`'s `concern_the_name_resolution_counter_is_zero_across_a_frame` has the same hole and is the one place the concern checklist's *nothing in the frame loop resolves by name* entry is asserted.** It sets one channel **once**, before the window, then advances 120 times with no further packets, and compares the total. The per-packet build resolves nothing inside that window at all, so the entry's existing test passes it | **Not fixed** — an acceptance test is not an implementer's to edit, and `CNT-4`'s window now covers the case. Owed: either that test sends values inside its window, or it cites `CNT-4` as what actually carries the claim |
 | **[`CNT-6`](../requirements/platform-acceptance.md) still says *undo and assert bytes retained*, and the same row's next sentence names only the import row as having no operation to measure.** Task 4 recorded *Bytes retained per undo step* in *Criteria not written* beside the import one, so the criterion now instructs a test to assert a quantity the same document records as unmeasurable, and its own summary of what is missing is short by that row | **Not fixed** — an acceptance criterion is the one thing an implementer must not edit. The test skips both by reading `Reading::NoOperationYet` off the enumeration rather than by naming either row, so it is already right when the row is corrected. Owed: drop the undo clause and let the *has no operation to measure* sentence name both |
 | **[runtime.md](../runtime.md)'s counter section says *Two carry rules rather than merely numbers:* and then shows one.** The *name resolutions must be zero* bullet is followed with **no blank line** by the *Every counted quantity needs a definition* paragraph, so that paragraph renders as a continuation of the bullet; the second rule — *GPU resource creations must be zero from the first presented frame onward* — sits below the whole definition table, far enough away that the list reads as having one item. The split predates task 4's rewrite of that preamble and was widened by it | **Not fixed** — out of this task's scope, and it is prose rather than a claim. Both rules are correct and both were read for this work. Owed: a blank line, and the two rules together above the table |
+
+| **[platform.md](../requirements/platform.md)'s *Cost grows no worse than linearly* still names *masks for offscreen passes* as a driving dimension**, in the same words it has carried since before task 1. A mask opens no offscreen pass at all — the same document's *What an offscreen pass actually is* says so outright, and says the figure that was copied from the mask row could not have been right in any reading. The section that states `CNT-8`'s claim is therefore giving, as one of its three worked examples, the reading the table above it was corrected away from. The example a correct one would give is *masked composites*, which is what keeps a composite unflattened | **Not fixed** — a requirements document is not an implementer's. The code names `Dimension::MaskedComposites` with the reason on the arm. Owed: the example should follow the correction, as its own table did |
+| **`CNT-3` and `CNT-8` do not mean the same thing by *dimension*, and two quantities fall in the gap.** `CNT-8` says the dimension is *taken from the dimension table*; `CNT-3` names, for **state changes**, *transitions between consecutive draws against the number of draws*, and for **bytes uploaded**, *texture content changing against frame number, and against opacity*. Neither half of either pair is a row of that table and neither has a reference and a stress figure, so no ratio can be formed for either quantity — and nothing in either criterion says so. The two readings agree everywhere else | **Not fixed**, and it is the most consequential finding of this task. The code carries both: `Arrangement` holds each pair in `CNT-3`'s own words and `CNT-8` forms no ratio for them, with the reason at the variant. **The ruling it touches is the owner's own:** *state changes* gets no committed ceiling because a parameter-driven draw order would make it pose-dependent, and that is the same property — a transition belongs to two adjacent draws rather than to a row, so two puppets agreeing on every row of the table can disagree on the count. Owed: `CNT-8` should say which quantities it cannot speak for, or `CNT-3` should say that two of its pairs are not dimensions |
+| **`CNT-3` names a pair for *prepared render state*, which is not a counted quantity.** *Distinct blend modes used against the number of parts carrying each* describes `DeviceCounters::pipelines_prepared`, and [platform.md](../requirements/platform.md)'s verification table carries no row for it — the backend's row is *GPU resource creations* and *bytes uploaded*. So one of `CNT-3`'s own rows is about a quantity `CNT-1`, `CNT-7` and `CNT-8` cannot see, and a reader enumerating `CNT-3`'s pairs finds one more than the counted set holds | **Not fixed.** The counted set is the verification table and nothing else, so the mapping has no variant for it. Owed: either the table gains the row — the quantity exists, is counted and `WARM-1` and `WARM-2` both assert over it — or `CNT-3` says it is describing something the table does not count |
+| **`CNT-3` names *texture count* as a dimension and the dimension table carries no such row.** The generator declares one and its own comment says the table does not: *Not a row in `platform.md` — the corpus measured it and the workload table does not carry it*. The nearest row is *Source artwork*, which is pixels rather than a count, and the two move independently — the same artwork split over twice as many textures is a different workload, and that difference is exactly what `CNT-3` holds *vertices deformed* against | **Not fixed.** `Dimension::Textures` names the declaration's own figure and says in its own comment that the table has no row for it. Owed: the table should carry the row, since two criteria now name it |
 
 **Traps:**
 
@@ -680,6 +806,29 @@ than deleting it.
   a hundred megabytes of texture payload and each test that needs one builds its own; the whole
   counter section still runs in seconds. Worth knowing before anyone restructures them to share
   one.
+- **`Dimensions::probe` deforms nothing.** Measured while writing `CNT-3`: its per-frame
+  *vertices deformed* is **zero** on every frame, because no part of it sits beneath a deformer
+  that any binding drives. The declaration is *every kind of entity present* read structurally,
+  and a deformer that is present and never moves anything is present in exactly that sense. Any
+  per-frame assertion built on `probe` wants checking against zero first — it will pass, and it
+  will be a comparison of zero with zero.
+- **A generated workload is not separable by dimension, and most pairs survive that only
+  narrowly.** Raising one row of a declaration moves the whole layout: raising *Textures* with
+  the artwork held makes every texture smaller and every part's drawn area with it; raising
+  *Bindings* changes which nodes are driven and so changes the shaded area; raising *Vertices*
+  changes the drawn area too, because a finer disc covers more of its rectangle. The independence
+  claims that hold do so because the counter is wired to something the reshuffle cannot touch,
+  not because the workload held still. A new pair wants measuring before it is believed.
+- **An independence assertion can be true of the wrong build.** Raising *Masked composites* on a
+  declaration with no composites to spare raises the composite count as well, and a counter
+  reading composites out of the tree then rises exactly as a correct one does. The base carries
+  spare composites for that reason alone, and a declaration edited without it would leave
+  `CNT-3`'s own wrong build passing.
+- **A growth ratio with no margin reads exactly like a growth ratio nobody checked.** Three of
+  the five pass at or within half a per cent of their allowance, and for two of them the reason
+  is that the counter and the dimension are the same quantity measured twice. Before reading a
+  comfortable pass here as evidence, check whether the dimension is the counter: *binding
+  evaluations* against the *Bindings* row is linear by construction.
 
 **Assumptions:**
 
@@ -726,6 +875,23 @@ than deleting it.
   exhaustive, which is why everything but the connect is inside the measurement. If some later
   act is also allowed to resolve, this is the line that has to say so.
 
+- **That *masked composites* is the row offscreen passes follow**, rather than the wider *Masks
+  and composites* row `CNT-3` names in the same breath as *composites and masks used*. It is what
+  `platform.md` derives the offscreen figure from and it is what the generator builds to; taken
+  against the wider row the claim fails, for a reason about the declared table and not about the
+  runtime. If the table's intent was the wider row, `CNT-8` is failing today and the stress
+  column is what has to answer for it.
+- **That the maxima measured over a hundred and twenty frames are the maxima.** Nothing here is
+  playing an animation — the workloads carry them and no test starts one — so what moves a
+  per-frame counter is physics alone. An animation driving a parameter that keeps a composite
+  open or a part invisible would move counters a physics-only window never reaches, and the soak
+  is where that would show.
+- **That a counter with no margin is a correct counter rather than a coincidence.** *Offscreen
+  passes* grows at exactly its dimension's rate because the generator's pairing rule makes it
+  twice that row in both columns, and that rule is itself a reading of `platform.md` rather than
+  a quotation of it (above). Change the pairing and this assertion moves from equality to a
+  failure or to slack, with nothing about the runtime having changed.
+
 **Deferred:**
 
 - **A stored `opacity` below one on a node.** No row declares one — `platform.md` declares opacity
@@ -765,6 +931,20 @@ than deleting it.
   them better or worse: `StageCounters` is in no row of the verification table, so the
   enumeration does not reach it and the deferred defect in
   [concerns/performance.md](../concerns/performance.md) stands as recorded.
+
+- **`CNT-3`'s *and against opacity, which changes no byte*.** The mapping carries one independent
+  dimension per quantity and *bytes uploaded* is given *frame number*, which is the half a
+  steady-state window can assert. The opacity half needs a driven opacity and a backend together;
+  `WARM-6` already asserts the render-state half of the same claim on `rigged:opacity-multi`, and
+  the byte half belongs beside it rather than in a growth criterion.
+- **A dimension for *state changes* and for *bytes uploaded*.** Not deferred so much as absent —
+  see *Contradicts docs*. Neither has a row with a reference and a stress figure, so `CNT-8`
+  speaks for neither, and inventing one would have produced a ratio nobody derived.
+- **Moving [concerns/performance.md](../concerns/performance.md)'s *Per-frame counters scale no
+  worse than linearly* entry from `judgment` to `test`.** It is one now, and the entry names the
+  move; the edit is the main session's to route.
+- **Every absolute figure.** `CNT-8` compares two workloads and nothing else; the maxima in
+  *Built* are reported as a measurement and are committed nowhere. Task 7's.
 
 **Tried and rejected:**
 
@@ -808,6 +988,35 @@ than deleting it.
   would have been against a moving target and the test would have had to exclude the quantities
   that move — which is a list again. Two runtimes advanced in lockstep, one interrupted by the
   load, compares two frames `CNT-2` already guarantees are identical, and excludes nothing.
+
+- **Giving *state changes* the *Masks and composites* row as its driver.** It would have passed —
+  the counter grows by about four and a third where that row grows by seven and a quarter — and
+  that is the objection: a gate with sixty per cent slack is a counter that can regress by
+  two-thirds without anybody hearing. It would also have been wrong about the quantity, which
+  grows with the draws, the pipeline flips **and** the target flips at once. Measured, those three
+  components grow at about three and a third, six and a half and nine respectively, which is a sum
+  no single row expresses.
+- **Giving *state changes* the *Parts* row.** The honest reading of *draw calls plus flips*, and
+  it fails: four and a third against three and a half. What grew is the share of composites that
+  stay open, which is a declared property of the stress column rather than a defect in the
+  runtime — so the failure would have been a true statement about the table reported as a
+  regression in the code, which is the worst shape a gate can have.
+- **Taking the growth ratio between two single frames.** The obvious reading of *its `reference`
+  value*, and the thing task 5 measured against: a per-frame counter is not the same on every
+  frame, so the ratio would have been between two arbitrary moments and a build would pass or
+  fail on which two.
+- **A mean over the window.** It hides a spike, which is the one thing a counter carrying a
+  budget exists to show, and it would have had to be a mean on both sides or a ratio between two
+  different statistics.
+- **Reading the dimension figures into `counted.rs` as literals.** It is `platform.md`'s
+  dimension table, and that table is already transcribed as `Dimensions::reference` and
+  `::stress`. A second copy is two things to keep in step and the first thing a figure revision
+  would forget — which is the defect this subsystem has now found at three different levels.
+- **Asserting `CNT-3`'s independence half by raising a row of `reference`.** Each variant is a
+  hundred megabytes of texture payload and nine of them would be most of a gigabyte written and
+  read per run, for a claim that is about direction rather than scale. The base is a small
+  declaration of the same shape, and the thing that had to be true of it — that a deformer
+  actually moves art — was measured rather than assumed.
 
 ---
 

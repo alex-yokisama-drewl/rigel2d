@@ -62,7 +62,9 @@
 use std::collections::HashMap;
 
 use rigel_format::{BlendMode, Id, Puppet};
-use rigel_runtime::counted::{Cadence, Condition, Counted, Reading, Readings};
+use rigel_runtime::counted::{
+    Arrangement, Cadence, Condition, Counted, Dimension, Driver, Independence, Reading, Readings,
+};
 use rigel_runtime::render::{
     AlphaMode, Backend, BackendRefused, ColourSpace, Command, DeviceCounters, Extent,
     FrameCounters, Framing, FramingRefused, PreparedPuppet, RenderStage, SurfaceFormat,
@@ -978,53 +980,393 @@ fn cnt_2_counting_is_exact_and_repeatable() {
     );
 }
 
+// ------------------------------- the driver mapping, and what reads a row
+
+/// The figure a declaration gives one row of the dimension table.
+///
+/// **The one place a [`Dimension`] meets the generator.** `counted.rs` carries
+/// the row's name and no figure, because `rigel_workload::Dimensions` is
+/// already `platform.md`'s table transcribed and a second transcription is two
+/// things to keep in step. The `match` is exhaustive, so a row added there
+/// stops this compiling until it is read off a declaration.
+fn declared(row: Dimension, of: &rigel_workload::Dimensions) -> u64 {
+    match row {
+        Dimension::Parts => of.parts as u64,
+        Dimension::Parameters => of.parameters as u64,
+        Dimension::Vertices => of.vertices as u64,
+        Dimension::Bindings => of.bindings as u64,
+        Dimension::MaskedComposites => of.masked_composites as u64,
+        Dimension::SourceArtwork => of.textures.authored_pixels,
+        Dimension::DeformerNesting => of.deformer_nesting as u64,
+        Dimension::Textures => of.textures.count as u64,
+    }
+}
+
+/// The base declaration `CNT-3` raises one row of at a time.
+///
+/// **Not `Dimensions::probe`, and the reason is a measurement.** `probe` is the
+/// smallest complete declaration the generator commits to, and on it
+/// *vertices deformed* is **zero on every frame**: its parts are not beneath a
+/// deformer that any binding drives, so every independence claim over it would
+/// be a comparison of zero with zero. This declaration is the same shape, large
+/// enough that a deformer stands over art and moves it.
+///
+/// **It carries composites to spare**, which is what lets the *Masked
+/// composites* row be raised without the *Masks and composites* row moving
+/// beside it — see [`raising`], where that is the whole of how this test sees
+/// the wrong build `CNT-3` names.
+fn cnt_3_base() -> rigel_workload::Dimensions {
+    let mut declaration = rigel_workload::Dimensions::probe();
+    declaration.name = String::from("cnt-3-base");
+    declaration.parts = 12;
+    declaration.nodes = 30;
+    declaration.composites = 6;
+    declaration.mask_references = 3;
+    declaration.masked_composites = 1;
+    declaration.non_normal_blend_modes = 3;
+    declaration.chain_deformers = 3;
+    declaration.deformer_nesting = 2;
+    declaration.vertices = 600;
+    declaration.triangles = 800;
+    declaration.parameters = 12;
+    declaration.two_dimensional_parameters = 3;
+    declaration.bindings = 36;
+    declaration.opacity_bindings = 9;
+    declaration.selector_group = 3;
+    declaration.channel_mappings = 3;
+    declaration.physics_nodes = 3;
+    declaration.physics_outputs = 1;
+    declaration.textures.count = 4;
+    declaration.textures.authored_pixels = 160_000;
+    declaration
+}
+
+/// The same declaration with one row raised — and with whatever else has to
+/// move for that row to move at all, and nothing more.
+///
+/// Each arm says what else moves and why. **What a row cannot do is take its
+/// increase out of another row**: raising *Parts* without raising *Nodes*
+/// would take the parts out of the deformers, which is two rows moving in
+/// opposite directions and an independence claim asserting neither.
+fn raising(row: Dimension, from: &rigel_workload::Dimensions) -> rigel_workload::Dimensions {
+    let mut raised = from.clone();
+    raised.name = format!("{}-{}", from.name, row.row().replace(' ', "-"));
+    match row {
+        // *Nodes* with it, so the deformer count is untouched: that row is
+        // what fixes how many deformers there are.
+        Dimension::Parts => {
+            raised.parts += 6;
+            raised.nodes += 6;
+        }
+        Dimension::Parameters => raised.parameters += 12,
+        Dimension::Vertices => raised.vertices *= 2,
+        Dimension::Bindings => raised.bindings += 24,
+        // **Not the composite count.** *Masked composites* is a share of
+        // *Masks and composites* read as mask references, so that row moves
+        // with it; the composites themselves do not, because the base declares
+        // more than the unflattened ones need. A build counting composites in
+        // the **tree** rather than passes in the **stream** therefore reports
+        // no change here, which is the wrong build `CNT-3` names and the only
+        // thing in this test that sees it.
+        Dimension::MaskedComposites => {
+            raised.masked_composites += 1;
+            raised.mask_references += 1;
+        }
+        Dimension::SourceArtwork => raised.textures.authored_pixels *= 4,
+        // The same artwork over more textures: *Source artwork* is held, so
+        // what moves is the count alone.
+        Dimension::Textures => raised.textures.count *= 2,
+        Dimension::DeformerNesting => raised.deformer_nesting += 1,
+    }
+    raised
+}
+
+/// One frame of a generated workload, as every per-frame quantity the stream
+/// and the pass carry.
+///
+/// No backend and no allocator: what this holds is the group `CNT-1` asserts
+/// with neither, which is every quantity whose driver names a dimension.
+fn one_frame_of(declaration: rigel_workload::Dimensions) -> Readings {
+    let label = declaration.name.clone();
+    let (mut rendering, _scratch) = workload_rendering(declaration, &label);
+    let before = rendering.runtime.counters();
+    rendering.frame_at(plain_framing());
+    let after = rendering.runtime.counters();
+    Readings {
+        frame: FrameCounters::of(&rendering.stage.frame()),
+        advance: delta(before, after),
+        ..Readings::default()
+    }
+}
+
+/// One quantity's figure, insisting it is one that has a figure.
+///
+/// A quantity reading any other way has a driver saying so, and the caller
+/// matched on that driver before arriving here.
+fn figure(quantity: Counted, from: &Readings) -> u64 {
+    match quantity.read(from) {
+        Reading::Counted(value) => value,
+        other => panic!(
+            "{} is driven by a dimension and reads {other:?}, so this test compares nothing",
+            quantity.name()
+        ),
+    }
+}
+
 /// `CNT-3`: each counter moves with its own quantity and with nothing else.
 ///
-/// The row this one exists for: a counter wired to what the **file** contains
-/// rather than to what the **frame** did. Offscreen passes counted as
-/// composites in the tree would make a build that renders a composite straight
-/// to the surface report a pass it never performed.
+/// **Table-driven, a row per counted quantity**, enumerated from
+/// [`Counted::ALL`] and answered from [`Counted::driver`] — which is
+/// `CNT-3`'s own list of pairs transcribed once and read by `CNT-8` as well.
+/// This test was a hand-written run of three assertions carrying no mapping at
+/// all, which is the defect `CNT-1` was rebuilt to remove one level up.
+///
+/// Each quantity whose driver names a dimension is asserted twice: the row it
+/// grows with is raised and the counter must rise, and the row it is
+/// independent of is raised and the counter must not follow. Every other
+/// quantity is answered by the `match`, never passed over — a driver added
+/// without an assertion behind it does not compile.
+///
+/// **The row this one exists for:** a counter wired to what the **file**
+/// contains rather than to what the **frame** did. Raising *Masked
+/// composites* leaves the composite count in the tree where it was, so a build
+/// reporting composites rather than passes reports no change and fails here.
 ///
 /// **This is the criterion a ceiling cannot replace**, and nothing else in the
 /// project checks it.
 #[test]
 fn cnt_3_each_counter_moves_with_its_own_quantity() {
-    let mut small = rendering("one-part");
-    small.frame_at(plain_framing());
-    let small_counters = FrameCounters::of(&small.stage.frame());
+    let base = cnt_3_base();
+    let baseline = one_frame_of(base.clone());
 
-    let (mut large, _scratch) =
-        workload_rendering(rigel_workload::Dimensions::reference(), "cnt-3-reference");
-    large.frame_at(plain_framing());
-    let large_counters = FrameCounters::of(&large.stage.frame());
+    // One workload per row raised, built once however many quantities name it.
+    let mut raised: HashMap<Dimension, Readings> = HashMap::new();
+    let reading_with = |row: Dimension, raised: &mut HashMap<Dimension, Readings>| {
+        *raised
+            .entry(row)
+            .or_insert_with(|| one_frame_of(raising(row, &base)))
+    };
 
+    let criteria = acceptance_document();
+    for quantity in Counted::ALL.iter().copied() {
+        match quantity.driver() {
+            Driver::Grows {
+                with,
+                independent_of,
+            } => {
+                let at_base = figure(quantity, &baseline);
+                let driven = reading_with(with, &mut raised);
+                assert!(
+                    figure(quantity, &driven) > at_base,
+                    "{} did not move when {} rose: {at_base} either way, so nothing here says \
+                     the counter is wired to its own quantity",
+                    quantity.name(),
+                    with.row()
+                );
+
+                let row = independent_of.row();
+                let other = reading_with(row, &mut raised);
+                let apart = figure(quantity, &other);
+                match independent_of {
+                    Independence::Unchanged(_) => assert_eq!(
+                        apart,
+                        at_base,
+                        "{} moved from {at_base} to {apart} when {} rose, and it must not move \
+                         with that row at all",
+                        quantity.name(),
+                        row.row()
+                    ),
+                    // The weaker claim, and the reason it is the one asserted
+                    // is on the variant. A build wired to the row would rise
+                    // with it one for one; this one must rise strictly slower.
+                    Independence::DoesNotScaleWith { because, .. } => {
+                        let was = declared(row, &base);
+                        let now = declared(row, &raising(row, &base));
+                        assert!(
+                            u128::from(apart) * u128::from(was)
+                                < u128::from(at_base) * u128::from(now),
+                            "{} rose from {at_base} to {apart} while {} rose from {was} to {now}, \
+                             which is at least as fast as the row it must not be wired to. {because}",
+                            quantity.name(),
+                            row.row()
+                        )
+                    }
+                }
+            }
+            // Neither half of these pairs is a row of the dimension table, so
+            // each has an assertion of its own below. Matched on the
+            // arrangement rather than on the quantity: a third arrangement
+            // stops this compiling until it has one too.
+            Driver::Arranged(arrangement) => match arrangement {
+                Arrangement::TransitionsNotTheNumberOfDraws => {
+                    transitions_and_not_the_number_of_draws(quantity)
+                }
+                Arrangement::ContentChangingNotFrameNumber => {
+                    content_changing_and_not_frame_number(quantity)
+                }
+            },
+            // A counter whose correct reading is zero moves with nothing by
+            // definition, so what `CNT-3` can hold about it is that the zero
+            // is somebody's criterion and not an excuse written here.
+            Driver::ZeroOnEveryFrame { asserted_by } => assert!(
+                criteria.contains(&format!("**{asserted_by}**")),
+                "{} is excused from moving because {asserted_by} asserts its zero, and \
+                 platform-acceptance.md carries no such criterion",
+                quantity.name()
+            ),
+            // `CNT-6`'s, and asserted there against the operation that
+            // produced each figure.
+            Driver::PerOperation => {}
+        }
+    }
+}
+
+/// `platform-acceptance.md`, read for the rows a driver names.
+fn acceptance_document() -> String {
+    std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("docs")
+            .join("requirements")
+            .join("platform-acceptance.md"),
+    )
+    .expect("platform-acceptance.md reads")
+}
+
+/// `CNT-3` for *state changes*: it moves with **transitions between
+/// consecutive draws** and not with the number of draws.
+///
+/// Two declarations differing in one row, each with a figure derived by hand
+/// from the definition in `docs/runtime.md` rather than recorded from a run:
+///
+/// - **A run sharing a pipeline and a texture costs nothing.** One texture, no
+///   non-normal blend mode, no mask and no composite install cannot flatten,
+///   so every draw binds what the one before it bound: **three**, the first
+///   draw's pipeline, texture and target, however many parts are added.
+/// - **Interleaving costs one per draw.** The same declaration with a texture
+///   per part, so no two consecutive draws share one: **the draws plus two**,
+///   the first counting all three and each one after it counting its texture.
+fn transitions_and_not_the_number_of_draws(quantity: Counted) {
+    let uniform = {
+        let mut declaration = cnt_3_base();
+        declaration.name = String::from("cnt-3-one-texture");
+        // Nothing that could make two draws differ: one texture, one
+        // configuration, one target.
+        declaration.textures.count = 1;
+        declaration.non_normal_blend_modes = 0;
+        declaration.mask_references = 0;
+        declaration.masked_composites = 0;
+        declaration.selector_group = 0;
+        declaration.composites = 1;
+        declaration.nodes = declaration.parts + 1 + 12;
+        declaration
+    };
+    let few = one_frame_of(uniform.clone());
+    assert_eq!(
+        figure(quantity, &few),
+        3,
+        "a frame of draws all sharing one pipeline, one texture and one target costs the first \
+         draw's three and nothing after it"
+    );
+
+    let mut many = uniform.clone();
+    many.name = String::from("cnt-3-one-texture-more-parts");
+    many.parts += 12;
+    many.nodes += 12;
+    let more_draws = one_frame_of(many);
     assert!(
-        large_counters.draw_calls > small_counters.draw_calls,
-        "draw calls move with the parts drawn"
+        figure(Counted::DrawCalls, &more_draws) > figure(Counted::DrawCalls, &few),
+        "the second declaration draws more, which is what makes the line below a claim"
+    );
+    assert_eq!(
+        figure(quantity, &more_draws),
+        3,
+        "{} rose with the number of draws, and a run of draws sharing a pipeline and a texture \
+         costs nothing however long it is",
+        quantity.name()
     );
 
-    // Offscreen passes follow the composites and masks the puppet *uses*, and
-    // every pass in the stream is a draw targeting something other than its
-    // enclosing target — so the counter is a function of the stream and never
-    // of what the file contains.
-    let passes_in_stream = large.commands().iter().filter_map(Command::as_pass).count() as u64;
+    let mut interleaved = uniform;
+    interleaved.name = String::from("cnt-3-a-texture-each");
+    interleaved.textures.count = interleaved.parts;
+    let readings = one_frame_of(interleaved);
     assert_eq!(
-        large_counters.offscreen_passes, passes_in_stream,
-        "the offscreen-pass counter counts passes the frame performed, not composites the file holds"
+        figure(quantity, &readings),
+        figure(Counted::DrawCalls, &readings) + 2,
+        "{} over draws no two of which share a texture is one per draw, and three for the first",
+        quantity.name()
+    );
+}
+
+/// `CNT-3` for *bytes uploaded*: it moves with **texture content reaching the
+/// device** and not with frame number.
+///
+/// The backend is the suite's own stub, which uploads a puppet's payloads when
+/// it prepares one — where a real backend does. What the criterion is about is
+/// that a frame that changes no content uploads nothing however many frames
+/// have gone before, which is what the window below asserts, and that a second
+/// puppet's content is a second upload.
+fn content_changing_and_not_frame_number(quantity: Counted) {
+    let (runtime, _scratch) = workload(cnt_3_base(), "cnt-3-uploads");
+    let prepared = PreparedPuppet::of(&runtime);
+    let mut backend = Recording::default();
+    backend
+        .prepare(&prepared, runtime.puppet())
+        .expect("preparing is load-path work");
+    let after_load = Readings {
+        device: backend.counters(),
+        ..Readings::default()
+    };
+    let uploaded = figure(quantity, &after_load);
+    assert!(
+        uploaded > 0,
+        "{} reads zero after a puppet's payloads reached the device",
+        quantity.name()
     );
 
-    // Draw calls move with them too: compositing a pass back is a draw.
-    let composes = large
-        .commands()
-        .iter()
-        .filter_map(Command::as_compose)
-        .count() as u64;
-    let draws = large.commands().iter().filter_map(Command::as_draw).count() as u64;
-    assert_eq!(
-        large_counters.draw_calls,
-        draws + composes,
-        "compositing an offscreen pass back is a draw; a counter omitting it would fall as a \
-         rig moved work into composites"
+    let mut runtime = runtime;
+    let mut stage = RenderStage::new();
+    stage.reserve_for(&prepared);
+    for at in 0..8 {
+        runtime.advance(support::frame());
+        let mut recorder = stage
+            .begin_frame(plain_framing())
+            .expect("a finite framing begins a frame");
+        recorder.record(&prepared, runtime.pose().posed_tree());
+        backend.submit(&stage.frame()).expect("submitting");
+        backend.present().expect("presenting");
+        let now = Readings {
+            device: backend.counters(),
+            ..Readings::default()
+        };
+        assert_eq!(
+            figure(quantity, &now),
+            uploaded,
+            "{} moved on frame {at}, where nothing about the content changed",
+            quantity.name()
+        );
+    }
+
+    // And a second puppet's content is a second upload, which is the half that
+    // keeps the window above from being a claim about a counter wired to
+    // nothing.
+    let (other, _other_scratch) = workload(
+        raising(Dimension::SourceArtwork, &cnt_3_base()),
+        "cnt-3-uploads-more",
+    );
+    let other_prepared = PreparedPuppet::of(&other);
+    backend
+        .prepare(&other_prepared, other.puppet())
+        .expect("preparing is load-path work");
+    let with_both = Readings {
+        device: backend.counters(),
+        ..Readings::default()
+    };
+    assert!(
+        figure(quantity, &with_both) > uploaded,
+        "{} did not move when a second puppet's payloads reached the device",
+        quantity.name()
     );
 }
 
@@ -1534,6 +1876,149 @@ fn cnt_7_one_part_pins_every_per_frame_counter_by_hand() {
         counters.estimated_shaded_pixels,
         draw.bounds.area() as u64,
         "shaded pixels is the bounding-box area after the placing transform"
+    );
+}
+
+/// How many frames of each workload `CNT-8`'s statistic is taken over.
+///
+/// Two seconds at the rate `docs/requirements/platform.md` states its budgets
+/// at. Long enough to hold the frame the physics transient sits on — measured
+/// on `reference`, the largest *estimated shaded pixels* of a window is its
+/// **first** frame — and long enough that the figure does not move again:
+/// across two hundred and forty frames of either workload the whole spread of
+/// that quantity is under a fifth of one per cent and every other per-frame
+/// quantity is a constant.
+const GROWTH_WINDOW: usize = 120;
+
+/// The largest figure each per-frame quantity reaches over a window of one
+/// workload.
+///
+/// # The statistic `CNT-8` is taken with, and why it is this one
+///
+/// *Its `reference` value* is undefined until somebody says over what window
+/// and by what statistic, because **a per-frame counter is not the same on
+/// every frame**: measured on `reference`, *estimated shaded pixels* moves on
+/// every frame, because physics moves the bounding boxes it is the area of,
+/// while draw calls, offscreen passes and vertices deformed hold still. A
+/// ratio between two single frames is a ratio between two arbitrary moments,
+/// and it is the moments that would decide whether a build passed.
+///
+/// **The maximum over a fixed window, on both sides.** These counters exist to
+/// carry a budget, the next task commits a ceiling out of the same
+/// measurement, and a ceiling is a maximum — so the figure that stands for a
+/// workload is its worst frame, and a growth claim a bad frame can slip past
+/// is the failure mode this row exists to catch. Taking the maximum on both
+/// sides compares two figures of the same kind; a mean would let a spike on
+/// `stress` hide among its neighbours, and a maximum against a mean would be
+/// a ratio between two different statistics whose value drifts as the window
+/// grows.
+fn window_maxima(
+    declaration: rigel_workload::Dimensions,
+    label: &str,
+    frames: usize,
+) -> HashMap<Counted, u64> {
+    let (mut rendering, _scratch) = workload_rendering(declaration, label);
+    let mut maxima: HashMap<Counted, u64> = HashMap::new();
+    for _ in 0..frames {
+        let before = rendering.runtime.counters();
+        rendering.frame_at(plain_framing());
+        let after = rendering.runtime.counters();
+        let readings = Readings {
+            frame: FrameCounters::of(&rendering.stage.frame()),
+            advance: delta(before, after),
+            ..Readings::default()
+        };
+        for quantity in Counted::ALL.iter().copied() {
+            if let Reading::Counted(value) = quantity.read(&readings) {
+                let highest = maxima.entry(quantity).or_insert(value);
+                *highest = (*highest).max(value);
+            }
+        }
+    }
+    maxima
+}
+
+/// `CNT-8`: cost grows no worse than linearly, **per dimension**.
+///
+/// Each per-frame counter on `stress` is no more than its `reference` figure
+/// multiplied by the growth in the dimension that drives it, with the
+/// dimension taken from [`Counted::driver`] — the same mapping `CNT-3` reads,
+/// so a quantity with no driver behind it does not compile and a quantity
+/// whose driver is wrong fails both rows rather than neither.
+///
+/// **One assertion per quantity, each naming its own dimension**, rather than
+/// one figure over the lot: the dimension table does not scale uniformly, and
+/// an aggregate hides which counter moved against which row.
+///
+/// The statistic is [`window_maxima`]'s, and the reason it is that one is
+/// there.
+///
+/// **No ceiling is asserted anywhere here.** Every comparison is a ratio
+/// between two workloads; the committed figures are the next task's.
+///
+/// **Wrong build:** accidental quadratic behaviour, which makes a tool
+/// pleasant on small rigs and useless on real ones, and which every
+/// steady-state test on a small fixture passes.
+#[test]
+fn cnt_8_cost_grows_no_worse_than_linearly_per_dimension() {
+    let reference_declaration = rigel_workload::Dimensions::reference();
+    let stress_declaration = rigel_workload::Dimensions::stress();
+    let reference = window_maxima(
+        reference_declaration.clone(),
+        "cnt-8-reference",
+        GROWTH_WINDOW,
+    );
+    let stress = window_maxima(stress_declaration.clone(), "cnt-8-stress", GROWTH_WINDOW);
+
+    let mut compared = 0;
+    for quantity in Counted::ALL.iter().copied() {
+        let Driver::Grows { with, .. } = quantity.driver() else {
+            // Every other driver is answered by what it says it is: a quantity
+            // whose correct reading is zero cannot grow, a quantity counted
+            // per operation has no per-frame figure to compare, and a quantity
+            // driven by the stream's own arrangement has no dimension to take
+            // a ratio from. `CNT-3` is where each of those is asserted, and
+            // `Counted::driver` is where the reason for each sits.
+            continue;
+        };
+        let small = reference
+            .get(&quantity)
+            .copied()
+            .unwrap_or_else(|| panic!("{} was not read on any frame", quantity.name()));
+        let large = stress
+            .get(&quantity)
+            .copied()
+            .unwrap_or_else(|| panic!("{} was not read on any frame", quantity.name()));
+        assert!(
+            small > 0,
+            "{} is zero on every frame of reference, so the ratio below is one no build can fail",
+            quantity.name()
+        );
+
+        let was = declared(with, &reference_declaration);
+        let now = declared(with, &stress_declaration);
+        assert!(
+            was > 0 && now > was,
+            "{} is driven by {}, which does not grow from reference to stress: {was} and {now}",
+            quantity.name(),
+            with.row()
+        );
+
+        // Cross-multiplied rather than divided, so the comparison is exact and
+        // carries no rounding anybody has to reason about.
+        assert!(
+            u128::from(large) * u128::from(was) <= u128::from(small) * u128::from(now),
+            "{} grew from {small} to {large} — faster than {}, which grew from {was} to {now}. \
+             Growth worse than the dimension that drives it is the quadratic behaviour this row \
+             exists to catch, and it is a defect in the runtime rather than a figure to relax",
+            quantity.name(),
+            with.row()
+        );
+        compared += 1;
+    }
+    assert!(
+        compared > 0,
+        "no counted quantity named a dimension, so this row asserted nothing at all"
     );
 }
 

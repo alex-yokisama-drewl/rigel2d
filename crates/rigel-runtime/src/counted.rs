@@ -154,6 +154,173 @@ pub enum Cadence {
     PerOperation,
 }
 
+/// One row of `docs/requirements/platform.md`'s *The reference puppet and the
+/// stress puppet*: a dimension of the workload, declared in both columns.
+///
+/// **The figures are not here and must not be.** That table is already
+/// transcribed once, as `rigel_workload::Dimensions::reference` and
+/// `::stress`, and a second transcription is two things to keep in step. What
+/// this enum carries is the **name of the row**; what reads a figure out of a
+/// declaration is one exhaustive `match` in the suite that needs it, which is
+/// also the only place that may depend on the generator.
+///
+/// Only the rows something is driven by or held independent of are here. A row
+/// arrives when a counted quantity names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Dimension {
+    /// *Parts* — drawn parts, the comparable figure across formats.
+    Parts,
+    /// *Parameters*.
+    Parameters,
+    /// *Vertices*, over the whole puppet.
+    Vertices,
+    /// *Bindings*.
+    Bindings,
+    /// *Masked composites* — the share of the mask references whose target is
+    /// a composite, and the row that decides how many composites install
+    /// cannot flatten.
+    MaskedComposites,
+    /// *Source artwork*, in authored pixels: the area the parts are drawn
+    /// over.
+    SourceArtwork,
+    /// *Deformer nesting depth* — deformers on the longest root-to-node path,
+    /// which is what `CNT-3` calls *tree depth*.
+    DeformerNesting,
+    /// How many distinct textures.
+    ///
+    /// **`platform.md`'s dimension table carries no row for this**, although
+    /// `CNT-3` names *texture count* as a dimension and the generator declares
+    /// one. The table's nearest row is *Source artwork*, which is pixels and
+    /// not a count, and the two move independently — the same artwork split
+    /// over twice as many textures is a different workload. Named here as the
+    /// declaration's own figure, with the gap recorded rather than papered
+    /// over.
+    Textures,
+}
+
+impl Dimension {
+    /// What the table calls this row, for a message that names it.
+    pub fn row(self) -> &'static str {
+        match self {
+            Dimension::Parts => "Parts",
+            Dimension::Parameters => "Parameters",
+            Dimension::Vertices => "Vertices",
+            Dimension::Bindings => "Bindings",
+            Dimension::MaskedComposites => "Masked composites",
+            Dimension::SourceArtwork => "Source artwork",
+            Dimension::DeformerNesting => "Deformer nesting depth",
+            Dimension::Textures => "textures (no row of the table)",
+        }
+    }
+}
+
+/// The second half of `CNT-3`'s pair: a row the counter must **not** move
+/// with.
+///
+/// Two shapes, because one of them cannot be shown by raising a row of a
+/// generated workload and saying nothing would leave that looking covered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Independence {
+    /// Raise this row and the counter does not move at all.
+    Unchanged(Dimension),
+    /// Raise this row and the counter does move — for a reason about the
+    /// **workload** rather than about the counter — so what is asserted is the
+    /// claim `CNT-3` is actually about: the counter does not *scale* with the
+    /// row, and a build wired to it would.
+    ///
+    /// `because` carries why the stronger claim is unreachable, at the variant
+    /// where a reader meets it.
+    DoesNotScaleWith {
+        row: Dimension,
+        because: &'static str,
+    },
+}
+
+impl Independence {
+    /// The row either way.
+    pub fn row(self) -> Dimension {
+        match self {
+            Independence::Unchanged(row) | Independence::DoesNotScaleWith { row, .. } => row,
+        }
+    }
+}
+
+/// What drives a counter when no row of the dimension table does: a property
+/// of the **stream's order**, or of something changing outside the puppet.
+///
+/// `CNT-3` names a pair for each of these in the same breath as the rows, and
+/// neither half of either pair is a dimension with a reference and a stress
+/// figure — which is why `CNT-8` can form no ratio for them and says so rather
+/// than inventing one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Arrangement {
+    /// *Transitions between consecutive draws*, against *the number of draws*.
+    ///
+    /// A run of draws sharing a pipeline and a texture costs nothing however
+    /// long it is, and interleaving two textures costs one per draw. So the
+    /// quantity follows the **order** two adjacent draws happen to be in, and
+    /// two puppets agreeing on every row of the dimension table can disagree
+    /// on it. That is the same property for which the owner settled on
+    /// 2026-12-06 that this quantity gets no committed ceiling.
+    TransitionsNotTheNumberOfDraws,
+    /// *Texture content changing*, against *frame number*.
+    ///
+    /// Bytes reach the device when a payload does, which is the load, and a
+    /// frame that changes no content uploads nothing however many frames have
+    /// gone before. Nothing in the dimension table declares how often content
+    /// changes, because the table describes a puppet rather than a stream.
+    ContentChangingNotFrameNumber,
+}
+
+impl Arrangement {
+    /// What the counter moves with, in `CNT-3`'s own words.
+    pub fn grows_with(self) -> &'static str {
+        match self {
+            Arrangement::TransitionsNotTheNumberOfDraws => "transitions between consecutive draws",
+            Arrangement::ContentChangingNotFrameNumber => "texture content changing",
+        }
+    }
+
+    /// What it must not move with, in `CNT-3`'s own words.
+    pub fn independent_of(self) -> &'static str {
+        match self {
+            Arrangement::TransitionsNotTheNumberOfDraws => "the number of draws",
+            Arrangement::ContentChangingNotFrameNumber => "frame number",
+        }
+    }
+}
+
+/// What a counted quantity grows with — `CNT-3`'s pair, and the dimension
+/// `CNT-8` takes a growth ratio from.
+///
+/// **One answer per quantity, as an exhaustive `match`**, for the reason
+/// [`Counted::read`] is one: a quantity added to the counted set with no
+/// driver does not compile, so the mapping cannot fall behind the set the way
+/// the set fell behind the table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Driver {
+    /// Per frame, growing with one row of the dimension table and not with
+    /// another. The only shape `CNT-8` can take a ratio from.
+    Grows {
+        with: Dimension,
+        independent_of: Independence,
+    },
+    /// Per frame, and what drives it is not a row of the table.
+    Arranged(Arrangement),
+    /// Per frame, and its correct value on every frame is **zero**, so nothing
+    /// drives it and nothing can: zero times any growth is zero.
+    ///
+    /// `asserted_by` names the criterion that asserts the zero. It is a link
+    /// rather than a note, for the reason
+    /// [`Reading::NoOperationYet::recorded_as`] is one — a quantity excused
+    /// from a growth claim with nothing anywhere asserting the excuse is a gap
+    /// wearing an answer's clothes.
+    ZeroOnEveryFrame { asserted_by: &'static str },
+    /// Counted per operation, so a per-frame growth ratio is not a claim about
+    /// it at all. `CNT-6` is the row that is.
+    PerOperation,
+}
+
 /// What one quantity reads, under the condition it is read under.
 ///
 /// Produced by [`Counted::read`], whose `match` is the thing that makes a
@@ -317,6 +484,91 @@ impl Counted {
             },
         }
     }
+
+    /// What this quantity grows with, and what it must not grow with.
+    ///
+    /// **This is the second gate**, and it is the same mechanism as
+    /// [`Counted::read`]: the `match` is exhaustive and has no wildcard arm,
+    /// so a quantity added to the counted set does not compile until somebody
+    /// has said what drives it. `CNT-3` and `CNT-8` are both driven by this
+    /// one mapping — they ask the same question of the same table and building
+    /// it twice is the defect with extra steps.
+    ///
+    /// The pairs come from `CNT-3`, which states one per quantity in its own
+    /// words. Where its wording names something that is not a row of the
+    /// dimension table, that is said rather than translated into a row that
+    /// would then carry a ratio nobody derived.
+    pub fn driver(self) -> Driver {
+        match self {
+            // `CNT-3`: drawn parts against parameter count. A composition back
+            // is a draw too, so this also rises with the composites the puppet
+            // keeps open — the *Parts* row is what it follows, and the
+            // offscreen row is the other end of the same sentence.
+            Counted::DrawCalls => Driver::Grows {
+                with: Dimension::Parts,
+                independent_of: Independence::Unchanged(Dimension::Parameters),
+            },
+            // `CNT-3`: transitions between consecutive draws against the
+            // number of draws. Neither half is a row of the dimension table.
+            Counted::StateChanges => Driver::Arranged(Arrangement::TransitionsNotTheNumberOfDraws),
+            // `CNT-3`: composites and masks used against part count. The row
+            // that decides how many composites install cannot flatten is
+            // *Masked composites* — a mask is one of the three things that
+            // keeps a composite open, and `platform.md` derives the offscreen
+            // figure from it and from the few composites a blend mode or an
+            // opacity keeps open beside it. The *Masks and composites* row is
+            // the wider one and is not what the quantity follows: the share of
+            // composites that stay open is what moves it.
+            Counted::OffscreenPasses => Driver::Grows {
+                with: Dimension::MaskedComposites,
+                independent_of: Independence::Unchanged(Dimension::Parts),
+            },
+            // `CNT-3`: drawn area against vertex count. Drawn area is the
+            // artwork the parts are drawn over, which is the *Source artwork*
+            // row.
+            Counted::EstimatedShadedPixels => Driver::Grows {
+                with: Dimension::SourceArtwork,
+                independent_of: Independence::DoesNotScaleWith {
+                    row: Dimension::Vertices,
+                    because: "a generated mesh is a disc whose outer ring is a polygon inscribed \
+                              in its texture's rectangle, so a finer one covers more of that \
+                              rectangle and the drawn area genuinely rises. The counter cannot \
+                              be held still while vertices are added, and a build summing \
+                              vertices would rise with them one for one",
+                },
+            },
+            // `CNT-3`: vertices beneath deformers against texture count.
+            Counted::VerticesDeformed => Driver::Grows {
+                with: Dimension::Vertices,
+                independent_of: Independence::Unchanged(Dimension::Textures),
+            },
+            // `CNT-3`: bindings read against tree depth.
+            Counted::BindingEvaluations => Driver::Grows {
+                with: Dimension::Bindings,
+                independent_of: Independence::Unchanged(Dimension::DeformerNesting),
+            },
+            Counted::NameResolutions => Driver::ZeroOnEveryFrame {
+                asserted_by: "CNT-4",
+            },
+            // Zero from the first presented frame onward is [I5], and the
+            // whole of what a frame is entitled to: everything a puppet can
+            // reach is created during load.
+            Counted::ResourceCreations => Driver::ZeroOnEveryFrame {
+                asserted_by: "WARM-1",
+            },
+            // `CNT-3`: texture content changing against frame number. Neither
+            // half is a row of the dimension table.
+            Counted::BytesUploaded => Driver::Arranged(Arrangement::ContentChangingNotFrameNumber),
+            Counted::HeapAllocations => Driver::ZeroOnEveryFrame {
+                asserted_by: "CNT-5",
+            },
+            Counted::PuppetLoadSteps
+            | Counted::BytesRead
+            | Counted::BytesWrittenPerSave
+            | Counted::BytesRetainedPerUndoStep
+            | Counted::PeakBytesDuringImport => Driver::PerOperation,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -354,6 +606,91 @@ mod tests {
             assert!(
                 Counted::ALL.iter().any(|q| q.condition() == condition),
                 "{condition:?} has no quantity under it"
+            );
+        }
+    }
+
+    /// A quantity counted per operation is driven as one, and a quantity
+    /// counted per frame is not.
+    ///
+    /// The two columns are answered by two hand-written matches, so what this
+    /// holds is that they were answered the same way. A per-frame quantity
+    /// answered [`Driver::PerOperation`] would be silently skipped by `CNT-8`,
+    /// which is the growth claim going quiet rather than failing.
+    #[test]
+    fn the_cadence_and_the_driver_agree_on_which_quantities_are_per_frame() {
+        for quantity in Counted::ALL {
+            let per_operation = matches!(quantity.driver(), Driver::PerOperation);
+            assert_eq!(
+                per_operation,
+                quantity.cadence() == Cadence::PerOperation,
+                "{} is counted {:?} and driven as {:?}",
+                quantity.name(),
+                quantity.cadence(),
+                quantity.driver()
+            );
+        }
+    }
+
+    /// A quantity whose correct reading is zero is driven as one.
+    ///
+    /// The converse does not hold and must not: *GPU resource creations* is
+    /// zero on a **frame** and rises during load, so it reads as counted and
+    /// is driven as a zero.
+    #[test]
+    fn a_quantity_that_must_be_zero_has_no_driving_dimension() {
+        let readings = Readings::default();
+        for quantity in Counted::ALL {
+            if !matches!(quantity.read(&readings), Reading::MustBeZero(_)) {
+                continue;
+            }
+            assert!(
+                matches!(quantity.driver(), Driver::ZeroOnEveryFrame { .. }),
+                "{} must be zero and is driven by {:?}: a zero cannot grow, and a dimension \
+                 against it would be a ratio nobody can fail",
+                quantity.name(),
+                quantity.driver()
+            );
+        }
+    }
+
+    /// Every quantity excused from a growth claim names what covers it
+    /// instead, and names it as something a reader can go and find.
+    #[test]
+    fn an_excused_quantity_names_a_criterion() {
+        for quantity in Counted::ALL {
+            let Driver::ZeroOnEveryFrame { asserted_by } = quantity.driver() else {
+                continue;
+            };
+            assert!(
+                !asserted_by.is_empty(),
+                "{} is excused from growth by nothing at all",
+                quantity.name()
+            );
+        }
+    }
+
+    /// Nothing is held independent of the row it grows with.
+    ///
+    /// The pair would then be unfalsifiable in both halves at once, and the
+    /// typo that produces it — two arms of one `match` reaching for the same
+    /// variant — is the easiest one to make here.
+    #[test]
+    fn a_quantity_does_not_grow_with_the_row_it_is_independent_of() {
+        for quantity in Counted::ALL {
+            let Driver::Grows {
+                with,
+                independent_of,
+            } = quantity.driver()
+            else {
+                continue;
+            };
+            assert_ne!(
+                with,
+                independent_of.row(),
+                "{} grows with {} and is independent of it",
+                quantity.name(),
+                with.row()
             );
         }
     }
