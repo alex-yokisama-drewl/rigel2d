@@ -57,7 +57,7 @@ macro_rules! counted {
         /// One counted quantity, as `platform.md`'s *How this is verified*
         /// names it.
         ///
-        /// In the table's order: the command-stream row, then the backend's,
+        /// In the table's order: the stream-pass-and-loader row, then the backend's,
         /// then the test binary's global allocator's, and within each row the
         /// per-frame column before the per-operation one.
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -95,15 +95,12 @@ counted! {
     BytesRead = "bytes read";
     ResourceCreations = "GPU resource creations";
     BytesUploaded = "bytes uploaded";
-    /// **The table puts this in the backend's row and `CNT-1` does not.** A
-    /// save needs no backend — it is `rigel_format`'s, and nothing graphical is
-    /// in its path — and `CNT-1` names the backend's exceptions as *GPU
-    /// resource creations*, *bytes uploaded* and *heap allocations*, which
-    /// leaves this one with the quantities counted from nothing. The two are
-    /// transcribed as written, so [`Counted::group`] says the backend's row
-    /// and [`Counted::condition`] says no backend at all, and the
-    /// disagreement is visible rather than settled by whoever transcribed it.
-    /// See `docs/wip/s6-counter-gate.md`, *Contradicts docs*.
+    /// **The table used to put this in the backend's row**, and it was moved
+    /// on 2026-12-06 because a save needs no backend: it is `rigel_format`'s
+    /// and nothing graphical is on its path. `CNT-1` had always named the
+    /// backend's exceptions as *GPU resource creations* and *bytes uploaded*,
+    /// so the criterion and the table disagreed and the criterion was right.
+    /// Transcribing the table into this type is what surfaced it.
     BytesWrittenPerSave = "bytes written per save";
     HeapAllocations = "heap allocations";
     /// No operation to measure: Studio has no undo.
@@ -118,12 +115,14 @@ counted! {
 /// be asserted is [`Condition`], which is its second.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Group {
-    /// The command stream, which for *name resolutions*, *vertices deformed*
-    /// and *binding evaluations* means the pass that produced it: the stream
-    /// carries placed geometry and says nothing about how many points a
-    /// deformer moved to place it. The table's row is *grouped by what has to
-    /// be present*, and for all of them that is nothing.
-    TheCommandStream,
+    /// The stream, the evaluation pass and the loader — three sources, one
+    /// row, because the table groups by *what has to be present* and for all
+    /// of them that is nothing. The row was headed *the command stream* until
+    /// 2026-12-06: the stream carries placed geometry and says nothing about
+    /// how many points a deformer moved to place it, so *name resolutions*,
+    /// *vertices deformed* and *binding evaluations* come from the pass, and
+    /// the load and save quantities from the loader.
+    TheStreamThePassAndTheLoader,
     TheBackend,
     TheTestBinarysGlobalAllocator,
 }
@@ -217,10 +216,9 @@ impl Counted {
             | Counted::BindingEvaluations
             | Counted::NameResolutions
             | Counted::PuppetLoadSteps
-            | Counted::BytesRead => Group::TheCommandStream,
-            Counted::ResourceCreations | Counted::BytesUploaded | Counted::BytesWrittenPerSave => {
-                Group::TheBackend
-            }
+            | Counted::BytesRead
+            | Counted::BytesWrittenPerSave => Group::TheStreamThePassAndTheLoader,
+            Counted::ResourceCreations | Counted::BytesUploaded => Group::TheBackend,
             Counted::HeapAllocations
             | Counted::BytesRetainedPerUndoStep
             | Counted::PeakBytesDuringImport => Group::TheTestBinarysGlobalAllocator,
@@ -229,8 +227,9 @@ impl Counted {
 
     /// The condition `CNT-1` asserts this quantity under.
     ///
-    /// Taken from the criterion rather than from the table's row, which is the
-    /// one place the two disagree — see [`Counted::BytesWrittenPerSave`].
+    /// Taken from the criterion. The table and the criterion disagreed on
+    /// [`Counted::BytesWrittenPerSave`] until the table was corrected on
+    /// 2026-12-06; they now agree everywhere.
     pub fn condition(self) -> Condition {
         match self {
             Counted::ResourceCreations | Counted::BytesUploaded => {

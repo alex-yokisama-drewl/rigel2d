@@ -411,9 +411,18 @@ runtime's at all.
 
 | Counted from | Needs | Per frame | Per operation |
 |---|---|---|---|
-| The **command stream** | Nothing — no backend, no device | Draw calls, state changes, offscreen passes, estimated shaded pixels, vertices deformed, binding evaluations, name resolutions (**must be zero**) | Puppet load steps and bytes read |
-| The **backend** | A backend in the process; **never a real GPU** — the noop device closes this | GPU resource creations, bytes uploaded | Bytes written per save |
+| The **stream, the pass and the loader** | Nothing — no backend, no device | Draw calls, state changes, offscreen passes, estimated shaded pixels, vertices deformed, binding evaluations, name resolutions (**must be zero**) | Puppet load steps, bytes read, bytes written per save |
+| The **backend** | A backend in the process; **never a real GPU** — the noop device closes this | GPU resource creations, bytes uploaded | |
 | The **test binary's global allocator** | A binary that registers one. `#[global_allocator]` is a property of a binary and **the runtime must not know one exists** | Heap allocations | Bytes retained per undo step, peak bytes during PSD import |
+
+**Two corrections to this table, 2026-12-06, both found by transcribing it into code.** It said
+*the command stream* where three of that row's per-frame quantities come from the **evaluation
+pass** and both of its per-operation quantities come from the **loader** — the row was right,
+since what each needs present is nothing, and only the heading overstated. And *bytes written per
+save* sat in the backend's row while a save is `rigel-format`'s and nothing graphical is on its
+path; by this table's own grouping it belongs where it now is. The backend's per-operation cell
+is empty rather than removed, because a backend quantity measured per operation is a shape
+nothing forbids.
 
 Each counter has a ceiling in a **committed baseline file**. CI fails on any counter above its
 baseline unless the baseline changes in the same commit with a stated reason. This is the
