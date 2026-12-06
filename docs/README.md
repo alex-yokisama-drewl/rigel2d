@@ -4,8 +4,11 @@ Every document in the project is listed here. If it is not on this list, it does
 see [documentation.md](documentation.md).
 
 **Status: the workspace builds and the push gates run; `rigel-format` carries production code,
-and `rigel-runtime` evaluates a puppet through stage 5 — the pass installs, drives, binds,
-composes and poses the tree, with physics and animation over time.** Requirements cover every area listed
+`rigel-runtime` evaluates a puppet through stage 5 — the pass installs, drives, binds, composes
+and poses the tree, with physics and animation over time — and **a puppet is drawn**: the render
+stage turns a posed tree into an explicit command stream that is counted with no device present,
+and `rigel-wgpu` submits it to a real one. A throwaway viewer puts a puppet in a window, and the
+first human gate has been answered against it.** Requirements cover every area listed
 below, with the gaps that gate the next subsystem recorded in [wip/plan.md](wip/plan.md), and
 technical design has settled the format, the evaluation pass, the deformation model, the scene,
 the runtime's boundaries and the stack. A phase plan exists in `docs/wip/`. The S0 spike's

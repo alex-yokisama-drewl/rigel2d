@@ -792,6 +792,9 @@ pub struct RenderStage {
     next_target: u16,
     /// What [`RenderStage::reserve_for`] has been told to hold.
     required: Required,
+    /// The installed numbers already counted into `required`, so that
+    /// reserving twice for one puppet is the no-op this type promises.
+    reserved: std::collections::BTreeSet<u64>,
 }
 
 /// What the buffers must hold for every puppet the stage has been reserved
@@ -825,6 +828,7 @@ impl RenderStage {
                 targets: 1,
                 ..Required::default()
             },
+            reserved: std::collections::BTreeSet::new(),
         }
     }
 
@@ -836,10 +840,23 @@ impl RenderStage {
     /// first record of a puppet would otherwise grow a buffer *inside* the
     /// measured window, and `CNT-5` measures from the first presented frame.
     ///
-    /// Reserving for a puppet twice is not an error and reserves nothing
-    /// further; capacity is never given back, so a replace that reserves for
-    /// the new puppet before releasing the old one allocates once at most.
+    /// **Reserving for a puppet twice reserves nothing further**, which is
+    /// checked against the puppet's installed number rather than promised:
+    /// before this was checked, the sentence above was in this comment and the
+    /// code added the puppet's requirement again on every call, so a host that
+    /// re-reserved on each replace grew the buffers by the sum of everything
+    /// it had ever loaded. A doc comment is not a mechanism.
+    ///
+    /// **Capacity is never given back**, so a replace that reserves for the
+    /// new puppet before releasing the old one allocates once at most — and
+    /// over a long stream the buffers settle at the largest *set* of puppets
+    /// resident at once, rather than at the largest single one. Releasing it
+    /// is S6's, with the soak that would show the difference.
     pub fn reserve_for(&mut self, prepared: &PreparedPuppet) {
+        // A puppet already counted contributes nothing a second time.
+        if !self.reserved.insert(prepared.installed()) {
+            return;
+        }
         self.required.commands += prepared.plan.len();
         self.required.geometry += prepared.vertices;
         self.required.masks += prepared.masks.len();

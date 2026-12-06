@@ -117,7 +117,8 @@ carries the mechanism that worked and what Windows would do differently.
 | Crate | Owns |
 |---|---|
 | `rigel-format` | Parsing, validation, canonical writing. No GPU, no window, no toolkit |
-| `rigel-runtime` | Evaluation and render, on `rigel-format`. See [runtime.md](runtime.md) |
+| `rigel-runtime` | Evaluation and the render stage, on `rigel-format`. **Names no graphics library** — it produces a command stream and the counters read from it, which is what lets CI count a frame with no device. See [runtime.md](runtime.md) |
+| `rigel-wgpu` | The `Backend` implementation: the device, texture upload, pipelines, and submission of a recorded frame. **The only crate that names wgpu**, which is what keeps the sentence above true of what is *linked* and not merely of what is called — `scripts/no-backend-in-the-runtime.sh` is the gate on it |
 | `rigel-studio` | The editor |
 | `rigel-live` | The player |
 
@@ -153,6 +154,19 @@ cargo build --workspace                        # the first cargo run installs th
 cargo run -p rigel-studio
 cargo run -p rigel-live
 ```
+
+**To see a puppet actually drawn**, before either application does anything:
+
+```
+cargo run -p rigel-wgpu --example viewer -- [<puppet file>]
+```
+
+A decoration-free window, defaulting to the `rigged` fixture, Escape to close. It is scaffolding
+that Studio and Live delete, and it exists for the human gates. **It will look dark on an X11
+desktop, and that is correct** — the frame is linear light and a desktop compositor reads encoded
+values, which [runtime.md](runtime.md) *The frame has one convention* names as the one consumer
+the conversion cannot reach. Nothing in it converts, because the point of looking is to see what
+Live will emit.
 
 rustup installs the pinned toolchain itself on the first `cargo` command, so no version is named
 here and none goes stale.

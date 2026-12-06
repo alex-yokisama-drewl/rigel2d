@@ -5,7 +5,8 @@ animated puppet; **the player** performs that puppet live from tracking input in
 software. Same ground as Inochi Creator and Inochi Session, aimed at beginners and smaller
 streamers on weak hardware. Both applications and the runtime they share live in this
 repository. `rigel-format` carries production code — a puppet file is read, validated and
-written, and the animation shape the requirements settled is stored and restored. Requirements
+written — `rigel-runtime` evaluates it to a posed tree and turns that into a render command
+stream counted with no device present, and `rigel-wgpu` submits that stream to a real one. Requirements
 cover every area, with the gaps that gate the next subsystem recorded in `docs/wip/plan.md`;
 technical design has settled the format, the evaluation pass, the scene, the runtime's
 boundaries and the stack. Phase 1 is in flight — **start at `docs/wip/plan.md`**.

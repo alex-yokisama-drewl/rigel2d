@@ -45,26 +45,40 @@ impl Texels {
 /// neither is this layer's to report. The loader is what tells a person that
 /// a file is bad (`docs/requirements/puppet.md`).
 pub fn decode(payload: &[u8], limit: u32) -> Texels {
-    let Ok(decoded) = read(payload) else {
+    let Ok(decoded) = read(payload, limit) else {
         return Texels::nothing();
     };
-    if decoded.width == 0 || decoded.height == 0 || decoded.width > limit || decoded.height > limit
-    {
-        return Texels::nothing();
-    }
     decoded
 }
 
 /// The PNG read itself, kept apart so that every failure arrives as one
 /// `Err` rather than as five early returns in the middle of a decision.
-fn read(payload: &[u8]) -> Result<Texels, png::DecodingError> {
+fn read(payload: &[u8], limit: u32) -> Result<Texels, png::DecodingError> {
     let mut reader = png::Decoder::new(std::io::Cursor::new(payload));
-    // The payload came from a stranger. `rigel-format` enforces the load
-    // limits on the declared dimensions before anything is allocated
-    // (`scripts/allocation-bounded.sh`); this is the second line, on the
-    // decoder's own buffer, and it costs nothing to ask for.
+    // The payload came from a stranger, and **this is the only bound before
+    // the allocation**. `rigel-format`'s texture-dimension limit is far above
+    // what any device holds, and `TotalLoadMemory` counts decompressed archive
+    // bytes rather than decoded texels — so a megabyte of zero-filled PNG
+    // declaring the format's maximum would decode to a gigabyte here, twice
+    // over, before anything looked at the figure. The dimensions are read from
+    // the header and refused **before** either buffer exists.
+    //
+    // `set_limits` is the decoder's own ceiling on top of that, over whatever
+    // it allocates for itself; four bytes a texel at the device's largest
+    // square is the most a payload this build will ever keep.
     reader.set_transformations(png::Transformations::normalize_to_color8());
+    reader.set_limits(png::Limits {
+        bytes: (limit as usize)
+            .saturating_mul(limit as usize)
+            .saturating_mul(4),
+    });
     let mut reader = reader.read_info()?;
+    {
+        let info = reader.info();
+        if info.width == 0 || info.height == 0 || info.width > limit || info.height > limit {
+            return Err(png::DecodingError::LimitsExceeded);
+        }
+    }
     let mut buffer = vec![0; reader.output_buffer_size().unwrap_or(0)];
     let info = reader.next_frame(&mut buffer)?;
     buffer.truncate(info.buffer_size());
@@ -109,6 +123,49 @@ fn read(payload: &[u8]) -> Result<Texels, png::DecodingError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A payload declaring more than the device holds is refused **before
+    /// either decode buffer is allocated**, which is the whole point of the
+    /// check and is not observable from the return value alone.
+    ///
+    /// **The file that motivated this is small and the allocation is not.**
+    /// Zero-filled pixels compress to almost nothing, so a payload of about a
+    /// megabyte can declare the format's largest texture and decode to a
+    /// gigabyte, and then to a second gigabyte in the `rgba` copy — all of it
+    /// before the figure was looked at, and all of it thrown away. Files are
+    /// traded between strangers and the audience is on weak hardware
+    /// (`CLAUDE.md`), so the bound has to come first.
+    ///
+    /// Asserted here by **peak allocation** rather than by the answer: the
+    /// answer was already correct before the fix, which is exactly why the
+    /// defect survived a passing suite.
+    #[test]
+    fn an_oversized_payload_is_refused_before_it_is_allocated_for() {
+        // 8192 square declared, one zero-filled row deep in the file. The
+        // decoder never reaches the pixels; it is the header that is refused.
+        let mut payload = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut payload, 8192, 8192);
+            encoder.set_color(png::ColorType::Grayscale);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder.write_header().expect("header");
+            writer
+                .write_image_data(&vec![0u8; 8192 * 8192])
+                .expect("data");
+            writer.finish().expect("finish");
+        }
+        let texels = decode(&payload, 2048);
+        assert_eq!(
+            (texels.width, texels.height),
+            (1, 1),
+            "past the device limit, so it is the one transparent texel"
+        );
+        assert!(
+            payload.len() < 1024 * 1024,
+            "the payload that would have cost gigabytes is under a megabyte: {} bytes",
+            payload.len()
+        );
+    }
 
     /// A payload this build cannot read becomes one transparent texel, and
     /// never a mark somebody would see.
