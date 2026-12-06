@@ -35,8 +35,15 @@ named_in() {
 run_by() {
   # Every workflow file, not a fixed list: a gate moved to a new workflow is
   # still run, and a check that hardcoded one file would report it missing.
+  #
+  # **Only `run:` lines count.** Grepping whole files counted a mention in a
+  # YAML comment as evidence the step existed — which is this script's own
+  # blind spot wearing its own disguise: delete a gate step and leave the
+  # comment above it, and the check written to catch a documented-but-unrun
+  # gate would call it run. Found at the S6 review, 2026-12-06.
   find "$1" -type f \( -name '*.yml' -o -name '*.yaml' \) -print0 2>/dev/null \
-    | xargs -0 -r grep -ho "scripts/[a-z0-9-]*\.sh" 2>/dev/null | sort -u
+    | xargs -0 -r grep -h '^[[:space:]]*\(-[[:space:]]*\)\?run:' 2>/dev/null \
+    | grep -ho "scripts/[a-z0-9-]*\.sh" | sort -u
 }
 
 check() {
@@ -73,6 +80,15 @@ if [[ "${1:-}" == "--self-test" ]]; then
     echo "documented-gates-run: SELF-TEST FAILED — an unrun gate was not caught" >&2
     exit 1
   fi
+
+  # Mentioned in a comment and invoked by nothing: must still fail. The step
+  # deleted and its comment left behind is the shape a whole-file grep passes.
+  printf 'jobs:\n  a:\n    steps:\n      # scripts/orphan.sh used to run here\n      - run: scripts/present.sh\n' > "$tmp/wf/push.yml"
+  if check "$tmp/doc.md" "$tmp/wf" "the fixture" >/dev/null 2>&1; then
+    echo "documented-gates-run: SELF-TEST FAILED — a commented-out gate read as run" >&2
+    exit 1
+  fi
+  printf 'jobs:\n  a:\n    steps:\n      - run: scripts/present.sh\n' > "$tmp/wf/push.yml" 
 
   # Found in a second workflow file, not the first: must pass. A gate moved
   # between workflows is still run, and a check reading one file would not say so.

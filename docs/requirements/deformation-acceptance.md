@@ -36,7 +36,7 @@ does not yet carry and the test builds the same geometry in code. Each is writte
 where the test that implements it is obvious: a fixture, an operation on it, and an assertion. The harness and the
 location are [testing.md](../testing.md#harness-proposed)'s —
 `crates/rigel-format/tests/acceptance/` for what a file guarantees, `tests/ui/` for the
-structural assertions on Studio's canvases, `tests/counters/` for the counter rows. **None of
+structural assertions on Studio's canvases, `tests/counters/` — built by S6 on 2026-12-06 — for the counter rows. **None of
 this belongs in the soak.**
 
 Each criterion carries a `How`, with [concerns/](../concerns/README.md)'s tags: `test` is an

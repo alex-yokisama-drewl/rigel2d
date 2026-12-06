@@ -261,7 +261,7 @@ application open a connection, so it does not touch the rule in
 ### Observability with no operator
 
 - **Both applications keep a local log that is bounded, rotated, and never written synchronously or allocated for inside the frame loop** — `judgment`
-  → `test`: the soak asserts log bytes stay bounded, and the counter gate asserts zero frame-loop
+  → `test` **in part**: the counter gate asserts zero frame-loop allocation and the soak asserts counters and resident bytes flat over four simulated hours. **The log half is not asserted and cannot be**: nothing writes a log — [platform.md](../requirements/platform.md)'s *Local log and diagnostics report* is `[proposed]` — so *the soak asserts log bytes stay bounded* described a check over a file that does not exist. Corrected 2026-12-06. The soak also runs only when somebody runs it; see [performance.md](performance.md). Originally: the soak asserts log bytes stay bounded, and the counter gate asserts zero frame-loop
   heap allocations with logging at its default level. The log is required because
   [analytics.md](analytics.md) and [decisions.md](../decisions.md) both depend on one, and it is
   specified in [platform.md](../requirements/platform.md) — *Local log and diagnostics report*,

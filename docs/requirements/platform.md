@@ -449,7 +449,17 @@ path; by this table's own grouping it belongs where it now is. The backend's per
 is empty rather than removed, because a backend quantity measured per operation is a shape
 nothing forbids.
 
-Each counter has a ceiling in a **committed baseline file**. CI fails on any counter above its
+**Each counter has a ceiling, or the baseline states why it has none.** Three counted quantities
+correctly have no ceiling because a criterion asserts their **zero** outright — name resolutions
+(`CNT-4`), GPU resource creations (`WARM-1`) and heap allocations (`CNT-5`) — and a ceiling is the
+weaker rule, being a figure a stated reason may raise. Two more are driven by an arrangement
+rather than by a row of the dimension table, so no reference-to-stress ratio exists for them: see
+`CNT-3`. The file carries an `absent` row with its reason for each, generated from the counted set
+rather than written by hand, so a quantity cannot go missing quietly. **This paragraph said
+*each counter has a ceiling* flatly until 2026-12-06**, which was never true of the file it
+describes.
+
+CI fails on any counter above its
 baseline unless the baseline changes in the same commit with a stated reason. This is the
 primary gate, and it is exact.
 
