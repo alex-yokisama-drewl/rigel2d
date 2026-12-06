@@ -15,9 +15,12 @@ than builds, which is why its first work is making the things it measures worth 
 
 ## Status
 
-**Current task:** not started.
-**Blocked on:** nothing. The two decisions that gated starting were settled by the owner on
-2026-12-06 and are under *Decisions* below.
+**Current task:** 1, the dimension table — **`awaiting approval`**.
+**Blocked on:** the owner's review of the figures. What to look at is in the task.
+
+**Task 1 found that `reference` and `stress` produce zero offscreen passes**, against a table
+declaring 11 and 80. Measured, not reasoned. It is in *Contradicts docs* and it changes what
+task 2 has to build.
 
 ---
 
@@ -151,7 +154,7 @@ deferrals do not belong there, and an `[open]` tag already records them.
 
 One commit each. Status: `todo` / `awaiting approval` / `done`.
 
-### 1. The dimension table gains blend mode, opacity and masked composite — `todo`
+### 1. The dimension table gains blend mode, opacity and masked composite — `awaiting approval`
 
 [platform.md](../requirements/platform.md)'s *The reference puppet and the stress puppet* has no
 row for a blend mode or an opacity, which is why `reference` and `stress` carry neither and why
@@ -162,9 +165,25 @@ them* says it is due before the subsystem that commits the ceilings, and that is
 
 **Done when:** the table carries the new rows with derivations, `scripts/docs-check.sh` is clean,
 and **the owner has reviewed the figures**. A human gate: the figures are a specification and the
-owner asked to check them rather than produce them. What to look at — each new row's number and
-the sentence deriving it; what would count as wrong — a figure that describes a puppet nobody
-would rig, or one derived from our own corpus rather than from what rigs contain.
+owner asked to check them rather than produce them.
+
+**What to look at**, in [platform.md](../requirements/platform.md)'s *The reference puppet and
+the stress puppet*: the new rows, and the paragraph *The configuration rows were added for S6*
+that derives each one. **What would count as wrong**, stated so the gate can be answered rather
+than agreed with:
+
+| Row | Reference / stress | What would make it wrong |
+|---|---|---|
+| Masked composites | 2 / 20 | Cubism cannot supply this figure — masks there are per-ArtMesh and no mechanism masks a group as a group — so it rests on the inochi2d rigs alone. If that is too thin a basis to carry a budget, say so |
+| Non-normal blend modes | 7 / 30 | About one drawn node in twelve. Wrong if a rig you would build uses `multiply` and `screen` far more or far less than highlight-and-shade work implies |
+| Opacity bindings | 45 / 160 | About one binding in six, as a **share** of the Bindings row rather than added to it. Wrong if an opacity accompanies a deformation much more often than that in rigs you have seen |
+| Largest selector group | 0 / 24 | Your own named workload, the garment with print options. Wrong if two dozen options is the wrong order of magnitude, or if the reference puppet should carry one after all |
+| Offscreen passes per frame | 4 / 40 | Was 11 / 80, copied from the mask row. Wrong if the stress figure should sit higher still — it is deliberately above the sum of the rows that drive it, because offscreen passes are a dominant cost on integrated graphics |
+
+**The one worth most of your attention** is the last. The measurement below says both workloads
+produce **zero** offscreen passes today, so whatever figure this row carries, task 2 is building
+something that has never existed. If you think the stress figure should be much higher than 40,
+now is when it costs nothing to say.
 
 ### 2. The generator emits the new dimensions — `todo`
 
@@ -245,7 +264,18 @@ than deleting it.
 
 **Contradicts docs:**
 
+| What was wrong | Where it went |
+|---|---|
+| **`platform.md` declared 11 and 80 offscreen passes per frame, and both workloads produce zero.** Measured 2026-12-06 by recording a frame of each and reading `FrameCounters::of`. The quantity had three readings that nothing reconciled: the table gave it the mask-reference figure; `crates/rigel-workload` reads the row as the **composite count** and emits that many, which is what `TOOL-1` checks structurally; and the runtime opens a pass only for a composite **install could not flatten**. The generator emits plain composites, so every one flattens. The row was satisfied as a tree shape and never as a cost | Task 1. The row now counts unflattened composites, is driven by the masked-composite, blend-mode and opacity rows beside it, and the paragraph deriving it carries the measurement. Task 2 is what makes a generated workload reach it |
+| **A mask opens no offscreen pass**, so the figure the row was copied from could not have been right under any reading. A restriction is evaluated inside the draw | Stated in the same paragraph, because *a mask and an offscreen pass are not the same thing* was already in the row and had not been followed through |
+
 **Traps:**
+
+- **`TOOL-1` reproducing every declared dimension is a weaker claim than it sounds.** It checks
+  the generated puppet against the declaration structurally — this many composites, this many
+  mask references — and a dimension whose name is a **per-frame cost** is not checked against a
+  frame. The offscreen row passed `TOOL-1` for as long as it has existed while producing none.
+  Any dimension row named *per frame* wants an assertion that records a frame.
 
 **Assumptions:**
 
